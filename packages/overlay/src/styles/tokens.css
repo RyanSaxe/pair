@@ -1,5 +1,4 @@
-/* pair-mcp Shadow DOM overlay stylesheet.
- * Tokens and component rules follow the finalized design-system.md spec. */
+/* Shadow DOM overlay tokens, resets, scrollbars, motion, and fold primitives. */
 
 :host {
   all: initial;
@@ -12,26 +11,18 @@
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Shared open/close motion for sheets, the scrim, and the console. The
-   * curve keeps a full-height sheet's first frames as unhurried as a narrow
-   * side drawer's. */
   --ov-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --ov-motion-in: 450ms;
   --ov-motion-out: 350ms;
   --ov-float-in: 200ms;
   --ov-float-out: 160ms;
-  font-family: var(--sans);
-  font-size: 13px;
-  line-height: 1.45;
+  font: 400 13px/1.45 var(--sans);
   letter-spacing: normal;
-  text-transform: none;
-  font-style: normal;
-  font-weight: 400;
   word-spacing: normal;
+  text-transform: none;
   text-align: left;
   -webkit-font-smoothing: antialiased;
 }
-
 :host([popover]) {
   position: fixed;
   inset: 0;
@@ -57,7 +48,6 @@
   border: 0;
   pointer-events: none;
 }
-
 mark.pair-hit {
   background: var(--cw-hit-bg);
   color: var(--cw-hit-fg);
@@ -66,7 +56,6 @@ mark.pair-hit {
   padding: 0;
   border: 0;
 }
-
 mark.pair-hit[data-active="true"] {
   background: var(--cw-hit-active-bg);
   color: var(--cw-hit-active-fg);
@@ -108,18 +97,11 @@ mark.pair-hit[data-active="true"] {
     0 12px 28px -6px color-mix(in srgb, var(--fg) 24%, transparent);
   --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
   --mark-drop-shadow: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.22));
-  --thumb-btn-bg: rgba(17, 17, 27, 0.8);
-  --thumb-btn-bg-hover: rgba(17, 17, 27, 0.95);
-  --thumb-btn-fg: #ffffff;
-  --specular-hi: color-mix(in srgb, #ffffff 22%, transparent);
-  --swatch-ring: rgba(128, 128, 128, 0.35);
-  --switch-thumb: #ffffff;
   --tip-bg: var(--fg);
   --tip-fg: var(--raise);
   --tip-line: color-mix(in srgb, var(--raise) 16%, transparent);
   color-scheme: light;
 }
-
 .ov-root[data-theme="dark"] {
   --page: #1a1a27;
   --card: #1e1e2e;
@@ -153,12 +135,6 @@ mark.pair-hit[data-active="true"] {
     0 4px 12px -2px rgba(0, 0, 0, 0.52), 0 16px 36px -8px rgba(0, 0, 0, 0.78);
   --scrim: rgba(10, 10, 16, 0.55);
   --mark-drop-shadow: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
-  --thumb-btn-bg: rgba(17, 17, 27, 0.8);
-  --thumb-btn-bg-hover: rgba(17, 17, 27, 0.95);
-  --thumb-btn-fg: #ffffff;
-  --specular-hi: color-mix(in srgb, #ffffff 22%, transparent);
-  --swatch-ring: rgba(128, 128, 128, 0.35);
-  --switch-thumb: #ffffff;
   --tip-bg: var(--raise);
   --tip-fg: var(--fg);
   --tip-line: var(--line-2);
@@ -174,7 +150,14 @@ mark.pair-hit[data-active="true"] {
   overflow: visible;
   direction: ltr;
   unicode-bidi: isolate;
+  color: var(--ov-ink);
   --ov-ink: var(--fg);
+  --thumb-btn-bg: rgba(17, 17, 27, 0.8);
+  --thumb-btn-bg-hover: rgba(17, 17, 27, 0.95);
+  --thumb-btn-fg: #ffffff;
+  --specular-hi: color-mix(in srgb, #ffffff 22%, transparent);
+  --swatch-ring: rgba(128, 128, 128, 0.35);
+  --switch-thumb: #ffffff;
   --z-pins: 2147482970;
   --z-pins-fixed: 2147482971;
   --z-pick-shield: 2147482975;
@@ -204,18 +187,31 @@ mark.pair-hit[data-active="true"] {
   --radius-lg: 12px;
   --radius-xl: 16px;
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
-  font-family: var(--sans);
-  font-size: 13px;
-  line-height: 1.45;
-  letter-spacing: normal;
-  word-spacing: normal;
-  text-transform: none;
-  font-style: normal;
-  font-weight: 400;
-  text-align: left;
-  color: var(--ov-ink);
-  box-sizing: border-box;
-  -webkit-font-smoothing: antialiased;
+  --ov-radius: 16px;
+  --ov-radius-sheet-narrow: 16px 16px 0 0;
+  --ov-hd-h: 44px;
+  --ov-hd-bg: var(--ink);
+  --ov-pad-x: 14px;
+  --ov-pad-y: 12px;
+  --ov-close-size: 28px;
+  --ov-surface-bg: var(--raise);
+  --ov-surface-recess: var(--card);
+  --ov-surface-border: 1px solid var(--line-2);
+  --ov-surface-shadow: var(--shadow-pop);
+  --ov-scrim-blur: 3px;
+}
+.ov-root[data-surface-mode="sheet"] {
+  --ov-hd-h: 48px;
+  --ov-close-size: 36px;
+}
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"]) {
+  --ov-hd-h: 44px;
+}
+.ov-root[data-vv-coarse="true"] {
+  --ov-close-size: 36px;
+}
+.ov-root[data-vv-short="true"] {
+  --ov-hd-h: 40px;
 }
 
 .ov-root *,
@@ -223,48 +219,36 @@ mark.pair-hit[data-active="true"] {
 .ov-root *::after {
   box-sizing: border-box;
 }
-
-/* Crisp, thin, theme-matched scrollbars across overlay scroll containers.
- * Keep scrollbar-width scoped to engines without ::-webkit-scrollbar (Firefox)
- * so Chrome 121+ and WebKit render the slim 5px custom thumb instead of the
- * thicker OS thin scrollbar. */
 @supports not selector(::-webkit-scrollbar) {
   :where(.ov-root *) {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--fg) 22%, transparent) transparent;
   }
 }
-
 :where(.ov-root *)::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
-
-:where(.ov-root *)::-webkit-scrollbar-track {
+:where(.ov-root *)::-webkit-scrollbar-track,
+:where(.ov-root *)::-webkit-scrollbar-corner {
   background: transparent;
 }
-
 :where(.ov-root *)::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--fg) 20%, transparent);
   border-radius: 999px;
 }
-
 @media (hover: hover) {
   :where(.ov-root *)::-webkit-scrollbar-thumb:hover {
     background: color-mix(in srgb, var(--fg) 36%, transparent);
   }
 }
-
-:where(.ov-root *)::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
 :where(.ov-root button, .ov-root textarea, .ov-root input, .ov-root select) {
   font: inherit;
   color: inherit;
 }
-
 :where(.ov-root button) {
+  appearance: none;
+  margin: 0;
   border: 0;
   background: none;
   padding: 0;
@@ -272,241 +256,21 @@ mark.pair-hit[data-active="true"] {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-
 :where(.ov-root a) {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-
+:where(.ov-root fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:where(.ov-root p) {
+  margin: 0;
+}
 .ov-root :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* Floating bar surface (adapts natively to light and dark page themes) */
-.ink {
-  background: var(--ink);
-  color: var(--fg);
-  box-shadow: var(--shadow-ink);
-}
-
-.ic {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-
-.ic svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* Pill geometry (Diego Haz formula) */
-.pill {
-  --py: 6px;
-  --px: 12px;
-  --pill: calc(var(--py) + 0.5lh);
-  --r: var(--pill);
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: var(--py) var(--px);
-  gap: max(var(--py), var(--px) - (1lh - 1cap) / 2);
-  border-radius: var(--r);
-  font: 500 13px/20px var(--sans);
-  white-space: nowrap;
-  transition:
-    background 120ms ease,
-    color 120ms ease,
-    transform 100ms ease;
-}
-
-.pill > .ic {
-  width: 1lh;
-  height: 1lh;
-  --edge: calc(var(--py) - var(--px));
-}
-
-.pill > .lb {
-  --edge: calc(var(--r) * (1 - pi / 4) * var(--r) / var(--pill));
-}
-
-.pill > :first-child {
-  margin-inline-start: var(--edge, 0px);
-}
-
-.pill > :last-child {
-  margin-inline-end: var(--edge, 0px);
-}
-
-@media (hover: hover) {
-  .pill:hover {
-    background: var(--wash-2);
-  }
-}
-
-.pill:active {
-  transform: scale(0.94);
-}
-
-.pill.on {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
-}
-
-.pill.primary {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-
-@media (hover: hover) {
-  .pill.primary:hover {
-    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-  }
-}
-
-.pill.sm {
-  --py: 4px;
-  --px: 10px;
-  font-size: 12.5px;
-}
-
-.pill[disabled] {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-/* Rectangular buttons (8px radius inside popovers & Send sheet) */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font: 500 12.5px/1 var(--sans);
-  white-space: nowrap;
-  color: var(--fg-2);
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-
-.btn.primary {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-
-@media (hover: hover) {
-  .btn:hover {
-    background: var(--wash-2);
-    color: var(--fg);
-  }
-
-  .btn.primary:hover {
-    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-    color: var(--on-accent);
-  }
-}
-
-.btn[data-copied="true"] {
-  background: var(--ok);
-  color: var(--on-accent);
-}
-
-.btn.lg {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-}
-
-.btn[disabled] {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-a.btn {
-  text-decoration: none;
-}
-
-kbd.k {
-  font: inherit;
-  font-weight: 500;
-  color: inherit;
-  opacity: 0.55;
-  margin-left: 7px;
-}
-
-@media (pointer: coarse) {
-  kbd.k {
-    display: none;
-  }
-}
-
-.icon-btn {
-  position: relative;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--fg-3);
-  flex: none;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-
-@media (hover: hover) {
-  .icon-btn:hover {
-    background: var(--wash-2);
-    color: var(--fg);
-  }
-
-  .icon-btn.danger:hover {
-    color: var(--red);
-    background: color-mix(in srgb, var(--red) 12%, transparent);
-  }
-}
-
-[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  translate: -50% 2px;
-  padding: 4px 7px;
-  border-radius: 6px;
-  background: var(--tip-bg);
-  color: var(--tip-fg);
-  font: 500 11px/1.2 var(--sans);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.1s ease,
-    translate 0.1s ease;
-  box-shadow: 0 0 0 1px var(--tip-line);
-  z-index: 2;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  [data-tip]:hover::after {
-    opacity: 1;
-    translate: -50% 0;
-    transition:
-      opacity 0.12s ease 0.4s,
-      translate 0.12s ease 0.4s;
-  }
 }
 
 /* Prevent iOS Safari auto-zoom on focus for every overlay input/textarea/select */
@@ -517,14 +281,13 @@ kbd.k {
     font-size: 16px;
   }
 }
-
 .ov-root[data-vv-compact-w="true"] input,
 .ov-root[data-vv-compact-w="true"] textarea,
 .ov-root[data-vv-compact-w="true"] select {
   font-size: 16px;
 }
 
-/* Standardized top-edge progress hairline for overlay-initiated navigations */
+/* Top-edge navigation progress hairline & shared keyframes */
 .ov-nav-progress {
   position: fixed;
   inset: 0 0 auto;
@@ -535,7 +298,6 @@ kbd.k {
   z-index: var(--z-nav-progress, 2147483645);
   transform-origin: left;
 }
-
 @media (prefers-reduced-motion: no-preference) {
   .ov-nav-progress {
     animation: ov-nav-progress 3s ease-out forwards;
@@ -549,19 +311,33 @@ kbd.k {
     }
   }
 }
-
 @keyframes ov-fade-in {
   from {
     opacity: 0;
   }
 }
-
 @keyframes ov-drain {
   from {
     transform: scaleX(1);
   }
   to {
     transform: scaleX(0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes st-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
   }
 }
 
@@ -582,15 +358,12 @@ kbd.k {
     opacity 150ms ease,
     visibility 0ms linear 190ms;
 }
-
 :is(.tec-fold-shelf, .tec-timeline-fold, .outline-revs-fold) {
   visibility: hidden;
 }
-
 :is(.pop-notice-fold, .send-banner-fold) {
   pointer-events: none;
 }
-
 :is(
   .tec-fold-shelf[data-open="true"],
   .tec-timeline-fold[data-open="true"],
@@ -608,7 +381,6 @@ kbd.k {
     opacity 150ms ease,
     visibility 0ms linear 0ms;
 }
-
 :is(
   .tec-fold-shelf-inner,
   .tec-timeline-fold-inner,
@@ -629,7 +401,6 @@ kbd.k {
     animation: none !important;
     transition: none !important;
   }
-
   .ov-root .pill:active,
   .ov-root .sel-dock-btn:active,
   .ov-root .dock.dragging,

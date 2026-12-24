@@ -1,12 +1,14 @@
-/* Pair Bezel: flush edge-anchored architectural dock sibling of .tec Top-Edge Console */
+/* Edge-anchored Pair dock, snap ghost, overflow menu, selection bars,
+ * and Outline & History popover. */
+
 .dock {
   --dock-pad: 5px;
   --dock-btn: 32px;
   --dock-btn-r: 9px;
   --dock-r: calc(var(--dock-btn-r) + var(--dock-pad));
   position: fixed;
-  left: 0;
   top: 0;
+  left: 0;
   z-index: var(--z-dock, 2147483000);
   pointer-events: auto;
   display: flex;
@@ -32,121 +34,84 @@
   user-select: none;
   cursor: grab;
 }
-
-/* Flush perimeter edge silhouettes matching .tec (0 0 14px 14px) */
 .dock[data-edge-flush="right"] {
   border-radius: var(--dock-r) 0 0 var(--dock-r);
   padding: var(--dock-pad) 6px var(--dock-pad) var(--dock-pad);
 }
-
 .dock[data-edge-flush="left"] {
   border-radius: 0 var(--dock-r) var(--dock-r) 0;
   padding: var(--dock-pad) var(--dock-pad) var(--dock-pad) 6px;
 }
-
 .dock[data-edge-flush="top"] {
   border-radius: 0 0 var(--dock-r) var(--dock-r);
-  padding: var(--dock-pad);
 }
-
 .dock[data-edge-flush="bottom"] {
   border-radius: var(--dock-r) var(--dock-r) 0 0;
-  padding: var(--dock-pad);
 }
-
-.ov-root[data-theme="dark"] .dock,
-.ov-root[data-theme="dark"] .dock.min {
+.ov-root[data-theme="dark"] :is(.dock, .dock.min) {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent),
     0 -4px 12px -2px rgba(0, 0, 0, 0.36),
     0 4px 12px -2px rgba(0, 0, 0, 0.52),
     0 16px 36px -8px rgba(0, 0, 0, 0.78);
 }
-
 @media (hover: hover) {
-  .dock:not(.dragging):not(.min):not([data-frame-seam]):hover {
+  .dock:not(.dragging):not(.min):not([data-frame-seam]):hover,
+  .dock.min:hover {
     box-shadow:
       0 0 0 1px var(--line-2),
       var(--shadow-ink);
   }
+  .dock.min:hover .dock-quiet-chev {
+    color: var(--fg);
+  }
 }
 
-/* True Flat Fuse frame-seam tab: exact host frame surface & hairline, zero shadow.
- * Keeps a 1px transparent inner border so attaching/detaching never shifts icons by 1px. */
-.dock[data-frame-seam]:not(.dragging),
-.dock.min[data-frame-seam]:not(.dragging) {
+/* Flat Fuse frame-seam attachment */
+.dock[data-frame-seam]:not(.dragging) {
+  --dock-seam-r: var(--dock-r);
+  --dock-seam-b: var(--ov-frame-border, var(--line));
   background-color: var(--ov-frame-bg, var(--page));
-  border-color: var(--ov-frame-border, var(--line));
+  border-color: var(--dock-seam-b);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-.ov-root[data-theme="dark"] .dock[data-frame-seam]:not(.dragging),
-.ov-root[data-theme="dark"] .dock.min[data-frame-seam]:not(.dragging) {
+.dock.min[data-frame-seam]:not(.dragging) {
+  --dock-seam-r: 10px;
+}
+.ov-root[data-theme="dark"] .dock[data-frame-seam]:not(.dragging) {
   box-shadow: none;
 }
-.dock[data-frame-seam="right"]:not(.dragging),
-.dock.min[data-frame-seam="right"]:not(.dragging) {
+.dock[data-frame-seam="right"]:not(.dragging) {
   border-left-color: transparent;
-  border-radius: 0 var(--dock-r) var(--dock-r) 0;
+  border-radius: 0 var(--dock-seam-r) var(--dock-seam-r) 0;
 }
-.dock[data-frame-seam="left"]:not(.dragging),
-.dock.min[data-frame-seam="left"]:not(.dragging) {
+.dock[data-frame-seam="left"]:not(.dragging) {
   border-right-color: transparent;
-  border-radius: var(--dock-r) 0 0 var(--dock-r);
+  border-radius: var(--dock-seam-r) 0 0 var(--dock-seam-r);
 }
-.dock[data-frame-seam="top"]:not(.dragging),
-.dock.min[data-frame-seam="top"]:not(.dragging) {
+.dock[data-frame-seam="top"]:not(.dragging) {
   border-bottom-color: transparent;
-  border-radius: var(--dock-r) var(--dock-r) 0 0;
+  border-radius: var(--dock-seam-r) var(--dock-seam-r) 0 0;
 }
-.dock[data-frame-seam="bottom"]:not(.dragging),
-.dock.min[data-frame-seam="bottom"]:not(.dragging) {
+.dock[data-frame-seam="bottom"]:not(.dragging) {
   border-top-color: transparent;
-  border-radius: 0 0 var(--dock-r) var(--dock-r);
-}
-.dock.min[data-frame-seam="right"]:not(.dragging) {
-  border-radius: 0 10px 10px 0;
-}
-.dock.min[data-frame-seam="left"]:not(.dragging) {
-  border-radius: 10px 0 0 10px;
-}
-.dock.min[data-frame-seam="top"]:not(.dragging) {
-  border-radius: 10px 10px 0 0;
-}
-.dock.min[data-frame-seam="bottom"]:not(.dragging) {
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 var(--dock-seam-r) var(--dock-seam-r);
 }
 @media (hover: hover) {
-  .dock[data-frame-seam]:not(.dragging):hover,
-  .dock.min[data-frame-seam]:not(.dragging):hover {
-    border-color: var(--line-2);
-  }
-  .dock[data-frame-seam="right"]:not(.dragging):hover,
-  .dock.min[data-frame-seam="right"]:not(.dragging):hover {
-    border-left-color: transparent;
-  }
-  .dock[data-frame-seam="left"]:not(.dragging):hover,
-  .dock.min[data-frame-seam="left"]:not(.dragging):hover {
-    border-right-color: transparent;
-  }
-  .dock[data-frame-seam="top"]:not(.dragging):hover,
-  .dock.min[data-frame-seam="top"]:not(.dragging):hover {
-    border-bottom-color: transparent;
-  }
-  .dock[data-frame-seam="bottom"]:not(.dragging):hover,
-  .dock.min[data-frame-seam="bottom"]:not(.dragging):hover {
-    border-top-color: transparent;
+  .dock[data-frame-seam]:not(.dragging):hover {
+    --dock-seam-b: var(--line-2);
   }
 }
 
+/* Dock state transitions, folding, dragging, and hiding */
 .dock.folding {
   transition:
     box-shadow 170ms ease,
     border-radius 170ms cubic-bezier(0.2, 0.9, 0.3, 1),
     opacity 170ms var(--ease);
 }
-
 .dock-items {
   position: relative;
   z-index: 1;
@@ -155,28 +120,18 @@
   opacity: 1;
   overflow: visible;
 }
-
-.dock.min .dock-items {
+.dock.min :is(.dock-items, .bell-cnt, .send-cnt) {
   display: none;
 }
-
 .dock.folding .dock-items {
   overflow: visible;
   pointer-events: none;
 }
-
-.dock.min .bell-cnt,
-.dock.min .send-cnt {
-  display: none;
-}
-
 .dock[data-popup-overlap="true"],
 .ov-root[data-vv-coarse="true"][data-vv-kb="true"] .dock {
   opacity: 0;
   pointer-events: none;
 }
-
-/* Slide the dock cleanly from the exact edge or frame seam it is attached to */
 .dock[data-dock-hidden="true"] {
   transform: translateY(calc(100% + 16px));
   opacity: 0;
@@ -187,35 +142,27 @@
     opacity var(--ov-motion-out) ease,
     visibility 0s linear var(--ov-motion-out);
 }
-
 .dock[data-edge="top"][data-dock-hidden="true"] {
   transform: translateY(calc(-100% - 16px));
 }
-
 .dock[data-edge="left"][data-dock-hidden="true"] {
   transform: translateX(calc(-100% - 16px));
 }
-
 .dock[data-edge="right"][data-dock-hidden="true"] {
   transform: translateX(calc(100% + 16px));
 }
-
 .dock[data-frame-seam="right"][data-dock-hidden="true"] {
   transform: translateX(-14px);
 }
-
 .dock[data-frame-seam="left"][data-dock-hidden="true"] {
   transform: translateX(14px);
 }
-
 .dock[data-frame-seam="top"][data-dock-hidden="true"] {
   transform: translateY(14px);
 }
-
 .dock[data-frame-seam="bottom"][data-dock-hidden="true"] {
   transform: translateY(-14px);
 }
-
 .dock-items-inner {
   display: flex;
   align-items: center;
@@ -229,7 +176,6 @@
     opacity 170ms var(--ease),
     transform 210ms var(--ease);
 }
-
 .dock.min .dock-items-inner {
   opacity: 0;
   transform: scale(0.94);
@@ -238,37 +184,29 @@
     opacity 140ms var(--ease),
     transform 160ms var(--ease);
 }
-
 .dock.folding .dock-items-inner {
   pointer-events: none;
 }
-
 .dock.folding .dock-items .pill:not(.primary),
 .dock.folding .dock-items .pill:not(.primary):hover {
   background: transparent;
   box-shadow: none;
   transition: none;
 }
-
 .dock.folding .dock-items .pill.on,
 .dock.folding .dock-items .pill.on:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   transition: none;
 }
-
 .dock.folding .dock-items .pill.primary,
 .dock.folding .dock-items .pill.primary:hover {
   background: var(--accent);
   transition: none;
 }
-
 .dock.still,
-.dock.still .dock-items,
-.dock.still .dock-items-inner,
-.dock.still .grip {
+.dock.still :is(.dock-items, .dock-items-inner, .grip) {
   transition: none;
 }
-
 .dock.dragging {
   transform: scale(1.025);
   background-color: var(--ink);
@@ -284,13 +222,12 @@
     border-radius 180ms var(--ease),
     box-shadow 180ms ease;
 }
-
 .dock.dragging,
 .dock.dragging * {
   cursor: grabbing;
 }
 
-/* Concentric squircle tool buttons (14px bezel - 5px pad = 9px radius) */
+/* Tool buttons, active pip, dividers, grip, and shoulder badges */
 .dock .pill {
   position: relative;
   z-index: 1;
@@ -305,7 +242,6 @@
     box-shadow 130ms ease,
     transform 110ms var(--ease);
 }
-
 .dock .pill:not(.primary),
 .dock.rail .pill {
   width: var(--dock-btn);
@@ -315,18 +251,14 @@
   border: 0;
   justify-content: center;
 }
-
 .dock .pill:not(.primary):not(.grip) {
   color: var(--fg-2);
 }
-
 .dock .pill:not(.primary).on {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
-
-/* Precision active indicator pip on outer bezel edge */
 .dock:not(.min) .pill:not(.primary):not(.grip).on::before {
   content: "";
   position: absolute;
@@ -334,66 +266,56 @@
   border-radius: 999px;
   background: var(--accent);
 }
-
 .dock.rail:not(.min) .pill:not(.primary):not(.grip).on::before {
-  top: 7px;
-  bottom: 7px;
+  inset-block: 7px;
   right: -5px;
   width: 2.5px;
 }
-
-/* Keep active pip inboard on right-wall flush slots and flush on frame seam */
 .dock.rail[data-edge-flush="right"]:not(.min)
   .pill:not(.primary):not(.grip).on::before {
   left: -3px;
   right: auto;
 }
-
-.dock.rail[data-edge="left"]:not(.min)
-  .pill:not(.primary):not(.grip).on::before,
-.dock.rail[data-frame-seam="right"]:not(.min)
+.dock.rail:is([data-edge="left"], [data-frame-seam="right"]):not(.min)
   .pill:not(.primary):not(.grip).on::before {
   left: -5px;
   right: auto;
 }
-
 .dock:not(.rail):not(.min) .pill:not(.primary):not(.grip).on::before {
-  left: 8px;
-  right: 8px;
+  inset-inline: 8px;
   bottom: -4px;
   height: 2px;
 }
-
 @media (hover: hover) {
   .dock .pill:not(.primary):hover {
     background: var(--wash-2);
     color: var(--fg);
   }
-
   .dock .pill:not(.primary).on:hover {
     background: color-mix(in srgb, var(--accent) 24%, transparent);
     color: var(--accent);
   }
+  .dock:not(.dragging):hover .grip {
+    color: var(--fg-2);
+  }
+  .dock [data-act="send"]:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    color: var(--on-accent);
+  }
 }
-
 .dock:not(.dragging) .pill:active {
   transform: scale(0.94);
 }
-
 .dock .pill.outline-btn.is-past {
   color: var(--warn-fg);
 }
-
 .dock .pill > .ic {
   --edge: min(0px, calc(var(--py) - var(--px)));
 }
-
 .dock .pill:not(.primary) > *,
 .dock.rail .pill > * {
   margin: 0;
 }
-
-/* Structural hairlines: cap divider, semantic group dividers, primary Send divider */
 .dock-cap-sep,
 .dock-group-sep,
 .dock-sep {
@@ -405,20 +327,16 @@
   margin: 0 3px;
   flex: none;
 }
-
 .dock-group-sep {
   height: 14px;
   opacity: 0.8;
 }
-
 .dock:not(.rail) .dock-sep:has(+ .primary) {
   margin-inline: 3px 5px;
 }
-
 .dock:not(.rail) .pill.primary + .dock-sep {
   margin-inline: 5px 3px;
 }
-
 .dock.rail .dock-cap-sep {
   width: 20px;
   height: 1px;
@@ -426,23 +344,17 @@
   opacity: 0.7;
   margin: 3px auto;
 }
-
-.dock.rail .dock-group-sep,
-.dock.rail .dock-sep {
+.dock.rail :is(.dock-group-sep, .dock-sep) {
   width: 18px;
   height: 1px;
   margin: 3px auto;
 }
-
 .dock.rail .dock-group-sep {
   width: 14px;
 }
-
 .dock.rail .dock-sep {
   margin: 4px auto;
 }
-
-/* Quiet Minus minimize button (matching .tec-ic-btn) */
 .dock .grip {
   color: var(--fg-3);
   overflow: visible;
@@ -451,30 +363,20 @@
     color 130ms ease,
     transform 110ms var(--ease);
 }
-
 .dock.rail:not(.min) .grip {
   height: 24px;
   min-height: 24px;
 }
-
 .dock:not(.rail):not(.min) .grip {
   width: 26px;
   min-width: 26px;
 }
-
-@media (hover: hover) {
-  .dock:not(.dragging):hover .grip {
-    color: var(--fg-2);
-  }
-}
-
-/* Icon shoulder count badges (Bell, Comments, host actions) */
 .dock .pill .ic {
   position: relative;
   overflow: visible;
 }
-
-.dock .pill .bell-cnt {
+.dock .pill .bell-cnt,
+.dock [data-act="send"] .send-cnt {
   position: absolute;
   top: -5px;
   right: -6px;
@@ -492,30 +394,33 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-
-.dock .pill .bell-cnt[data-wide="true"] {
+.dock [data-act="send"] .send-cnt {
+  right: -5px;
+  background: var(--fg);
+  color: var(--ink);
+}
+.dock .pill .bell-cnt[data-wide="true"],
+.dock [data-act="send"] .send-cnt[data-wide="true"] {
   top: -6px;
   right: -9px;
   min-width: 14px;
   height: 14px;
-  padding: 0 3.5px;
   font-size: 8.5px;
   box-shadow: 0 0 0 1.5px var(--ink);
 }
-
+.dock [data-act="send"] .send-cnt[data-wide="true"] {
+  right: -8px;
+}
 .dock [data-act="comments"] .bell-cnt {
   background: var(--fg-2);
   color: var(--ink);
   box-shadow: 0 0 0 1.5px var(--ink);
 }
-
 .dock [data-act="comments"].on .bell-cnt {
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: 0 0 0 2px var(--ink);
 }
-
-/* Unified square Send cell across vertical rails and horizontal bars */
 .dock [data-act="send"] {
   position: relative;
   overflow: visible;
@@ -532,123 +437,55 @@
   box-shadow: inset 0 1px 0 var(--specular-hi);
   font-weight: 600;
 }
-
-@media (hover: hover) {
-  .dock [data-act="send"]:hover {
-    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-    color: var(--on-accent);
-  }
-}
-
-.dock [data-act="send"] .ic {
-  width: 15px;
-  height: 15px;
-}
-
+.dock [data-act="send"] .ic,
 .dock [data-act="send"] .ic svg {
   width: 15px;
   height: 15px;
+}
+.dock [data-act="send"] .ic svg {
   stroke-width: 2;
 }
-
-.dock [data-act="send"] .send-cnt {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  z-index: 2;
-  display: inline-grid;
-  place-items: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3.5px;
-  border-radius: 999px;
-  background: var(--fg);
-  color: var(--ink);
-  box-shadow: 0 0 0 2px var(--ink);
-  font: 700 9.5px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-
-.dock [data-act="send"] .send-cnt[data-wide="true"] {
-  top: -6px;
-  right: -8px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3.5px;
-  font-size: 8.5px;
-  box-shadow: 0 0 0 1.5px var(--ink);
-}
-
-/* Keep top-right shoulder badges inside the 6px right pad on right-wall flush rails so 2-digit counts never clip */
-.dock.rail[data-edge-flush="right"] .pill .bell-cnt,
-.dock.rail[data-edge-flush="right"] [data-act="send"] .send-cnt {
+.dock.rail[data-edge-flush="right"]
+  :is(.pill .bell-cnt, [data-act="send"] .send-cnt) {
   right: -4px;
 }
-
-.dock.rail[data-edge-flush="right"] .pill .bell-cnt[data-wide="true"],
 .dock.rail[data-edge-flush="right"]
-  [data-act="send"]
-  .send-cnt[data-wide="true"] {
+  :is(
+    .pill .bell-cnt[data-wide="true"],
+    [data-act="send"] .send-cnt[data-wide="true"]
+  ) {
   right: -5px;
 }
 
-/* Side rail layout */
-.dock.rail {
+/* Vertical rail & minimized summary tabs */
+.dock.rail,
+.dock.rail :is(.dock-items, .dock-items-inner) {
   flex-direction: column;
 }
-
-.dock.rail .dock-items {
-  flex-direction: column;
-}
-
-.dock.rail .dock-items-inner {
-  flex-direction: column;
-}
-
 .dock.rail .lb {
   display: none;
 }
-
-/* Minimized state: whisper-thin flush edge tabs mirroring .tec.is-tucked */
 .dock.min {
   gap: 0;
   border-radius: 10px;
   box-shadow: var(--shadow-ink);
 }
-
 .dock.min[data-edge-flush="right"] {
   border-radius: 10px 0 0 10px;
   padding: 4px;
 }
-
 .dock.min[data-edge-flush="left"] {
   border-radius: 0 10px 10px 0;
   padding: 4px;
 }
-
 .dock.min[data-edge-flush="top"] {
   border-radius: 0 0 10px 10px;
   padding: 0;
 }
-
 .dock.min[data-edge-flush="bottom"] {
   border-radius: 10px 10px 0 0;
   padding: 0;
 }
-
-@media (hover: hover) {
-  .dock.min:hover {
-    box-shadow:
-      0 0 0 1px var(--line-2),
-      var(--shadow-ink);
-  }
-  .dock.min:hover .dock-quiet-chev {
-    color: var(--fg);
-  }
-}
-
-/* Slim ~27px desktop side edge tab */
 .dock.rail.min .pill.grip.is-v-tab {
   width: 19px;
   min-width: 19px;
@@ -660,7 +497,6 @@
   gap: 5px;
   color: var(--fg);
 }
-
 .dock-quiet-chev {
   display: inline-flex;
   align-items: center;
@@ -668,7 +504,6 @@
   color: var(--fg-3);
   transition: color 140ms ease;
 }
-
 .dock-v-chip {
   display: flex;
   flex-direction: column;
@@ -676,30 +511,17 @@
   gap: 2px;
   color: var(--fg-2);
   font: 700 9.5px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-
-.dock-v-chip[data-tone="accent"] {
-  color: var(--accent);
-}
-
-.dock-v-chip[data-tone="send"] {
-  color: var(--fg);
-}
-
 .dock-v-sep {
   width: 12px;
   height: 1px;
   background: var(--line);
   pointer-events: none;
 }
-
-/* Slim 26px/28px flush bottom tab mirroring .tec-tuck-btn + 44px upward hit area */
 .dock:not(.rail).min {
   max-width: calc(var(--vv-w, 100vw) - 24px);
 }
-
 .dock:not(.rail).min .pill.grip.is-h-tab {
   position: relative;
   width: auto;
@@ -713,152 +535,360 @@
   color: var(--fg);
   font: 500 12px/1 var(--sans);
 }
-
 .dock:not(.rail).min .pill.grip.is-h-tab::before {
   content: "";
   position: absolute;
-  left: -10px;
-  right: -10px;
-  top: -16px;
-  bottom: 0;
+  inset: -16px -10px 0;
   pointer-events: auto;
 }
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab {
+  border-radius: 0 0 10px 10px;
+}
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab::before {
+  inset: 0 -10px -16px;
+}
+.dock-summary-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dock-sum-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 600 11px/1 var(--sans);
+  color: var(--fg-2);
+}
+:is(.dock-v-chip, .dock-sum-chip)[data-tone="accent"] {
+  color: var(--accent);
+}
+:is(.dock-v-chip, .dock-sum-chip)[data-tone="send"] {
+  color: var(--fg);
+}
 
-/* Tooltips positioned cleanly inward from flush edges */
-.dock[data-edge="left"] [data-tip]::after,
-.dock[data-edge="right"] [data-tip]::after {
+/* Tooltips & snap preview ghost */
+.dock:is([data-edge="left"], [data-edge="right"]) [data-tip]::after {
   bottom: auto;
   top: 50%;
   translate: 0 -50%;
 }
-
 .dock[data-edge="left"] [data-tip]::after {
   left: calc(100% + 12px);
 }
-
 .dock[data-edge="right"] [data-tip]::after {
   left: auto;
   right: calc(100% + 12px);
 }
-
 .dock[data-slot="br"] .grip[data-tip]::after {
   left: auto;
   right: 0;
   translate: 0 2px;
 }
-
 .dock.min[data-slot="bl"] .grip[data-tip]::after {
   left: 0;
   right: auto;
 }
-
 @media (hover: hover) and (pointer: fine) {
   .dock[data-slot="br"] .grip[data-tip]:hover::after {
     translate: 0 0;
   }
 }
-
-.dock.dragging [data-tip]::after,
-.dock.folding [data-tip]::after,
-.dock.no-tips [data-tip]::after {
+.dock:is(.dragging, .folding, .no-tips) [data-tip]::after {
   display: none;
 }
+.dock-snap-ghost {
+  --ghost-r: 14px;
+  position: fixed;
+  z-index: calc(var(--z-dock, 2147483000) - 1);
+  pointer-events: none;
+  border-radius: var(--ghost-r);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+  animation: dock-ghost-in 140ms var(--ease);
+}
+.dock-snap-ghost.is-min {
+  --ghost-r: 10px;
+}
+.dock-snap-ghost[data-edge-flush="right"] {
+  border-radius: var(--ghost-r) 0 0 var(--ghost-r);
+  border-right: 0;
+}
+.dock-snap-ghost[data-edge-flush="left"] {
+  border-radius: 0 var(--ghost-r) var(--ghost-r) 0;
+  border-left: 0;
+}
+.dock-snap-ghost[data-edge-flush="top"] {
+  border-radius: 0 0 var(--ghost-r) var(--ghost-r);
+  border-top: 0;
+}
+.dock-snap-ghost[data-edge-flush="bottom"] {
+  border-radius: var(--ghost-r) var(--ghost-r) 0 0;
+  border-bottom: 0;
+}
+@keyframes dock-ghost-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
 
-/* Touch / coarse pointer & compact viewport ergonomics */
-.ov-root[data-vv-coarse="true"] .dock,
-.ov-root[data-vv-compact-w="true"] .dock {
+/* Dock overflow popover menu */
+.dock-overflow-menu {
+  position: fixed;
+  z-index: var(--z-dock-overflow, 2147483018);
+  pointer-events: auto;
+  min-width: 204px;
+  max-width: min(264px, calc(var(--vv-w, 100vw) - 24px));
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dock-overflow-menu[data-side] {
+  --dock-enter-x: 0px;
+  --dock-enter-y: 8px;
+  animation: dock-overflow-enter 170ms var(--ease);
+}
+.dock-overflow-menu[data-side="top"] {
+  --dock-enter-y: -8px;
+  animation-duration: 180ms;
+}
+.dock-overflow-menu[data-side="right"] {
+  --dock-enter-x: 8px;
+  --dock-enter-y: 0px;
+  animation-duration: 180ms;
+}
+.dock-overflow-menu[data-side="left"] {
+  --dock-enter-x: -8px;
+  --dock-enter-y: 0px;
+  animation-duration: 180ms;
+}
+@keyframes dock-overflow-enter {
+  from {
+    opacity: 0;
+    transform: translate(var(--dock-enter-x), var(--dock-enter-y)) scale(0.97);
+  }
+}
+.dock-overflow-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font: 500 13px/1.4 var(--sans);
+  color: var(--fg);
+  text-align: left;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.dock-overflow-item .ic {
+  color: var(--fg-2);
+}
+.dock-overflow-item.on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.dock-overflow-item.on .ic {
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .dock-overflow-item:hover {
+    background: var(--wash-2);
+  }
+  .dock-overflow-item:hover .ic {
+    color: var(--fg);
+  }
+}
+.dock-overflow-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dock-overflow-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 10.5px/1 var(--sans);
+}
+.dock-overflow-kbd {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--wash-2);
+  color: var(--fg-3);
+  font: 500 11px/1.2 var(--mono);
+}
+@media (pointer: coarse) {
+  .dock-overflow-kbd {
+    display: none;
+  }
+}
+
+/* Desktop text-selection toolbar & dock-aware mobile selection pill */
+.seltool {
+  position: fixed;
+  z-index: var(--z-seltool, 2147483010);
+  pointer-events: auto;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 18px;
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: pop-in 0.14s var(--ease);
+}
+.sel-dock-pill {
+  --sel-rise-y: 6px;
+  position: fixed;
+  z-index: var(--z-sel-dock, 2147483015);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: sel-rise 170ms var(--ease);
+}
+.sel-dock-pill[data-direction="below"] {
+  --sel-rise-y: -6px;
+}
+@keyframes sel-rise {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 var(--sel-rise-y);
+  }
+}
+.sel-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: var(--fg);
+  font: 500 12.5px/1 var(--sans);
+  white-space: nowrap;
+  transition:
+    background 120ms ease,
+    transform 100ms ease;
+}
+.sel-dock-btn:active {
+  transform: scale(0.95);
+}
+.sel-dock-btn[data-act="sel-note"] .ic {
+  color: var(--note);
+}
+.sel-dock-btn[data-act="sel-ask"] .ic {
+  color: var(--accent);
+}
+.sel-dock-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+  flex: none;
+}
+.sel-dock-x {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--fg-2);
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.sel-dock-x:hover {
+  color: var(--fg);
+}
+@media (hover: hover) {
+  .sel-dock-btn:hover,
+  .sel-dock-x:hover {
+    background: var(--wash-2);
+  }
+}
+
+/* Responsive touch, compact, short, and narrow viewport dock rules */
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) .dock {
   --dock-btn: 36px;
   --dock-btn-r: 9px;
 }
-
-.ov-root[data-vv-coarse="true"] .dock .pill:not(.primary),
-.ov-root[data-vv-compact-w="true"] .dock .pill:not(.primary) {
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"])
+  .dock
+  .pill:not(.primary) {
   min-width: var(--dock-btn);
   justify-content: center;
 }
-
-.ov-root[data-vv-coarse="true"] .dock:not(.rail):not(.min) .grip,
-.ov-root[data-vv-compact-w="true"] .dock:not(.rail):not(.min) .grip {
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"])
+  .dock:not(.rail):not(.min)
+  .grip {
   width: 32px;
   min-width: 32px;
 }
-
-.ov-root[data-vv-coarse="true"] .dock:not(.rail).min .pill.grip.is-h-tab,
-.ov-root[data-vv-compact-w="true"] .dock:not(.rail).min .pill.grip.is-h-tab {
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"])
+  .dock:not(.rail).min
+  .pill.grip.is-h-tab {
   height: 28px;
   min-height: 28px;
   padding: 0 14px 0 12px;
   font-size: 12px;
 }
-
-.ov-root[data-vv-narrow="true"] .dock-group-sep {
-  display: none;
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"])
+  .sel-dock-pill {
+  height: 44px;
+  padding: 0 5px;
 }
-
-.ov-root[data-vv-coarse="true"][data-vv-compact-h="true"] .dock:not(.min) {
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) .sel-dock-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+}
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) .sel-dock-x {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+.ov-root[data-vv-coarse="true"]:is(
+    [data-vv-compact-h="true"],
+    [data-vv-short="true"]
+  )
+  .dock:not(.min) {
   --dock-pad: 4px;
   --dock-btn: 34px;
   max-width: calc(var(--vv-w, 100vw) - 16px);
   max-height: calc(var(--vv-h, 100dvh) - 16px);
 }
-
 .ov-root[data-vv-coarse="true"][data-vv-short="true"] .dock:not(.min) {
   --dock-pad: 3px;
-  --dock-btn: 34px;
-  max-width: calc(var(--vv-w, 100vw) - 16px);
-  max-height: calc(var(--vv-h, 100dvh) - 16px);
 }
-
-/* Directional entrance for dock overflow popover */
-.dock-overflow-menu[data-side] {
-  animation: dock-overflow-enter-up 170ms var(--ease);
+.ov-root[data-vv-narrow="true"] .dock-group-sep {
+  display: none;
 }
-
-.dock-overflow-menu[data-side="top"] {
-  animation: dock-overflow-enter-down 180ms var(--ease);
-}
-
-.dock-overflow-menu[data-side="right"] {
-  animation: dock-overflow-enter-left 180ms var(--ease);
-}
-
-.dock-overflow-menu[data-side="left"] {
-  animation: dock-overflow-enter-right 180ms var(--ease);
-}
-
-@keyframes dock-overflow-enter-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.97);
-  }
-}
-
-@keyframes dock-overflow-enter-down {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.97);
-  }
-}
-
-@keyframes dock-overflow-enter-left {
-  from {
-    opacity: 0;
-    transform: translateX(8px) scale(0.97);
-  }
-}
-
-@keyframes dock-overflow-enter-right {
-  from {
-    opacity: 0;
-    transform: translateX(-8px) scale(0.97);
-  }
-}
-
-/* Narrow-viewport full-bleed mobile Top-Edge Console and bottom Dock bars
- * (driven by the shared visualViewport source of truth: data-vv-narrow="true").
- * Includes Standard A borderless tinted Send icon with .ic-matched shoulder
- * badges and compact bring-back tabs with live summary chips when minimized. */
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min):not(.dragging) {
   --dock-pad: 6px;
   --dock-btn: 36px;
@@ -866,61 +896,51 @@
   width: var(--vv-w, 100vw);
   max-width: none;
   border-radius: 0;
-  border-left: 0;
-  border-right: 0;
-  border-bottom: 0;
-  border-top: 1px solid var(--line-2);
+  border-width: 1px 0 0;
+  border-top-color: var(--line-2);
   box-shadow: none;
   padding: 6px 10px max(6px, min(14px, env(safe-area-inset-bottom, 0px)));
   gap: 0;
 }
-
 .ov-root[data-vv-narrow="true"]
   .dock[data-edge-flush="top"]:not(.rail):not(.min):not(.dragging) {
-  border-top: 0;
-  border-bottom: 1px solid var(--line-2);
+  border-width: 0 0 1px;
+  border-bottom-color: var(--line-2);
   padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
 }
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-items {
   flex: 1 1 auto;
   min-width: 0;
 }
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-items-inner {
   width: 100%;
   justify-content: space-between;
   gap: 0;
 }
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .pill:not(.grip) {
   width: var(--dock-btn);
   min-width: 32px;
   height: var(--dock-btn);
   padding: 0;
 }
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .grip {
   width: 32px;
   min-width: 32px;
   height: var(--dock-btn);
 }
-
-.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-cap-sep,
-.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-sep {
-  margin-inline: 2px;
-}
-
-.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) [data-act="send"],
 .ov-root[data-vv-narrow="true"]
   .dock:not(.rail):not(.min)
-  [data-act="send"].has-drafts {
+  :is(.dock-cap-sep, .dock-sep) {
+  margin-inline: 2px;
+}
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min)
+  [data-act="send"]:is(*, .has-drafts) {
   background: transparent;
   border: 0;
   box-shadow: none;
   color: var(--accent);
 }
-
 .ov-root[data-vv-narrow="true"]
   .dock:not(.rail):not(.min)
   [data-act="send"]
@@ -931,7 +951,6 @@
   color: var(--on-accent);
   box-shadow: 0 0 0 1.5px var(--ink);
 }
-
 .ov-root[data-vv-narrow="true"]
   .dock:not(.rail):not(.min)
   [data-act="send"]
@@ -940,18 +959,15 @@
   right: 1px;
   min-width: 14px;
   height: 14px;
-  padding: 0 3.5px;
   font-size: 8.5px;
   box-shadow: 0 0 0 1.5px var(--ink);
 }
-
 .ov-root[data-vv-narrow="true"] .dock:not(.rail).min .pill.grip.is-h-tab {
   height: 24px;
   min-height: 24px;
   padding: 0 12px;
   gap: 5px;
 }
-
 .ov-root[data-vv-narrow="true"]
   .dock:not(.rail).min
   .pill.grip.is-h-tab::before {

@@ -57,22 +57,16 @@ import {
   initOverlayPrefs,
   parseOverlayPrefsFromConfigPayload,
 } from "./state/overlayPrefs.ts";
-import compareCss from "./styles/compare.css";
 import composerCss from "./styles/composer.css";
+import consoleCss from "./styles/console.css";
 import dockCss from "./styles/dock.css";
-import dockPopoversCss from "./styles/dock-popovers.css";
-import hostModalCss from "./styles/host-modal.css";
-import marksCss from "./styles/marks.css";
+import modalsCss from "./styles/modals.css";
 import panelsCss from "./styles/panels.css";
-import richCss from "./styles/rich.css";
-import sendSheetCss from "./styles/send-sheet.css";
-import settingsCss from "./styles/settings.css";
-import sheetControlsCss from "./styles/sheet-controls.css";
-import sheetCss from "./styles/sheet.css";
+import popoversCss from "./styles/popovers.css";
 import stageCss from "./styles/stage.css";
 import surfacesCss from "./styles/surfaces.css";
 import tokensCss from "./styles/tokens.css";
-import topEdgeConsoleCss from "./styles/top-edge-console.css";
+import workbenchCss from "./styles/workbench.css";
 import workbenchHubsCss from "./styles/workbench-hubs.css";
 import { createHttpTransport } from "./transport.ts";
 import { readLayoutViewportSize } from "./viewport.ts";
@@ -563,19 +557,13 @@ const OVERLAY_STYLES = [
   tokensCss,
   surfacesCss,
   dockCss,
-  topEdgeConsoleCss,
+  consoleCss,
   panelsCss,
   composerCss,
-  richCss,
-  sheetCss,
-  sheetControlsCss,
-  sendSheetCss,
-  dockPopoversCss,
-  compareCss,
-  settingsCss,
-  hostModalCss,
+  workbenchCss,
   workbenchHubsCss,
-  marksCss,
+  popoversCss,
+  modalsCss,
   stageCss,
 ].join("\n");
 
