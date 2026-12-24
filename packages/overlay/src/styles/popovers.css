@@ -845,9 +845,9 @@
 
 /* Hover, pointer, and responsive popover rules */
 @media (hover: hover) {
-  .outline-row:hover,
+  .outline-row:not(.is-cur):hover,
   .outline-ver-item:hover,
-  .cd-row:hover {
+  .cd-row:not(.is-cur):hover {
     background: var(--wash);
   }
   .outline-vers.is-solo .outline-ver-item.is-cur:hover {
@@ -976,4 +976,14 @@
 }
 .ov-root[data-vv-kb="true"] .send-msg-bar .summary-field textarea {
   max-height: 44px;
+}
+.outline-unread-pill,
+.outline-row-ver,
+.outline-ver-num,
+.outline-ver-time,
+.cd-count,
+.send-sec-count,
+.send-upload-label,
+.sh-num {
+  font-variant-numeric: tabular-nums;
 }

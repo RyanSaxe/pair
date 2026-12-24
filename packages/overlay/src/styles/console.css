@@ -804,3 +804,13 @@
   .tec-tuck-btn.is-minimal::before {
   inset: -22px -10px 0;
 }
+.tec-tuck-meta,
+.tec-meta,
+.tec-run-time,
+.tec-rev-label,
+.tec-rev-latest,
+.tec-run-fresh,
+.tec-tl-time,
+.tec-earlier-btn {
+  font-variant-numeric: tabular-nums;
+}

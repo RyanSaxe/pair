@@ -673,3 +673,6 @@
   --px: 10px;
   font-size: 12px;
 }
+.mark-bubble-count {
+  font-variant-numeric: tabular-nums;
+}

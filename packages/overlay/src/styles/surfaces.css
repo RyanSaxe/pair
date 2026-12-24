@@ -71,6 +71,13 @@
 .ov-root[data-vv-kb="true"] .ov-stage[data-placement="sheet-bottom"] {
   padding-bottom: 8px;
 }
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .ov-stage,
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .ov-stage[data-placement="sheet-bottom"] {
+  padding: max(4px, env(safe-area-inset-top, 0px))
+    max(8px, env(safe-area-inset-right, 0px)) 4px
+    max(8px, env(safe-area-inset-left, 0px));
+}
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-bottom"],
 .ov-root[data-vv-narrow="true"][data-vv-short="true"]
   .ov-stage[data-placement="sheet-bottom"],
@@ -541,7 +548,7 @@ a.btn {
     color 0.15s;
 }
 @media (hover: hover) {
-  .pill:hover {
+  .pill:not(.on):hover {
     background: var(--wash-2);
   }
   .btn:hover,
@@ -690,45 +697,6 @@ kbd.k {
 .composer-atts-shelf .atts::-webkit-scrollbar,
 .stage-bar::-webkit-scrollbar {
   display: none;
-}
-.outline-unread-pill,
-.outline-row-ver,
-.outline-ver-num,
-.outline-ver-time,
-.cd-count,
-.tec-tuck-meta,
-.tec-meta,
-.tec-run-time,
-.tec-rev-label,
-.tec-rev-latest,
-.tec-run-fresh,
-.tec-tl-time,
-.tec-earlier-btn,
-.cw-incoming-pill,
-.cw-row-age,
-.cw-msg-who time,
-.cw-pick-n,
-.cw-tab-n,
-.cw-fm-row b,
-.cw-match-count,
-.cw-split-rev,
-.cw-split-item,
-.cw-hub-sec-n,
-.cw-hub-trail,
-.cw-split-item-age,
-.mark-bubble-count,
-.msg-time,
-.md-table,
-.send-sec-count,
-.send-upload-label,
-.sh-num,
-.hm-counter,
-.compare-rev-select,
-.compare-open-link,
-.dock-overflow-badge,
-.dock-v-chip,
-.dock-sum-chip {
-  font-variant-numeric: tabular-nums;
 }
 .outline-ft-arrow,
 .cd-glyph,

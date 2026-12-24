@@ -570,6 +570,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-radius: 0 0 calc(var(--ov-radius, 16px) - 1px)
+    calc(var(--ov-radius, 16px) - 1px);
 }
 .hm-body {
   padding: 16px 18px;
@@ -862,15 +864,15 @@
   .settings-qr-clear:hover {
     background: var(--wash-2);
   }
-  .settings-tab:hover,
-  .compare-ctl-btn:hover {
+  .settings-tab:not([aria-selected="true"]):hover,
+  .compare-ctl-btn:not(.is-active):hover {
     background: var(--wash-2);
     color: var(--fg);
   }
-  .settings-seg-btn:hover {
+  .settings-seg-btn:not([aria-pressed="true"]):hover {
     color: var(--fg);
   }
-  .settings-preset-card:hover {
+  .settings-preset-card:not([aria-pressed="true"]):hover {
     background: var(--wash-2);
     box-shadow: inset 0 0 0 1px var(--line-2);
   }
@@ -884,10 +886,10 @@
     border-color: color-mix(in srgb, var(--red) 44%, transparent);
     color: var(--red);
   }
-  .settings-slot-btn:not(:disabled):hover {
+  .settings-slot-btn:not(:disabled):not([aria-pressed="true"]):hover {
     background: color-mix(in srgb, var(--accent) 45%, transparent);
   }
-  .hm-radio-card:hover {
+  .hm-radio-card:not([data-checked="true"]):hover {
     border-color: var(--fg-3);
   }
   .compare-open-link:hover {
@@ -914,6 +916,9 @@
 }
 .ov-root[data-vv-narrow="true"] .settings-layout {
   flex-direction: column;
+  border-radius: 0;
+}
+.ov-root[data-vv-narrow="true"] .hm-form {
   border-radius: 0;
 }
 .ov-root[data-vv-narrow="true"] .settings-rail {
@@ -976,4 +981,9 @@
 }
 .ov-root[data-vv-short="true"] .settings-pane {
   padding: 12px;
+}
+.hm-counter,
+.compare-rev-select,
+.compare-open-link {
+  font-variant-numeric: tabular-nums;
 }

@@ -150,6 +150,13 @@ mark.pair-hit[data-active="true"] {
   overflow: visible;
   direction: ltr;
   unicode-bidi: isolate;
+  font: 400 13px/1.45 var(--sans);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  text-align: left;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
   color: var(--ov-ink);
   --ov-ink: var(--fg);
   --thumb-btn-bg: rgba(17, 17, 27, 0.8);
@@ -212,6 +219,9 @@ mark.pair-hit[data-active="true"] {
 }
 .ov-root[data-vv-short="true"] {
   --ov-hd-h: 40px;
+}
+.ov-root[data-vv-short="true"][data-vv-kb="true"] {
+  --ov-hd-h: 36px;
 }
 
 .ov-root *,

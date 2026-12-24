@@ -705,10 +705,10 @@
   color: var(--accent);
 }
 @media (hover: hover) {
-  .dock-overflow-item:hover {
+  .dock-overflow-item:not(.on):hover {
     background: var(--wash-2);
   }
-  .dock-overflow-item:hover .ic {
+  .dock-overflow-item:not(.on):hover .ic {
     color: var(--fg);
   }
 }
@@ -972,4 +972,9 @@
   .dock:not(.rail).min
   .pill.grip.is-h-tab::before {
   top: -22px;
+}
+.dock-overflow-badge,
+.dock-v-chip,
+.dock-sum-chip {
+  font-variant-numeric: tabular-nums;
 }
