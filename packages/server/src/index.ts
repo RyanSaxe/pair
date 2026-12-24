@@ -15,7 +15,6 @@ export {
   resolveConfigDir,
   resolveHubHost,
   resolveHubPort,
-  resolveMcpSettingsPath,
   resolveStateDir,
   saveConfig,
   saveMcpSettings,
@@ -148,10 +147,7 @@ export {
 } from "./html.ts";
 export type { RenderArtifactHtmlOptions } from "./html.ts";
 
-export {
-  compileTailwindCss,
-  extractTailwindCandidates,
-} from "./compiler/tailwind.ts";
+export { compileTailwindCss } from "./compiler/tailwind.ts";
 
 export {
   RADIX_VALUE_EXPORTS,
@@ -159,13 +155,8 @@ export {
   UI_VALUE_EXPORTS,
   VENDOR_IMPORT_ENTRIES,
   collectTsxAuthoringWarnings,
-  compileTsxArtifact,
 } from "./compiler/tsx.ts";
-export type {
-  CompileTsxArtifactOptions,
-  CompiledTsxModule,
-  TsxCompilerOptions,
-} from "./compiler/tsx.ts";
+export type { CompiledTsxModule, TsxCompilerOptions } from "./compiler/tsx.ts";
 
 export {
   HighlightBatchRequestSchema,
@@ -204,7 +195,6 @@ export {
 } from "./target-state.ts";
 export {
   formatThreadRunId,
-  pruneCompletedRuns,
   readTargetLiveStatus,
   resolveThreadRunLabel,
   updateTargetStatus,
@@ -231,11 +221,7 @@ export {
 } from "./thread-wake.ts";
 export type { TargetWakeContext } from "./thread-wake.ts";
 
-export {
-  computeDiskBuildHash,
-  computeRuntimeBuildHash,
-  resolveEffectiveBuildHash,
-} from "./build-fingerprint.ts";
+export { resolveEffectiveBuildHash } from "./build-fingerprint.ts";
 export type { ResolveBuildHashOptions } from "./build-fingerprint.ts";
 
 export { createPairServer } from "./server.ts";

@@ -10,7 +10,6 @@ import {
   THEME_PRESETS,
   deriveLiveness,
   escapeInlineStyleCss,
-  formatThemeCss,
   resolveNamespace,
   resolveThemePalettes,
 } from "../src/index.ts";
@@ -78,10 +77,6 @@ void test("theme engine defaults to Catppuccin Latte/Mocha, supports all 5 prese
   });
   assert.equal(custom.dark.accent, "#ff00aa");
   assert.equal(custom.dark.page, "#1a1b26");
-
-  const css = formatThemeCss({ preset: "rose-pine" });
-  assert.match(css, /--accent: #286983;/);
-  assert.match(css, /--accent: #9ccfd8;/);
 
   assert.equal(
     escapeInlineStyleCss(

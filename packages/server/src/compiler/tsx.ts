@@ -378,27 +378,3 @@ export class TsxCompiler {
     });
   }
 }
-
-export interface CompileTsxArtifactOptions extends TsxCompilerOptions {
-  readonly cacheKey?: string;
-  readonly kind?: TsxModuleKind;
-}
-
-const defaultCompiler = new TsxCompiler({ cdn: "off", cdnExplicit: false });
-
-export function compileTsxArtifact(
-  source: string,
-  options?: CompileTsxArtifactOptions,
-): Promise<CompiledTsxModule> {
-  if (!options) return defaultCompiler.compile(source);
-  const hasCustomOptions =
-    options.cwd !== undefined ||
-    options.cdn !== undefined ||
-    options.cdnExplicit !== undefined ||
-    options.configDir !== undefined ||
-    options.getAssetHash !== undefined;
-  const compiler = hasCustomOptions
-    ? new TsxCompiler(options)
-    : defaultCompiler;
-  return compiler.compile(source, options.cacheKey, { kind: options.kind });
-}

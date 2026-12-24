@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -19,42 +12,26 @@ import {
 import { z } from "zod";
 import {
   computeArtifactLiveness,
-  createPairServer,
   createTargetNotification,
   loadConfig,
 } from "../src/index.ts";
-import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
+import type { PairServerOptions } from "../src/index.ts";
+import {
+  makeLiveLease,
+  openSseProbe,
+  startHub,
+  startUpstreamServer,
+} from "../../../tests/helpers/hub.ts";
 
-interface TestEnv {
-  readonly rootDir: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly server: PairServerHandle;
-  readonly url: string;
-}
-
-async function startTestServer(
+function startTestServer(
   t: TestContext,
   extraOptions?: Partial<PairServerOptions>,
-): Promise<TestEnv> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-server-test-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
+) {
+  return startHub(t, {
+    prefix: "pair-server-test-",
     overlayBundle: "window.__pairOverlayLoaded = true;",
     ...extraOptions,
   });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { rootDir, stateDir, configDir, server, url: bound.url };
 }
 
 async function fetchJson<T>(
@@ -77,50 +54,6 @@ function jsonReq(
     headers: { "Content-Type": "application/json", ...init?.headers },
     body: JSON.stringify(body),
   });
-}
-
-async function startUpstreamHttpServer(t: TestContext): Promise<{
-  url: string;
-  close: () => Promise<void>;
-}> {
-  const upstream = http.createServer((req, res) => {
-    if (req.url === "/asset.json") {
-      const payload = JSON.stringify({ unchanged: true, tag: "</body>" });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(payload);
-      return;
-    }
-    if (req.method === "POST" && req.url === "/echo") {
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
-      req.on("end", () => {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ echoed: Buffer.concat(chunks).toString("utf8") }),
-        );
-      });
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><h1>Upstream App</h1></body></html>");
-  });
-
-  await new Promise<void>((resolve) => {
-    upstream.listen(0, "127.0.0.1", resolve);
-  });
-  const addr = upstream.address();
-  assert.ok(addr && typeof addr === "object");
-  const url = `http://127.0.0.1:${addr.port}`;
-  const close = (): Promise<void> =>
-    new Promise((resolve) => {
-      if (!upstream.listening) {
-        resolve();
-        return;
-      }
-      upstream.close(() => resolve());
-    });
-  t.after(close);
-  return { url, close };
 }
 
 void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:id/rev/1, and redirect GET /", async (t) => {
@@ -191,7 +124,6 @@ void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:
 
 void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archived), exclusion, and deleting index.sqlite + rebuild()", async (t) => {
   const env = await startTestServer(t);
-  const futureExpiry = new Date(Date.now() + 120_000).toISOString();
 
   for (const doc of [
     {
@@ -205,12 +137,7 @@ void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archi
       id: "doc-live",
       title: "Billing Live",
       namespace: "billing",
-      lease: {
-        holderId: "agent-1",
-        cli: "claude-code",
-        startedAt: new Date().toISOString(),
-        expiresAt: futureExpiry,
-      },
+      lease: makeLiveLease("claude-code", { holderId: "agent-1" }),
       content: "<p>Quantum invoice ledger live</p>",
     },
     {
@@ -290,7 +217,6 @@ void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archi
     ["doc-pinned", "doc-live", "doc-archived"],
   );
 
-  // Delete index.sqlite completely and prove rebuild() restores docs + curation!
   const dbPath = env.server.indexDb.dbPath;
   assert.equal(existsSync(dbPath), true);
   env.server.indexDb.close();
@@ -321,7 +247,6 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     url: z.string(),
   });
 
-  // Upload raw PNG bytes
   const pngBytes = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0xff,
   ]);
@@ -341,10 +266,8 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   const pngDown = await fetch(`${env.url}${pngUp.data.url}`);
   assert.equal(pngDown.status, 200);
   assert.equal(pngDown.headers.get("content-type"), "image/png");
-  const downloadedPng = Buffer.from(await pngDown.arrayBuffer());
-  assert.deepEqual(downloadedPng, pngBytes);
+  assert.deepEqual(Buffer.from(await pngDown.arrayBuffer()), pngBytes);
 
-  // Upload raw PDF bytes via X-Filename header
   const pdfBytes = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
   const pdfUp = await fetchJson(
     `${env.url}/__pair/api/artifacts/t-up/assets`,
@@ -366,7 +289,6 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   assert.equal(pdfDown.status, 200);
   assert.deepEqual(Buffer.from(await pdfDown.arrayBuffer()), pdfBytes);
 
-  // Early 413 check via Content-Length
   const tooBig = Buffer.alloc(maxBytes + 256, 0x61);
   const earlyReject = await fetch(
     `${env.url}/__pair/api/artifacts/t-big/assets?filename=huge.bin`,
@@ -378,7 +300,6 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   );
   assert.equal(earlyReject.status, 413);
 
-  // Streaming 413 check (chunked transfer without Content-Length) + verify partial file cleanup
   const streamStatus = await new Promise<number>((resolve, reject) => {
     const req = http.request(
       `${env.url}/__pair/api/artifacts/t-stream-cap/assets?filename=overflow.bin`,
@@ -407,7 +328,6 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     : [];
   assert.deepEqual(leftovers, []);
 
-  // Multipart/form-data upload extracts real file bytes, name, and MIME type (not envelope bytes)
   const form = new FormData();
   form.append(
     "file",
@@ -432,7 +352,6 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   assert.equal(multipartDown.headers.get("content-type"), "image/png");
   assert.deepEqual(Buffer.from(await multipartDown.arrayBuffer()), pngBytes);
 
-  // Oversized multipart upload is rejected with 413
   const bigForm = new FormData();
   bigForm.append(
     "file",
@@ -525,7 +444,6 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
   assert.equal(pluginRouteRes.status, 200);
   assert.deepEqual(await pluginRouteRes.json(), { plugin: "ok" });
 
-  // Create a thread on target t-here and exercise ack -> reply -> agree + notification
   const createdThread = env.server.store.createThread("t-here", {
     revision: 1,
     anchor: { type: "page" },
@@ -583,7 +501,6 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
     true,
   );
 
-  // Mark plugin notification read
   const markRes = await fetch(`${env.url}/api/notifications/plug-n-1/read`, {
     method: "POST",
   });
@@ -597,7 +514,6 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
   const plugItem = afterRead.data.items.find((n) => n.id === "plug-n-1");
   assert.equal(plugItem?.unread, false);
 
-  // Search finds plugin SearchAdapter document
   const searchSchema = z.object({
     hits: z.array(
       z.object({
@@ -688,24 +604,36 @@ void test("config: GET/OPTIONS/PATCH /api/config returns live CSS, enforces CORS
 
 void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay injection, non-HTML passthrough, and upstream offline", async (t) => {
   const env = await startTestServer(t, { upstreamTimeoutMs: 500 });
-  const upstream = await startUpstreamHttpServer(t);
+  const upstream = await startUpstreamServer(t, (req, res) => {
+    if (req.url === "/asset.json") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ unchanged: true, tag: "</body>" }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/echo") {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({ echoed: Buffer.concat(chunks).toString("utf8") }),
+        );
+      });
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><h1>Upstream App</h1></body></html>");
+  });
 
-  const futureExpiry = new Date(Date.now() + 60_000).toISOString();
   const devArt = env.server.store.createArtifact({
     id: "dev-app",
     title: "Local Dev App",
     kind: "url",
     upstreamUrl: upstream.url,
-    lease: {
-      holderId: "agent-dev",
-      cli: "codex",
-      startedAt: new Date().toISOString(),
-      expiresAt: futureExpiry,
-    },
+    lease: makeLiveLease("codex", { holderId: "agent-dev", ttlMs: 60_000 }),
   });
   assert.equal(await computeArtifactLiveness(devArt, 500), "live");
 
-  // Proxied HTML injects overlay config + module script right before </body>
   const proxiedHtml = await (await fetch(`${env.url}/a/dev-app`)).text();
   assert.match(proxiedHtml, /<h1>Upstream App<\/h1>/);
   assert.match(proxiedHtml, /id="__pair_config__"/);
@@ -715,12 +643,10 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
     /<script type="module" src="\/__pair\/overlay\/overlay\.js" data-pair-overlay="1" data-pair-target-id="dev-app" data-pair-revision="1"><\/script>\n<\/body>/,
   );
 
-  // Non-HTML asset is NOT mutated even if it contains </body>
   const assetRes = await fetch(`${env.url}/a/dev-app/asset.json`);
   assert.equal(assetRes.status, 200);
   assert.deepEqual(await assetRes.json(), { unchanged: true, tag: "</body>" });
 
-  // POST forwarding works
   const echoRes = await fetch(`${env.url}/a/dev-app/echo`, {
     method: "POST",
     headers: { "Content-Type": "text/plain" },
@@ -729,7 +655,6 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
   assert.equal(echoRes.status, 200);
   assert.deepEqual(await echoRes.json(), { echoed: "hello-upstream" });
 
-  // Expired lease transitions liveness to offline
   const pastExpiry = new Date(Date.now() - 5000).toISOString();
   env.server.store.heartbeatLease("dev-app", {
     holderId: "agent-dev",
@@ -740,7 +665,6 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
   assert.ok(expiredArt);
   assert.equal(await computeArtifactLiveness(expiredArt, 500), "offline");
 
-  // Restore active lease, then shut down upstream -> liveness offline + 502 on proxy
   env.server.store.heartbeatLease("dev-app", {
     holderId: "agent-dev",
     cli: "codex",
@@ -759,7 +683,6 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
 void test("feedback batches and strict CSRF Origin rejection on cross-origin mutating requests", async (t) => {
   const env = await startTestServer(t, { publicHost: "pair.tailnet.ts.net" });
 
-  // Cross-origin, wrong localhost port, and cross-site rejected with 403
   const deniedHeaders: Record<string, string>[] = [
     { Origin: "https://evil.example" },
     { Origin: "http://127.0.0.1:1" },
@@ -774,7 +697,6 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
     assert.equal(res.status, 403);
   }
 
-  // Same-origin localhost and configured PAIR_HOST allowed
   for (const [origin, preset] of [
     [env.url, "warm"],
     ["https://pair.tailnet.ts.net", "rose-pine"],
@@ -787,7 +709,6 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
     assert.equal(res.status, 200);
   }
 
-  // Feedback batch creation keeps intent optional & generic + reply outcome
   const withoutIntent = env.server.store.createFeedback("fb-target", {
     revision: 1,
     summary: "Quick check without intent",
@@ -812,27 +733,9 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
 
 void test("SSE: GET /api/events streams typed broadcasts in real time", async (t) => {
   const env = await startTestServer(t);
+  const sse = await openSseProbe(`${env.url}/api/events`, t);
+  const configWait = sse.waitForEvent("config:updated");
 
-  const eventPromise = new Promise<string>((resolve, reject) => {
-    const req = http.get(`${env.url}/api/events`, (res) => {
-      let buffer = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk: string) => {
-        buffer += chunk;
-        if (buffer.includes("event: config:updated")) {
-          req.destroy();
-          resolve(buffer);
-        }
-      });
-    });
-    req.on("error", (err) => {
-      if (!err.message.includes("socket hang up")) {
-        reject(err);
-      }
-    });
-  });
-
-  await new Promise((resolve) => setTimeout(resolve, 40));
   const patchRes = await fetch(`${env.url}/api/config`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -840,7 +743,9 @@ void test("SSE: GET /api/events streams typed broadcasts in real time", async (t
   });
   assert.equal(patchRes.status, 200);
 
-  const streamText = await eventPromise;
+  await configWait;
+  const streamText = sse.raw();
+  sse.close();
   assert.match(streamText, /: connected/);
   assert.match(streamText, /event: config:updated/);
   assert.match(streamText, /"preset":"neutral"/);

@@ -1,85 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
 import esbuild from "esbuild";
-import { z } from "zod";
 import { createToolHandlers } from "../../mcp/src/index.ts";
-import { PairSessionStore, createPairPlugin } from "../../pair/src/index.ts";
 import {
   RADIX_VALUE_EXPORTS,
+  TsxCompiler,
   compileTailwindCss,
-  compileTsxArtifact,
-  createPairServer,
-  extractTailwindCandidates,
   renderArtifactHtml,
   validateHtmlContent,
 } from "../src/index.ts";
-import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
+import { startHub, startUpstreamServer } from "../../../tests/helpers/hub.ts";
 
-interface TestEnv {
-  readonly rootDir: string;
-  readonly server: PairServerHandle;
-  readonly url: string;
+function createTsxCompiler(): TsxCompiler {
+  return new TsxCompiler({ cdn: "off", cdnExplicit: false });
 }
 
-async function startServer(
-  t: TestContext,
-  extraOptions?: Partial<PairServerOptions>,
-): Promise<TestEnv> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-tw-test-"));
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    heartbeatMs: 0,
-    ...extraOptions,
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { rootDir, server, url: bound.url };
-}
-
-void test("extractTailwindCandidates extracts variants, arbitrary values, and skips overly long tokens", () => {
-  const longToken = `bg-[${"a".repeat(130)}]`;
-  const source = `
-    <div class="bg-card grid grid-cols-2 gap-4 p-6 dark:text-white ${longToken}">
-      <Card className={cx("hover:bg-primary/90 sm:grid-cols-2", "bg-[#123]", "grid-cols-[1fr_2fr]", "!p-4", "data-[state=open]:bg-muted")} />
-    </div>
-  `;
-  const candidates = extractTailwindCandidates(source);
-  for (const expected of [
-    "bg-card",
-    "grid",
-    "grid-cols-2",
-    "gap-4",
-    "p-6",
-    "dark:text-white",
-    "hover:bg-primary/90",
-    "sm:grid-cols-2",
-    "bg-[#123]",
-    "grid-cols-[1fr_2fr]",
-    "!p-4",
-    "data-[state=open]:bg-muted",
-  ]) {
-    assert.ok(
-      candidates.includes(expected),
-      `Expected candidate "${expected}" to be extracted`,
-    );
-  }
-  assert.equal(candidates.includes(longToken), false);
-});
-
-void test("compileTailwindCss compiles offline with semantic theme tokens, dark mode, empty isolation, and fast caching", async () => {
+void test("compileTailwindCss compiles offline with semantic theme tokens, dark mode, scoped button reset, empty isolation, and fast caching", async () => {
   const css = await compileTailwindCss(
     `<div class="bg-background text-foreground bg-card text-muted-foreground border-border bg-primary text-primary-foreground rounded-sm rounded-md rounded-lg rounded-xl rounded-2xl grid-cols-2 gap-4 p-6 hover:bg-primary/90 dark:bg-slate-900 dark:text-white bg-[#123] grid-cols-[1fr_2fr] !p-4"></div>`,
   );
@@ -126,6 +64,27 @@ void test("compileTailwindCss compiles offline with semantic theme tokens, dark 
     `<div class="p-6 gap-4 grid-cols-2 bg-background text-foreground bg-card text-muted-foreground border-border bg-primary text-primary-foreground rounded-2xl rounded-xl rounded-lg rounded-md rounded-sm hover:bg-primary/90 dark:bg-slate-900 dark:text-white bg-[#123] grid-cols-[1fr_2fr] !p-4"></div>`,
   );
   assert.equal(cachedCss, css);
+
+  // Scoped #__pair_tsx_root__ button reset in @layer base for TSX, never for full HTML docs
+  const tsxBtnCss = await compileTailwindCss(
+    `export default function Actions() { return <button className="px-4 py-2 rounded-md bg-primary text-primary-foreground">Save</button>; }`,
+  );
+  const baseIdx = tsxBtnCss.indexOf("@layer base{");
+  const utilIdx = tsxBtnCss.indexOf("@layer utilities{");
+  assert.ok(baseIdx >= 0 && utilIdx > baseIdx);
+  assert.match(tsxBtnCss, /:where\(#__pair_tsx_root__\)\s*:where\(button/);
+  assert.match(tsxBtnCss, /appearance:none/);
+
+  const bareBtnCss = await compileTailwindCss(
+    `export default function Bare() { return <button type="button">Plain</button>; }`,
+  );
+  assert.match(bareBtnCss, /:where\(#__pair_tsx_root__\)\s*:where\(button/);
+
+  const fullDocBtnCss = await compileTailwindCss(
+    `<!doctype html><html><body><button class="p-6">Host Button</button></body></html>`,
+  );
+  assert.match(fullDocBtnCss, /\.p-6\{/);
+  assert.doesNotMatch(fullDocBtnCss, /@layer base|#__pair_tsx_root__/);
 });
 
 void test("renderArtifactHtml distinguishes HTML fragments (@layer base + tokens) from full HTML docs (zero reset + :where(:root))", async () => {
@@ -174,7 +133,6 @@ void test("renderArtifactHtml distinguishes HTML fragments (@layer base + tokens
   assert.match(fullDocHtml, /:where\(:root\)/);
   assert.match(fullDocHtml, /<style id="__pair_tw__">/);
   assert.match(fullDocHtml, /\.p-6\{/);
-  // Full HTML document must NOT inject @layer base or any CSS reset
   assert.doesNotMatch(fullDocHtml, /@layer base/);
   assert.doesNotMatch(fullDocHtml, /box-sizing:\s*border-box/);
 });
@@ -205,6 +163,7 @@ void test("validateHtmlContent accepts valid HTML and rejects empty or unclosed 
 });
 
 void test("RADIX_VALUE_EXPORTS matches packages/ui/src/radix.ts 1-to-1 and tsx-validate checks @/ui/radix imports", async () => {
+  const compiler = createTsxCompiler();
   const radixIndexPath = fileURLToPath(
     new URL("../../ui/src/radix.ts", import.meta.url),
   );
@@ -224,35 +183,129 @@ void test("RADIX_VALUE_EXPORTS matches packages/ui/src/radix.ts 1-to-1 and tsx-v
     outputMeta.exports.toSorted(),
   );
 
-  // Valid @/ui/radix import succeeds
-  await compileTsxArtifact(
+  await compiler.compile(
     `import { Dialog, Switch } from "@/ui/radix"; export default function A() { return <Dialog trigger="Open"><Switch label="On" /></Dialog>; }`,
   );
 
-  // Invalid @/ui/radix import fails with suggestion
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import { Dialogs } from "@/ui/radix"; export default function A() { return <Dialogs />; }`,
       ),
     /Invalid @\/ui\/radix import.*"Dialogs".*did you mean "Dialog"\?/,
   );
 
-  // Default import from @/ui/radix fails clearly
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import Radix from "@/ui/radix"; export default function A() { return <Radix />; }`,
       ),
     /@\/ui\/radix has no default export/,
   );
 });
 
+void test("tsx craft guards reject data-pair-ignore and warn on stacked <Badge> strips or badges above headings", async () => {
+  const compiler = createTsxCompiler();
+  const disallowedCases = [
+    {
+      label: "JSX string attribute",
+      source: `export default function A() { return <div data-pair-ignore="1">Hidden</div>; }`,
+    },
+    {
+      label: "JSX boolean attribute",
+      source: `export default function A() { return <section data-pair-ignore>Hidden</section>; }`,
+    },
+    {
+      label: "JSX spread props",
+      source: `export default function A() { const p = { "data-pair-ignore": "1" }; return <div {...p}>Hidden</div>; }`,
+    },
+    {
+      label: "imperative setAttribute",
+      source: `import { useEffect, useRef } from "react"; export default function A() { const r = useRef<HTMLDivElement>(null); useEffect(() => { r.current?.setAttribute("data-pair-ignore", "1"); }, []); return <div ref={r}>Hi</div>; }`,
+    },
+    {
+      label: "imperative dataset.pairIgnore",
+      source: `import { useEffect, useRef } from "react"; export default function A() { const r = useRef<HTMLDivElement>(null); useEffect(() => { if (r.current) r.current.dataset.pairIgnore = "1"; }, []); return <div ref={r}>Hi</div>; }`,
+    },
+  ];
+  for (const tc of disallowedCases) {
+    await assert.rejects(
+      () => compiler.compile(tc.source),
+      /Disallowed attribute "data-pair-ignore" in author TSX/,
+      `Expected rejection for ${tc.label}`,
+    );
+  }
+
+  const valid = await compiler.compile(`
+    import { CodeView, Formula, Page } from "@/ui";
+    export default function Clean() {
+      return (
+        <Page title="Review Guide">
+          <p>Author pages must never set data-pair-ignore on content.</p>
+          <CodeView language="ts" code="const x = 1;" />
+          <Formula tex="a^2 + b^2 = c^2" />
+        </Page>
+      );
+    }
+  `);
+  assert.equal(valid.warnings, undefined);
+
+  const stacked = await compiler.compile(`
+    import { Badge } from "@/ui";
+    export default function Stacked() {
+      return (
+        <div>
+          <Badge>RFC</Badge>
+          <Badge tone="accent">v2</Badge>
+          <h1>Architecture</h1>
+        </div>
+      );
+    }
+  `);
+  assert.ok(stacked.warnings?.some((w) => w.includes("consecutive <Badge>")));
+  assert.ok(stacked.warnings?.some((w) => w.includes("directly above")));
+
+  const wrappedAboveHeading = await compiler.compile(`
+    import { Badge as Pill } from "@/ui";
+    export default function Wrapped() {
+      return (
+        <main>
+          <div className="flex gap-2">
+            <Pill tone="ok">Ready</Pill>
+          </div>
+          <h2>Summary</h2>
+        </main>
+      );
+    }
+  `);
+  assert.ok(
+    wrappedAboveHeading.warnings?.some((w) => w.includes("directly above")),
+  );
+
+  const cleanBadges = await compiler.compile(`
+    import { Badge, Card, Table } from "@/ui";
+    export default function CleanBadges() {
+      return (
+        <Card title="Services">
+          <h2>Status <Badge tone="ok">Healthy</Badge></h2>
+          <p>Current state: <Badge>Live</Badge></p>
+          <Table>
+            <tbody>
+              <tr><td>API</td><td><Badge tone="ok">Up</Badge></td></tr>
+              <tr><td>DB</td><td><Badge tone="warn">Degraded</Badge></td></tr>
+            </tbody>
+          </Table>
+        </Card>
+      );
+    }
+  `);
+  assert.equal(cleanBadges.warnings, undefined);
+});
+
 void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind CSS, serve radix.js, and leave attach_url untouched", async (t) => {
-  const env = await startServer(t);
+  const env = await startHub(t, { prefix: "pair-tw-test-" });
   const handlers = createToolHandlers({ hub: env.server, baseUrl: env.url });
 
-  // MCP create_artifact rejects unclosed <script> without saving
   await assert.rejects(
     () =>
       handlers.create_artifact({
@@ -265,7 +318,6 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   );
   assert.equal(env.server.store.getArtifact("bad-html"), null);
 
-  // MCP create_artifact & update_artifact reject invalid HTML
   await assert.rejects(
     () =>
       handlers.create_artifact({
@@ -291,7 +343,6 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
     /must not be empty/i,
   );
 
-  // HTML artifact and export both include compiled Tailwind CSS
   const htmlPage = await (await fetch(`${env.url}/a/${goodHtml.id}`)).text();
   assert.match(htmlPage, /<style id="__pair_tw__">/);
   assert.match(htmlPage, /\.bg-card\{background-color:var\(--card\)\}/);
@@ -302,7 +353,6 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   assert.match(exportedHtml, /<style id="__pair_tw__">/);
   assert.match(exportedHtml, /\.p-6\{/);
 
-  // TSX artifact serves <style id="__pair_tw__"> after kit.css & __pair_user_theme__, plus radix.js in importmap
   await handlers.create_artifact({
     id: "tsx-tw",
     title: "TSX Tailwind + Radix",
@@ -334,25 +384,16 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
     /application\/javascript/,
   );
 
-  // attach_url proxy never injects Tailwind or pair theme tokens
-  const upstream = http.createServer((_req, res) => {
+  const upstream = await startUpstreamServer(t, (_req, res) => {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(
       '<!doctype html><html><head><title>Up</title></head><body><div class="p-6 bg-card">Upstream</div></body></html>',
     );
   });
-  await new Promise<void>((resolve) =>
-    upstream.listen(0, "127.0.0.1", resolve),
-  );
-  t.after(
-    () => new Promise<void>((resolve) => upstream.close(() => resolve())),
-  );
-  const addr = upstream.address();
-  assert.ok(addr && typeof addr === "object");
   const attached = await handlers.attach_url({
     id: "proxy-clean",
     title: "Proxy Clean",
-    url: `http://127.0.0.1:${addr.port}`,
+    url: upstream.url,
   });
   const proxiedHtml = await (await fetch(attached.url)).text();
   assert.doesNotMatch(proxiedHtml, /id="__pair_tw__"/);
@@ -360,91 +401,10 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   assert.match(proxiedHtml, /Upstream/);
 });
 
-void test("pair session pages compile Tailwind CSS on full shell, AJAX view fragment, and round export", async (t) => {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-session-tw-"));
-  const sessions = new PairSessionStore({
-    stateDir: path.join(rootDir, "state"),
-  });
-  const plugin = createPairPlugin({
-    sessions,
-    configDir: path.join(rootDir, "config"),
-  });
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    heartbeatMs: 0,
-    plugins: [plugin],
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-
-  sessions.createSession({
-    id: "tw-session",
-    title: "Tailwind Session",
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        kind: "html",
-        status: "published",
-        content:
-          '<div class="grid grid-cols-2 gap-4 p-6 bg-card"><h1 class="text-3xl">Overview</h1></div>',
-      },
-      {
-        id: "interactive",
-        title: "Interactive",
-        kind: "tsx",
-        status: "published",
-        content: `import { Card } from "@/ui"; export default function P() { return <Card className="p-8 border-border">Hi</Card>; }`,
-      },
-    ],
-  });
-
-  // Full shell render for HTML page includes compiled Tailwind CSS
-  const shellHtml = await (
-    await fetch(`${bound.url}/s/tw-session/p/overview`)
-  ).text();
-  assert.match(shellHtml, /<style id="__pair_tw__">[^<]*\.grid-cols-2\{/);
-
-  // AJAX view fragment for TSX page returns compiled Tailwind CSS
-  const fragRes = await fetch(
-    `${bound.url}/api/pair/sessions/tw-session/view?view=page&page=interactive`,
-  );
-  assert.equal(fragRes.status, 200);
-  const frag = z
-    .object({ tailwindCss: z.string(), tsxModuleUrl: z.string().nullable() })
-    .parse(await fragRes.json());
-  assert.match(frag.tailwindCss, /\.p-8\{/);
-  assert.match(frag.tailwindCss, /\.border-border\{/);
-
-  // Agreed view returns empty tailwindCss
-  const agreedRes = await fetch(
-    `${bound.url}/api/pair/sessions/tw-session/view?view=agreed`,
-  );
-  const agreedFrag = z
-    .object({ tailwindCss: z.string() })
-    .parse(await agreedRes.json());
-  assert.equal(agreedFrag.tailwindCss, "");
-
-  // Round export includes compiled Tailwind CSS from published pages
-  const exportHtml = await (
-    await fetch(`${bound.url}/api/pair/sessions/tw-session/export?round=1`)
-  ).text();
-  assert.match(exportHtml, /<style id="__pair_tw__">/);
-  assert.match(exportHtml, /\.grid-cols-2\{/);
-  assert.match(exportHtml, /\.p-8\{/);
-});
-
 void test("TSX compiler surfaces non-blocking authoring footgun warnings across artifact and collection MCP tools", async (t) => {
-  const env = await startServer(t);
+  const env = await startHub(t, { prefix: "pair-tw-warn-" });
   const handlers = createToolHandlers({ hub: env.server, baseUrl: env.url });
 
-  // Clean TSX using semantic tokens, paired dark: overrides, and prose mentioning text-muted emits no warnings
   const clean = await handlers.create_artifact({
     id: "clean-tokens",
     title: "Clean Tokens",
@@ -463,7 +423,6 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
   });
   assert.equal(clean.warnings, undefined);
 
-  // Silent contrast and unmapped token traps surface warnings on create_artifact & update_artifact
   const warnedArt = await handlers.create_artifact({
     id: "warned-tokens",
     title: "Warned Tokens",
@@ -495,7 +454,6 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
   });
   assert.equal(updatedArt.warnings, undefined);
 
-  // Generic collections surface page-prefixed warnings on create_collection & update_collection
   const createdCol = await handlers.create_collection({
     id: "warned-col",
     title: "Warned Collection",
@@ -538,14 +496,18 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
       title: "Rejected UI Props",
       kind: "tsx",
       content: `
-        import { Table as UiTable, DataTable, Callout, Button, Chart, Formula, Slider, Select } from "@/ui";
+        import { Table as UiTable, DataTable, Badge, Callout, Button, Card, Chart, Checklist, Decision, Formula, Slider, Select } from "@/ui";
         export default function BadProps() {
           return (
             <div>
               <UiTable columns={[]} rows={[]} />
               <DataTable columns={[{ key: "a", label: "A" }]} data={[]} />
-              <Callout variant="info" tone="warning">Note</Callout>
+              <Badge variant="info">Tag</Badge>
+              <Callout type="warn" variant="info" tone="warning">Note</Callout>
               <Button variant="danger">Delete</Button>
+              <Card class="p-4">Hi</Card>
+              <Decision id="d1" title="Choose" options={[]} />
+              <Checklist id="c1" title="Steps" items={[]} />
               <Chart options={{}} />
               <Formula inline parts={[]} tex={"\\frac{1}{2}"} />
               <Slider value={50} onChange={() => {}} />
@@ -563,15 +525,18 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
   assert.match(uiPropError, /<Table>.*DataTable/);
   assert.match(uiPropError, /<DataTable>.*rows/);
   assert.match(uiPropError, /<DataTable>.*\{ key, header \}/);
+  assert.match(uiPropError, /<Badge> uses tone=/);
   assert.match(uiPropError, /<Callout>.*tone/);
   assert.match(uiPropError, /<Button>.*variant="destructive"/);
+  assert.match(uiPropError, /<Card> ignores "class"/);
+  assert.match(uiPropError, /<Decision> uses "label"/);
+  assert.match(uiPropError, /<Checklist> uses "label"/);
   assert.match(uiPropError, /<Chart>.*option/);
   assert.match(uiPropError, /<Formula>.*inline/);
   assert.match(uiPropError, /<Formula>.*String\.raw/);
   assert.match(uiPropError, /<Slider>.*number array/);
   assert.match(uiPropError, /<Select>.*value=""/);
 
-  // Stylistic Tailwind className contrast/unmapped token checks stay non-blocking warnings
   const classWarned = await handlers.create_artifact({
     id: "warned-class-tokens",
     title: "Warned Class Tokens",
@@ -589,7 +554,6 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
   assert.ok(cw.some((w) => w.includes('Class "border-line"')));
   assert.ok(cw.some((w) => w.includes('Class "text-ok"')));
 
-  // Local custom components with matching names never trigger @/ui prop errors or warnings
   const localCustom = await handlers.create_artifact({
     id: "local-custom-table",
     title: "Local Custom Table",

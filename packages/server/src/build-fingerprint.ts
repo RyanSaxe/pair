@@ -156,7 +156,7 @@ function hashDistDir(
   return count;
 }
 
-export function computeDiskBuildHash(entrypointPath?: string): string {
+function computeDiskBuildHash(entrypointPath?: string): string {
   const rawPath = entrypointPath ?? fileURLToPath(import.meta.url);
   const resolved = safeRealpath(toFilePath(rawPath));
   if (isSourceTsFile(resolved)) {
@@ -179,7 +179,7 @@ export function computeDiskBuildHash(entrypointPath?: string): string {
   return hashedFiles > 0 ? hash.digest("hex").slice(0, 12) : "";
 }
 
-export function computeRuntimeBuildHash(moduleUrl?: string): string {
+function computeRuntimeBuildHash(moduleUrl?: string): string {
   return computeDiskBuildHash(moduleUrl ?? import.meta.url);
 }
 

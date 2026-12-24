@@ -1,69 +1,35 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
+import { createTargetNotification, resolveThreadMeta } from "../src/index.ts";
+import type { PluginServerContext } from "../src/index.ts";
 import {
-  createPairServer,
-  createTargetNotification,
-  resolveThreadMeta,
-} from "../src/index.ts";
-import type { PairServerHandle, PluginServerContext } from "../src/index.ts";
+  makeLiveLease,
+  openSseProbe,
+  startHub,
+  startUpstreamServer,
+} from "../../../tests/helpers/hub.ts";
 
-interface TestEnv {
-  readonly rootDir: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly server: PairServerHandle;
-  readonly url: string;
-}
-
-async function startServer(
-  t: TestContext,
-  env: NodeJS.ProcessEnv = { PAIR_WAKE: "off" },
-): Promise<TestEnv> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-threads-inbox-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    env,
-    heartbeatMs: 0,
+function startInboxHub(
+  t: test.TestContext,
+  opts?: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly plugins?: PairPlugin[];
+  },
+) {
+  return startHub(t, {
+    prefix: "pair-threads-inbox-",
+    env: opts?.env ?? { PAIR_WAKE: "off" },
     overlayBundle: "window.__pairOverlayLoaded = true;",
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { rootDir, stateDir, configDir, server, url: bound.url };
-}
-
-function connectSse(url: string): Promise<{ close: () => void }> {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
-      res.once("data", () => {
-        resolve({
-          close: () => {
-            res.destroy();
-            req.destroy();
-          },
-        });
-      });
-    });
-    req.on("error", reject);
+    ...(opts?.plugins ? { plugins: opts.plugins } : {}),
   });
 }
 
 void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserves query params across 302 redirect", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   const extThread = env.server.store.createThread("ask-root1", {
     revision: 1,
     anchor: { type: "external", source: "claude-code", label: "repo" },
@@ -72,7 +38,6 @@ void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserv
     text: "Run migration now?",
   });
 
-  // Empty hub with ?inbox=1&thread=... serves Catppuccin HTML with overlay script mounted
   const inboxRes = await fetch(
     `${env.url}/?inbox=1&thread=${encodeURIComponent(extThread.id)}`,
     { redirect: "manual" },
@@ -83,18 +48,12 @@ void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserv
   assert.match(inboxHtml, /window\.__PAIR_OVERLAY_CONFIG__/);
   assert.match(inboxHtml, /"artifactId":"ask-root1"/);
 
-  // Once a target exists, GET /?inbox=1&thread=... preserves query params on 302 redirect
   env.server.store.createArtifact({
     id: "active-doc",
     title: "Active Doc",
     kind: "html",
     content: "<p>Hello</p>",
-    lease: {
-      holderId: "agent-1",
-      cli: "claude-code",
-      startedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 120_000).toISOString(),
-    },
+    lease: makeLiveLease("claude-code", { holderId: "agent-1" }),
   });
 
   const redirectRes = await fetch(
@@ -109,17 +68,16 @@ void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserv
 });
 
 void test("SseBroker.clientCount counts both /api/events and overlay /__pair/api/artifacts/:id/events tabs", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   assert.equal(env.server.sse.clientCount(), 0);
 
-  const rawClient = await connectSse(
+  const rawClient = await openSseProbe(
     `${env.url}/__pair/api/artifacts/demo/events`,
+    t,
   );
-  t.after(() => rawClient.close());
   assert.equal(env.server.sse.clientCount(), 1);
 
-  const apiClient = await connectSse(`${env.url}/api/events`);
-  t.after(() => apiClient.close());
+  const apiClient = await openSseProbe(`${env.url}/api/events`, t);
   assert.equal(env.server.sse.clientCount(), 2);
 
   rawClient.close();
@@ -127,9 +85,7 @@ void test("SseBroker.clientCount counts both /api/events and overlay /__pair/api
 });
 
 void test("reviewer replies across all reply endpoints wake thread.lease first, fall back to target lease, record selectedOptionId, and mark notifications read", async (t) => {
-  const env = await startServer(t, { PAIR_WAKE: "off" });
-  const now = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 120_000).toISOString();
+  const env = await startInboxHub(t, { env: { PAIR_WAKE: "off" } });
 
   env.server.store.createArtifact({
     id: "spec-1",
@@ -137,26 +93,17 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
     kind: "html",
     namespace: "core",
     content: "<p>Spec</p>",
-    lease: {
-      holderId: "codex:target-owner",
-      cli: "codex",
-      startedAt: now,
-      expiresAt,
-    },
+    lease: makeLiveLease("codex", { holderId: "codex:target-owner" }),
   });
 
-  // Thread 1 has its own thread.lease that takes precedence over target lease
   const t1 = env.server.store.createThread("spec-1", {
     revision: 1,
     anchor: { type: "page" },
     title: "Pick strategy",
     options: [{ id: "opt-a", label: "Option A" }],
-    lease: {
+    lease: makeLiveLease("claude-code", {
       holderId: "claude-code:thread-asker",
-      cli: "claude-code",
-      startedAt: now,
-      expiresAt,
-    },
+    }),
     author: "agent",
     text: "Which strategy?",
   });
@@ -169,7 +116,6 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
     thread: t1,
   });
 
-  // Thread 2 has NO thread.lease -> should fall back to spec-1's target lease
   const t2 = env.server.store.createThread("spec-1", {
     revision: 1,
     anchor: { type: "page" },
@@ -185,7 +131,6 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
     thread: t2,
   });
 
-  // Reply to thread 1 via overlay artifact /messages endpoint with selectedOptionId only
   const reply1 = await fetch(
     `${env.url}/__pair/api/artifacts/spec-1/threads/${t1.id}/messages`,
     {
@@ -199,20 +144,16 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
   assert.equal(updated1?.messages.at(-1)?.selectedOptionId, "opt-a");
   assert.equal(updated1?.messages.at(-1)?.text, "Option A");
 
-  // Reply to thread 2 via cross-target /__pair/api/threads/:targetId/:tid/reply
   const reply2 = await fetch(
     `${env.url}/__pair/api/threads/spec-1/${t2.id}/reply`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },
-      body: JSON.stringify({
-        text: "Looks crisp.",
-      }),
+      body: JSON.stringify({ text: "Looks crisp." }),
     },
   );
   assert.equal(reply2.status, 200);
 
-  // Verify hub.log recorded thread-asker for thread 1 and target-owner fallback for thread 2
   const hubLog = readFileSync(
     path.join(env.stateDir, "hub", "hub.log"),
     "utf8",
@@ -224,13 +165,12 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
   assert.match(logLines[1] ?? "", /codex:target-owner/);
   assert.match(logLines[1] ?? "", /Looks crisp\./);
 
-  // Both agent-started notifications were marked read after reviewer replies
   const unread = env.server.indexDb.listNotifications({ unreadOnly: true });
   assert.equal(unread.items.length, 0);
 });
 
 void test("search curation persists pinned thread IDs and returns them in GET /api/search pinnedIds", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   const thread = env.server.store.createThread("ask-pin1", {
     revision: 1,
     anchor: { type: "external", source: "claude-code", label: "payments" },
@@ -275,7 +215,7 @@ void test("search curation persists pinned thread IDs and returns them in GET /a
 });
 
 void test("resolveThreadMeta preserves anchor.route on collections and artifacts and preserves route on overlay thread creation", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createCollection({
     id: "pair-1-preview",
     providerId: "pair",
@@ -291,7 +231,6 @@ void test("resolveThreadMeta preserves anchor.route on collections and artifacts
     content: "<p>App</p>",
   });
 
-  // Create thread via overlay endpoint with explicit anchor.route on collection page
   const createOverlayRes = await fetch(
     `${env.url}/__pair/api/artifacts/pair-1-preview/threads`,
     {
@@ -328,7 +267,6 @@ void test("resolveThreadMeta preserves anchor.route on collections and artifacts
   );
   assert.equal(colMeta.fallbackHref, "/s/pair-1-preview/p/interactive-cards");
 
-  // Artifact with sub-route anchor.route resolves to /a/:id/:route#thread=...
   const artThread = env.server.store.createThread("art-proxy", {
     revision: 1,
     anchor: { type: "element", selector: "#btn", route: "/settings" },
@@ -341,7 +279,6 @@ void test("resolveThreadMeta preserves anchor.route on collections and artifacts
     `/a/art-proxy/settings#thread=${encodeURIComponent(artThread.id)}`,
   );
 
-  // External thread preserves origin-relative anchor.href as source document link
   const extThread = env.server.store.createThread("ask-ext", {
     revision: 1,
     anchor: {
@@ -356,7 +293,6 @@ void test("resolveThreadMeta preserves anchor.route on collections and artifacts
   const extMeta = resolveThreadMeta(env.server.store, extThread);
   assert.equal(extMeta.href, "/s/webhook/p/failure-cases");
 
-  // Collection thread with anchor.pageId (no explicit anchor.route) resolves to /s/:id/p/:pageId#thread=...
   const pageIdThread = env.server.store.createThread("pair-1-preview", {
     revision: 1,
     pageId: "overview",
@@ -400,7 +336,7 @@ void test("resolveThreadMeta preserves anchor.route on collections and artifacts
 });
 
 void test("overlay drawing & same-named uploads get unique filenames and never collide on asset URL", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
 
   env.server.store.createArtifact({
     id: "art-sketch",
@@ -459,7 +395,7 @@ void test("overlay drawing & same-named uploads get unique filenames and never c
 });
 
 void test("GET /api/threads preserves explicit thread namespace even when anchor.source differs", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
 
   const ask = env.server.store.createThread("ask-ns", {
     revision: 1,
@@ -487,7 +423,7 @@ void test("GET /api/threads preserves explicit thread namespace even when anchor
 });
 
 void test("POST /api/system/broadcast relays SSE events to live listeners and rejects unknown events", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   const received: Array<{ event: string; data: unknown }> = [];
   const unsubscribe = env.server.sse.subscribe((event, data) => {
     received.push({ event, data });
@@ -519,19 +455,16 @@ void test("POST /api/system/broadcast relays SSE events to live listeners and re
 });
 
 void test("replying to an existing thread after agent disconnects updates thread delivery to wake_unavailable", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createArtifact({
     id: "art-disconnect",
     title: "Disconnect Test",
     kind: "html",
     content: "<p>Hello</p>",
-    lease: {
+    lease: makeLiveLease("antigravity", {
       holderId: "antigravity:test-conv",
-      cli: "antigravity",
       pid: process.pid,
-      startedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    },
+    }),
   });
 
   const createRes = await fetch(
@@ -550,7 +483,6 @@ void test("replying to an existing thread after agent disconnects updates thread
     .object({ thread: z.object({ id: z.string() }) })
     .parse(await createRes.json());
 
-  // Disconnect agent so target lease is null (offline)
   env.server.store.updateArtifact("art-disconnect", { lease: null });
 
   const replyRes = await fetch(
@@ -591,7 +523,7 @@ void test("replying to an existing thread after agent disconnects updates thread
 });
 
 void test("marking a thread read preserves updatedAt and inbox order while resolve/reopen bumps updatedAt", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createArtifact({
     id: "art-order",
     title: "Order Test",
@@ -651,7 +583,7 @@ void test("marking a thread read preserves updatedAt and inbox order while resol
 });
 
 void test("GET /api/threads preserves custom plugin route prefixes without /s/:id mangling", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createCollection({
     id: "pr-412",
     title: "PR #412",
@@ -680,7 +612,7 @@ void test("GET /api/threads preserves custom plugin route prefixes without /s/:i
 });
 
 void test("submission resets thread includeInReview, re-opts in on new activity, and includes newly resolved threads once", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createArtifact({
     id: "art-send-scope",
     title: "Send Scope",
@@ -691,7 +623,6 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
   const base = `${env.url}/__pair/api/artifacts/art-send-scope`;
   const headers = { "content-type": "application/json", Origin: env.url };
 
-  // Create two threads (both start includeInReview: true)
   const t1Res = await fetch(`${base}/threads`, {
     method: "POST",
     headers,
@@ -712,7 +643,6 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
     .object({ thread: z.object({ id: z.string() }) })
     .parse(await t2Res.json()).thread.id;
 
-  // Send 1: both included, then reset to includeInReview: false with lastSentAt
   const sub1Res = await fetch(`${base}/submissions`, {
     method: "POST",
     headers,
@@ -738,7 +668,6 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
     assert.ok(th.lastSentAt);
   }
 
-  // New reviewer reply on t1 flips includeInReview back to true; resolving t2 stamps resolvedAt
   await new Promise((r) => setTimeout(r, 15));
   const replyRes = await fetch(`${base}/threads/${t1Id}/messages`, {
     method: "POST",
@@ -774,19 +703,16 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
   assert.equal(t2After?.resolved, true);
   assert.ok(t2After?.resolvedAt);
 
-  // Send 2: batch includes t2 with resolved: true once
   const sub2Res = await fetch(`${base}/submissions`, {
     method: "POST",
     headers,
     body: JSON.stringify({ summary: "Round 2" }),
   });
   assert.equal(sub2Res.status, 201);
-  const batches2 = env.server.store.listFeedback("art-send-scope");
-  const latestBatch2 = batches2.at(-1);
+  const latestBatch2 = env.server.store.listFeedback("art-send-scope").at(-1);
   const resolvedEntry = latestBatch2?.threads?.find((x) => x.id === t2Id);
   assert.equal(resolvedEntry?.resolved, true);
 
-  // Send 3: t2 does NOT repeat in batch.threads
   const sub3Res = await fetch(`${base}/submissions`, {
     method: "POST",
     headers,
@@ -803,7 +729,6 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
 void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shim bypasses, and Zod field-path errors", async (t) => {
   const markedIds: string[] = [];
   let overlaySnippet = "";
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-vanguard-hard-"));
   const vanguardPlugin: PairPlugin = {
     id: "vanguard-test",
     register(ctx) {
@@ -844,28 +769,11 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
       });
     },
   };
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    env: { PAIR_WAKE: "off" },
-    heartbeatMs: 0,
-    plugins: [vanguardPlugin],
-    loadSettingsPlugins: false,
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  const env = { server, url: bound.url };
+  const env = await startInboxHub(t, { plugins: [vanguardPlugin] });
 
-  // 1. ctx.server.buildOverlayHtml returns full module + config injection snippet
   assert.match(overlaySnippet, /id="__pair_config__"/);
   assert.match(overlaySnippet, /data-pair-overlay="1"/);
 
-  // 2. Provider notification ID containing `:` marks read cleanly (200) and invokes markRead()
   const readRes = await fetch(
     `${env.url}/api/notifications/${encodeURIComponent("vanguard-sla:gate-4092")}/read`,
     { method: "POST", headers: { Origin: env.url } },
@@ -873,7 +781,6 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
   assert.equal(readRes.status, 200);
   assert.deepEqual(markedIds, ["vanguard-sla:gate-4092"]);
 
-  // 3. Zod validation errors include field path (e.g. anchor.kind)
   env.server.store.createArtifact({
     id: "art-zod-path",
     title: "Zod test",
@@ -898,26 +805,12 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
     .parse(await badThreadRes.json());
   assert.match(badBody.error, /anchor\.kind/);
 
-  // 4. attach_url proxy runtime shim bypasses overlay /api/config, /api/notifications, /api/targets/ and wraps EventSource
-  const upstream = http.createServer((_req, res) => {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(
-      "<!doctype html><html><head></head><body><h1>App</h1></body></html>",
-    );
-  });
-  await new Promise<void>((resolve) =>
-    upstream.listen(0, "127.0.0.1", resolve),
-  );
-  t.after(
-    () => new Promise<void>((resolve) => upstream.close(() => resolve())),
-  );
-  const upAddr = upstream.address();
-  assert.ok(upAddr && typeof upAddr === "object");
+  const upstream = await startUpstreamServer(t);
   env.server.store.createArtifact({
     id: "proxy-shim-check",
     title: "Proxy App",
     kind: "url",
-    content: `http://127.0.0.1:${upAddr.port}`,
+    content: upstream.url,
   });
   const proxiedHtml = await (
     await fetch(`${env.url}/a/proxy-shim-check`)
@@ -929,7 +822,7 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
 });
 
 void test("deleting an unread thread marks Bell read with notification:read SSE and unreadCount ignores LIMIT", async (t) => {
-  const env = await startServer(t);
+  const env = await startInboxHub(t);
   env.server.store.createArtifact({
     id: "ghost-bell-art",
     title: "Ghost Bell",

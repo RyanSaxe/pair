@@ -137,7 +137,7 @@ function recordCandidate(raw: string, out: Set<string>): void {
   out.add(raw);
 }
 
-export function extractTailwindCandidates(source: string): string[] {
+function extractTailwindCandidates(source: string): string[] {
   const candidates = new Set<string>();
   let tokenStart = -1;
   let bracketDepth = 0;

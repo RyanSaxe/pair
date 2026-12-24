@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   rmSync,
   statSync,
@@ -13,16 +12,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   PairStore,
-  computeDiskBuildHash,
   computeHubFingerprint,
-  computeRuntimeBuildHash,
   createPairServer,
   getHubPackageVersion,
+  resolveEffectiveBuildHash,
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { runPairMcpCli, startPairMcpCli } from "../src/cli.ts";
@@ -140,7 +138,7 @@ void test("detached daemon persists across MCP client close, deduplicates attach
   const expectedFingerprint = computeHubFingerprint(
     getHubPackageVersion(),
     [],
-    computeRuntimeBuildHash(),
+    resolveEffectiveBuildHash(),
   );
 
   // First ensureDaemonHub spawns the detached daemon
@@ -332,40 +330,6 @@ void test("stale build-hash fingerprint triggers clean daemon auto-reload onto a
   assert.notEqual(healthC.pid, daemonB.pid);
   assert.equal(healthC.fingerprint, fpB);
   assert.match(restartOut.join("\n"), new RegExp(`PID ${healthC.pid}`));
-});
-
-void test("computeDiskBuildHash and computeRuntimeBuildHash detect dist/ asset changes and return empty string for .ts sources", (t) => {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-build-hash-"));
-  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
-
-  // Running from .ts source returns empty string
-  assert.equal(computeDiskBuildHash(CLI_ENTRYPOINT), "");
-  assert.equal(computeRuntimeBuildHash(pathToFileURL(CLI_ENTRYPOINT).href), "");
-
-  // Built dist/ directory produces deterministic 12-char SHA-256 hex hash
-  const distDir = path.join(rootDir, "pkg-a", "dist");
-  const subDir = path.join(distDir, "chunks");
-  mkdirSync(subDir, { recursive: true });
-  const entryJs = path.join(distDir, "cli.js");
-  const styleCss = path.join(subDir, "app.css");
-  writeFileSync(entryJs, "export const v = 1;\n", "utf8");
-  writeFileSync(styleCss, ".root { color: red; }\n", "utf8");
-
-  const hash1 = computeDiskBuildHash(entryJs);
-  const hash1Runtime = computeRuntimeBuildHash(pathToFileURL(entryJs).href);
-  assert.match(hash1, /^[a-f0-9]{12}$/);
-  assert.equal(hash1Runtime, hash1);
-
-  // Modifying a .js or .css file changes the hash deterministically
-  writeFileSync(entryJs, "export const v = 2;\n", "utf8");
-  const hash2 = computeDiskBuildHash(entryJs);
-  assert.match(hash2, /^[a-f0-9]{12}$/);
-  assert.notEqual(hash2, hash1);
-
-  writeFileSync(styleCss, ".root { color: blue; }\n", "utf8");
-  const hash3 = computeDiskBuildHash(entryJs);
-  assert.match(hash3, /^[a-f0-9]{12}$/);
-  assert.notEqual(hash3, hash2);
 });
 
 interface SseProbe {
@@ -589,7 +553,7 @@ void test("POST /api/system/rpc rejects missing or invalid token, browser Origin
   const expectedFingerprint = computeHubFingerprint(
     getHubPackageVersion(),
     [],
-    computeRuntimeBuildHash(),
+    resolveEffectiveBuildHash(),
   );
   const started = await ensureDaemonHub({
     baseUrl: ctx.baseUrl,

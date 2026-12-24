@@ -13,7 +13,7 @@ import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 
 export type CdnMode = "esm.sh" | "off";
 
-export const UserConfigSchema = z.object({
+const UserConfigSchema = z.object({
   codeTheme: z
     .object({
       light: z.string().optional(),
@@ -430,9 +430,7 @@ export interface McpSettingsPathOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-export function resolveMcpSettingsPath(
-  options: McpSettingsPathOptions = {},
-): string {
+function resolveMcpSettingsPath(options: McpSettingsPathOptions = {}): string {
   if (options.configDir?.trim()) {
     return path.join(path.resolve(options.configDir.trim()), "settings.json");
   }

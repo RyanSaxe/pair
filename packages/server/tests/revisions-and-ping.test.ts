@@ -1,34 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { z } from "zod";
-import { createPairServer, loadConfig, saveConfig } from "../src/index.ts";
-
-function makeTempDir(prefix: string, t?: test.TestContext): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t?.after(() => {
-    rmSync(dir, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
-  });
-  return dir;
-}
-
-function makeLiveLease(holderId = "claude-code:test-worker") {
-  const now = Date.now();
-  return {
-    holderId,
-    cli: "claude-code",
-    pid: process.pid,
-    startedAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + 60_000).toISOString(),
-  };
-}
+import { loadConfig, saveConfig } from "../src/index.ts";
+import {
+  createTempDir,
+  makeLiveLease,
+  openSseProbe,
+  startHub,
+} from "../../../tests/helpers/hub.ts";
 
 function extractSnapshotInputsJson(html: string): Record<string, unknown> {
   const match =
@@ -39,71 +20,8 @@ function extractSnapshotInputsJson(html: string): Record<string, unknown> {
   return z.record(z.unknown()).parse(JSON.parse(match[1]));
 }
 
-async function readFirstMatchingSseEvent(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  predicate: (event: Record<string, unknown>) => boolean,
-): Promise<Record<string, unknown>> {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    let idx = buffer.indexOf("\n\n");
-    while (idx !== -1) {
-      const block = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const dataLine = block
-        .split("\n")
-        .find((line) => line.startsWith("data: "));
-      if (dataLine) {
-        const parsed = z
-          .record(z.unknown())
-          .parse(JSON.parse(dataLine.slice(6)));
-        if (predicate(parsed)) return parsed;
-      }
-      idx = buffer.indexOf("\n\n");
-    }
-  }
-  throw new Error("Timed out waiting for matching SSE event");
-}
-
-async function startServer(
-  t: test.TestContext,
-  options: { stateDir: string; configDir: string; env?: NodeJS.ProcessEnv },
-) {
-  const server = createPairServer({
-    stateDir: options.stateDir,
-    configDir: options.configDir,
-    port: 0,
-    host: "127.0.0.1",
-    heartbeatMs: 0,
-    ...(options.env ? { env: options.env } : {}),
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(options.stateDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
-    rmSync(options.configDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
-  });
-  return { server, url: bound.url };
-}
-
 void test("generic collection SSE forwards backing page revision updates instead of round 1", async (t) => {
-  const stateDir = makeTempDir("pair-rev-sse-state-");
-  const configDir = makeTempDir("pair-rev-sse-cfg-");
-  const { server, url } = await startServer(t, { stateDir, configDir });
+  const { server, url } = await startHub(t, { prefix: "pair-rev-sse-" });
 
   server.store.createArtifact({
     id: "gen-col--overview",
@@ -128,15 +46,11 @@ void test("generic collection SSE forwards backing page revision updates instead
     ],
   });
 
-  const controller = new AbortController();
-  t.after(() => controller.abort());
-  const sseRes = await fetch(`${url}/__pair/api/artifacts/gen-col/events`, {
-    signal: controller.signal,
-  });
-  assert.equal(sseRes.status, 200);
-  const reader = sseRes.body?.getReader();
-  assert.ok(reader);
-  await readFirstMatchingSseEvent(reader, (ev) => ev.type === "snapshot");
+  const sse = await openSseProbe(
+    `${url}/__pair/api/artifacts/gen-col/events`,
+    t,
+  );
+  await sse.waitForEvent("snapshot");
 
   const updated = server.store.addRevision("gen-col--overview", {
     title: "Overview",
@@ -147,20 +61,22 @@ void test("generic collection SSE forwards backing page revision updates instead
   assert.ok(updated);
   server.sse.broadcast("artifact:updated", { artifact: updated });
 
-  const updateEvent = await readFirstMatchingSseEvent(
-    reader,
-    (ev) => ev.type === "updated",
-  );
+  const updateFrame = await sse.waitForEvent("updated");
+  const updateEvent = z
+    .object({
+      revision: z.number(),
+      hasPrevious: z.boolean(),
+      pageId: z.string(),
+    })
+    .parse(updateFrame.json);
   assert.equal(updateEvent.revision, 2);
   assert.equal(updateEvent.hasPrevious, true);
   assert.equal(updateEvent.pageId, "overview");
-  controller.abort();
+  sse.close();
 });
 
 void test("snapshots endpoint returns canonical hrefs for standalone artifacts and collection pages", async (t) => {
-  const stateDir = makeTempDir("pair-snaps-state-");
-  const configDir = makeTempDir("pair-snaps-cfg-");
-  const { server, url } = await startServer(t, { stateDir, configDir });
+  const { server, url } = await startHub(t, { prefix: "pair-snaps-" });
 
   server.store.createArtifact({
     id: "solo-doc",
@@ -249,10 +165,8 @@ void test("snapshots endpoint returns canonical hrefs for standalone artifacts a
   assert.deepEqual(colByRoute, colByPage);
 });
 
-void test("canonical ?rev=N redirect, thread route normalization, frozen inputs, and note revision tracking", async (t) => {
-  const stateDir = makeTempDir("pair-rev-inputs-state-");
-  const configDir = makeTempDir("pair-rev-inputs-cfg-");
-  const { server, url } = await startServer(t, { stateDir, configDir });
+void test("canonical ?rev=N redirect, thread route normalization, frozen inputs, data-pair-readonly, and note revision tracking", async (t) => {
+  const { server, url } = await startHub(t, { prefix: "pair-rev-inputs-" });
 
   server.store.createArtifact({
     id: "form-doc",
@@ -261,7 +175,6 @@ void test("canonical ?rev=N redirect, thread route normalization, frozen inputs,
     content: "<h1>Rev 1</h1>",
   });
 
-  // Save reviewer inputs and a note on revision 1
   const merge1 = await fetch(`${url}/__pair/api/artifacts/form-doc/inputs`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: url },
@@ -289,7 +202,6 @@ void test("canonical ?rev=N redirect, thread route normalization, frozen inputs,
   assert.equal(createdNote.revision, 1);
   assert.equal(createdNote.anchor.route, "/a/form-doc");
 
-  // Thread created on /a/form-doc/rev/1 normalizes its route to /a/form-doc
   const threadRes = await fetch(
     `${url}/__pair/api/artifacts/form-doc/threads`,
     {
@@ -311,7 +223,6 @@ void test("canonical ?rev=N redirect, thread route normalization, frozen inputs,
     .parse(await threadRes.json()).thread;
   assert.equal(createdThread.anchor.route, "/a/form-doc");
 
-  // Add revision 2 and mutate live inputs
   server.store.addRevision("form-doc", {
     title: "Form Doc",
     kind: "html",
@@ -323,28 +234,27 @@ void test("canonical ?rev=N redirect, thread route normalization, frozen inputs,
     body: JSON.stringify({ inputs: { choice: "option-b" } }),
   });
 
-  // Legacy /a/form-doc/rev/1 redirects cleanly to canonical /a/form-doc?rev=1
   const redir = await fetch(`${url}/a/form-doc/rev/1`, {
     redirect: "manual",
   });
   assert.equal(redir.status, 302);
   assert.equal(redir.headers.get("location"), "/a/form-doc?rev=1");
 
-  // Past revision injects frozen rev-1 inputs instead of live rev-2 inputs
   const rev1Html = await (await fetch(`${url}/a/form-doc?rev=1`)).text();
   assert.deepEqual(extractSnapshotInputsJson(rev1Html), {
     choice: "option-a",
   });
+  assert.match(rev1Html, /<html[^>]*data-pair-readonly="1"/);
 
   const rev2Html = await (await fetch(`${url}/a/form-doc`)).text();
   assert.equal(rev2Html.includes("__pair_snapshot_inputs__"), false);
+  assert.doesNotMatch(rev2Html, /data-pair-readonly="1"/);
 });
 
 void test("staleRunMinutes config persists and POST /ping-run wakes live lease or returns 404/409 gracefully", async (t) => {
-  const stateDir = makeTempDir("pair-ping-state-");
-  const configDir = makeTempDir("pair-ping-cfg-");
-  const wakeLog = path.join(stateDir, "wake-log.json");
-  const mockProvider = path.join(stateDir, "mock-wake.mjs");
+  const configDir = createTempDir(t, "pair-ping-");
+  const wakeLog = path.join(configDir, "wake-log.json");
+  const mockProvider = path.join(configDir, "mock-wake.mjs");
   writeFileSync(
     mockProvider,
     `import { readFileSync, writeFileSync } from "node:fs";
@@ -370,13 +280,11 @@ if (input.verb === "list") {
   saveConfig({ overlay: { staleRunMinutes: 0 } }, configDir);
   assert.equal(loadConfig(configDir).overlay?.staleRunMinutes, 0);
 
-  const { server, url } = await startServer(t, {
-    stateDir,
+  const { server, url } = await startHub(t, {
     configDir,
     env: { ...process.env, PAIR_WAKE: "on" },
   });
 
-  // 404 for unknown target
   const missingRes = await fetch(
     `${url}/__pair/api/artifacts/no-such-art/ping-run`,
     {
@@ -387,7 +295,6 @@ if (input.verb === "list") {
   );
   assert.equal(missingRes.status, 404);
 
-  // 409 for offline/unleased target
   server.store.createArtifact({
     id: "offline-art",
     title: "Offline",
@@ -408,13 +315,12 @@ if (input.verb === "list") {
     .parse(await offlineRes.json());
   assert.equal(offlineJson.delivery.state, "wake_unavailable");
 
-  // 200 for live leased target delivers concise non-thread status-check prompt
   server.store.createArtifact({
     id: "live-art",
     title: "Live",
     kind: "html",
     content: "<p>live</p>",
-    lease: makeLiveLease(),
+    lease: makeLiveLease("claude-code", { pid: process.pid }),
   });
   const liveRes = await fetch(`${url}/__pair/api/artifacts/live-art/ping-run`, {
     method: "POST",
@@ -436,7 +342,7 @@ if (input.verb === "list") {
 });
 
 void test("saveConfig preserves compiler UserConfigSchema fields (codeTheme, cdn, componentsDir) across UI config updates", (t) => {
-  const configDir = makeTempDir("pair-config-preserve-", t);
+  const configDir = createTempDir(t, "pair-config-preserve-");
   const cfgPath = path.join(configDir, "config.json");
   writeFileSync(
     cfgPath,

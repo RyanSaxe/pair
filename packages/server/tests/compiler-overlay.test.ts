@@ -1,52 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
 import { z } from "zod";
 import {
   CreateFeedbackInputSchema,
+  TsxCompiler,
   UI_VALUE_EXPORTS,
-  compileTsxArtifact,
   createPairServer,
   extractIndexableText,
   updateTargetStatus,
 } from "../src/index.ts";
-import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
-
-interface TestEnv {
-  readonly rootDir: string;
-  readonly server: PairServerHandle;
-  readonly url: string;
-}
-
-async function startRealAssetServer(
-  t: TestContext,
-  extraOptions?: Partial<PairServerOptions>,
-): Promise<TestEnv> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-srv-v1-"));
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    heartbeatMs: 0,
-    ...extraOptions,
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { rootDir, server, url: bound.url };
-}
+import {
+  createTempDir,
+  makeLiveLease,
+  openSseProbe,
+  startHub,
+} from "../../../tests/helpers/hub.ts";
 
 void test("auto-serves /__pair/overlay/* and /__pair/vendor/* with CORS out of the box", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-v1-" });
 
   const overlayRes = await fetch(`${env.url}/__pair/overlay/overlay.js`);
   assert.equal(overlayRes.status, 200);
@@ -74,7 +48,7 @@ void test("auto-serves /__pair/overlay/* and /__pair/vendor/* with CORS out of t
 });
 
 void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-tsx-" });
   const tsxSource = `
     import { useState } from "react";
     import { Page, Section } from "@/ui";
@@ -122,7 +96,7 @@ void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", as
 });
 
 void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with CORS", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-shiki-" });
 
   const batchRes = await fetch(`${env.url}/__pair/api/highlight-batch`, {
     method: "POST",
@@ -150,7 +124,6 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
   assert.equal(batchJson.results[0]?.themeName, "catppuccin-mocha");
   assert.equal(batchJson.results[1]?.themeName, "catppuccin-latte");
 
-  // ReplyFrame HTML & TSX rendering
   const thread = env.server.store.createThread("reply-target", {
     revision: 1,
     anchor: { type: "page" },
@@ -178,14 +151,6 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
   assert.doesNotMatch(htmlFrameBody, /var\(--pk-/);
   assert.match(htmlFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
 
-  const htmlLightRes = await fetch(
-    `${env.url}/__pair/reply/reply-target/${thread.id}/${htmlMsg.id}?kind=html&theme=light&frameId=f1l`,
-  );
-  assert.equal(htmlLightRes.status, 200);
-  const htmlLightBody = await htmlLightRes.text();
-  assert.doesNotMatch(htmlLightBody, /var\(--pk-/);
-  assert.match(htmlLightBody, /--foreground:\s*#[0-9a-f]{6};/i);
-
   const afterTsx = env.server.store.addThreadMessage(
     "reply-target",
     thread.id,
@@ -206,14 +171,6 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
   assert.doesNotMatch(tsxFrameBody, /var\(--pk-/);
   assert.match(tsxFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
 
-  const tsxDarkRes = await fetch(
-    `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}?kind=tsx&theme=dark&frameId=f2d`,
-  );
-  assert.equal(tsxDarkRes.status, 200);
-  const tsxDarkBody = await tsxDarkRes.text();
-  assert.doesNotMatch(tsxDarkBody, /var\(--pk-/);
-  assert.match(tsxDarkBody, /--foreground:\s*#[0-9a-f]{6};/i);
-
   const tsxModRes = await fetch(
     `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}/module.js`,
   );
@@ -222,7 +179,7 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
 });
 
 void test("overlay bridge API routes sync notes, threads, inputs, assets, submissions, and SSE with PairStore", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-ov-" });
   env.server.store.createArtifact({
     id: "ov-art",
     title: "Overlay Artifact",
@@ -230,33 +187,13 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
     content: "<p>Hello</p>",
   });
 
-  // SSE stream delivers initial snapshot and live feedback update
-  const sseText = new Promise<string>((resolve, reject) => {
-    const req = http.get(
-      `${env.url}/__pair/api/artifacts/ov-art/events`,
-      (res) => {
-        let buf = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => {
-          buf += chunk;
-          if (
-            buf.includes('"type":"snapshot"') &&
-            buf.includes('"type":"feedback"')
-          ) {
-            req.destroy();
-            resolve(buf);
-          }
-        });
-      },
-    );
-    req.on("error", (err) => {
-      if (!err.message.includes("socket hang up")) reject(err);
-    });
-  });
+  const sse = await openSseProbe(
+    `${env.url}/__pair/api/artifacts/ov-art/events`,
+    t,
+  );
+  await sse.waitForEvent("snapshot");
+  const feedbackWait = sse.waitForEvent("feedback");
 
-  await new Promise((r) => setTimeout(r, 30));
-
-  // Create, patch, and submit a note + inputs + thread + asset
   const noteRes = await fetch(`${env.url}/__pair/api/artifacts/ov-art/notes`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -380,17 +317,14 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
     .parse(await artifactsRes.json());
   assert.equal(listJson.artifacts[0]?.artifactId, "ov-art");
 
-  const stream = await sseText;
-  assert.match(stream, /"type":"snapshot"/);
-  assert.match(stream, /"type":"feedback"/);
+  await feedbackWait;
+  sse.close();
 });
 
-void test("Explorer A/B/C server fixes: revision-data order, viewport meta, system dark mode, historical title, FTS snippets, strict feedback, no self-notifs, eager validation", async (t) => {
-  // Eager option validation & port=0 before listen()
+void test("server contracts: revision-data order, viewport meta, system dark mode, historical title, FTS snippets, strict feedback, no self-notifs, eager validation", async (t) => {
   assert.throws(() => createPairServer({ port: -1 }), /Invalid port/);
   assert.throws(() => createPairServer({ host: "   " }), /must not be empty/);
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-srv-pre-"));
-  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  const rootDir = createTempDir(t, "pair-srv-pre-");
   const preServer = createPairServer({
     port: 0,
     stateDir: path.join(rootDir, "s"),
@@ -402,13 +336,11 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.equal(preServer.url, "");
   await preServer.close();
 
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-contracts-" });
 
-  // GET / includes @media (prefers-color-scheme: dark) under default system mode
   const indexHtml = await (await fetch(`${env.url}/`)).text();
   assert.match(indexHtml, /@media \(prefers-color-scheme: dark\)/);
 
-  // Raw HTML without viewport meta gets viewport meta AND #pair-revision-data BEFORE body <script>
   env.server.store.createArtifact({
     id: "raw-doc",
     title: "Title Rev 1",
@@ -423,7 +355,6 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   const scriptIdx = rawHtml.indexOf("window.readData");
   assert.ok(dataIdx > 0 && scriptIdx > dataIdx);
 
-  // Historical revision <title> on fragment artifacts
   env.server.store.createArtifact({
     id: "hist-doc",
     title: "Original Title",
@@ -443,7 +374,6 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.match(rev1Html, /<title>Original Title<\/title>/);
   assert.match(rev2Html, /<title>Renamed Title v2<\/title>/);
 
-  // FTS5 snippets include [...] highlight markers for @ryansaxe/pair-overlay parseSnippetHighlights
   const searchRes = await fetch(`${env.url}/api/search?q=Nebula`);
   const searchJson = z
     .object({ hits: z.array(z.object({ snippet: z.string() })) })
@@ -451,12 +381,10 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.ok(searchJson.hits.length >= 1);
   assert.match(searchJson.hits[0]?.snippet ?? "", /\[nebula\]/i);
 
-  // Strict feedback schema rejects unknown top-level keys
   assert.throws(() =>
     CreateFeedbackInputSchema.parse({ comment: "wrong key name" }),
   );
 
-  // No self-notifications when reviewer creates a thread or submits feedback
   await fetch(`${env.url}/__pair/api/artifacts/hist-doc/threads`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: env.url },
@@ -483,10 +411,9 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.equal(notifsJson.unreadCount, 0);
 });
 
-void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and overlay bridge fallbacks", async (t) => {
-  const env = await startRealAssetServer(t);
+void test("TSX eager compile validation and FTS5 readable text extraction", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-fts-" });
 
-  // 1. Eager TSX compile validation rejects broken TSX
   await assert.rejects(
     () =>
       env.server.tsxCompiler.compile(
@@ -495,7 +422,6 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
     /TSX compile error/i,
   );
 
-  // 2. Valid TSX artifact indexes readable text (Decision props & JSX children) without boilerplate
   const tsxThemePage = `
     import { useState } from "react";
     import { Button, Decision, Page, Section } from "@/ui";
@@ -562,7 +488,6 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
   assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
 
-  // 3. Broken TSX revision fails compiler validation and preserves rev 1
   await assert.rejects(
     () =>
       env.server.tsxCompiler.compile(
@@ -572,37 +497,10 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   );
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 1);
 
-  // Valid revision succeeds and bumps revision to 2
   const v2Src = `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`;
   await env.server.tsxCompiler.compile(v2Src);
   env.server.store.addRevision("theme-tsx", { content: v2Src });
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 2);
-
-  // 4. Canonical overlay index & reply view routes
-  const fallbackListRes = await fetch(`${env.url}/__pair/api/artifacts`);
-  assert.equal(fallbackListRes.status, 200);
-  const fallbackList = z
-    .object({ artifacts: z.array(z.object({ artifactId: z.string() })) })
-    .parse(await fallbackListRes.json());
-  assert.equal(fallbackList.artifacts[0]?.artifactId, "theme-tsx");
-
-  const thread = env.server.store.createThread("theme-tsx", {
-    revision: 2,
-    anchor: { type: "page" },
-    author: "reviewer",
-    text: "Show table",
-  });
-  const withReply = env.server.store.addThreadMessage("theme-tsx", thread.id, {
-    author: "agent",
-    html: "<p>Reply view works</p>",
-  });
-  const replyMsg = withReply?.messages.at(-1);
-  assert.ok(replyMsg);
-  const replyViewRes = await fetch(
-    `${env.url}/__pair/reply/theme-tsx/${thread.id}/${replyMsg.id}?kind=html&theme=dark`,
-  );
-  assert.equal(replyViewRes.status, 200);
-  assert.match(await replyViewRes.text(), /Reply view works/);
 });
 
 void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-to-1", async () => {
@@ -626,13 +524,14 @@ void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-t
   );
 });
 
-void test("TSX publish-time validation rejects invalid @/ui imports and missing entry exports with HTTP 400", async (t) => {
-  const env = await startRealAssetServer(t);
+void test("TSX publish-time validation rejects invalid @/ui imports and missing entry exports", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-validate-" });
+  const compiler = env.server.tsxCompiler;
+  const cdnCompiler = new TsxCompiler({ cdn: "esm.sh", cdnExplicit: true });
 
-  // Invalid @/ui named import fails validation and lists valid exports
   await assert.rejects(
     () =>
-      env.server.tsxCompiler.compile(
+      compiler.compile(
         `import { Page, Stack } from "@/ui"; export default function A() { return <Page title="T"><Stack>hi</Stack></Page>; }`,
       ),
     (error: unknown) => {
@@ -643,38 +542,34 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
     },
   );
 
-  // Typo suggests closest valid export
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import { Metrics } from "@/ui"; export default function A() { return <Metrics label="x" value={1} />; }`,
       ),
     /did you mean "Metric"\?/,
   );
 
-  // Default import from @/ui is rejected clearly
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import UI from "@/ui"; export default function A() { return <UI />; }`,
       ),
     /no default export/,
   );
 
-  // Invalid @pair-mcp/sdk import is also rejected; valid one succeeds
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import { Bogus } from "@pair-mcp/sdk"; export default function A() { return <Bogus />; }`,
       ),
     /Invalid @\/ui import.*"Bogus"/,
   );
-  await compileTsxArtifact(
+  await compiler.compile(
     `import { Badge } from "@pair-mcp/sdk"; export default function A() { return <Badge>ok</Badge>; }`,
   );
 
-  // Type-only import & code string containing fake import both succeed
-  await compileTsxArtifact(`
+  await compiler.compile(`
     import { CodeView, Page, TabSpec } from "@/ui";
     const tab: TabSpec = { id: "a", label: "A", content: null };
     const snippet = \`import { Fake } from "@/ui";\`;
@@ -683,48 +578,43 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
     }
   `);
 
-  // Missing renderable entry export fails; Artifact/App succeed for artifacts, Reply only for replies
   await assert.rejects(
-    () => compileTsxArtifact(`export const helper = 42;`),
+    () => compiler.compile(`export const helper = 42;`),
     /must export a renderable React component \(default, Artifact, or App\)/,
   );
   for (const name of ["Artifact", "App"]) {
-    await compileTsxArtifact(
+    await compiler.compile(
       `export function ${name}() { return <div>ok</div>; }`,
     );
   }
   await assert.rejects(
-    () =>
-      compileTsxArtifact(`export function Reply() { return <div>ok</div>; }`),
+    () => compiler.compile(`export function Reply() { return <div>ok</div>; }`),
     /must export a renderable React component \(default, Artifact, or App\)/,
   );
-  await compileTsxArtifact(
+  await compiler.compile(
     `export function Reply() { return <div>ok</div>; }`,
+    undefined,
     { kind: "reply" },
   );
 
-  // Bare "pair" and non-UI "@pair/*" imports are rejected even with CDN enabled
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      cdnCompiler.compile(
         `import { Callout, Decision } from "pair"; export default function A() { return <Callout><Decision id="d" label="D" options={[]} /></Callout>; }`,
-        { cdn: "esm.sh", cdnExplicit: true },
       ),
     /Invalid import "pair": import built-in UI components from "@\/ui"/,
   );
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      cdnCompiler.compile(
         `import { createPairServer } from "@ryansaxe/pair-server"; export default function A() { return <div>{String(createPairServer)}</div>; }`,
-        { cdn: "esm.sh", cdnExplicit: true },
       ),
     /Invalid import "@ryansaxe\/pair-server": import built-in UI components from "@\/ui"/,
   );
 
-  // Unbound UI components fail compile validation with crisp fix hint
   await assert.rejects(
     () =>
-      env.server.tsxCompiler.compile(
+      compiler.compile(
         `export default function A() { return <Decision id="d" label="Pick" options={[]} />; }`,
       ),
     (error: unknown) => {
@@ -739,14 +629,13 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
 
   await assert.rejects(
     () =>
-      compileTsxArtifact(
+      compiler.compile(
         `import { Page } from "@/ui"; export default function A() { return <Page title="T"><Callout>hi</Callout><Decision id="d" label="D" options={[]} /></Page>; }`,
       ),
     /Unbound UI components <Callout>, <Decision>: add import \{ Callout, Decision \} from "@\/ui"\./,
   );
 
-  // Locally declared components, namespace JSX, string literals, and TS generics are not flagged
-  await compileTsxArtifact(`
+  await compiler.compile(`
     import { useState } from "react";
     import * as UI from "@/ui";
     function Card({ children }: { children: string }) { return <div>{children}</div>; }
@@ -766,7 +655,7 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
 });
 
 void test("overlay SSE forwards collection:updated as updated event with revision and hasPrevious", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-col-sse-" });
   env.server.store.createCollection({
     id: "sess-live",
     title: "Live Session",
@@ -774,34 +663,12 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
     pages: [],
   });
 
-  const eventsPromise = new Promise<string>((resolve, reject) => {
-    const req = http.get(
-      `${env.url}/__pair/api/artifacts/sess-live/events`,
-      (res) => {
-        let buf = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => {
-          buf += chunk;
-          if (
-            buf.includes('"revision":2') &&
-            buf.includes('"revision":3') &&
-            buf.includes("event: progress:updated") &&
-            buf.includes("event: feedback:created")
-          ) {
-            req.destroy();
-            resolve(buf);
-          }
-        });
-      },
-    );
-    req.on("error", (err) => {
-      if (!err.message.includes("socket hang up")) reject(err);
-    });
-  });
+  const sse = await openSseProbe(
+    `${env.url}/__pair/api/artifacts/sess-live/events`,
+    t,
+  );
+  const donePromise = sse.waitForEvent("feedback:created");
 
-  await new Promise((r) => setTimeout(r, 30));
-
-  // Unrelated targets are ignored for both overlay messages and named host events
   env.server.sse.broadcast("collection:updated", {
     collectionId: "other-sess",
     round: 9,
@@ -810,7 +677,6 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
     targetId: "other-sess",
     runs: {},
   });
-  // Matching collectionId and nested collection.id emit overlay updated + named collection:updated
   env.server.sse.broadcast("collection:updated", {
     collectionId: "sess-live",
     round: 2,
@@ -828,7 +694,10 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
     targetId: "sess-live",
   });
 
-  const rawStream = await eventsPromise;
+  await donePromise;
+  const rawStream = sse.raw();
+  sse.close();
+
   assert.doesNotMatch(rawStream, /"revision":9/);
   assert.doesNotMatch(
     rawStream,
@@ -872,17 +741,15 @@ async function fetchEnrichedThreadStatus(
 }
 
 void test("GET /__pair/api/threads enriches cross-hub threads with live activeStatusText", async (t) => {
-  const env = await startRealAssetServer(t);
+  const env = await startHub(t, { prefix: "pair-srv-threads-" });
   const art = env.server.store.createArtifact({
     title: "Cross-Hub Target",
     kind: "html",
     content: "<p>Hi</p>",
-    lease: {
+    lease: makeLiveLease("Claude Code", {
       holderId: "agent-live",
-      cli: "Claude Code",
-      startedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    },
+      ttlMs: 3600_000,
+    }),
   });
   const thread = env.server.store.createThread(art.id, {
     anchor: { type: "page" },

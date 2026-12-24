@@ -174,7 +174,7 @@ function isStaleCompletedRun(run: LiveRun, nowMs: number): boolean {
   );
 }
 
-export function pruneCompletedRuns(
+function pruneCompletedRuns(
   runs: Readonly<Record<string, LiveRun>>,
   options: {
     readonly keepRunId?: string;

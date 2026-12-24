@@ -1,35 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import { NotificationItemSchema } from "@ryansaxe/pair-protocol";
-import { createPairServer } from "../src/index.ts";
+import {
+  makeLiveLease,
+  startHub,
+  startUpstreamServer,
+} from "../../../tests/helpers/hub.ts";
 
 void test("GET / empty state and 302 redirect priority (unread live > pair-last live > newest live > pair-last offline > newest offline)", async (t) => {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-root-redir-test-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
+  const { server, url } = await startHub(t, {
+    prefix: "pair-root-redir-test-",
     overlayBundle: "window.__pairOverlayLoaded = true;",
   });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
 
-  const emptyRes = await fetch(`${bound.url}/`, { redirect: "manual" });
+  const emptyRes = await fetch(`${url}/`, { redirect: "manual" });
   assert.equal(emptyRes.status, 200);
   assert.equal(emptyRes.headers.get("cache-control"), "no-store");
-  const emptyHtml = await emptyRes.text();
-  assert.match(emptyHtml, /No live sessions or artifacts yet\./);
+  assert.match(await emptyRes.text(), /No live sessions or artifacts yet\./);
 
   server.store.createArtifact({
     id: "arch-only",
@@ -38,7 +25,7 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
     archived: true,
     content: "<p>archived</p>",
   });
-  const archOnlyRes = await fetch(`${bound.url}/`, { redirect: "manual" });
+  const archOnlyRes = await fetch(`${url}/`, { redirect: "manual" });
   assert.equal(archOnlyRes.status, 200);
 
   server.store.createArtifact({
@@ -55,23 +42,18 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
     content: "<p>new</p>",
   });
 
-  const newestOffline = await fetch(`${bound.url}/`, { redirect: "manual" });
+  const newestOffline = await fetch(`${url}/`, { redirect: "manual" });
   assert.equal(newestOffline.status, 302);
   assert.equal(newestOffline.headers.get("location"), "/a/off-new");
 
-  const cookieOffline = await fetch(`${bound.url}/`, {
+  const cookieOffline = await fetch(`${url}/`, {
     redirect: "manual",
     headers: { Cookie: "pair-last=off-old" },
   });
   assert.equal(cookieOffline.status, 302);
   assert.equal(cookieOffline.headers.get("location"), "/a/off-old");
 
-  const activeLease = {
-    holderId: "agent-1",
-    cli: "claude-code",
-    startedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 120_000).toISOString(),
-  };
+  const activeLease = makeLiveLease("claude-code", { holderId: "agent-1" });
   server.store.createArtifact({
     id: "live-art",
     title: "Live Artifact",
@@ -88,14 +70,14 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
     pages: [],
   });
 
-  const newestLive = await fetch(`${bound.url}/`, {
+  const newestLive = await fetch(`${url}/`, {
     redirect: "manual",
     headers: { Cookie: "pair-last=off-old" },
   });
   assert.equal(newestLive.status, 302);
   assert.equal(newestLive.headers.get("location"), "/s/live-sess");
 
-  const cookieLive = await fetch(`${bound.url}/`, {
+  const cookieLive = await fetch(`${url}/`, {
     redirect: "manual",
     headers: { Cookie: "pair-last=live-art" },
   });
@@ -118,7 +100,7 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
   server.store.saveNotification(notif);
   server.indexDb.upsertNotification(notif);
 
-  const unreadLive = await fetch(`${bound.url}/`, {
+  const unreadLive = await fetch(`${url}/`, {
     redirect: "manual",
     headers: { Cookie: "pair-last=live-art" },
   });
@@ -129,7 +111,7 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
 void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relative HTML/CSS URLs, and injects proxy shim", async (t) => {
   let upstreamHeadProbes = 0;
   let sseUpstreamClosed = false;
-  const upstream = http.createServer((req, res) => {
+  const upstream = await startUpstreamServer(t, (req, res) => {
     const reqUrl = req.url ?? "/";
     if (req.method === "HEAD") {
       upstreamHeadProbes += 1;
@@ -183,49 +165,27 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
     res.writeHead(404);
     res.end("not found");
   });
-  await new Promise<void>((resolve) =>
-    upstream.listen(0, "127.0.0.1", resolve),
-  );
-  t.after(
-    () =>
-      new Promise<void>((resolve) => {
-        upstream.closeAllConnections();
-        upstream.close(() => resolve());
-      }),
-  );
-  const addr = upstream.address();
-  assert.ok(addr && typeof addr === "object");
 
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-proxy-rw-test-"));
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    heartbeatMs: 0,
+  const { server, url } = await startHub(t, {
+    prefix: "pair-proxy-rw-test-",
     upstreamTimeoutMs: 80,
-  });
-  const bound = await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
   });
 
   server.store.createArtifact({
     id: "proxy-app",
     title: "Proxy App",
     kind: "url",
-    upstreamUrl: `http://127.0.0.1:${addr.port}`,
-    content: `http://127.0.0.1:${addr.port}`,
+    upstreamUrl: upstream.url,
+    content: upstream.url,
   });
 
-  const redirRes = await fetch(`${bound.url}/a/proxy-app`, {
+  const redirRes = await fetch(`${url}/a/proxy-app`, {
     redirect: "manual",
   });
   assert.equal(redirRes.status, 302);
   assert.equal(redirRes.headers.get("location"), "/a/proxy-app/overview");
 
-  const htmlRes = await fetch(`${bound.url}/a/proxy-app/overview`);
+  const htmlRes = await fetch(`${url}/a/proxy-app/overview`);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers.get("content-security-policy"), null);
   assert.equal(
@@ -240,31 +200,28 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
   assert.match(html, /data-pair-proxy-shim="1"/);
   assert.match(html, /instanceof Request/);
 
-  const cssRes = await fetch(`${bound.url}/a/proxy-app/assets/app.css`);
+  const cssRes = await fetch(`${url}/a/proxy-app/assets/app.css`);
   assert.equal(cssRes.status, 200);
   assert.match(await cssRes.text(), /url\(\/a\/proxy-app\/assets\/bg\.png\)/);
 
-  // Proxied requests do not trigger extra HEAD liveness probes
   assert.equal(upstreamHeadProbes, 0);
 
-  // Standard HTTP methods (PUT/PATCH/DELETE/OPTIONS/HEAD) proxy cleanly
   for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
-    const methodRes = await fetch(`${bound.url}/a/proxy-app/api/method`, {
+    const methodRes = await fetch(`${url}/a/proxy-app/api/method`, {
       method,
     });
     assert.equal(methodRes.status, 200);
     assert.deepEqual(await methodRes.json(), { method });
   }
-  const headRes = await fetch(`${bound.url}/a/proxy-app/api/method`, {
+  const headRes = await fetch(`${url}/a/proxy-app/api/method`, {
     method: "HEAD",
   });
   assert.equal(headRes.status, 200);
   assert.equal(headRes.headers.get("x-probe-method"), "HEAD");
   assert.equal(upstreamHeadProbes, 1);
 
-  // SSE streaming survives past upstreamTimeoutMs (80ms) and aborts upstream on client close
   const ac = new AbortController();
-  const sseRes = await fetch(`${bound.url}/a/proxy-app/events`, {
+  const sseRes = await fetch(`${url}/a/proxy-app/events`, {
     signal: ac.signal,
   });
   assert.equal(sseRes.status, 200);

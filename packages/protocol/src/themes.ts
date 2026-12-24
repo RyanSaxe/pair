@@ -264,26 +264,6 @@ export function resolveThemePalettes(
   };
 }
 
-function tokenDecls(tokens: ThemeTokens, prefix: string): string {
-  return THEME_TOKEN_KEYS.map(
-    (key) => `  --${prefix}${key}: ${tokens[key]};`,
-  ).join("\n");
-}
-
-export function formatThemeCss(
-  input?: Partial<ThemeConfig>,
-  options?: { lightSelector?: string; darkSelector?: string; prefix?: string },
-): string {
-  const palettes = resolveThemePalettes(input);
-  const prefix = options?.prefix ?? "";
-  const lightSel = options?.lightSelector ?? ':root, [data-theme="light"]';
-  const darkSel = options?.darkSelector ?? '[data-theme="dark"]';
-  return [
-    `${lightSel} {\n${tokenDecls(palettes.light, prefix)}\n  color-scheme: light;\n}`,
-    `${darkSel} {\n${tokenDecls(palettes.dark, prefix)}\n  color-scheme: dark;\n}`,
-  ].join("\n");
-}
-
 export const DESIGN_RADIUS_TOKENS = {
   "radius-xs": "4px",
   "radius-sm": "6px",
