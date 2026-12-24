@@ -4,13 +4,7 @@
  * `--vv-w`, `--vv-h`, `--vv-kb`) and surface mode attributes on `.ov-root` via
  * one shared reference-counted listener set.
  */
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useState,
-  type RefObject,
-} from "react";
+import { useSyncExternalStore } from "react";
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
 
 export const XS_VIEWPORT_MAX_PX = 380;
@@ -497,83 +491,21 @@ export function subscribeVisualViewport(
 }
 
 export function useVisualViewport(): VisualViewportSnapshot {
-  const [snap, setSnap] = useState<VisualViewportSnapshot>(readVisualViewport);
-
-  useEffect(() => {
-    const apply = (next: VisualViewportSnapshot): void => {
-      setSnap((prev) =>
-        snapshotKey(prev) === snapshotKey(next) ? prev : next,
-      );
-    };
-    apply(readVisualViewport());
-    return subscribeVisualViewport(apply);
-  }, []);
-
-  return snap;
+  return useSyncExternalStore(
+    subscribeVisualViewport,
+    readVisualViewport,
+    readVisualViewport,
+  );
 }
 
 export function useVisualViewportSelect<T>(
   select: (snapshot: VisualViewportSnapshot) => T,
 ): T {
-  const [value, setValue] = useState<T>(() => select(readVisualViewport()));
-
-  useEffect(() => {
-    const apply = (nextSnap: VisualViewportSnapshot): void => {
-      const next = select(nextSnap);
-      setValue((prev) => (Object.is(prev, next) ? prev : next));
-    };
-    apply(readVisualViewport());
-    return subscribeVisualViewport(apply);
-  }, [select]);
-
-  return value;
-}
-
-function writeVisualViewportVars(
-  el: HTMLElement,
-  snap: VisualViewportSnapshot,
-): void {
-  el.style.setProperty("--vv-top", `${snap.top}px`);
-  el.style.setProperty("--vv-left", `${snap.left}px`);
-  el.style.setProperty("--vv-w", `${snap.width}px`);
-  el.style.setProperty("--vv-h", `${snap.height}px`);
-  el.style.setProperty("--vv-kb", `${snap.kb}px`);
-  el.dataset.vvCoarse = snap.coarse ? "true" : "false";
-  el.dataset.vvXs = snap.width <= XS_VIEWPORT_MAX_PX ? "true" : "false";
-  el.dataset.vvNarrow = snap.narrow ? "true" : "false";
-  el.dataset.vvCompactW = snap.width <= COMPACT_WIDTH_MAX_PX ? "true" : "false";
-  el.dataset.vvMediumW = snap.width <= MEDIUM_WIDTH_MAX_PX ? "true" : "false";
-  el.dataset.vvShort = snap.short ? "true" : "false";
-  el.dataset.vvCompactH =
-    snap.height <= COMPACT_HEIGHT_MAX_PX ? "true" : "false";
-  el.dataset.vvKb = snap.keyboardOpen ? "true" : "false";
-  el.dataset.surfaceMode = snap.surfaceMode;
-}
-
-/**
- * Keeps `.ov-root`'s CSS custom properties (`--vv-*`) and geometry mode data
- * attributes synchronized with the live visualViewport without triggering
- * React re-renders on every pan frame.
- */
-export function useSyncVisualViewportVars<T extends HTMLElement>(
-  rootRef: RefObject<T | null>,
-): (el: T | null) => void {
-  const bindRef = useCallback(
-    (el: T | null): void => {
-      rootRef.current = el;
-      if (el) writeVisualViewportVars(el, readVisualViewport());
-    },
-    [rootRef],
+  return useSyncExternalStore(
+    subscribeVisualViewport,
+    () => select(readVisualViewport()),
+    () => select(readVisualViewport()),
   );
-  useLayoutEffect(() => {
-    const sync = (snap: VisualViewportSnapshot): void => {
-      const el = rootRef.current;
-      if (el) writeVisualViewportVars(el, snap);
-    };
-    sync(readVisualViewport());
-    return subscribeVisualViewport(sync);
-  }, [rootRef]);
-  return bindRef;
 }
 
 export function readVisualBox(): VisualBox {

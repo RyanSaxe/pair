@@ -40,6 +40,7 @@ import {
   usePendingOpen,
   useSendFileUploads,
   useSidebarOpenAttr,
+  useSyncVisualViewportVars,
 } from "./hooks/useOverlayEffects.ts";
 import {
   useCloseDockPopoverOnRouteChange,
@@ -120,10 +121,7 @@ import {
   type OverlaySyncRuntime,
 } from "./store/syncEffects.ts";
 import type { OverlayTransport } from "./transport.ts";
-import {
-  useSyncVisualViewportVars,
-  useVisualViewportSelect,
-} from "./viewport.ts";
+import { useVisualViewportSelect } from "./viewport.ts";
 
 export interface OverlayAppProps {
   config: OverlayConfig;

@@ -10,8 +10,6 @@ import type {
   Attachment,
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { resolvePopoverTarget } from "../store/reviewHelpers.ts";
-import type { BoxRect } from "../targeting/domTarget.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   IDLE_SURFACE,
@@ -22,6 +20,8 @@ import {
   type StageSurface,
   type SurfaceAction,
 } from "../store/overlayStore.ts";
+import { resolvePopoverTarget } from "../store/reviewHelpers.ts";
+import type { BoxRect } from "../targeting/domTarget.ts";
 import {
   attachmentUrl,
   isAttachment,
@@ -34,10 +34,11 @@ import {
   loadImageUrlToDataUrl,
   resolveRegionBackgroundColor,
 } from "./capture.ts";
-import { exportSceneToPngBase64 } from "./export.ts";
 import { mermaidToScene } from "./mermaid.ts";
+import { exportSceneToPngBase64 } from "./render.ts";
 import {
   createBlankScene,
+  fitSizeToViewport,
   getStageAttachStatus,
   isExcalidrawScene,
   setStageAttachStatus,
@@ -59,20 +60,24 @@ export interface StageEnv {
   ) => void;
 }
 
-export async function prepareRegionStage(
+export type SheetStageOriginInput = Omit<
+  Extract<StageOrigin, { kind: "sheet" }>,
+  "kind"
+>;
+
+async function prepareRegionStage(
   info: { rect: BoxRect; mermaidSource?: string },
   theme: PageTheme,
 ): Promise<{ scene: ExcalidrawScene; altScene?: ExcalidrawScene }> {
-  const vp = readViewportSize();
-  const maxW = Math.max(240, vp.width - 32);
-  const maxH = Math.max(180, vp.height - 132);
-  const rawW = Math.max(1, Math.round(info.rect.width));
-  const rawH = Math.max(1, Math.round(info.rect.height));
-  const scale = Math.min(1, maxW / rawW, maxH / rawH);
-  const bgW = Math.round(rawW * scale);
-  const bgH = Math.round(rawH * scale);
-  const width = Math.max(260, bgW);
-  const height = Math.max(180, bgH);
+  const fitted = fitSizeToViewport(
+    {
+      width: Math.max(1, Math.round(info.rect.width)),
+      height: Math.max(1, Math.round(info.rect.height)),
+    },
+    { x: 32, y: 132 },
+  );
+  const width = Math.max(260, fitted.width);
+  const height = Math.max(180, fitted.height);
   const backgroundColor = resolveRegionBackgroundColor(info.rect);
   const backgroundDataUrl = await captureRegionToDataUrl(info.rect);
   return {
@@ -82,10 +87,10 @@ export async function prepareRegionStage(
       backgroundDataUrl,
       backgroundColor,
       backgroundRect: {
-        x: Math.round((width - bgW) / 2),
-        y: Math.round((height - bgH) / 2),
-        w: bgW,
-        h: bgH,
+        x: Math.round((width - fitted.width) / 2),
+        y: Math.round((height - fitted.height) / 2),
+        w: fitted.width,
+        h: fitted.height,
       },
     }),
     altScene: info.mermaidSource
@@ -94,154 +99,52 @@ export async function prepareRegionStage(
   };
 }
 
-export async function loadEditableDrawingScene(
-  att: Attachment,
-  apiBase: string,
-): Promise<ExcalidrawScene> {
-  if (isExcalidrawScene(att.scene)) return att.scene;
-  const assetUrl = attachmentUrl(att, apiBase);
-  const loaded = await loadImageUrlToDataUrl(assetUrl);
-  const vp = readViewportSize();
-  const maxW = Math.max(240, vp.width - 32);
-  const maxH = Math.max(180, vp.height - 132);
-  const rawW = loaded?.width ?? att.width ?? 480;
-  const rawH = loaded?.height ?? att.height ?? 320;
-  const ratio = Math.min(1, maxW / rawW, maxH / rawH);
-  return createBlankScene({
-    width: Math.max(240, Math.round(rawW * ratio)),
-    height: Math.max(160, Math.round(rawH * ratio)),
-    backgroundDataUrl: loaded?.dataUrl,
+function openCapturedStage(opts: {
+  target: { rect: BoxRect; mermaidSource?: string };
+  preferDiagram: boolean;
+  origin: StageOrigin;
+  env: StageEnv;
+}): void {
+  const { target, preferDiagram, origin, env } = opts;
+  setStageAttachStatus({ kind: "idle" });
+  void prepareRegionStage(target, env.theme).then((payload) => {
+    const mode: StageMode =
+      preferDiagram && payload.altScene ? "diagram" : "region";
+    const scene =
+      mode === "diagram" && payload.altScene ? payload.altScene : payload.scene;
+    const blank = createBlankScene({
+      width: scene.canvasWidth,
+      height: scene.canvasHeight,
+    });
+    const scenes: Partial<Record<StageMode, ExcalidrawScene>> = {
+      ...(payload.altScene ? { diagram: payload.altScene } : {}),
+      region: payload.scene,
+      blank,
+    };
+    env.dispatch({
+      type: "set_surface",
+      next: { kind: "stage", mode, scene, scenes, origin },
+    });
   });
-}
-
-async function buildDrawingUploadPayload(
-  scene: ExcalidrawScene,
-  theme: PageTheme,
-): Promise<{
-  type: "upload_asset";
-  kind: "drawing";
-  mimeType: "image/png";
-  dataBase64: string;
-  width: number;
-  height: number;
-  scene: ExcalidrawScene;
-}> {
-  const exported = await exportSceneToPngBase64(scene, theme);
-  return {
-    type: "upload_asset",
-    kind: "drawing",
-    mimeType: "image/png",
-    dataBase64: exported.dataBase64,
-    width: exported.width,
-    height: exported.height,
-    scene,
-  };
-}
-
-export async function uploadDrawingScene(
-  scene: ExcalidrawScene,
-  theme: PageTheme,
-  transport: OverlayTransport,
-): Promise<Attachment | null> {
-  const payload = await buildDrawingUploadPayload(scene, theme);
-  const res = await transport.send(payload);
-  return isAttachment(res) ? res : null;
-}
-
-async function uploadDrawingSceneToTarget(
-  scene: ExcalidrawScene,
-  theme: PageTheme,
-  targetApiBase: string,
-): Promise<Attachment | null> {
-  const payload = await buildDrawingUploadPayload(scene, theme);
-  const res = await fetch(`${targetApiBase}/assets`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(`Upload failed (${res.status})`);
-  }
-  const parsed: unknown = await res.json();
-  return isAttachment(parsed) ? parsed : null;
-}
-
-function resolveAnchorForPopover(
-  popover: PopoverSurface,
-  feedback: FeedbackState,
-): Anchor | null {
-  const target = resolvePopoverTarget(
-    popover.selection,
-    feedback.notes,
-    feedback.threads,
-  );
-  if (!target) return null;
-  if (target.kind === "new") return target.anchor;
-  if (target.kind === "note") return target.note.anchor;
-  return target.thread.anchor;
-}
-
-function findElementForAnchor(anchor: Anchor): HTMLElement | null {
-  if (typeof document === "undefined" || anchor.kind === "page") return null;
-  const selector =
-    anchor.kind === "region" ? anchor.hostSelector : anchor.selector;
-  try {
-    const el = document.querySelector(selector);
-    return el instanceof HTMLElement ? el : null;
-  } catch {
-    return null;
-  }
-}
-
-function toVisibleBoxRect(el: HTMLElement): BoxRect | null {
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 24 || rect.height < 24) return null;
-  return {
-    left: rect.left,
-    top: rect.top,
-    width: rect.width,
-    height: rect.height,
-  };
 }
 
 export function launchRegionStage(
   info: { anchor: Anchor; rect: BoxRect; mermaidSource?: string },
   env: StageEnv,
 ): void {
-  setStageAttachStatus({ kind: "idle" });
   env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
-  void prepareRegionStage(info, env.theme).then((payload) => {
-    const blankScene = createBlankScene({
-      width: payload.scene.canvasWidth,
-      height: payload.scene.canvasHeight,
-    });
-    const scenes: Partial<Record<StageMode, ExcalidrawScene>> = {
-      region: payload.scene,
-      ...(payload.altScene ? { diagram: payload.altScene } : {}),
-      blank: blankScene,
-    };
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "stage",
-        mode: "region",
-        scene: payload.scene,
-        scenes,
-        origin: {
-          kind: "region",
-          anchor: info.anchor,
-          rect: info.rect,
-          mode: env.readOnlyNotes ? "ask" : readDefaultCommentMode(),
-        },
-      },
-    });
+  openCapturedStage({
+    target: info,
+    preferDiagram: false,
+    origin: {
+      kind: "region",
+      anchor: info.anchor,
+      rect: info.rect,
+      mode: env.readOnlyNotes ? "ask" : readDefaultCommentMode(),
+    },
+    env,
   });
 }
-
-export type SheetStageOriginInput = Omit<
-  Extract<StageOrigin, { kind: "sheet" }>,
-  "kind"
->;
 
 export function launchBlankStage(
   origin: StageOrigin,
@@ -261,6 +164,31 @@ export function launchBlankStage(
   });
 }
 
+function resolveAnchorElement(
+  popover: PopoverSurface,
+  feedback: FeedbackState,
+): { anchor: Anchor; el: HTMLElement } | null {
+  const target = resolvePopoverTarget(
+    popover.selection,
+    feedback.notes,
+    feedback.threads,
+  );
+  if (!target || typeof document === "undefined") return null;
+  let anchor: Anchor;
+  if (target.kind === "new") anchor = target.anchor;
+  else if (target.kind === "note") anchor = target.note.anchor;
+  else anchor = target.thread.anchor;
+  if (anchor.kind === "page") return null;
+  const selector =
+    anchor.kind === "region" ? anchor.hostSelector : anchor.selector;
+  try {
+    const el = document.querySelector(selector);
+    return el instanceof HTMLElement ? { anchor, el } : null;
+  } catch {
+    return null;
+  }
+}
+
 function findMermaidHost(
   el: HTMLElement,
 ): { host: HTMLElement; source: string } | null {
@@ -276,29 +204,21 @@ function resolvePopoverStageTarget(
   popover: PopoverSurface,
   feedback: FeedbackState,
 ): { rect: BoxRect; mermaidSource?: string } | null {
-  const anchor = resolveAnchorForPopover(popover, feedback);
-  const el = anchor ? findElementForAnchor(anchor) : null;
-  if (!anchor || !el) return null;
-  const mermaid = findMermaidHost(el);
-  if (!mermaid && anchor.kind === "text") return null;
-  const rect = toVisibleBoxRect(mermaid ? mermaid.host : el);
-  return rect ? { rect, mermaidSource: mermaid?.source } : null;
-}
-
-function isDiagramScene(scene: ExcalidrawScene): boolean {
-  if (scene.backgroundDataUrl) return false;
-  return scene.elements.some(
-    (el) =>
-      el.id.startsWith("node-") ||
-      el.id.startsWith("edge-") ||
-      Boolean(el.fromId || el.toId),
-  );
-}
-
-function classifyEditableSceneMode(scene: ExcalidrawScene): StageMode {
-  if (isDiagramScene(scene)) return "diagram";
-  if (scene.backgroundDataUrl) return "region";
-  return "blank";
+  const resolved = resolveAnchorElement(popover, feedback);
+  if (!resolved) return null;
+  const mermaid = findMermaidHost(resolved.el);
+  if (!mermaid && resolved.anchor.kind === "text") return null;
+  const rect = (mermaid ? mermaid.host : resolved.el).getBoundingClientRect();
+  if (rect.width < 24 || rect.height < 24) return null;
+  return {
+    rect: {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    },
+    mermaidSource: mermaid?.source,
+  };
 }
 
 export function launchPopoverDrawingStage(
@@ -310,31 +230,23 @@ export function launchPopoverDrawingStage(
     launchBlankStage({ kind: "popover", popover }, env.dispatch);
     return;
   }
-
-  setStageAttachStatus({ kind: "idle" });
-  void prepareRegionStage(target, env.theme).then((payload) => {
-    const initialMode: StageMode = payload.altScene ? "diagram" : "region";
-    const initialScene = payload.altScene ?? payload.scene;
-    const blankScene = createBlankScene({
-      width: initialScene.canvasWidth,
-      height: initialScene.canvasHeight,
-    });
-    const scenes: Partial<Record<StageMode, ExcalidrawScene>> = {
-      ...(payload.altScene ? { diagram: payload.altScene } : {}),
-      region: payload.scene,
-      blank: blankScene,
-    };
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "stage",
-        mode: initialMode,
-        scene: initialScene,
-        scenes,
-        origin: { kind: "popover", popover },
-      },
-    });
+  openCapturedStage({
+    target,
+    preferDiagram: true,
+    origin: { kind: "popover", popover },
+    env,
   });
+}
+
+function classifyEditableSceneMode(scene: ExcalidrawScene): StageMode {
+  if (scene.backgroundDataUrl) return "region";
+  const isDiagram = scene.elements.some(
+    (el) =>
+      el.id.startsWith("node-") ||
+      el.id.startsWith("edge-") ||
+      Boolean(el.fromId || el.toId),
+  );
+  return isDiagram ? "diagram" : "blank";
 }
 
 export function launchEditStage(
@@ -347,7 +259,25 @@ export function launchEditStage(
     origin.kind === "sheet"
       ? resolveTargetApiBase(env.apiBase, origin.targetId)
       : env.apiBase;
-  void loadEditableDrawingScene(attachment, apiBase).then((scene) => {
+  const loadScene = async (): Promise<ExcalidrawScene> => {
+    if (isExcalidrawScene(attachment.scene)) return attachment.scene;
+    const loaded = await loadImageUrlToDataUrl(
+      attachmentUrl(attachment, apiBase),
+    );
+    const fitted = fitSizeToViewport(
+      {
+        width: loaded?.width ?? attachment.width ?? 480,
+        height: loaded?.height ?? attachment.height ?? 320,
+      },
+      { x: 32, y: 132 },
+    );
+    return createBlankScene({
+      width: Math.max(240, fitted.width),
+      height: Math.max(160, fitted.height),
+      backgroundDataUrl: loaded?.dataUrl,
+    });
+  };
+  void loadScene().then((scene) => {
     const mode = classifyEditableSceneMode(scene);
     env.dispatch({
       type: "set_surface",
@@ -360,34 +290,6 @@ export function launchEditStage(
       },
     });
   });
-}
-
-function formatAttachError(err: unknown, hasAltMode: boolean): string {
-  const hint = hasAltMode
-    ? "Try again or switch to Region mode."
-    : "Check your connection and try again.";
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return `Could not attach drawing: ${err.message} ${hint}`;
-  }
-  return `Could not attach drawing. ${hint}`;
-}
-
-function uploadStageScene(
-  stage: StageSurface,
-  scene: ExcalidrawScene,
-  env: StageEnv,
-): Promise<Attachment | null> {
-  if (
-    stage.origin.kind === "sheet" &&
-    stage.origin.targetId !== env.artifactId
-  ) {
-    return uploadDrawingSceneToTarget(
-      scene,
-      env.theme,
-      resolveTargetApiBase(env.apiBase, stage.origin.targetId),
-    );
-  }
-  return uploadDrawingScene(scene, env.theme, env.transport);
 }
 
 export function attachElementCrop(rect: BoxRect, env: StageEnv): void {
@@ -406,12 +308,11 @@ export function attachElementCrop(rect: BoxRect, env: StageEnv): void {
   void captureRegionToDataUrl({ left, top, width, height })
     .then(async (dataUrl) => {
       if (!dataUrl?.startsWith("data:image/png;base64,")) return;
-      const dataBase64 = dataUrl.slice("data:image/png;base64,".length);
       const res = await env.transport.send({
         type: "upload_asset",
         kind: "image",
         mimeType: "image/png",
-        dataBase64,
+        dataBase64: dataUrl.slice("data:image/png;base64,".length),
         width,
         height,
       });
@@ -423,6 +324,49 @@ export function attachElementCrop(rect: BoxRect, env: StageEnv): void {
       }
     })
     .catch(() => undefined);
+}
+
+async function uploadStageScene(
+  stage: StageSurface,
+  scene: ExcalidrawScene,
+  env: StageEnv,
+): Promise<Attachment | null> {
+  const exported = await exportSceneToPngBase64(scene, env.theme);
+  const payload = {
+    type: "upload_asset" as const,
+    kind: "drawing" as const,
+    mimeType: "image/png" as const,
+    dataBase64: exported.dataBase64,
+    width: exported.width,
+    height: exported.height,
+    scene,
+  };
+  if (
+    stage.origin.kind === "sheet" &&
+    stage.origin.targetId !== env.artifactId
+  ) {
+    const base = resolveTargetApiBase(env.apiBase, stage.origin.targetId);
+    const res = await fetch(`${base}/assets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+    const parsed: unknown = await res.json();
+    return isAttachment(parsed) ? parsed : null;
+  }
+  const res = await env.transport.send(payload);
+  return isAttachment(res) ? res : null;
+}
+
+function formatAttachError(err: unknown, hasAltMode: boolean): string {
+  const hint = hasAltMode
+    ? "Try again or switch to Region mode."
+    : "Check your connection and try again.";
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return `Could not attach drawing: ${err.message} ${hint}`;
+  }
+  return `Could not attach drawing. ${hint}`;
 }
 
 export function attachStageAndUpload(

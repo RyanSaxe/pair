@@ -1,177 +1,62 @@
 /**
  * Zero-dependency browser region screenshot capturer. Clones the host DOM
- * intersecting a dragged rectangle, inlines computed styles (including
- * per-side borders) and SVG/canvas snapshots, resolves effective background
- * color across dark/light pages, renders via SVG foreignObject onto a 2x
- * canvas, and returns a PNG data URL for the DrawingStage background.
+ * intersecting a dragged rectangle, inlines computed styles and SVG/canvas
+ * snapshots, resolves effective background color across dark/light pages,
+ * renders via SVG foreignObject onto a 2x canvas, and returns a PNG data URL.
  */
+import { createCanvas2d, loadImageElement } from "./render.ts";
 
-const STYLE_PROPS = [
-  "display",
-  "position",
-  "top",
-  "right",
-  "bottom",
-  "left",
-  "box-sizing",
-  "width",
-  "height",
-  "min-width",
-  "max-width",
-  "min-height",
-  "max-height",
-  "margin-top",
-  "margin-right",
-  "margin-bottom",
-  "margin-left",
-  "padding-top",
-  "padding-right",
-  "padding-bottom",
-  "padding-left",
-  "border-top-width",
-  "border-top-style",
-  "border-top-color",
-  "border-right-width",
-  "border-right-style",
-  "border-right-color",
-  "border-bottom-width",
-  "border-bottom-style",
-  "border-bottom-color",
-  "border-left-width",
-  "border-left-style",
-  "border-left-color",
-  "border-top-left-radius",
-  "border-top-right-radius",
-  "border-bottom-right-radius",
-  "border-bottom-left-radius",
-  "border-collapse",
-  "border-spacing",
-  "background-color",
-  "background-image",
-  "background-size",
-  "background-position",
-  "background-repeat",
-  "background-attachment",
-  "color",
-  "font-family",
-  "font-size",
-  "font-weight",
-  "font-style",
-  "line-height",
-  "letter-spacing",
-  "text-align",
-  "text-decoration",
-  "text-overflow",
-  "text-transform",
-  "white-space",
-  "word-break",
-  "overflow-wrap",
-  "vertical-align",
-  "list-style-type",
-  "overflow",
-  "overflow-x",
-  "overflow-y",
-  "opacity",
-  "visibility",
-  "z-index",
-  "box-shadow",
-  "object-fit",
-  "object-position",
-  "gap",
-  "row-gap",
-  "column-gap",
-  "grid-template-columns",
-  "grid-template-rows",
-  "grid-column-start",
-  "grid-column-end",
-  "grid-row-start",
-  "grid-row-end",
-  "justify-self",
-  "align-self",
-  "align-items",
-  "align-content",
-  "justify-content",
-  "flex-direction",
-  "flex-wrap",
-  "flex-grow",
-  "flex-shrink",
-  "flex-basis",
-  "fill",
-  "stroke",
-  "stroke-width",
-  "transform",
-  "transform-origin",
-  "translate",
-  "scale",
-  "rotate",
-];
+const props = (list: string): readonly string[] => list.trim().split(/\s+/);
 
-const SCROLL_LAYOUT_PROPS = [
-  "display",
-  "flex-direction",
-  "flex-wrap",
-  "gap",
-  "row-gap",
-  "column-gap",
-  "align-items",
-  "align-content",
-  "justify-content",
-  "grid-template-columns",
-  "grid-template-rows",
-];
+const STYLE_PROPS = props(`
+  display position top right bottom left box-sizing width height
+  min-width max-width min-height max-height
+  margin-top margin-right margin-bottom margin-left
+  padding-top padding-right padding-bottom padding-left
+  border-top-width border-top-style border-top-color
+  border-right-width border-right-style border-right-color
+  border-bottom-width border-bottom-style border-bottom-color
+  border-left-width border-left-style border-left-color
+  border-top-left-radius border-top-right-radius
+  border-bottom-right-radius border-bottom-left-radius
+  border-collapse border-spacing
+  background-color background-image background-size
+  background-position background-repeat background-attachment
+  color font-family font-size font-weight font-style line-height letter-spacing
+  text-align text-decoration text-overflow text-transform
+  white-space word-break overflow-wrap vertical-align list-style-type
+  overflow overflow-x overflow-y opacity visibility z-index box-shadow
+  object-fit object-position
+  gap row-gap column-gap grid-template-columns grid-template-rows
+  grid-column-start grid-column-end grid-row-start grid-row-end
+  justify-self align-self align-items align-content justify-content
+  flex-direction flex-wrap flex-grow flex-shrink flex-basis
+  fill stroke stroke-width transform transform-origin translate scale rotate
+`);
 
-const CODE_SPAN_STYLE_PROPS = [
-  "color",
-  "font-style",
-  "font-weight",
-  "text-decoration",
-  "background-color",
-];
+const SCROLL_LAYOUT_PROPS = props(`
+  display flex-direction flex-wrap gap row-gap column-gap
+  align-items align-content justify-content
+  grid-template-columns grid-template-rows
+`);
 
-const SVG_STYLE_PROPS = [
-  "display",
-  "opacity",
-  "visibility",
-  "fill",
-  "stroke",
-  "stroke-width",
-  "color",
-  "font-family",
-  "font-size",
-  "font-weight",
-  "font-style",
-  "transform",
-  "transform-origin",
-];
+const CODE_SPAN_STYLE_PROPS = props(
+  "color font-style font-weight text-decoration background-color",
+);
 
-const MATH_STYLE_PROPS = [
-  "display",
-  "color",
-  "font-family",
-  "font-size",
-  "font-weight",
-  "font-style",
-  "line-height",
-  "letter-spacing",
-  "margin-top",
-  "margin-right",
-  "margin-bottom",
-  "margin-left",
-  "padding-top",
-  "padding-right",
-  "padding-bottom",
-  "padding-left",
-  "background-color",
-  "border-radius",
-  "opacity",
-  "visibility",
-  "flex-grow",
-  "flex-shrink",
-  "flex-basis",
-];
+const SVG_STYLE_PROPS = props(`
+  display opacity visibility fill stroke stroke-width color
+  font-family font-size font-weight font-style transform transform-origin
+`);
+
+const MATH_STYLE_PROPS = props(`
+  display color font-family font-size font-weight font-style line-height
+  letter-spacing margin-top margin-right margin-bottom margin-left
+  padding-top padding-right padding-bottom padding-left background-color
+  border-radius opacity visibility flex-grow flex-shrink flex-basis
+`);
 
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-
 const SKIP_TAGS = new Set(["SCRIPT", "NOSCRIPT", "TEMPLATE"]);
 const TABLE_TAGS = new Set([
   "TABLE",
@@ -181,6 +66,12 @@ const TABLE_TAGS = new Set([
   "TR",
   "TD",
   "TH",
+]);
+const FLEX_GRID_DISPLAYS = new Set([
+  "flex",
+  "inline-flex",
+  "grid",
+  "inline-grid",
 ]);
 const CAPTURE_MARGIN = 24;
 
@@ -205,10 +96,19 @@ type PruneDecision =
   | { pruned: true; node: Element | null }
   | { pruned: false; computed: CSSStyleDeclaration | null };
 
+function overlapsBounds(box: Bounds, bounds: Bounds): boolean {
+  return (
+    box.right >= bounds.left &&
+    box.left <= bounds.right &&
+    box.bottom >= bounds.top &&
+    box.top <= bounds.bottom
+  );
+}
+
 function copyStyleProps(
   computed: CSSStyleDeclaration,
   dest: Element,
-  props: readonly string[],
+  propList: readonly string[],
 ): void {
   const styleTarget =
     dest instanceof HTMLElement ||
@@ -217,7 +117,7 @@ function copyStyleProps(
       ? dest.style
       : null;
   if (!styleTarget) return;
-  for (const prop of props) {
+  for (const prop of propList) {
     const val = computed.getPropertyValue(prop);
     if (val) styleTarget.setProperty(prop, val);
   }
@@ -230,17 +130,19 @@ function createPrunedPlaceholder(
 ): HTMLElement {
   const tag = TABLE_TAGS.has(src.tagName) ? src.tagName.toLowerCase() : "div";
   const el = document.createElement(tag);
-  el.style.display = computed.display;
-  el.style.position = computed.position;
-  el.style.boxSizing = "border-box";
-  el.style.width = `${rect.width}px`;
-  el.style.height = `${rect.height}px`;
-  el.style.minWidth = `${rect.width}px`;
-  el.style.minHeight = `${rect.height}px`;
-  el.style.margin = computed.margin;
-  el.style.flexGrow = "0";
-  el.style.flexShrink = "0";
-  el.style.flexBasis = "auto";
+  Object.assign(el.style, {
+    display: computed.display,
+    position: computed.position,
+    boxSizing: "border-box",
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+    minWidth: `${rect.width}px`,
+    minHeight: `${rect.height}px`,
+    margin: computed.margin,
+    flexGrow: "0",
+    flexShrink: "0",
+    flexBasis: "auto",
+  });
   if (computed.gridColumn && computed.gridColumn !== "auto") {
     el.style.gridColumn = computed.gridColumn;
   }
@@ -259,13 +161,14 @@ function hasOverflowIntoBounds(
   const overflowX = src.scrollWidth > src.clientWidth + CAPTURE_MARGIN;
   const overflowY = src.scrollHeight > src.clientHeight + CAPTURE_MARGIN;
   if (!overflowX && !overflowY) return false;
-  const right = rect.left + Math.max(rect.width, src.scrollWidth);
-  const bottom = rect.top + Math.max(rect.height, src.scrollHeight);
-  return (
-    right >= bounds.left &&
-    rect.left <= bounds.right &&
-    bottom >= bounds.top &&
-    rect.top <= bounds.bottom
+  return overlapsBounds(
+    {
+      left: rect.left,
+      top: rect.top,
+      right: rect.left + Math.max(rect.width, src.scrollWidth),
+      bottom: rect.top + Math.max(rect.height, src.scrollHeight),
+    },
+    bounds,
   );
 }
 
@@ -273,15 +176,17 @@ function isFlowMarginSafe(
   src: Element,
   computed: CSSStyleDeclaration,
 ): boolean {
-  if (computed.display !== "block" || computed.overflow !== "visible") {
+  if (
+    computed.display !== "block" ||
+    computed.overflow !== "visible" ||
+    src.childElementCount === 0
+  ) {
     return true;
   }
-  if (src.childElementCount === 0) return true;
-  const hasTop =
-    computed.paddingTop !== "0px" || computed.borderTopWidth !== "0px";
-  const hasBottom =
-    computed.paddingBottom !== "0px" || computed.borderBottomWidth !== "0px";
-  return hasTop && hasBottom;
+  return (
+    (computed.paddingTop !== "0px" || computed.borderTopWidth !== "0px") &&
+    (computed.paddingBottom !== "0px" || computed.borderBottomWidth !== "0px")
+  );
 }
 
 function classifyOffscreenElement(
@@ -291,12 +196,11 @@ function classifyOffscreenElement(
 ): PruneDecision {
   const computed = getComputedStyle(src);
   if (computed.display === "none") return { pruned: true, node: null };
-  if (computed.display === "contents" || computed.display === "inline") {
-    return { pruned: false, computed };
-  }
   if (
-    computed.overflow === "visible" &&
-    hasOverflowIntoBounds(src, rect, bounds)
+    computed.display === "contents" ||
+    computed.display === "inline" ||
+    (computed.overflow === "visible" &&
+      hasOverflowIntoBounds(src, rect, bounds))
   ) {
     return { pruned: false, computed };
   }
@@ -306,38 +210,26 @@ function classifyOffscreenElement(
   if (rect.bottom < bounds.top && !isFlowMarginSafe(src, computed)) {
     return { pruned: false, computed };
   }
-  return {
-    pruned: true,
-    node: createPrunedPlaceholder(src, rect, computed),
-  };
-}
-
-function rectsIntersectBounds(rect: DOMRect, bounds: Bounds): boolean {
-  return (
-    rect.right >= bounds.left &&
-    rect.left <= bounds.right &&
-    rect.bottom >= bounds.top &&
-    rect.top <= bounds.bottom
-  );
+  return { pruned: true, node: createPrunedPlaceholder(src, rect, computed) };
 }
 
 function tryPruneOffscreen(src: Element, ctx: CloneContext): PruneDecision {
   if (ctx.inSvg || ctx.inMath || src === document.body) {
     return { pruned: false, computed: null };
   }
-  if (
+  const isVisualFormula =
     (src instanceof SVGElement || src.namespaceURI === MATHML_NS) &&
-    src.closest(
-      "[data-diagram], [data-chart], [data-plot], figure, .pk-formula",
-    )
-  ) {
-    return { pruned: false, computed: null };
-  }
+    Boolean(
+      src.closest(
+        "[data-diagram], [data-chart], [data-plot], figure, .pk-formula",
+      ),
+    );
+  if (isVisualFormula) return { pruned: false, computed: null };
   const rect = src.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) {
-    return { pruned: false, computed: null };
-  }
-  if (rectsIntersectBounds(rect, ctx.bounds)) {
+  if (
+    (rect.width === 0 && rect.height === 0) ||
+    overlapsBounds(rect, ctx.bounds)
+  ) {
     return { pruned: false, computed: null };
   }
   return classifyOffscreenElement(src, rect, ctx.bounds);
@@ -360,57 +252,26 @@ function cloneCanvasElement(
 }
 
 function inlineImageElement(src: HTMLImageElement, dest: Element): void {
-  if (!(dest instanceof HTMLImageElement)) return;
-  if (dest.src.startsWith("data:")) return;
-  if (!src.complete || src.naturalWidth === 0 || src.naturalHeight === 0) {
+  if (
+    !(dest instanceof HTMLImageElement) ||
+    dest.src.startsWith("data:") ||
+    !src.complete ||
+    src.naturalWidth === 0 ||
+    src.naturalHeight === 0
+  ) {
     return;
   }
   try {
-    const canvas = document.createElement("canvas");
-    canvas.width = src.naturalWidth;
-    canvas.height = src.naturalHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(src, 0, 0);
-    dest.src = canvas.toDataURL("image/png");
+    const surface = createCanvas2d({
+      width: src.naturalWidth,
+      height: src.naturalHeight,
+    });
+    if (!surface) return;
+    surface.ctx.drawImage(src, 0, 0);
+    dest.src = surface.canvas.toDataURL("image/png");
   } catch {
     // Keep original src if cross-origin canvas is tainted
   }
-}
-
-function isInlineShikiTokenSpan(src: Element, ctx: CloneContext): boolean {
-  if (!ctx.inCode || src.tagName !== "SPAN") return false;
-  if (!(src instanceof HTMLElement) || src.className !== "") return false;
-  return ctx.inShikiLine || src.style.color !== "";
-}
-
-function childContext(src: Element, ctx: CloneContext): CloneContext {
-  const inShikiLine = ctx.inShikiLine || src.classList.contains("pk-code-text");
-  const inCode =
-    ctx.inCode ||
-    inShikiLine ||
-    src.tagName === "CODE" ||
-    src.tagName === "PRE";
-  const inSvg = ctx.inSvg || src instanceof SVGElement;
-  const inMath = ctx.inMath || src.namespaceURI === MATHML_NS;
-  return {
-    bounds: ctx.bounds,
-    bodyDocLeft: ctx.bodyDocLeft,
-    bodyDocTop: ctx.bodyDocTop,
-    inCode,
-    inShikiLine,
-    inSvg,
-    inMath,
-  };
-}
-
-function isScrollableLayoutDisplay(display: string): boolean {
-  return (
-    display === "flex" ||
-    display === "inline-flex" ||
-    display === "grid" ||
-    display === "inline-grid"
-  );
 }
 
 function createScrollOffsetWrapper(
@@ -418,25 +279,43 @@ function createScrollOffsetWrapper(
   dest: HTMLElement,
   computed: CSSStyleDeclaration,
 ): HTMLElement {
-  dest.style.overflow = "hidden";
-  dest.style.overflowX = "hidden";
-  dest.style.overflowY = "hidden";
+  Object.assign(dest.style, {
+    overflow: "hidden",
+    overflowX: "hidden",
+    overflowY: "hidden",
+  });
   const wrapper = document.createElement("div");
-  if (isScrollableLayoutDisplay(computed.display)) {
+  if (FLEX_GRID_DISPLAYS.has(computed.display)) {
     copyStyleProps(computed, wrapper, SCROLL_LAYOUT_PROPS);
     dest.style.display = "block";
   } else {
     wrapper.style.display = "flow-root";
   }
-  wrapper.style.margin = "0";
-  wrapper.style.padding = "0";
-  wrapper.style.border = "0";
-  wrapper.style.boxSizing = "border-box";
-  wrapper.style.width = src.scrollLeft === 0 ? "100%" : `${src.scrollWidth}px`;
-  wrapper.style.minWidth = "100%";
-  wrapper.style.transform = `translate(${-src.scrollLeft}px, ${-src.scrollTop}px)`;
+  Object.assign(wrapper.style, {
+    margin: "0",
+    padding: "0",
+    border: "0",
+    boxSizing: "border-box",
+    width: src.scrollLeft === 0 ? "100%" : `${src.scrollWidth}px`,
+    minWidth: "100%",
+    transform: `translate(${-src.scrollLeft}px, ${-src.scrollTop}px)`,
+  });
   dest.appendChild(wrapper);
   return wrapper;
+}
+
+function nextCloneContext(src: Element, ctx: CloneContext): CloneContext {
+  const inShikiLine = ctx.inShikiLine || src.classList.contains("pk-code-text");
+  const isCodeTag = src.tagName === "CODE" || src.tagName === "PRE";
+  return {
+    bounds: ctx.bounds,
+    bodyDocLeft: ctx.bodyDocLeft,
+    bodyDocTop: ctx.bodyDocTop,
+    inCode: ctx.inCode || inShikiLine || isCodeTag,
+    inShikiLine,
+    inSvg: ctx.inSvg || src instanceof SVGElement,
+    inMath: ctx.inMath || src.namespaceURI === MATHML_NS,
+  };
 }
 
 function appendClonedChildren(
@@ -444,7 +323,7 @@ function appendClonedChildren(
   dest: Element,
   ctx: CloneContext,
 ): void {
-  const nextCtx = childContext(src, ctx);
+  const nextCtx = nextCloneContext(src, ctx);
   for (const child of src.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       dest.appendChild(document.createTextNode(child.nodeValue ?? ""));
@@ -458,8 +337,7 @@ function appendClonedChildren(
 function stylePropsFor(src: Element, ctx: CloneContext): readonly string[] {
   if (ctx.inCode && src.tagName === "SPAN") return CODE_SPAN_STYLE_PROPS;
   if (ctx.inMath || src.namespaceURI === MATHML_NS) return MATH_STYLE_PROPS;
-  if (ctx.inSvg) return SVG_STYLE_PROPS;
-  return STYLE_PROPS;
+  return ctx.inSvg ? SVG_STYLE_PROPS : STYLE_PROPS;
 }
 
 function normalizeFixedPosition(
@@ -468,25 +346,30 @@ function normalizeFixedPosition(
   ctx: CloneContext,
 ): void {
   const rect = src.getBoundingClientRect();
-  dest.style.position = "absolute";
-  dest.style.left = `${rect.left + window.scrollX - ctx.bodyDocLeft}px`;
-  dest.style.top = `${rect.top + window.scrollY - ctx.bodyDocTop}px`;
-  dest.style.right = "auto";
-  dest.style.bottom = "auto";
-  dest.style.transform = "none";
-  dest.style.translate = "none";
+  Object.assign(dest.style, {
+    position: "absolute",
+    left: `${rect.left + window.scrollX - ctx.bodyDocLeft}px`,
+    top: `${rect.top + window.scrollY - ctx.bodyDocTop}px`,
+    right: "auto",
+    bottom: "auto",
+    transform: "none",
+    translate: "none",
+  });
 }
 
-function hasInnerElementScroll(
-  src: Element,
-  dest: Element,
-): src is HTMLElement {
+function hasInnerScroll(src: Element, dest: Element): src is HTMLElement {
   return (
     src instanceof HTMLElement &&
     dest instanceof HTMLElement &&
     src !== document.body &&
     (src.scrollTop !== 0 || src.scrollLeft !== 0)
   );
+}
+
+function isShikiTokenSpan(src: Element, ctx: CloneContext): boolean {
+  if (!ctx.inCode || src.tagName !== "SPAN") return false;
+  if (!(src instanceof HTMLElement) || src.className !== "") return false;
+  return ctx.inShikiLine || src.style.color !== "";
 }
 
 function finalizeClonedElement(opts: {
@@ -506,7 +389,7 @@ function finalizeClonedElement(opts: {
     normalizeFixedPosition(src, dest, ctx);
   }
   const childTarget =
-    hasInnerElementScroll(src, dest) && dest instanceof HTMLElement
+    hasInnerScroll(src, dest) && dest instanceof HTMLElement
       ? createScrollOffsetWrapper(src, dest, computed)
       : dest;
   appendClonedChildren(src, childTarget, ctx);
@@ -517,7 +400,7 @@ function clonePrunedElement(src: Element, ctx: CloneContext): Element | null {
   if (src.id === "__pair_overlay_host__" || SKIP_TAGS.has(src.tagName)) {
     return null;
   }
-  if (isInlineShikiTokenSpan(src, ctx)) {
+  if (isShikiTokenSpan(src, ctx)) {
     const shallow = src.cloneNode(src.childElementCount === 0);
     if (!(shallow instanceof Element)) return null;
     if (src.childElementCount > 0) appendClonedChildren(src, shallow, ctx);
@@ -530,19 +413,23 @@ function clonePrunedElement(src: Element, ctx: CloneContext): Element | null {
   }
   const dest = src.cloneNode(false);
   if (!(dest instanceof Element)) return null;
-  const computed = decision.computed ?? getComputedStyle(src);
-  return finalizeClonedElement({ src, dest, computed, ctx });
+  return finalizeClonedElement({
+    src,
+    dest,
+    computed: decision.computed ?? getComputedStyle(src),
+    ctx,
+  });
 }
 
 function stripIllegalXmlChars(raw: string): string {
   let out = "";
   for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
+    const c = raw.charCodeAt(i);
     if (
-      code === 0x09 ||
-      code === 0x0a ||
-      code === 0x0d ||
-      (code >= 0x20 && code !== 0xfffe && code !== 0xffff)
+      c === 0x09 ||
+      c === 0x0a ||
+      c === 0x0d ||
+      (c >= 0x20 && c !== 0xfffe && c !== 0xffff)
     ) {
       out += raw[i] ?? "";
     }
@@ -550,46 +437,25 @@ function stripIllegalXmlChars(raw: string): string {
   return out;
 }
 
-function renderSvgToPngDataUrl(opts: {
+async function renderSvgToPngDataUrl(opts: {
   svgMarkup: string;
   width: number;
   height: number;
   bgColor: string;
 }): Promise<string | undefined> {
-  const { svgMarkup, width, height, bgColor } = opts;
-  const safeSvg = stripIllegalXmlChars(svgMarkup);
-  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
-  return new Promise((resolve) => {
-    const scale = 2;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      resolve(svgDataUrl);
-      return;
-    }
-    ctx.scale(scale, scale);
-    ctx.fillStyle = bgColor;
-    ctx.fillRect(0, 0, width, height);
-
-    const img = new Image();
-    img.addEventListener(
-      "load",
-      () => {
-        try {
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/png"));
-        } catch {
-          // WebKit may taint canvas when drawing SVG foreignObject; use SVG URL directly
-          resolve(svgDataUrl);
-        }
-      },
-      { once: true },
-    );
-    img.addEventListener("error", () => resolve(undefined), { once: true });
-    img.src = svgDataUrl;
-  });
+  const { width, height, bgColor } = opts;
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stripIllegalXmlChars(opts.svgMarkup))}`;
+  const surface = createCanvas2d({ width, height, scale: 2, bgFill: bgColor });
+  if (!surface) return svgDataUrl;
+  const img = await loadImageElement(svgDataUrl);
+  if (!img) return undefined;
+  try {
+    surface.ctx.drawImage(img, 0, 0, width, height);
+    return surface.canvas.toDataURL("image/png");
+  } catch {
+    // WebKit may taint canvas when drawing SVG foreignObject; use SVG URL directly
+    return svgDataUrl;
+  }
 }
 
 function isOpaqueColor(color: string): boolean {
@@ -599,9 +465,7 @@ function isOpaqueColor(color: string): boolean {
     /^rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*([0-9.]+)\s*\)$/.exec(
       norm,
     );
-  if (rgbaMatch) {
-    return Number.parseFloat(rgbaMatch[1] ?? "0") >= 0.99;
-  }
+  if (rgbaMatch) return Number.parseFloat(rgbaMatch[1] ?? "0") >= 0.99;
   const slashAlpha = /\/\s*([0-9.]+)(%?)\s*\)$/.exec(norm);
   if (slashAlpha) {
     const val = Number.parseFloat(slashAlpha[1] ?? "0");
@@ -617,11 +481,12 @@ export function resolveRegionBackgroundColor(rect: {
   height: number;
 }): string {
   const host = document.getElementById("__pair_overlay_host__");
-  const cx = Math.round(rect.left + rect.width / 2);
-  const cy = Math.round(rect.top + rect.height / 2);
   const hits =
     typeof document.elementsFromPoint === "function"
-      ? document.elementsFromPoint(cx, cy)
+      ? document.elementsFromPoint(
+          Math.round(rect.left + rect.width / 2),
+          Math.round(rect.top + rect.height / 2),
+        )
       : [];
   for (const el of hits) {
     if (host && (el === host || host.contains(el))) continue;
@@ -647,14 +512,13 @@ export async function captureRegionToDataUrl(rect: {
   const bodyRect = document.body.getBoundingClientRect();
   const bodyDocLeft = bodyRect.left + window.scrollX;
   const bodyDocTop = bodyRect.top + window.scrollY;
-  const bounds: Bounds = {
-    left: rect.left - CAPTURE_MARGIN,
-    top: rect.top - CAPTURE_MARGIN,
-    right: rect.left + rect.width + CAPTURE_MARGIN,
-    bottom: rect.top + rect.height + CAPTURE_MARGIN,
-  };
   const clone = clonePrunedElement(document.body, {
-    bounds,
+    bounds: {
+      left: rect.left - CAPTURE_MARGIN,
+      top: rect.top - CAPTURE_MARGIN,
+      right: rect.left + rect.width + CAPTURE_MARGIN,
+      bottom: rect.top + rect.height + CAPTURE_MARGIN,
+    },
     bodyDocLeft,
     bodyDocTop,
     inCode: false,
@@ -675,67 +539,38 @@ export async function captureRegionToDataUrl(rect: {
     Math.ceil(bodyRect.height),
     document.body.scrollHeight,
   );
-  clone.style.margin = "0";
-  clone.style.position = "relative";
-  clone.style.left = "0px";
-  clone.style.top = "0px";
-  clone.style.backgroundColor = bg;
-  clone.style.width = `${bodyW}px`;
-  clone.style.height = `${bodyH}px`;
-  clone.style.transform = "";
-  clone.style.translate = "none";
+  Object.assign(clone.style, {
+    margin: "0",
+    position: "relative",
+    left: "0px",
+    top: "0px",
+    backgroundColor: bg,
+    width: `${bodyW}px`,
+    height: `${bodyH}px`,
+    transform: "",
+    translate: "none",
+  });
 
   const ox = Math.round(rect.left + window.scrollX - bodyDocLeft);
   const oy = Math.round(rect.top + window.scrollY - bodyDocTop);
   const serialized = new XMLSerializer().serializeToString(clone);
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<foreignObject width="${bodyW}" height="${bodyH}" x="${-ox}" y="${-oy}">`,
-    serialized,
-    `</foreignObject></svg>`,
-  ].join("");
-
-  return renderSvgToPngDataUrl({
-    svgMarkup: svg,
-    width,
-    height,
-    bgColor: bg,
-  });
+  const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject width="${bodyW}" height="${bodyH}" x="${-ox}" y="${-oy}">${serialized}</foreignObject></svg>`;
+  return renderSvgToPngDataUrl({ svgMarkup, width, height, bgColor: bg });
 }
 
 export async function loadImageUrlToDataUrl(
   url: string,
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.addEventListener(
-      "load",
-      () => {
-        const w = Math.max(1, img.naturalWidth || 480);
-        const h = Math.max(1, img.naturalHeight || 320);
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(null);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        try {
-          resolve({
-            dataUrl: canvas.toDataURL("image/png"),
-            width: w,
-            height: h,
-          });
-        } catch {
-          resolve(null);
-        }
-      },
-      { once: true },
-    );
-    img.addEventListener("error", () => resolve(null), { once: true });
-    img.src = url;
-  });
+  const img = await loadImageElement(url, "anonymous");
+  if (!img) return null;
+  const width = Math.max(1, img.naturalWidth || 480);
+  const height = Math.max(1, img.naturalHeight || 320);
+  const surface = createCanvas2d({ width, height });
+  if (!surface) return null;
+  surface.ctx.drawImage(img, 0, 0, width, height);
+  try {
+    return { dataUrl: surface.canvas.toDataURL("image/png"), width, height };
+  } catch {
+    return null;
+  }
 }

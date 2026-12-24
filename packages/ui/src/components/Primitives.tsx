@@ -9,7 +9,8 @@ import type {
   ReactElement,
   ReactNode,
 } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { scrollTabsByPage, useTabOverflow } from "../hooks/useTabOverflow.ts";
 import { useTabReveal } from "../hooks/useTabReveal.ts";
 import { cx } from "./classNames.ts";
 
@@ -201,14 +202,6 @@ export interface TabsProps {
   style?: CSSProperties;
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 function TabsChevronIcon(props: {
   readonly direction: "left" | "right";
 }): ReactElement {
@@ -235,24 +228,6 @@ function TabsChevronIcon(props: {
   );
 }
 
-interface TabsOverflowState {
-  readonly isOverflowing: boolean;
-  readonly canScrollLeft: boolean;
-  readonly canScrollRight: boolean;
-}
-
-function measureTabsOverflow(
-  bar: HTMLDivElement,
-  scroller: HTMLDivElement,
-): TabsOverflowState {
-  const isOverflowing = scroller.scrollWidth > bar.clientWidth + 1;
-  const canScrollLeft = isOverflowing && scroller.scrollLeft > 1;
-  const canScrollRight =
-    isOverflowing &&
-    scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
-  return { isOverflowing, canScrollLeft, canScrollRight };
-}
-
 function resolveNextTabIndex(
   key: string,
   currentIdx: number,
@@ -264,67 +239,6 @@ function resolveNextTabIndex(
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
   return -1;
-}
-
-function useTabsOverflow(
-  barRef: { current: HTMLDivElement | null },
-  scrollerRef: { current: HTMLDivElement | null },
-  tabCount: number,
-): { overflow: TabsOverflowState; syncOverflow: () => void } {
-  const [overflow, setOverflow] = useState<TabsOverflowState>({
-    isOverflowing: false,
-    canScrollLeft: false,
-    canScrollRight: false,
-  });
-
-  const syncOverflow = useCallback(() => {
-    const bar = barRef.current;
-    const scroller = scrollerRef.current;
-    if (!bar || !scroller) return;
-    const next = measureTabsOverflow(bar, scroller);
-    setOverflow((prev) =>
-      prev.isOverflowing === next.isOverflowing &&
-      prev.canScrollLeft === next.canScrollLeft &&
-      prev.canScrollRight === next.canScrollRight
-        ? prev
-        : next,
-    );
-  }, [barRef, scrollerRef]);
-
-  useEffect(() => {
-    if (tabCount < 0) return undefined;
-    syncOverflow();
-    const bar = barRef.current;
-    const scroller = scrollerRef.current;
-    if (!bar || !scroller || typeof ResizeObserver === "undefined") {
-      return undefined;
-    }
-    const ro = new ResizeObserver(syncOverflow);
-    ro.observe(bar);
-    ro.observe(scroller);
-    return () => ro.disconnect();
-  }, [barRef, scrollerRef, syncOverflow, tabCount]);
-
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller) return undefined;
-    const onWheel = (event: WheelEvent): void => {
-      const bar = barRef.current;
-      if (!bar || event.deltaX !== 0 || event.deltaY === 0) return;
-      const state = measureTabsOverflow(bar, scroller);
-      const shouldConsume =
-        (event.deltaY > 0 && state.canScrollRight) ||
-        (event.deltaY < 0 && state.canScrollLeft);
-      if (shouldConsume) {
-        event.preventDefault();
-        scroller.scrollLeft += event.deltaY;
-      }
-    };
-    scroller.addEventListener("wheel", onWheel, { passive: false });
-    return () => scroller.removeEventListener("wheel", onWheel);
-  }, [barRef, scrollerRef]);
-
-  return { overflow, syncOverflow };
 }
 
 function TabsNavButton(props: {
@@ -351,15 +265,6 @@ function TabsNavButton(props: {
   );
 }
 
-function scrollTabsByPage(scroller: HTMLDivElement | null, dir: -1 | 1): void {
-  if (!scroller) return;
-  const step = Math.max(120, Math.round(scroller.clientWidth * 0.65));
-  scroller.scrollBy({
-    left: dir * step,
-    behavior: prefersReducedMotion() ? "auto" : "smooth",
-  });
-}
-
 function flagAttr(active: boolean): "true" | undefined {
   return active ? "true" : undefined;
 }
@@ -370,31 +275,18 @@ export function Tabs(props: TabsProps): ReactElement {
   const barRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const didMountRef = useRef(false);
 
   const tabIds = props.tabs.map((tab) => tab.id);
   useTabReveal(tabIds, setActiveId);
   const resolvedActiveId =
     props.tabs.find((tab) => tab.id === activeId)?.id ?? firstTabId;
-  const { overflow, syncOverflow } = useTabsOverflow(
+  const { overflow, syncOverflow } = useTabOverflow({
     barRef,
     scrollerRef,
-    props.tabs.length,
-  );
-
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true;
-      return;
-    }
-    const tabEl = tabRefs.current.get(resolvedActiveId);
-    if (!tabEl || typeof tabEl.scrollIntoView !== "function") return;
-    tabEl.scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-    });
-  }, [resolvedActiveId]);
+    tabRefs,
+    tabCount: props.tabs.length,
+    activeId: resolvedActiveId,
+  });
 
   const handleTabKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,

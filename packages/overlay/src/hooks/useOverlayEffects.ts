@@ -55,6 +55,15 @@ import {
   type PendingOpenItem,
 } from "../route.ts";
 import { uploadBinaryFile, type OverlayTransport } from "../transport.ts";
+import {
+  COMPACT_HEIGHT_MAX_PX,
+  COMPACT_WIDTH_MAX_PX,
+  MEDIUM_WIDTH_MAX_PX,
+  XS_VIEWPORT_MAX_PX,
+  readVisualViewport,
+  subscribeVisualViewport,
+  type VisualViewportSnapshot,
+} from "../viewport.ts";
 
 export function useHostModalCommands(
   registry: DockActionRegistry | undefined,
@@ -785,4 +794,51 @@ export function useSidebarOpenAttr(): "true" | undefined {
       window.removeEventListener("pair-overlay:sidebar-toggled", onToggle);
   }, []);
   return open ? "true" : undefined;
+}
+
+function writeVisualViewportVars(
+  el: HTMLElement,
+  snap: VisualViewportSnapshot,
+): void {
+  el.style.setProperty("--vv-top", `${snap.top}px`);
+  el.style.setProperty("--vv-left", `${snap.left}px`);
+  el.style.setProperty("--vv-w", `${snap.width}px`);
+  el.style.setProperty("--vv-h", `${snap.height}px`);
+  el.style.setProperty("--vv-kb", `${snap.kb}px`);
+  el.dataset.vvCoarse = snap.coarse ? "true" : "false";
+  el.dataset.vvXs = snap.width <= XS_VIEWPORT_MAX_PX ? "true" : "false";
+  el.dataset.vvNarrow = snap.narrow ? "true" : "false";
+  el.dataset.vvCompactW = snap.width <= COMPACT_WIDTH_MAX_PX ? "true" : "false";
+  el.dataset.vvMediumW = snap.width <= MEDIUM_WIDTH_MAX_PX ? "true" : "false";
+  el.dataset.vvShort = snap.short ? "true" : "false";
+  el.dataset.vvCompactH =
+    snap.height <= COMPACT_HEIGHT_MAX_PX ? "true" : "false";
+  el.dataset.vvKb = snap.keyboardOpen ? "true" : "false";
+  el.dataset.surfaceMode = snap.surfaceMode;
+}
+
+/**
+ * Keeps `.ov-root`'s CSS custom properties (`--vv-*`) and geometry mode data
+ * attributes synchronized with the live visualViewport without triggering
+ * React re-renders on every pan frame.
+ */
+export function useSyncVisualViewportVars<T extends HTMLElement>(
+  rootRef: RefObject<T | null>,
+): (el: T | null) => void {
+  const bindRef = useCallback(
+    (el: T | null): void => {
+      rootRef.current = el;
+      if (el) writeVisualViewportVars(el, readVisualViewport());
+    },
+    [rootRef],
+  );
+  useLayoutEffect(() => {
+    const sync = (snap: VisualViewportSnapshot): void => {
+      const el = rootRef.current;
+      if (el) writeVisualViewportVars(el, snap);
+    };
+    sync(readVisualViewport());
+    return subscribeVisualViewport(sync);
+  }, [rootRef]);
+  return bindRef;
 }
