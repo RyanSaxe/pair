@@ -25,7 +25,10 @@ import * as stageOps from "./drawing/stageSession.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
-import { useNotifications } from "./hooks/useNotifications.ts";
+import {
+  useHubUnseenSummary,
+  useInboxDataSync,
+} from "./hooks/useWorkbenchLifecycle.ts";
 import {
   useHashTarget,
   useHostModalCommands,
@@ -43,7 +46,6 @@ import {
   useOverlaySyncRuntime,
   useWindowEscapeGuard,
 } from "./hooks/useSurfaceLifecycle.ts";
-import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
 import {
   isSummaryOnlyNotification,
   navigateToNotification,
@@ -55,13 +57,17 @@ import {
   filterItemsByRevision,
   navigateHostOrAssign,
 } from "./route.ts";
-import { useHubUnseenSummary } from "./state/hubSeen.ts";
 import {
   countUnifiedInboxItems,
   isOriginRelativeHref,
   notificationMatchesThread,
   resolveHubBase,
 } from "./state/notifications.ts";
+import { summarizeUnifiedThreads } from "./workbench/workbenchModel.ts";
+import {
+  createWorkbenchStore,
+  type WorkbenchStore,
+} from "./workbench/workbenchStore.ts";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
 import {
   pickNextUnreadOrWaitingTarget,
@@ -147,10 +153,11 @@ function createOverlayKernel(props: OverlayAppProps): OverlayKernel {
 interface AppControllerDeps {
   readonly props: OverlayAppProps;
   readonly kernel: OverlayKernel;
+  readonly workbenchStore: WorkbenchStore;
   readonly state: OverlayState;
   readonly readOnlyNotes: boolean;
   readonly showOutlineTrigger: boolean;
-  readonly notifications: ReturnType<typeof useNotifications>;
+  readonly notifications: ReturnType<typeof useInboxDataSync>;
   readonly hubsSummary: ReturnType<typeof useHubUnseenSummary>;
   readonly dockActions: ReturnType<typeof useDockActionsState>;
 }
@@ -247,11 +254,7 @@ function createAppController(deps: AppControllerDeps) {
 
   const cycleUnread = (scope: UnreadJumpScope): void => {
     if (surface.kind === "sheet") {
-      window.dispatchEvent(
-        new CustomEvent("pair-overlay:workbench-cycle-unread", {
-          detail: { scope },
-        }),
-      );
+      deps.workbenchStore.triggerCycleUnread(scope);
       return;
     }
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
@@ -395,6 +398,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [kernel] = useState(() => createOverlayKernel(props));
   const [dockStore] = useState(() => createDockStore(props.config.artifactId));
   const [consoleStore] = useState(() => createConsoleStore());
+  const [workbenchStore] = useState(() => createWorkbenchStore());
   const { store, runtime, commands } = kernel;
   const state = useSyncExternalStore(
     store.subscribe,
@@ -460,7 +464,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     readOnlyNotes,
     hostStatus: dockActions.hostStatus,
   });
-  const notifications = useNotifications({
+  const notifications = useInboxDataSync({
     hubBase,
     artifactId: props.config.artifactId,
     refreshSignal: derived.inboxSignal,
@@ -483,6 +487,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const ctrl = createAppController({
     props,
     kernel,
+    workbenchStore,
     state,
     readOnlyNotes,
     showOutlineTrigger,
@@ -798,6 +803,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           transport={props.transport}
           runtime={runtime}
           commands={commands}
+          workbenchStore={workbenchStore}
           readOnlyNotes={readOnlyNotes}
           sendDisabledReason={routeCfg.sendDisabledReason}
           sendIntents={routeCfg.sendIntents}

@@ -6,7 +6,7 @@ import type { ExcalidrawScene } from "../drawing/scene.ts";
 import type { BoxRect } from "../hooks/commentTargeting.ts";
 import type { HostModalSpec } from "../hostBridge.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
-import { parseInboxLocationParams } from "../state/workbenchQuery.ts";
+import { parseInboxLocationParams } from "../workbench/workbenchModel.ts";
 
 export type ActiveSelection =
   | { kind: "new"; mode: "note" | "ask"; anchor: Anchor; rect: BoxRect }

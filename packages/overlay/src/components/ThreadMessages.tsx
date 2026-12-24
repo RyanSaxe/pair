@@ -22,13 +22,13 @@ import { useReplyFrame } from "../hooks/useOverlayEffects.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
-} from "../hooks/workbenchTypes.ts";
+} from "../workbench/workbenchModel.ts";
 import {
   isSafeLinkHref,
   renderBlockMarkdown,
   renderInlineMarkdown,
 } from "../lib/markdown.tsx";
-import { applyDomSearchHighlights } from "../searchDomHighlight.ts";
+import { applyDomSearchHighlights } from "../workbench/domHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import { resolveReplyBase, type WakeRetryRequest } from "../transport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";

@@ -16,7 +16,7 @@ import { anchorMatchesRoute } from "../route.ts";
 import {
   buildMatchExcerpt,
   extractSearchTerms,
-} from "../searchDomHighlight.ts";
+} from "../workbench/domHighlight.ts";
 
 export type PageCommentStatus = "draft" | "unread" | "open" | "sent";
 

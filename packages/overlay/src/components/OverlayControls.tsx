@@ -5,7 +5,7 @@
 import type { ReactElement } from "react";
 import { Check, Copy } from "lucide-react";
 import { useCopyFeedback } from "../hooks/useSurfaceLifecycle.ts";
-import { parseSnippetHighlights } from "../state/search.ts";
+import { parseSnippetHighlights } from "../workbench/domHighlight.ts";
 
 export { useCopyFeedback };
 

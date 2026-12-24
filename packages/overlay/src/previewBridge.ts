@@ -5,7 +5,7 @@
  * primary match, scrolls straight to it, and notifies the parent preview cache.
  */
 import { readFiniteNumber, readRawString, toRecord } from "./lib/decode.ts";
-import { matchStepDeltaForKey } from "./searchDomHighlight.ts";
+import { matchStepDeltaForKey } from "./workbench/domHighlight.ts";
 
 export const PREVIEW_HIGHLIGHT_MSG = "pair-preview-highlight";
 export const PREVIEW_STEP_MSG = "pair-preview-step";

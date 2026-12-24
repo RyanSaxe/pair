@@ -1,7 +1,7 @@
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Search, SmilePlus } from "lucide-react";
-import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
 import {
   readQuickReactions,
   subscribeOverlayPrefs,

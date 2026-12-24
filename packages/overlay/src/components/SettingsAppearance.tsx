@@ -13,7 +13,7 @@ import {
   type ThemePresetId,
 } from "@ryansaxe/pair-protocol";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
 import type {
   useOverlayPrefsSnapshot,
   useThemeConfigSync,

@@ -5,7 +5,10 @@
  * defers them behind the floating `↑ N new unread` pill when scrolled down.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { WorkbenchItem, WorkbenchListSection } from "./workbenchTypes.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchListSection,
+} from "../workbench/workbenchModel.ts";
 
 const INBOX_UNREAD_SECTION = "Unread";
 const TOP_SCROLL_THRESHOLD_PX = 8;

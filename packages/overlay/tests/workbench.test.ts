@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import { openFeedbackSelection } from "../src/store/reviewHelpers.ts";
-import { summarizeUnifiedThreads } from "../src/hooks/workbenchTypes.ts";
 import {
   appendInboxThreadQuery,
   parseOverlayHashTarget,
@@ -13,12 +12,18 @@ import {
   reconcileMarkedReadNotifications,
 } from "../src/state/notifications.ts";
 import { shouldSendThreadReadAck } from "../src/store/syncEffects.ts";
+import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
   parseWorkbenchQuery,
-} from "../src/state/workbenchQuery.ts";
-import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
+  summarizeUnifiedThreads,
+} from "../src/workbench/workbenchModel.ts";
+import {
+  createInitialWorkbenchState,
+  createWorkbenchStore,
+  reduceWorkbenchState,
+} from "../src/workbench/workbenchStore.ts";
 
 function makeTransport(send: OverlayTransport["send"]): OverlayTransport {
   return {
@@ -444,4 +449,80 @@ void test("notificationMatchesThread uses exact thread IDs and reconcileMarkedRe
   );
   assert.equal(confirmedRes[0]?.unread, false);
   assert.equal(markedRead.has("n-1"), false);
+});
+
+void test("reduceWorkbenchState owns tab, scope, sticky keys, drafts, replies, and direct cycleUnread", () => {
+  let state = createInitialWorkbenchState({ initialTab: "updates" });
+  assert.equal(state.view, "inbox");
+
+  state = reduceWorkbenchState(state, {
+    type: "set_scope",
+    localOnly: true,
+    namespace: null,
+  });
+  assert.equal(state.localOnly, true);
+
+  // Typing in:<ns> clears localOnly so scope never conflicts.
+  state = reduceWorkbenchState(state, {
+    type: "set_query",
+    query: "in:docs deploy",
+    caret: 14,
+  });
+  assert.equal(state.localOnly, false);
+  assert.equal(state.query, "in:docs deploy");
+
+  // Sticky key stays retained when selecting rows so unread->read never teleports.
+  state = reduceWorkbenchState(state, {
+    type: "add_sticky_key",
+    key: "thread:art-1:t-1",
+  });
+  state = reduceWorkbenchState(state, {
+    type: "select_item",
+    key: "thread:art-1:t-1",
+    focusZone: "pane",
+  });
+  assert.equal(state.selectedKey, "thread:art-1:t-1");
+  assert.equal(state.focusZone, "pane");
+  assert.equal(state.stickyKeys.has("thread:art-1:t-1"), true);
+
+  // Per-item draft and pending reply lifecycle.
+  state = reduceWorkbenchState(state, {
+    type: "set_draft",
+    key: "thread:art-1:t-1",
+    text: "Ship it",
+  });
+  assert.equal(state.drafts["thread:art-1:t-1"], "Ship it");
+  state = reduceWorkbenchState(state, {
+    type: "enqueue_reply",
+    entry: {
+      id: "wb-send-1",
+      targetId: "art-1",
+      threadId: "t-1",
+      text: "Ship it",
+      attachments: [],
+      status: "sending",
+      createdAt: "2026-12-20T00:00:00Z",
+    },
+  });
+  assert.equal(state.pendingReplies.length, 1);
+  state = reduceWorkbenchState(state, {
+    type: "set_reply_status",
+    id: "wb-send-1",
+    status: "failed",
+  });
+  assert.equal(state.pendingReplies[0]?.status, "failed");
+  state = reduceWorkbenchState(state, {
+    type: "set_reply_status",
+    id: "wb-send-1",
+    status: "done",
+  });
+  assert.equal(state.pendingReplies.length, 0);
+
+  // Direct store cycleUnread replaces the legacy DOM CustomEvent bounce.
+  const store = createWorkbenchStore();
+  const seenScopes: string[] = [];
+  store.bindCycleUnreadHandler((scope) => seenScopes.push(scope));
+  store.triggerCycleUnread("target");
+  store.triggerCycleUnread("global");
+  assert.deepEqual(seenScopes, ["target", "global"]);
 });

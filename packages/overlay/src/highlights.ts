@@ -6,7 +6,7 @@ import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
-import { extractSearchTerms } from "./searchDomHighlight.ts";
+import { extractSearchTerms } from "./workbench/domHighlight.ts";
 
 export interface PaintedRange {
   itemType: "note" | "thread";

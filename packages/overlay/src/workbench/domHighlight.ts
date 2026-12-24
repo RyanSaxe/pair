@@ -1,6 +1,6 @@
 /**
- * Shared zero-layout-shift DOM search highlighting and excerpt helpers used
- * across CommentsDrawer, ThreadMessages, and CommandSheet.
+ * Zero-layout-shift DOM search highlighting, match stepping, and excerpt
+ * helpers shared across CommentsDrawer, ThreadMessages, and CommandSheet.
  */
 
 export function extractSearchTerms(query: string): string[] {
@@ -117,6 +117,25 @@ function wrapTextNodeMatches(
   textNode.parentNode?.replaceChild(frag, textNode);
 }
 
+export function setActiveDomHighlight(
+  container: HTMLElement,
+  index: number,
+): HTMLElement | null {
+  const marks = container.querySelectorAll("mark.pair-hit");
+  if (marks.length === 0) return null;
+  const clamped = ((index % marks.length) + marks.length) % marks.length;
+  let activeEl: HTMLElement | null = null;
+  marks.forEach((el, idx) => {
+    if (idx === clamped && el instanceof HTMLElement) {
+      el.setAttribute("data-active", "true");
+      activeEl = el;
+    } else {
+      el.removeAttribute("data-active");
+    }
+  });
+  return activeEl;
+}
+
 export function applyDomSearchHighlights(
   container: HTMLElement,
   query: string,
@@ -146,23 +165,15 @@ export function applyDomSearchHighlights(
   };
 }
 
-export function setActiveDomHighlight(
+export function centerMatchInsideScroll(
   container: HTMLElement,
-  index: number,
-): HTMLElement | null {
-  const marks = container.querySelectorAll("mark.pair-hit");
-  if (marks.length === 0) return null;
-  const clamped = ((index % marks.length) + marks.length) % marks.length;
-  let activeEl: HTMLElement | null = null;
-  marks.forEach((el, idx) => {
-    if (idx === clamped && el instanceof HTMLElement) {
-      el.setAttribute("data-active", "true");
-      activeEl = el;
-    } else {
-      el.removeAttribute("data-active");
-    }
-  });
-  return activeEl;
+  activeEl: HTMLElement,
+): void {
+  const box = container.getBoundingClientRect();
+  const hit = activeEl.getBoundingClientRect();
+  if (box.height <= 0) return;
+  const delta = hit.top - box.top - box.height / 2 + hit.height / 2;
+  container.scrollTop = Math.max(0, container.scrollTop + delta);
 }
 
 const CTRL_STEP_KEYS: Readonly<Record<string, -1 | 1>> = {
@@ -192,4 +203,67 @@ export function matchStepDeltaForKey(ev: {
   return ev.ctrlKey && !ev.metaKey && !ev.shiftKey
     ? (CTRL_STEP_KEYS[ev.key.toLowerCase()] ?? 0)
     : 0;
+}
+
+export interface SnippetSegment {
+  readonly text: string;
+  readonly match: boolean;
+}
+
+function highlightQueryTerms(text: string, query: string): SnippetSegment[] {
+  const pattern = buildSearchPattern(query);
+  if (!pattern) return [{ text, match: false }];
+  const segments: SnippetSegment[] = [];
+  let cursor = 0;
+  for (const hit of text.matchAll(pattern)) {
+    const matched = hit[0];
+    if (!matched) continue;
+    if (hit.index > cursor) {
+      segments.push({ text: text.slice(cursor, hit.index), match: false });
+    }
+    segments.push({ text: matched, match: true });
+    cursor = hit.index + matched.length;
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), match: false });
+  }
+  return segments;
+}
+
+function parseBracketHighlights(snippet: string): SnippetSegment[] {
+  const segments: SnippetSegment[] = [];
+  let cursor = 0;
+  while (cursor < snippet.length) {
+    const open = snippet.indexOf("[", cursor);
+    if (open === -1) {
+      segments.push({ text: snippet.slice(cursor), match: false });
+      break;
+    }
+    const close = snippet.indexOf("]", open + 1);
+    if (close === -1) {
+      const rest = snippet
+        .slice(cursor)
+        .replaceAll("[", "")
+        .replaceAll("]", "");
+      if (rest) segments.push({ text: rest, match: false });
+      break;
+    }
+    if (open > cursor) {
+      segments.push({ text: snippet.slice(cursor, open), match: false });
+    }
+    const inner = snippet.slice(open + 1, close);
+    if (inner) segments.push({ text: inner, match: true });
+    cursor = close + 1;
+  }
+  return segments;
+}
+
+export function parseSnippetHighlights(
+  snippet: string,
+  query?: string,
+): SnippetSegment[] {
+  if (!snippet) return [];
+  const bracketed = parseBracketHighlights(snippet);
+  if (bracketed.some((seg) => seg.match) || !query?.trim()) return bracketed;
+  return highlightQueryTerms(snippet, query);
 }

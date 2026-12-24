@@ -9,7 +9,6 @@ import {
   partitionReviewQueue,
 } from "../src/store/reviewHelpers.ts";
 import { readOverlayDistFile } from "../src/index.ts";
-import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
   createInitialConsoleState,
   deriveConsoleModel,
@@ -23,10 +22,6 @@ import {
   createInitialDockState,
   reduceDockState,
 } from "../src/dock/dockMachine.ts";
-import {
-  collectNamespaces,
-  parseSnippetHighlights,
-} from "../src/state/search.ts";
 import { closePopoverDraft } from "../src/store/commands.ts";
 import type { PopoverSurface } from "../src/store/overlayStore.ts";
 import {
@@ -34,6 +29,9 @@ import {
   type OverlayAction,
   type OverlayTransport,
 } from "../src/transport.ts";
+import { parseSnippetHighlights } from "../src/workbench/domHighlight.ts";
+import { createCoalescedPoll } from "../src/workbench/hubDataClient.ts";
+import { collectNamespaces } from "../src/workbench/workbenchModel.ts";
 
 function makeSearchHit(id: string, namespace: string): SearchHit {
   return {

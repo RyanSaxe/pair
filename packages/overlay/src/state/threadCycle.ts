@@ -5,7 +5,7 @@
  */
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import type { RemoteEnrichedThread } from "../hooks/workbenchTypes.ts";
+import type { RemoteEnrichedThread } from "../workbench/workbenchModel.ts";
 import { notificationMatchesThread } from "./notifications.ts";
 
 export type UnreadJumpScope = "global" | "target";

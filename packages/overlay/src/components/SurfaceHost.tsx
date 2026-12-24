@@ -22,7 +22,9 @@ import type {
   BoxRect,
   ShieldPointerHandlers,
 } from "../hooks/useCommentMode.ts";
-import type { NotificationsController } from "../hooks/useNotifications.ts";
+import type { NotificationsController } from "../workbench/hubDataClient.ts";
+import { CommandSheet } from "../workbench/CommandSheet.tsx";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 import type { DockSlot, SafeInsets } from "../dock/dockGeometry.ts";
 import {
   IDLE_SURFACE,
@@ -52,7 +54,6 @@ import {
   uploadBinaryFile,
   type OverlayTransport,
 } from "../transport.ts";
-import { CommandSheet } from "./CommandSheet.tsx";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
 import { CompareModal } from "./CompareModal.tsx";
 import { DrawingStage } from "./DrawingStage.tsx";
@@ -91,6 +92,7 @@ export interface SurfaceHostProps {
   readonly transport: OverlayTransport;
   readonly runtime: OverlaySyncRuntime;
   readonly commands: OverlayCommands;
+  readonly workbenchStore: WorkbenchStore;
   readonly readOnlyNotes: boolean;
   readonly sendDisabledReason?: string;
   readonly sendIntents?: readonly SendIntentOption[];
@@ -326,18 +328,18 @@ function renderSheet(
     if (kind === "thread") props.onMarkThreadNotificationsRead(id);
     props.commands.openFeedbackItem(kind, id);
   };
+  const openKey = `${surface.initialTab ?? "default"}:${surface.initialThreadId ?? ""}:${surface.initialNotificationId ?? ""}`;
   return (
     <CommandSheet
-      key={`${surface.initialTab ?? "default"}:${surface.initialThreadId ?? ""}:${surface.initialNotificationId ?? ""}`}
+      key={openKey}
+      openKey={openKey}
+      workbenchStore={props.workbenchStore}
       artifactId={props.config.artifactId}
       artifactTitle={props.config.title}
       apiBase={props.config.apiBase}
       hubBase={props.hubBase}
       namespace={props.config.namespace}
       scopeLabel={props.config.scopeLabel}
-      revisionLabel={props.config.revisionLabel}
-      revisionHrefTemplate={props.config.revisionHrefTemplate}
-      hideRevisionFooter={props.config.hideRevisionFooter}
       initialTab={surface.initialTab}
       initialThreadId={surface.initialThreadId}
       initialNotificationId={surface.initialNotificationId}
@@ -348,8 +350,6 @@ function renderSheet(
       unreadThreadIds={state.unreadThreadIds}
       notifications={props.notifications.notifications}
       remoteThreads={props.notifications.remoteThreads}
-      onUpsertRemoteThread={props.notifications.upsertRemoteThread}
-      onRefreshThreads={props.notifications.refresh}
       hubsRefreshSignal={state.inboxSeq + state.hubsSeq}
       currentRoute={props.currentRoute}
       escapeHandlerRef={props.sheetEscapeRef}

@@ -6,7 +6,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
 import { Fragment, useRef } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
 import { useDropdownKeyboardFocus } from "../hooks/useSurfaceLifecycle.ts";
 import { isCoarsePointer } from "../viewport.ts";
 
