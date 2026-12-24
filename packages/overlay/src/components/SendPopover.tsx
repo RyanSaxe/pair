@@ -38,7 +38,10 @@ import {
   type DockSlot,
   type SafeInsets,
 } from "../dock/dockGeometry.ts";
-import { latestWakeFailure, UNDO_DELETE_DURATION_MS } from "../state/status.ts";
+import {
+  latestWakeFailure,
+  UNDO_DELETE_DURATION_MS,
+} from "../console/statusModel.ts";
 import { useOverlayStore } from "../store/overlayStore.ts";
 import {
   collectDocumentRouteTitles,

@@ -11,6 +11,11 @@ import {
 import { readOverlayDistFile } from "../src/index.ts";
 import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
+  createInitialConsoleState,
+  deriveConsoleModel,
+  reduceConsoleState,
+} from "../src/console/consoleMachine.ts";
+import {
   DOCK_ICON_PRIORITIES,
   partitionByPriority,
 } from "../src/dock/dockGeometry.ts";
@@ -445,4 +450,93 @@ void test("reduceDockState keeps overflow closed while folded or dragging and se
   });
   assert.equal(state.animatingFold, false);
   assert.deepEqual(state.settledSizes.bar, { w: 360, h: 42 });
+});
+
+void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and reply dismissal cleanly", () => {
+  let state = createInitialConsoleState();
+  assert.equal(state.drawerOpen, false);
+
+  // Opening drawer requires hasDrawer: true; run/earlier toggles bump morph tick
+  state = reduceConsoleState(state, {
+    type: "toggle_drawer",
+    hasDrawer: false,
+  });
+  assert.equal(state.drawerOpen, false);
+  state = reduceConsoleState(state, { type: "toggle_drawer", hasDrawer: true });
+  assert.equal(state.drawerOpen, true);
+  state = reduceConsoleState(state, {
+    type: "toggle_run",
+    runId: "run-2",
+    activeRunId: "run-1",
+  });
+  assert.equal(state.expandedRunId, "run-2");
+  state = reduceConsoleState(state, { type: "toggle_earlier" });
+  assert.equal(state.showEarlier, true);
+  assert.equal(state.drawerMorphTick, 2);
+
+  // Tucking collapses open drawer + copy fallback and resets run/earlier selection
+  state = reduceConsoleState(state, {
+    type: "set_copy_fallback",
+    key: "calm##",
+    text: "handoff",
+  });
+  state = reduceConsoleState(state, { type: "tuck", attentionKey: "calm##" });
+  assert.equal(state.drawerOpen, false);
+  assert.equal(state.copyFallback, null);
+  assert.equal(state.expandedRunId, undefined);
+  assert.equal(state.showEarlier, false);
+  assert.equal(state.tuckedForKey, "calm##");
+
+  // Untuck-and-open restores expanded state and opens drawer atomically
+  state = reduceConsoleState(state, {
+    type: "untuck_and_open",
+    attentionKey: "calm##",
+    hasDrawer: true,
+  });
+  assert.equal(state.tuckedForKey, null);
+  assert.equal(state.expandedForKey, "calm##");
+  assert.equal(state.drawerOpen, true);
+
+  // deriveConsoleModel reflects reply dismissal and suppresses tuck when shelves are visible
+  const model = deriveConsoleModel({
+    status: {
+      tone: "accent",
+      text: "Working · just now",
+      busy: true,
+      drawerEnabled: true,
+      runs: [
+        {
+          runId: "run-1",
+          label: "Agent",
+          state: "running",
+          startedAt: "2026-12-24T12:00:00Z",
+          updatedAt: "2026-12-24T12:00:00Z",
+          currentStep: "Working",
+          elapsed: { text: "just now", isJustNow: true },
+          recentSteps: [],
+        },
+      ],
+      secondaryLabel: "#1 replied ↗",
+      secondaryAction: { kind: "open_thread", threadId: "thr-1" },
+    },
+    pastRevision: null,
+    statusVisibility: "tucked",
+    state,
+  });
+  assert.equal(model.showDrawer, true);
+  assert.equal(model.tucked, false);
+  assert.ok(model.replyShelf !== null);
+
+  state = reduceConsoleState(state, {
+    type: "dismiss_reply",
+    key: model.replyShelf.key,
+  });
+  const afterDismiss = deriveConsoleModel({
+    status: model.primary,
+    pastRevision: null,
+    statusVisibility: "tucked",
+    state: reduceConsoleState(state, { type: "collapse" }),
+  });
+  assert.equal(afterDismiss.replyShelf, null);
+  assert.equal(afterDismiss.showDrawer, false);
 });

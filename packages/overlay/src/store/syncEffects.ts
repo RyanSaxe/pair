@@ -20,19 +20,18 @@ import {
   notifyLiveOutlineUpdate,
 } from "../lib/navigation.ts";
 import {
-  deriveCalmLiveStatus,
-  nextRunsMinuteBoundaryMs,
-} from "../state/consoleModel.ts";
+  nextCalmClockDelayMs,
+  SENT_TOAST_DURATION_MS,
+  UNDO_DELETE_DURATION_MS,
+  type UndoDeleteToast,
+} from "../console/statusModel.ts";
 import { notifyBackgroundAgentReply } from "../state/desktopNotifications.ts";
 import {
   latestSubmissionReplyId,
-  SENT_TOAST_DURATION_MS,
   threadLatestAgentReplyKey,
-  UNDO_DELETE_DURATION_MS,
   writeSeenState,
   type SeenRepliesState,
-  type UndoDeleteToast,
-} from "../state/status.ts";
+} from "../state/notifications.ts";
 import { writeStorageString } from "../state/storage.ts";
 import {
   installArtifactBridge,
@@ -480,14 +479,7 @@ function handleServerEvent(rt: SyncInternals, event: ServerEvent): void {
 function scheduleCalmClock(rt: SyncInternals): void {
   const st = rt.store.getState();
   const now = Date.now();
-  const minuteDelay = nextRunsMinuteBoundaryMs(st.feedback, now);
-  const doneSummary =
-    minuteDelay === null ? deriveCalmLiveStatus(st.feedback, now) : null;
-  const delayMs =
-    minuteDelay ??
-    (doneSummary?.kind === "done"
-      ? (doneSummary.drainRemainingMs ?? null)
-      : null);
+  const delayMs = nextCalmClockDelayMs(st.feedback, now);
   const staleClock = now - st.calmNowMs > 500;
   clearTimerKey(rt, "calm");
   if (delayMs === null && !staleClock) return;

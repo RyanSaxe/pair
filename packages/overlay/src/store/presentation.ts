@@ -26,14 +26,14 @@ import {
   normalizeRoutePath,
   stripRevisionQuery,
 } from "../route.ts";
-import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   buildIdleStatusPill,
-  latestSubmissionReplyId,
   selectStatusPill,
   type StatusBanner,
   type StatusPillModel,
-} from "../state/status.ts";
+} from "../console/statusModel.ts";
+import { latestSubmissionReplyId } from "../state/notifications.ts";
+import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import { readStorageJson, writeStorageJson } from "../state/storage.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import {

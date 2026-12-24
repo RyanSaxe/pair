@@ -6,7 +6,12 @@ import type {
   NotificationCategory,
   NotificationItem,
 } from "@ryansaxe/pair-protocol";
-import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  DeliveryReceipt,
+  FeedbackState,
+  OverlayConfig,
+  Thread,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   readEnum,
   readList,
@@ -14,6 +19,8 @@ import {
   readStringOr,
   toRecord,
 } from "../lib/decode.ts";
+import type { WakeRetryRequest } from "../transport.ts";
+import { readStorageJson, writeStorageJson } from "./storage.ts";
 
 export function resolveHubBase(
   config: Pick<OverlayConfig, "hubBase" | "apiBase">,
@@ -167,4 +174,116 @@ export function parseNotificationListPayload(
 ): NotificationItem[] | null {
   const list = Array.isArray(raw) ? raw : toRecord(raw)?.items;
   return Array.isArray(list) ? readList(list, parseNotificationItem) : null;
+}
+
+// ── Seen replies & delivery receipts ──
+
+export interface SeenRepliesState {
+  threads: Record<string, string>;
+  submissionReplyId: string | null;
+}
+
+export function threadLatestAgentReplyKey(thread: Thread): string | null {
+  let count = 0;
+  let lastId = "";
+  let lastAt = "";
+  for (const msg of thread.messages) {
+    if (msg.author === "agent") {
+      count += 1;
+      lastId = msg.id;
+      lastAt = msg.createdAt;
+    }
+  }
+  return count > 0 ? `${count}:${lastId}:${lastAt}` : null;
+}
+
+export const latestSubmissionReplyId = (
+  feedback: FeedbackState,
+): string | null =>
+  feedback.submissions.toReversed().find((s) => s.reply)?.reply?.id ?? null;
+
+export function readSeenState(artifactId: string): SeenRepliesState {
+  const rec = toRecord(
+    readStorageJson("session", `pair-mcp:seen:${artifactId}`),
+  );
+  if (!rec) return { threads: {}, submissionReplyId: null };
+  const threads: Record<string, string> = {};
+  for (const [k, v] of Object.entries(toRecord(rec.threads) ?? {})) {
+    if (typeof v === "string") threads[k] = v;
+  }
+  return {
+    threads,
+    submissionReplyId:
+      typeof rec.submissionReplyId === "string" ? rec.submissionReplyId : null,
+  };
+}
+
+export function writeSeenState(
+  artifactId: string,
+  next: SeenRepliesState,
+): void {
+  writeStorageJson("session", `pair-mcp:seen:${artifactId}`, next);
+}
+
+function patchThreadDelivery(
+  thread: Thread,
+  receipt: DeliveryReceipt,
+  messageId?: string,
+): Thread {
+  const idx = messageId
+    ? thread.messages.findIndex((m) => m.id === messageId)
+    : thread.messages.findLastIndex((m) => m.author === "reviewer");
+  if (idx === -1) return thread;
+  return {
+    ...thread,
+    messages: thread.messages.map((m, i) =>
+      i === idx ? { ...m, delivery: receipt } : m,
+    ),
+  };
+}
+
+export function applyDeliveryEvent(
+  prev: FeedbackState,
+  target: WakeRetryRequest,
+  receipt: DeliveryReceipt,
+): FeedbackState {
+  const patched: FeedbackState =
+    target.targetKind === "submission"
+      ? {
+          ...prev,
+          submissions: prev.submissions.map((sub) =>
+            sub.id === target.targetId ? { ...sub, delivery: receipt } : sub,
+          ),
+        }
+      : {
+          ...prev,
+          threads: prev.threads.map((thread) =>
+            thread.id === target.targetId
+              ? patchThreadDelivery(thread, receipt, target.messageId)
+              : thread,
+          ),
+        };
+  const failed =
+    receipt.state === "wake_failed" || receipt.state === "wake_unavailable";
+  return failed &&
+    patched.status?.targetId === target.targetId &&
+    patched.status.text === "Waiting for agent…"
+    ? { ...patched, status: undefined }
+    : patched;
+}
+
+export function computeUnreadThreadIds(
+  feedback: FeedbackState,
+  seenThreadReplyKeys: Readonly<Record<string, string>>,
+  openThreadId?: string | null,
+): Set<string> {
+  const unread = new Set<string>();
+  for (const thread of feedback.threads) {
+    if (thread.id === openThreadId || !thread.unread) continue;
+    const key = threadLatestAgentReplyKey(thread);
+    if (key === null || seenThreadReplyKeys[thread.id] !== key) {
+      unread.add(thread.id);
+    }
+  }
+  return unread;
 }

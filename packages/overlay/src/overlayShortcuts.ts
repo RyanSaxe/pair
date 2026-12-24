@@ -30,6 +30,8 @@ export interface OverlayShortcutHandlers {
   readonly onEscape?: () => boolean;
   readonly onToggleSheet: () => void;
   readonly onToggleFolded: () => void;
+  readonly onToggleConsoleDrawer?: () => void;
+  readonly onToggleConsoleTuck?: () => void;
   readonly onToggleOrientation?: () => void;
   readonly onToggleShortcuts?: () => void;
   readonly onToggleComment?: () => void;
@@ -130,12 +132,6 @@ function consumeKey(event: KeyboardEvent, action: () => void): boolean {
   return true;
 }
 
-function emitConsoleShortcut(action: "toggle_drawer" | "toggle_tuck"): void {
-  window.dispatchEvent(
-    new CustomEvent("pair-overlay:console-shortcut", { detail: { action } }),
-  );
-}
-
 function handleEscapeKey(
   event: KeyboardEvent,
   opts: OverlayShortcutHandlers,
@@ -219,12 +215,12 @@ function resolveIdleSingleKeyAction(
   if (event.shiftKey) {
     if (lower === "h") return opts.onToggleFolded;
     if (lower === "o") return opts.onToggleOrientation ?? null;
-    if (lower === "w") return () => emitConsoleShortcut("toggle_tuck");
+    if (lower === "w") return opts.onToggleConsoleTuck ?? null;
     return null;
   }
   const map: Record<string, (() => void) | undefined> = {
     h: opts.onToggleFolded,
-    w: () => emitConsoleShortcut("toggle_drawer"),
+    w: opts.onToggleConsoleDrawer,
     j: opts.onToggleSwitcher,
     c: opts.onToggleComment,
     s: opts.onToggleCapture,

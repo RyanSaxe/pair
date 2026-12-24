@@ -1,9 +1,9 @@
 /**
- * Subcomponents for the Unified Top-Edge Console: action chips, run drawer rows
- * and timelines, attached hairline shelves, and offline/copy fallback panels.
+ * Expandable run list, step timelines, attached hairline shelves, smooth
+ * FoldShelf wrapper, action chips, and copy-fallback panel for TopEdgeConsole.
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   ArrowUpRight,
   BellRing,
@@ -17,28 +17,40 @@ import type {
   DeliveryReceipt,
   LiveRunStep,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { CopyActionButton } from "../components/OverlayControls.tsx";
 import { useFoldPresence } from "../hooks/surfaceMotion.ts";
-import { CopyActionButton } from "./OverlayControls.tsx";
-import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import {
-  formatUpdatedAgo,
+  usePingRun,
+  useTrackedShelfSlots,
+} from "../hooks/useConsoleLifecycle.ts";
+import { formatUpdatedAgo } from "../state/timeFormat.ts";
+import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
+import type { WakeRetryRequest } from "../transport.ts";
+import {
   isRunCurrentlyOpen,
   isRunJumpable,
   resolveChipClass,
   resolveRunFreshness,
-  type CalmRunSummary,
   type ReplyShelfData,
-  type RunFreshness,
-} from "../state/consoleModel.ts";
+} from "./consoleMachine.ts";
 import type {
+  CalmRunSummary,
   StatusPillAction,
+  StatusPillModel,
   StatusPillTone,
   StatusShelfItem,
-} from "../state/status.ts";
-import type { WakeRetryRequest } from "../transport.ts";
+} from "./statusModel.ts";
 
-const PING_CONFIRM_MS = 2500;
 const SHELF_FOLD_MS = 190;
+
+export interface ConsoleItemActions {
+  readonly onStatusAction: (action: StatusPillAction) => void;
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly onCopyFallback: (text: string) => void;
+}
 
 function formatStepClock(iso: string): string {
   const ms = Date.parse(iso);
@@ -58,31 +70,41 @@ function resolveStepState(
   return isLast ? "running" : "done";
 }
 
-export function CopyChip(props: {
-  readonly text: string;
-  readonly label: string;
+export function StatusPips(props: {
+  readonly busy?: boolean;
   readonly tone: StatusPillTone;
-  readonly primary?: boolean;
-  readonly onFallback?: (text: string) => void;
-}): ReactElement {
+}): ReactElement | null {
+  if (props.busy) return null;
+  return <span className="tec-dot" data-tone={props.tone} aria-hidden="true" />;
+}
+
+export function FoldShelf<T>(props: {
+  readonly value: T | null;
+  readonly animateOnMount?: boolean;
+  readonly onExited?: () => void;
+  readonly render: (value: T) => ReactElement;
+}): ReactElement | null {
+  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS, {
+    animateOnMount: props.animateOnMount,
+    onExited: props.onExited,
+  });
+  if (!mounted || value === null) return null;
   return (
-    <CopyActionButton
-      text={props.text}
-      label={props.label}
-      className={resolveChipClass(props.tone, { primary: props.primary })}
-      iconSize={12}
-      showIdleIcon
-      onFallback={props.onFallback}
-    />
+    <div
+      className="tec-fold-shelf"
+      data-open={open ? "true" : "false"}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
+    >
+      <div className="tec-fold-shelf-inner">{props.render(value)}</div>
+    </div>
   );
 }
 
-export function RetryChip(props: {
+function RetryChip(props: {
   readonly target: WakeRetryRequest;
   readonly tone: StatusPillTone;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly onRetryWake: ConsoleItemActions["onRetryWake"];
 }): ReactElement {
   const [retrying, setRetrying] = useState(false);
   return (
@@ -103,12 +125,99 @@ export function RetryChip(props: {
   );
 }
 
-export function StatusPips(props: {
-  readonly busy?: boolean;
-  readonly tone: StatusPillTone;
+function ActionChip(props: {
+  readonly item: StatusShelfItem;
+  readonly onStatusAction: ConsoleItemActions["onStatusAction"];
 }): ReactElement | null {
-  if (props.busy) return null;
-  return <span className="tec-dot" data-tone={props.tone} aria-hidden="true" />;
+  const { item, onStatusAction } = props;
+  if (!item.actionLabel || !item.action) return null;
+  const { action } = item;
+  return (
+    <button
+      type="button"
+      className={resolveChipClass(item.tone, {
+        primary: item.actionTone === "accent" && item.tone === "danger",
+        actionTone: item.actionTone,
+      })}
+      onClick={() => onStatusAction(action)}
+    >
+      {item.actionLabel}
+    </button>
+  );
+}
+
+export function StatusActionButtons(props: {
+  readonly item: StatusShelfItem;
+  readonly actions: ConsoleItemActions;
+}): ReactElement {
+  const { item, actions } = props;
+  const dismissKey = actions.onDismissWake ? item.dismissKey : undefined;
+  return (
+    <>
+      {item.retryTarget && (
+        <RetryChip
+          target={item.retryTarget}
+          tone={item.tone}
+          onRetryWake={actions.onRetryWake}
+        />
+      )}
+      {item.copyText && (
+        <CopyActionButton
+          text={item.copyText}
+          label={item.copyLabel ?? "Copy"}
+          className={resolveChipClass(item.tone, {
+            primary: item.tone === "danger",
+          })}
+          iconSize={12}
+          showIdleIcon
+          onFallback={item.copyFallback ? actions.onCopyFallback : undefined}
+        />
+      )}
+      <ActionChip item={item} onStatusAction={actions.onStatusAction} />
+      {dismissKey && actions.onDismissWake && (
+        <button
+          type="button"
+          className="tec-ic-btn"
+          aria-label="Dismiss notice"
+          onClick={() => actions.onDismissWake?.(dismissKey)}
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </>
+  );
+}
+
+function PingRunButton(props: {
+  readonly runId: string;
+  readonly label: string;
+  readonly onPingRun: (runId: string) => Promise<void> | void;
+}): ReactElement {
+  const { phase, trigger } = usePingRun(props.runId, props.onPingRun);
+  const pinged = phase === "pinged";
+  return (
+    <button
+      type="button"
+      className="tec-ping-btn"
+      data-ping-run={props.runId}
+      data-pinged={pinged ? "true" : undefined}
+      disabled={phase === "sending"}
+      aria-label={
+        pinged ? `Pinged ${props.label}` : `Quietly ping ${props.label}`
+      }
+      title={pinged ? "Pinged agent" : "Quietly ping agent"}
+      onClick={trigger}
+    >
+      {pinged ? (
+        <>
+          <Check size={12} aria-hidden="true" />
+          <span>Pinged</span>
+        </>
+      ) : (
+        <BellRing size={13} aria-hidden="true" />
+      )}
+    </button>
+  );
 }
 
 function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
@@ -138,99 +247,6 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
         );
       })}
     </ol>
-  );
-}
-
-function PingRunButton(props: {
-  readonly runId: string;
-  readonly label: string;
-  readonly onPingRun: (runId: string) => Promise<void> | void;
-}): ReactElement {
-  const [phase, setPhase] = useState<"idle" | "sending" | "pinged">("idle");
-  const timerRef = useRef<number | null>(null);
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
-  const handleClick = (event: { stopPropagation: () => void }): void => {
-    event.stopPropagation();
-    if (phase === "sending") return;
-    setPhase("sending");
-    void Promise.resolve(props.onPingRun(props.runId)).then(
-      () => {
-        setPhase("pinged");
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setPhase("idle");
-        }, PING_CONFIRM_MS);
-      },
-      () => setPhase("idle"),
-    );
-  };
-  return (
-    <button
-      type="button"
-      className="tec-ping-btn"
-      data-ping-run={props.runId}
-      data-pinged={phase === "pinged" ? "true" : undefined}
-      disabled={phase === "sending"}
-      aria-label={
-        phase === "pinged"
-          ? `Pinged ${props.label}`
-          : `Quietly ping ${props.label}`
-      }
-      title={phase === "pinged" ? "Pinged agent" : "Quietly ping agent"}
-      onClick={handleClick}
-    >
-      {phase === "pinged" ? (
-        <>
-          <Check size={12} aria-hidden="true" />
-          <span>Pinged</span>
-        </>
-      ) : (
-        <BellRing size={13} aria-hidden="true" />
-      )}
-    </button>
-  );
-}
-
-function RunRowCopy(props: {
-  readonly run: CalmRunSummary;
-  readonly freshness: RunFreshness;
-  readonly nowMs?: number;
-  readonly showTimeline: boolean;
-}): ReactElement {
-  const { run, freshness, nowMs, showTimeline } = props;
-  const updatedLabel =
-    run.state === "running" ? formatUpdatedAgo(run.updatedAt, nowMs) : "";
-  const showStep = Boolean(run.currentStep && !showTimeline);
-  return (
-    <span className="tec-run-copy">
-      <span className="tec-run-head">
-        <span className="tec-run-title">{run.label}</span>
-        <span className="tec-run-time">{run.elapsed.text}</span>
-      </span>
-      {(updatedLabel || showStep) && (
-        <span className="tec-run-sub">
-          {updatedLabel && (
-            <span className="tec-run-fresh" data-freshness={freshness}>
-              {updatedLabel}
-            </span>
-          )}
-          {updatedLabel && showStep && (
-            <span className="tec-run-sub-sep" aria-hidden="true">
-              ·
-            </span>
-          )}
-          {showStep && (
-            <span className="tec-run-sub-text">{run.currentStep}</span>
-          )}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -278,6 +294,56 @@ function RunStateGlyph(props: {
   );
 }
 
+function RunRowBody(props: {
+  readonly run: CalmRunSummary;
+  readonly freshness: "fresh" | "aging" | "stale";
+  readonly nowMs: number;
+  readonly showTimeline: boolean;
+  readonly jumpable: boolean;
+  readonly currentlyOpen: boolean;
+  readonly canToggle: boolean;
+}): ReactElement {
+  const { run, freshness, nowMs, showTimeline, jumpable } = props;
+  const updatedLabel =
+    run.state === "running" ? formatUpdatedAgo(run.updatedAt, nowMs) : "";
+  const showStep = Boolean(run.currentStep && !showTimeline);
+  return (
+    <>
+      <span className="tec-run-glyph" aria-hidden="true">
+        <RunStateGlyph state={run.state} />
+      </span>
+      <span className="tec-run-copy">
+        <span className="tec-run-head">
+          <span className="tec-run-title">{run.label}</span>
+          <span className="tec-run-time">{run.elapsed.text}</span>
+        </span>
+        {(updatedLabel || showStep) && (
+          <span className="tec-run-sub">
+            {updatedLabel && (
+              <span className="tec-run-fresh" data-freshness={freshness}>
+                {updatedLabel}
+              </span>
+            )}
+            {updatedLabel && showStep && (
+              <span className="tec-run-sub-sep" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {showStep && (
+              <span className="tec-run-sub-text">{run.currentStep}</span>
+            )}
+          </span>
+        )}
+      </span>
+      <RunRowTrailing
+        jumpable={jumpable}
+        currentlyOpen={props.currentlyOpen}
+        expandable={!jumpable && props.canToggle}
+      />
+    </>
+  );
+}
+
 function buildRunRowClasses(opts: {
   readonly jumpable: boolean;
   readonly done: boolean;
@@ -293,40 +359,13 @@ function buildRunRowClasses(opts: {
     .join(" ");
 }
 
-function RunRowButton(props: {
-  readonly run: CalmRunSummary;
-  readonly interactive: boolean;
-  readonly jumpable: boolean;
-  readonly expanded: boolean;
-  readonly rowClasses: string;
-  readonly inner: ReactElement;
-  readonly onToggle: () => void;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
-}): ReactElement {
-  if (!props.interactive) {
-    return <div className={props.rowClasses}>{props.inner}</div>;
-  }
-  return (
-    <button
-      type="button"
-      className={props.rowClasses}
-      aria-expanded={props.jumpable ? undefined : props.expanded}
-      onClick={() =>
-        props.jumpable ? props.onOpenRun(props.run) : props.onToggle()
-      }
-    >
-      {props.inner}
-    </button>
-  );
-}
-
-export function RunRow(props: {
+function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
   readonly canToggle: boolean;
   readonly openThreadId?: string | null;
-  readonly staleRunMinutes?: number;
-  readonly nowMs?: number;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
   readonly onToggle: () => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
@@ -339,7 +378,7 @@ export function RunRow(props: {
   const showTimeline = hasTimeline && expanded;
   const freshness = resolveRunFreshness(
     run,
-    props.staleRunMinutes ?? 0,
+    props.staleRunMinutes,
     props.nowMs,
   );
   const rowClasses = buildRunRowClasses({
@@ -347,37 +386,32 @@ export function RunRow(props: {
     done: run.state === "done",
     interactive,
   });
-  const inner = (
-    <>
-      <span className="tec-run-glyph" aria-hidden="true">
-        <RunStateGlyph state={run.state} />
-      </span>
-      <RunRowCopy
-        run={run}
-        freshness={freshness}
-        nowMs={props.nowMs}
-        showTimeline={showTimeline}
-      />
-      <RunRowTrailing
-        jumpable={jumpable}
-        currentlyOpen={currentlyOpen}
-        expandable={!jumpable && canToggle}
-      />
-    </>
+  const body = (
+    <RunRowBody
+      run={run}
+      freshness={freshness}
+      nowMs={props.nowMs}
+      showTimeline={showTimeline}
+      jumpable={jumpable}
+      currentlyOpen={currentlyOpen}
+      canToggle={canToggle}
+    />
   );
   return (
     <div className="tec-run-group">
       <div className="tec-run-row-shell">
-        <RunRowButton
-          run={run}
-          interactive={interactive}
-          jumpable={jumpable}
-          expanded={expanded}
-          rowClasses={rowClasses}
-          inner={inner}
-          onToggle={props.onToggle}
-          onOpenRun={props.onOpenRun}
-        />
+        {interactive ? (
+          <button
+            type="button"
+            className={rowClasses}
+            aria-expanded={jumpable ? undefined : expanded}
+            onClick={() => (jumpable ? props.onOpenRun(run) : props.onToggle())}
+          >
+            {body}
+          </button>
+        ) : (
+          <div className={rowClasses}>{body}</div>
+        )}
         {freshness === "stale" && props.onPingRun && (
           <PingRunButton
             runId={run.runId}
@@ -401,73 +435,7 @@ export function RunRow(props: {
   );
 }
 
-function ActionButton(props: {
-  readonly item: StatusShelfItem;
-  readonly onStatusAction: (action: StatusPillAction) => void;
-}): ReactElement | null {
-  const { item, onStatusAction } = props;
-  if (!item.actionLabel || !item.action) return null;
-  const action = item.action;
-  return (
-    <button
-      type="button"
-      className={resolveChipClass(item.tone, {
-        primary: item.actionTone === "accent" && item.tone === "danger",
-        actionTone: item.actionTone,
-      })}
-      onClick={() => onStatusAction(action)}
-    >
-      {item.actionLabel}
-    </button>
-  );
-}
-
-export function StatusActionButtons(props: {
-  readonly item: StatusShelfItem;
-  readonly onStatusAction: (action: StatusPillAction) => void;
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-  readonly onCopyFallback: (text: string) => void;
-}): ReactElement {
-  const { item, onStatusAction, onDismissWake, onRetryWake, onCopyFallback } =
-    props;
-  const dismissKey = onDismissWake ? item.dismissKey : undefined;
-  return (
-    <>
-      {item.retryTarget && (
-        <RetryChip
-          target={item.retryTarget}
-          tone={item.tone}
-          onRetryWake={onRetryWake}
-        />
-      )}
-      {item.copyText && (
-        <CopyChip
-          text={item.copyText}
-          label={item.copyLabel ?? "Copy"}
-          tone={item.tone}
-          primary={item.tone === "danger"}
-          onFallback={item.copyFallback ? onCopyFallback : undefined}
-        />
-      )}
-      <ActionButton item={item} onStatusAction={onStatusAction} />
-      {dismissKey && onDismissWake && (
-        <button
-          type="button"
-          className="tec-ic-btn"
-          aria-label="Dismiss notice"
-          onClick={() => onDismissWake(dismissKey)}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      )}
-    </>
-  );
-}
-
-export function OfflineDrawerBody(props: {
+function OfflineDrawerBody(props: {
   readonly copyText?: string;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
@@ -478,11 +446,12 @@ export function OfflineDrawerBody(props: {
       </p>
       {props.copyText && (
         <div className="tec-drawer-ft">
-          <CopyChip
+          <CopyActionButton
             text={props.copyText}
             label="Copy for agent"
-            tone="danger"
-            primary
+            className={resolveChipClass("danger", { primary: true })}
+            iconSize={12}
+            showIdleIcon
             onFallback={props.onCopyFallback}
           />
         </div>
@@ -491,37 +460,80 @@ export function OfflineDrawerBody(props: {
   );
 }
 
-export function FoldShelf<T>(props: {
-  readonly value: T | null;
-  readonly animateOnMount?: boolean;
-  readonly onExited?: () => void;
-  readonly render: (value: T) => ReactElement;
-}): ReactElement | null {
-  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS, {
-    animateOnMount: props.animateOnMount,
-    onExited: props.onExited,
-  });
-  if (!mounted || value === null) return null;
+export function RunDrawer(props: {
+  readonly status: StatusPillModel;
+  readonly expandedRunId: string | null | undefined;
+  readonly showEarlier: boolean;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
+  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
+  readonly onToggleEarlier: () => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+  readonly onCopyFallback: (text: string) => void;
+}): ReactElement {
+  const runs = props.status.runs ?? [];
+  const active = runs.filter((r) => r.state !== "done");
+  const done = runs.filter((r) => r.state === "done");
+  const primary = active.length > 0 ? active : done;
+  const earlier = active.length > 0 ? done : [];
+  const activeRunId =
+    props.expandedRunId === undefined
+      ? (primary[0]?.runId ?? null)
+      : props.expandedRunId;
+
+  const renderRow = (run: CalmRunSummary, solo: boolean): ReactElement => (
+    <RunRow
+      key={run.runId}
+      run={run}
+      expanded={solo || activeRunId === run.runId}
+      canToggle={!solo}
+      openThreadId={props.openThreadId}
+      staleRunMinutes={props.staleRunMinutes}
+      nowMs={props.nowMs}
+      onToggle={() =>
+        solo ? undefined : props.onToggleRun(run.runId, activeRunId)
+      }
+      onOpenRun={props.onOpenRun}
+      onPingRun={props.onPingRun}
+    />
+  );
+
   return (
-    <div
-      className="tec-fold-shelf"
-      data-open={open ? "true" : "false"}
-      aria-hidden={!open || undefined}
-      inert={!open || undefined}
-    >
-      <div className="tec-fold-shelf-inner">{props.render(value)}</div>
-    </div>
+    <section className="tec-drawer" aria-label="Agent activity">
+      {props.status.drawerOfflineHandoff ? (
+        <OfflineDrawerBody
+          copyText={props.status.copyText}
+          onCopyFallback={props.onCopyFallback}
+        />
+      ) : (
+        primary.map((run) => renderRow(run, primary.length === 1))
+      )}
+      {earlier.length > 0 && (
+        <div className="tec-earlier">
+          <button
+            type="button"
+            className="tec-earlier-btn"
+            aria-expanded={props.showEarlier}
+            onClick={props.onToggleEarlier}
+          >
+            <span>Earlier · {earlier.length}</span>
+            <ChevronDown size={13} aria-hidden="true" />
+          </button>
+          <FoldShelf
+            value={props.showEarlier ? earlier : null}
+            render={(rows) => <>{rows.map((run) => renderRow(run, false))}</>}
+          />
+        </div>
+      )}
+    </section>
   );
 }
 
 function ShelfRow(props: {
   readonly item: StatusShelfItem;
-  readonly onStatusAction: (action: StatusPillAction) => void;
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-  readonly onCopyFallback: (text: string) => void;
+  readonly actions: ConsoleItemActions;
 }): ReactElement {
   const { item } = props;
   const drainMs = item.drainDurationMs;
@@ -536,13 +548,7 @@ function ShelfRow(props: {
         <span className="tec-shelf-title">{item.text}</span>
       </div>
       <div className="tec-actions">
-        <StatusActionButtons
-          item={item}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={props.onCopyFallback}
-        />
+        <StatusActionButtons item={item} actions={props.actions} />
       </div>
       {drainMs !== undefined && drainMs > 0 && (
         <div className="tec-rail is-draining is-active" aria-hidden="true">
@@ -561,7 +567,7 @@ function ShelfRow(props: {
 function PastRevisionShelf(props: {
   readonly info: PastRevisionConsoleInfo;
   readonly solo?: boolean;
-  readonly onStatusAction: (action: StatusPillAction) => void;
+  readonly onStatusAction: ConsoleItemActions["onStatusAction"];
 }): ReactElement {
   const { info, solo, onStatusAction } = props;
   return (
@@ -622,7 +628,7 @@ function PastRevisionShelf(props: {
 
 function SecondaryReplyShelf(props: {
   readonly reply: ReplyShelfData;
-  readonly onStatusAction: (action: StatusPillAction) => void;
+  readonly onStatusAction: ConsoleItemActions["onStatusAction"];
   readonly onDismiss: () => void;
 }): ReactElement {
   const cleanLabel = props.reply.label.replace(/\s*↗\s*$/, "").trim();
@@ -657,62 +663,15 @@ function SecondaryReplyShelf(props: {
   );
 }
 
-interface TrackedShelfSlot {
-  readonly key: string;
-  readonly animateOnMount: boolean;
-}
-
-function shelfItemKey(item: StatusShelfItem): string {
-  return item.dismissKey ?? `${item.tone}:${item.text}`;
-}
-
-function mergeTrackedShelfSlots(
-  prev: readonly TrackedShelfSlot[],
-  shelves: readonly StatusShelfItem[],
-): readonly TrackedShelfSlot[] | null {
-  const existing = new Set(prev.map((slot) => slot.key));
-  const additions: TrackedShelfSlot[] = [];
-  for (const item of shelves) {
-    const key = shelfItemKey(item);
-    if (!existing.has(key)) {
-      existing.add(key);
-      additions.push({ key, animateOnMount: true });
-    }
-  }
-  if (additions.length === 0) return null;
-  return [...prev, ...additions];
-}
-
 export function ConsoleShelves(props: {
   readonly hasPrimary: boolean;
   readonly shelves: readonly StatusShelfItem[];
   readonly pastRevision: PastRevisionConsoleInfo | null;
   readonly replyShelf: ReplyShelfData | null;
   readonly onDismissReply: (key: string) => void;
-  readonly onStatusAction: (action: StatusPillAction) => void;
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-  readonly onCopyFallback: (text: string) => void;
+  readonly actions: ConsoleItemActions;
 }): ReactElement {
-  const [shelfSlots, setShelfSlots] = useState<readonly TrackedShelfSlot[]>(
-    () =>
-      props.shelves.map((item) => ({
-        key: shelfItemKey(item),
-        animateOnMount: false,
-      })),
-  );
-  const mergedSlots = mergeTrackedShelfSlots(shelfSlots, props.shelves);
-  if (mergedSlots !== null) setShelfSlots(mergedSlots);
-  const activeSlots = mergedSlots ?? shelfSlots;
-  const activeByKey = new Map(
-    props.shelves.map((item) => [shelfItemKey(item), item]),
-  );
-  const pruneShelfSlot = (key: string): void => {
-    setShelfSlots((prev) => prev.filter((slot) => slot.key !== key));
-  };
-
+  const { slots, activeByKey, prune } = useTrackedShelfSlots(props.shelves);
   return (
     <>
       <FoldShelf
@@ -721,7 +680,7 @@ export function ConsoleShelves(props: {
           <PastRevisionShelf
             info={info}
             solo={!props.hasPrimary}
-            onStatusAction={props.onStatusAction}
+            onStatusAction={props.actions.onStatusAction}
           />
         )}
       />
@@ -730,26 +689,18 @@ export function ConsoleShelves(props: {
         render={(reply) => (
           <SecondaryReplyShelf
             reply={reply}
-            onStatusAction={props.onStatusAction}
+            onStatusAction={props.actions.onStatusAction}
             onDismiss={() => props.onDismissReply(reply.key)}
           />
         )}
       />
-      {activeSlots.map((slot) => (
+      {slots.map((slot) => (
         <FoldShelf
           key={slot.key}
           value={activeByKey.get(slot.key) ?? null}
           animateOnMount={slot.animateOnMount}
-          onExited={() => pruneShelfSlot(slot.key)}
-          render={(item) => (
-            <ShelfRow
-              item={item}
-              onStatusAction={props.onStatusAction}
-              onDismissWake={props.onDismissWake}
-              onRetryWake={props.onRetryWake}
-              onCopyFallback={props.onCopyFallback}
-            />
-          )}
+          onExited={() => prune(slot.key)}
+          render={(item) => <ShelfRow item={item} actions={props.actions} />}
         />
       ))}
     </>

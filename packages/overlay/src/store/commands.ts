@@ -38,7 +38,7 @@ import {
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
-import type { StatusPillAction } from "../state/status.ts";
+import type { StatusPillAction } from "../console/statusModel.ts";
 import type { OverlayTransport } from "../transport.ts";
 import {
   aliasItemKey,

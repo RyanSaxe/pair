@@ -20,13 +20,13 @@ import type {
   Thread,
   ThreadMessage,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import type { UndoDeleteToast } from "../console/statusModel.ts";
 import {
   applyDeliveryEvent,
   computeUnreadThreadIds,
   readSeenState,
   type SeenRepliesState,
-  type UndoDeleteToast,
-} from "../state/status.ts";
+} from "../state/notifications.ts";
 import { readStorageString } from "../state/storage.ts";
 import {
   reduceSurface,

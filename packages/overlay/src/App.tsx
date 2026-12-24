@@ -19,7 +19,8 @@ import {
   OverlayInteractionBoxes,
   SurfaceHost,
 } from "./components/SurfaceHost.tsx";
-import { TopEdgeConsole } from "./components/TopEdgeConsole.tsx";
+import { createConsoleStore } from "./console/consoleMachine.ts";
+import { TopEdgeConsole } from "./console/TopEdgeConsole.tsx";
 import * as stageOps from "./drawing/stageSession.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
@@ -393,6 +394,7 @@ function createAppController(deps: AppControllerDeps) {
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [kernel] = useState(() => createOverlayKernel(props));
   const [dockStore] = useState(() => createDockStore(props.config.artifactId));
+  const [consoleStore] = useState(() => createConsoleStore());
   const { store, runtime, commands } = kernel;
   const state = useSyncExternalStore(
     store.subscribe,
@@ -671,6 +673,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onEscape: handleEscape,
     onToggleSheet: ctrl.toggleSheet,
     onToggleFolded: () => dockStore.dispatch({ type: "toggle_folded" }),
+    onToggleConsoleDrawer: () => consoleStore.triggerShortcut("toggle_drawer"),
+    onToggleConsoleTuck: () => consoleStore.triggerShortcut("toggle_tuck"),
     onToggleOrientation: toggleDockSlotEdge,
     onToggleShortcuts: ctrl.toggleShortcuts,
     onToggleComment: () => {
@@ -820,11 +824,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onMarkThreadNotificationsRead={ctrl.markMatchingNotificationsRead}
         />
         <TopEdgeConsole
+          consoleStore={consoleStore}
           status={pres.consoleStatus}
           idleStatus={derived.idleStatus}
           pastRevision={pres.pastRevision}
           hidden={pres.hideConsole}
-          openThreadId={state.effectiveOpenThreadId}
           onStatusAction={(action) =>
             commands.handleStatusPillAction(action, {
               onCancelPick: () => store.patch({ pickMode: false }),
