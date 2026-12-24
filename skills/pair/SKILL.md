@@ -29,13 +29,13 @@ with this skill, follow the reviewer's.
 
 ## Start a session
 
-1. Call `create_collection` with `providerId: "pair"` and a `title` as soon as
-   you can say what the task is in one sentence. When you cannot, ask in the
-   chat first.
+1. Call `create_collection` with `providerId: "pair"` and a short `title` (at
+   most 60 characters) as soon as you can say what the task is in one sentence.
+   When you cannot, ask in the chat first.
 2. Give the returned `url`, and `phoneUrl` when there is one, to the reviewer in
    one short line.
-3. Publish Agreed and the list of round 1's pages before you research, build, or
-   write anything.
+3. Start in `phase: "iterate"`. Publish Agreed and the list of round 1's pages
+   before you research, build, or write anything.
 
 Once the session is running, ask every question on a page or in a thread. Do not
 stop to wait for an answer in the terminal.
@@ -57,18 +57,22 @@ before you rely on it, and never treat one as approval for this session's work.
 ## Run a round
 
 Cover what the reviewer can judge in one sitting. Put the decisions that matter
-most first, with anything they depend on. Give each topic its own page. Do not
-add a summary page, because Agreed is the summary.
+most first, with anything they depend on. Split distinct topics into separate
+focused pages instead of publishing one long mega-page. Lead each page with
+diagrams, code diffs, or comparison tables instead of walls of prose. Do not add
+a summary page, because Agreed is the summary.
 
 1. Before you research, build, or write anything, call `update_collection` once
    with the new `round` number, `metadata: { agreed: { task, items } }`, and
    `pages`. Set `status: "started"` on the first page you begin immediately and
    `status: "pending"` on each remaining page. Number each round one higher than
    the last, and do not overwrite pages the reviewer already answered.
-2. Call `set_status` with `targetId: collectionId`, `runId` set to the active
-   page ID, and a short `text` when you start each page, and update at least
-   every five minutes until the round is finished. Report only work that is
-   happening now.
+2. Call `set_status` with `targetId: collectionId`, a scoped `runId` per
+   parallel page, thread, or work item, `state: "running"`, and a concrete
+   `text` describing the current step (such as researching, running tests, or
+   drafting a specific page). Include a rough ETA in `text` whenever a slow
+   build, test suite, or subagent swarm starts, and update at least every five
+   minutes until the work finishes. Report only work that is happening now.
 3. Publish each page with `create_artifact` as soon as it is finished and
    checked against `writing.md`, instead of holding completed pages back until
    the whole round finishes.
@@ -76,14 +80,29 @@ add a summary page, because Agreed is the summary.
    what changed, and end your turn.
 
 Deliver good work quickly, and do not state anything you have not checked.
-Settle routine details from the project yourself, and ask only what the project
-cannot tell you. Do not ask the reviewer to approve the task or a
-recommendation.
+
+## Ask vs. settle
+
+Collaborate with the reviewer rather than dictating unsettled choices:
+
+- **Ask with a `Decision`:** Put real trade-offs, product behavior choices, UX
+  options, and architecture forks into `Decision` controls. Write neutral prose
+  above each `Decision` so you never state an unsettled choice as already
+  decided, and leave `defaultValue` unset.
+- **Settle yourself:** Decide routine or mechanical implementation details from
+  the project yourself (such as naming, helper layout, or standard error
+  handling), and note them briefly without a `Decision`.
+- **Show real visual proof:** For every visual or UI choice, show real rendered
+  screenshots or a clickable prototype built in a scratch directory or separate
+  git worktree. Never use fake mocks, ASCII drawings, or prose walls to stand in
+  for an interface.
+- Do not ask the reviewer to approve the task statement or a single obvious
+  recommendation.
 
 ## Change the project only with approval
 
-Edit the project only for work the reviewer approved. The reviewer approves work
-in one of three ways:
+Never edit repository files during `iterate` or `plan`. Edit the project only
+for work the reviewer approved in one of three ways:
 
 - a feedback batch with `intent: "build"` or `intent: "build-from-plan"`
 - a feedback batch with `intent: "start-proposal"`
@@ -122,11 +141,15 @@ Change the phase with `update_collection` and `metadata: { phase }`.
 - `plan`: publish a plan someone can build from without the earlier rounds.
 - `build`: build approved work and publish pages that prove it works.
 
+Stay in `phase: "iterate"` until the reviewer settles every open choice or
+explicitly asks for a plan. Never transition to `phase: "plan"` on your own with
+unanswered decisions, and never pick options on the reviewer's behalf unless the
+reviewer explicitly asked you to decide.
+
 ### Write a plan
 
-Write a plan when the reviewer asks for one, or when you know enough to write
-one. Settle every open question first. Take the option you recommended for each
-decision still open, and say on Agreed that you chose it.
+Write a plan only after the reviewer settles every open choice or explicitly
+asks for a plan.
 
 A good plan covers:
 
@@ -142,9 +165,9 @@ Include every alignment about the work. Include code only where the code itself
 was decided. Leave out what any competent engineer would do anyway.
 
 Publish every plan page without a `Decision`, and then call `update_collection`
-with `metadata: { phase: "plan" }`. The call fails while a page still has a
-`Decision`. On success it returns `planUrl` and `handoffPrompt`. Build only
-after the reviewer approves the plan.
+with `metadata: { phase: "plan" }`. The call fails while any page in the active
+round still has a `Decision`. On success it returns `planUrl` and
+`handoffPrompt`. Build only after the reviewer approves the plan.
 
 To publish a revised plan as a new round, pass the complete pages in the same
 `update_collection` call as the new `round`, because the hub rejects a
@@ -156,8 +179,9 @@ plan-phase round with no published page. To explore again, set
 Build on a new branch, and name the branch on the first page about it. Follow
 the plan if there is one. Publish a page when a part is ready to check:
 
-- Show what changed and what it does, with evidence you produced: a screenshot,
-  the diff that matters, or the command you ran and its output.
+- Show what changed and what it does, with real evidence you produced: real
+  browser screenshots for visual or UI changes, the diff that matters, or the
+  command you ran and its output.
 - Never report a check you did not run.
 - Say what you decided where the plan was silent, and name anything extra you
   fixed.

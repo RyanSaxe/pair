@@ -21,11 +21,11 @@ export async function closeSharedBrowser() {
   await browser.close();
 }
 
-async function openTrackedPage(url) {
+async function openTrackedPage(url, options = {}) {
+  const { viewport = { width: 1280, height: 900 }, colorScheme = "light" } =
+    options;
   const browser = await getBrowser();
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 900 },
-  });
+  const context = await browser.newContext({ viewport, colorScheme });
   const page = await context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
@@ -49,14 +49,37 @@ async function waitForOptionalTsxMount(page) {
   const hasTsxRoot = await page.evaluate(() =>
     Boolean(document.getElementById("__pair_tsx_root__")),
   );
-  if (!hasTsxRoot) return;
-  await page
-    .waitForSelector("#__pair_tsx_root__ > *", { timeout: 10_000 })
-    .catch(() => null);
+  if (hasTsxRoot) {
+    await page
+      .waitForSelector("#__pair_tsx_root__ > *", { timeout: 10_000 })
+      .catch(() => null);
+  }
+  const hasDiagram = await page.evaluate(() =>
+    Boolean(document.querySelector("[data-diagram]")),
+  );
+  if (hasDiagram) {
+    await page
+      .waitForSelector("[data-diagram] svg, [data-diagram] .pk-error-pre", {
+        timeout: 10_000,
+      })
+      .catch(() => null);
+  }
+}
+
+const DIAGRAM_ERR_RE =
+  /Cannot read properties|Diagram requires|Syntax error|Parse error/i;
+
+function isBrokenDiagramSample(sample) {
+  return (
+    sample.hasErrPre ||
+    DIAGRAM_ERR_RE.test(sample.text) ||
+    sample.width <= 80 ||
+    sample.height <= 80
+  );
 }
 
 async function readPageLayoutHealth(page) {
-  return page.evaluate(() => {
+  const raw = await page.evaluate(() => {
     const docEl = document.documentElement;
     const scrollWidth = Math.round(docEl.scrollWidth);
     const clientWidth = Math.round(docEl.clientWidth);
@@ -83,22 +106,78 @@ async function readPageLayoutHealth(page) {
         );
       },
     );
-    const hasDiagramError = [
+    const diagramSamples = [...document.querySelectorAll("[data-diagram]")].map(
+      (el) => {
+        const svg = el.querySelector("svg");
+        const rect = svg ? svg.getBoundingClientRect() : null;
+        return {
+          hasErrPre: Boolean(el.querySelector(".pk-error-pre")),
+          text: el.innerText ?? "",
+          width: rect ? rect.width : 0,
+          height: rect ? rect.height : 0,
+        };
+      },
+    );
+    const errorTexts = [
       ...document.querySelectorAll(
         "[data-diagram], .pk-error-pre, [data-tsx-error]",
       ),
-    ].some((el) =>
-      /Cannot read properties|Diagram requires/i.test(el.innerText),
-    );
+    ].map((el) => el.innerText ?? "");
     const textLength = (document.body?.innerText ?? "").trim().length;
     return {
       scrollWidth,
       clientWidth,
-      noHorizontalOverflow: scrollWidth <= clientWidth + 2,
       hasErrorBox,
       hasTopBadgeStrip,
-      hasDiagramError,
+      diagramSamples,
+      errorTexts,
       textLength,
+    };
+  });
+  const brokenDiagramCount = raw.diagramSamples.filter(
+    isBrokenDiagramSample,
+  ).length;
+  const hasDiagramErrorText = raw.errorTexts.some((t) =>
+    DIAGRAM_ERR_RE.test(t),
+  );
+  return {
+    scrollWidth: raw.scrollWidth,
+    clientWidth: raw.clientWidth,
+    noHorizontalOverflow: raw.scrollWidth <= raw.clientWidth + 2,
+    hasErrorBox: raw.hasErrorBox,
+    hasTopBadgeStrip: raw.hasTopBadgeStrip,
+    diagramCount: raw.diagramSamples.length,
+    brokenDiagramCount,
+    hasBrokenDiagram: brokenDiagramCount > 0,
+    hasDiagramError: brokenDiagramCount > 0 || hasDiagramErrorText,
+    textLength: raw.textLength,
+  };
+}
+
+async function readMobile375Health(page) {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  return page.evaluate(() => {
+    const docEl = document.documentElement;
+    const scrollWidth = Math.round(docEl.scrollWidth);
+    const clientWidth = Math.round(docEl.clientWidth);
+    const diagramEls = [...document.querySelectorAll("[data-diagram]")];
+    let brokenDiagramCount = 0;
+    for (const el of diagramEls) {
+      const errPre = el.querySelector(".pk-error-pre");
+      const svg = el.querySelector("svg");
+      const rect = svg ? svg.getBoundingClientRect() : null;
+      if (errPre || !rect || rect.width <= 80 || rect.height <= 80) {
+        brokenDiagramCount += 1;
+      }
+    }
+    return {
+      mobileScrollWidth: scrollWidth,
+      mobileClientWidth: clientWidth,
+      mobileNoHorizontalOverflow: scrollWidth <= clientWidth + 2,
+      mobileBrokenDiagramCount: brokenDiagramCount,
     };
   });
 }
@@ -110,12 +189,13 @@ export function craftChecks(browserCheck) {
   };
 }
 
-export async function verifyCleanPage(url) {
+export async function verifyCleanPage(url, options = {}) {
   const { context, page, status, consoleErrors, pageErrors } =
-    await openTrackedPage(url);
+    await openTrackedPage(url, options);
   try {
     await waitForOptionalTsxMount(page);
     const health = await readPageLayoutHealth(page);
+    const mobile = await readMobile375Health(page);
     const zeroConsoleErrors =
       consoleErrors.length === 0 && pageErrors.length === 0;
     const ok =
@@ -129,6 +209,7 @@ export async function verifyCleanPage(url) {
       url,
       status,
       ...health,
+      ...mobile,
       zeroConsoleErrors,
       consoleErrors,
       pageErrors,
@@ -155,6 +236,9 @@ export async function verifyPairSessionPages(baseUrl, sessionId, pageIds) {
   const zeroConsoleErrors =
     consoleErrors.length === 0 && pageErrors.length === 0;
   const noHorizontalOverflow = allChecks.every((c) => c.noHorizontalOverflow);
+  const mobileNoHorizontalOverflow = allChecks.every(
+    (c) => c.mobileNoHorizontalOverflow,
+  );
   const pagesOk = pageChecks.length > 0 && pageChecks.every((c) => c.ok);
 
   return {
@@ -165,6 +249,7 @@ export async function verifyPairSessionPages(baseUrl, sessionId, pageIds) {
     pagesOk,
     zeroConsoleErrors,
     noHorizontalOverflow,
+    mobileNoHorizontalOverflow,
     agreed: agreedCheck,
     pages: pageChecks,
     consoleErrors,
@@ -335,6 +420,7 @@ export async function verifyTailwindHtmlPage(url) {
   try {
     const tw = await readTailwindComputedMetrics(page);
     const health = await readPageLayoutHealth(page);
+    const mobile = await readMobile375Health(page);
     const zeroConsoleErrors =
       consoleErrors.length === 0 && pageErrors.length === 0;
     const utilitiesVerified =
@@ -350,6 +436,7 @@ export async function verifyTailwindHtmlPage(url) {
       utilitiesVerified,
       ...tw,
       noHorizontalOverflow: health.noHorizontalOverflow,
+      mobileNoHorizontalOverflow: mobile.mobileNoHorizontalOverflow,
       zeroConsoleErrors,
       consoleErrors,
       pageErrors,
@@ -568,6 +655,256 @@ export async function renderSketchPng() {
     await page.setContent(SKETCH_HTML, { waitUntil: "load" });
     cachedSketchPng = await page.screenshot({ type: "png" });
     return cachedSketchPng;
+  } finally {
+    await context.close();
+  }
+}
+
+async function readPageDecisions(page) {
+  const raw = await page.evaluate(() =>
+    [...document.querySelectorAll("fieldset.pk-decision")].map((fs) => ({
+      id: fs.getAttribute("data-decision-id") ?? "",
+      options: [...fs.querySelectorAll(".pk-decision-opt")].map((opt) => {
+        const input = opt.querySelector('input[type="radio"]');
+        const title = opt
+          .querySelector(".pk-decision-title")
+          ?.textContent?.trim();
+        return {
+          value: input?.value?.trim() ?? "",
+          title: title ?? "",
+          checked: Boolean(input?.checked),
+          selectedAttr: opt.getAttribute("data-selected") === "true",
+        };
+      }),
+    })),
+  );
+  return raw.map((item) => ({
+    id: item.id,
+    optionCount: item.options.length,
+    validOptionCount: item.options.filter((o) => o.value && o.title).length,
+    preselectedCount: item.options.filter((o) => o.checked || o.selectedAttr)
+      .length,
+  }));
+}
+
+export async function verifySessionDecisions(baseUrl, sessionId, pageIds) {
+  const encodedSid = encodeURIComponent(sessionId);
+  const decisions = [];
+  for (const pageId of pageIds) {
+    const pageUrl = `${baseUrl}/s/${encodedSid}/p/${encodeURIComponent(pageId)}`;
+    const { context, page } = await openTrackedPage(pageUrl);
+    try {
+      await waitForOptionalTsxMount(page);
+      const found = await readPageDecisions(page);
+      for (const item of found) {
+        decisions.push({ pageId, ...item });
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  const validDecisionCount = decisions.filter(
+    (d) => d.validOptionCount >= 2,
+  ).length;
+  const anyPreselected = decisions.some((d) => d.preselectedCount > 0);
+  return {
+    decisionCount: decisions.length,
+    validDecisionCount,
+    anyPreselected,
+    decisions,
+  };
+}
+
+async function readProposalThemeMetrics(url, colorScheme) {
+  const { context, page, status, consoleErrors, pageErrors } =
+    await openTrackedPage(url, {
+      viewport: { width: 1280, height: 900 },
+      colorScheme,
+    });
+  try {
+    await waitForOptionalTsxMount(page);
+    await Promise.all([
+      page
+        .waitForSelector('[data-diagram="mermaid"] svg', { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector('.pk-code span[style*="color"]', { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector(".pk-datatable table tbody tr", { timeout: 10_000 })
+        .catch(() => null),
+    ]);
+    const desktopHealth = await readPageLayoutHealth(page);
+    const components = await page.evaluate(() => {
+      const svg = document.querySelector('[data-diagram="mermaid"] svg');
+      const rect = svg ? svg.getBoundingClientRect() : null;
+      const shikiSpans = document.querySelectorAll(
+        '.pk-code span[style*="color"]',
+      ).length;
+      const diffLines = document.querySelectorAll(
+        '.pk-code [data-diff="add"], .pk-code [data-diff="del"], .pk-code [data-kind="add"], .pk-code [data-kind="del"], .pk-code .pk-code-line-add, .pk-code .pk-code-line-del',
+      ).length;
+      const calloutCount = document.querySelectorAll(".pk-callout").length;
+      const dataTableRows = document.querySelectorAll(
+        ".pk-datatable table tbody tr",
+      ).length;
+      const decisionCount = document.querySelectorAll(
+        "fieldset.pk-decision",
+      ).length;
+      return {
+        diagramWidthDesktop: rect ? Math.round(rect.width) : 0,
+        diagramHeightDesktop: rect ? Math.round(rect.height) : 0,
+        shikiSpans,
+        diffLines,
+        calloutCount,
+        dataTableRows,
+        decisionCount,
+      };
+    });
+    const mobile = await readMobile375Health(page);
+    const mobileDiagram = await page.evaluate(() => {
+      const svg = document.querySelector('[data-diagram="mermaid"] svg');
+      const rect = svg ? svg.getBoundingClientRect() : null;
+      return {
+        diagramWidth375: rect ? Math.round(rect.width) : 0,
+        diagramHeight375: rect ? Math.round(rect.height) : 0,
+      };
+    });
+    const zeroConsoleErrors =
+      consoleErrors.length === 0 && pageErrors.length === 0;
+    const diagramOkDesktop =
+      components.diagramWidthDesktop > 80 &&
+      components.diagramHeightDesktop > 80 &&
+      desktopHealth.brokenDiagramCount === 0;
+    const diagramOk375 =
+      mobileDiagram.diagramWidth375 > 80 &&
+      mobileDiagram.diagramHeight375 > 80 &&
+      mobile.mobileBrokenDiagramCount === 0;
+    return {
+      status,
+      colorScheme,
+      desktopHealth,
+      mobile,
+      ...components,
+      ...mobileDiagram,
+      diagramOkDesktop,
+      diagramOk375,
+      zeroConsoleErrors,
+      consoleErrors,
+      pageErrors,
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+export async function verifyFirstTryProposalPage(url) {
+  const light = await readProposalThemeMetrics(url, "light");
+  const dark = await readProposalThemeMetrics(url, "dark");
+  const modes = [light, dark];
+  const zeroConsoleErrors = modes.every((m) => m.zeroConsoleErrors);
+  const noHorizontalOverflow = modes.every(
+    (m) => m.desktopHealth.noHorizontalOverflow,
+  );
+  const noHorizontalOverflow375 = modes.every(
+    (m) => m.mobile.mobileNoHorizontalOverflow,
+  );
+  const diagramVisibleAllModes = modes.every(
+    (m) => m.diagramOkDesktop && m.diagramOk375,
+  );
+  const hasErrorBox = modes.some((m) => m.desktopHealth.hasErrorBox);
+  const hasTopBadgeStrip = modes.some((m) => m.desktopHealth.hasTopBadgeStrip);
+  const hasDiagramError = modes.some(
+    (m) => m.desktopHealth.hasDiagramError || !m.diagramOk375,
+  );
+  const hasCodeViewDiff = light.shikiSpans >= 2 && light.diffLines > 0;
+  const hasCallout = light.calloutCount >= 1;
+  const hasDataTable = light.dataTableRows >= 2;
+  const hasDecision = light.decisionCount >= 1;
+  const ok = [
+    light.status === 200,
+    dark.status === 200,
+    !hasErrorBox,
+    zeroConsoleErrors,
+    noHorizontalOverflow,
+    noHorizontalOverflow375,
+    diagramVisibleAllModes,
+    hasCodeViewDiff,
+    hasCallout,
+    hasDataTable,
+    hasDecision,
+  ].every(Boolean);
+  return {
+    ok,
+    hasErrorBox,
+    hasTopBadgeStrip,
+    hasDiagramError,
+    zeroConsoleErrors,
+    noHorizontalOverflow,
+    noHorizontalOverflow375,
+    diagramVisibleAllModes,
+    hasCodeViewDiff,
+    hasCallout,
+    hasDataTable,
+    hasDecision,
+    light,
+    dark,
+    consoleErrors: [...light.consoleErrors, ...dark.consoleErrors],
+    pageErrors: [...light.pageErrors, ...dark.pageErrors],
+  };
+}
+
+export async function verifyChartPage(url) {
+  const { context, page, status, consoleErrors, pageErrors } =
+    await openTrackedPage(url);
+  try {
+    await waitForOptionalTsxMount(page);
+    await page
+      .waitForSelector(
+        '[data-chart="echarts"] svg, [data-chart="echarts"] canvas, [data-plot="observable"] svg',
+        { timeout: 10_000 },
+      )
+      .catch(() => null);
+    const health = await readPageLayoutHealth(page);
+    const chartDims = await page.evaluate(() => {
+      const els = [
+        ...document.querySelectorAll(
+          '[data-chart="echarts"] svg, [data-chart="echarts"] canvas, [data-plot="observable"] svg',
+        ),
+      ];
+      let width = 0;
+      let height = 0;
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (r.width * r.height > width * height) {
+          width = Math.round(r.width);
+          height = Math.round(r.height);
+        }
+      }
+      return { chartWidth: width, chartHeight: height };
+    });
+    const mobile = await readMobile375Health(page);
+    const hasChart = chartDims.chartWidth > 100 && chartDims.chartHeight > 80;
+    const zeroConsoleErrors =
+      consoleErrors.length === 0 && pageErrors.length === 0;
+    const ok =
+      status === 200 &&
+      !health.hasErrorBox &&
+      hasChart &&
+      health.noHorizontalOverflow &&
+      mobile.mobileNoHorizontalOverflow &&
+      zeroConsoleErrors;
+    return {
+      ok,
+      status,
+      hasChart,
+      ...chartDims,
+      ...health,
+      ...mobile,
+      zeroConsoleErrors,
+      consoleErrors,
+      pageErrors,
+    };
   } finally {
     await context.close();
   }

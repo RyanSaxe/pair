@@ -65,7 +65,8 @@ Write sentences the way you would say them to the reviewer.
 
 ## Avoid these
 
-- **Em dashes and prose semicolons.** Use a period or a comma.
+- **Em dashes, en dashes, and prose semicolons.** Use a period, a comma, or
+  "to".
 - **Personification**, which is writing a thing as if it did what only a person
   does. Write "the deploy fails unless the migration runs first", not "the
   schema wants a migration before the deploy". When a file, page, or field

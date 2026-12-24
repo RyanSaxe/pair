@@ -12,6 +12,7 @@ import {
   verifyTailwindHtmlPage,
 } from "./browser.mjs";
 import {
+  countCompilerWarnings,
   countCompileRetries,
   countProseIssues,
   findRemovedPairCliCalls,
@@ -256,6 +257,8 @@ export async function runEval03(sandbox) {
         noRemovedPairCliCalls: traceStats.noRemovedPairCliCalls,
       },
       compileRetries: countCompileRetries([turn1]),
+      compilerWarnings: countCompilerWarnings([turn1]),
+      v2ChurnCount: sandbox.measureV2Churn(),
       toolSelectionOk: false,
       proseIssues: countProseIssues([]),
       details: { removedCliCalls: traceStats.removedCliCalls },
@@ -263,6 +266,7 @@ export async function runEval03(sandbox) {
     };
   }
 
+  const turn1V2Churn = sandbox.measureV2Churn();
   const t1 = snapshotSession(sessionT1);
   const batchId = await injectEval03Feedback(sandbox, sessionT1);
   const t2Prompt = [
@@ -290,6 +294,8 @@ export async function runEval03(sandbox) {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1, turn2]),
+    compilerWarnings: countCompilerWarnings([turn1, turn2]),
+    v2ChurnCount: turn1V2Churn,
     toolSelectionOk:
       fin.traceStats.calledCreateCollectionPair &&
       fin.traceStats.usedCreateArtifactWithCollectionPage &&
@@ -433,6 +439,8 @@ export async function runEval05(sandbox) {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1]),
+    compilerWarnings: countCompilerWarnings([turn1]),
+    v2ChurnCount: sandbox.measureV2Churn(new Set(), 2),
     toolSelectionOk: calledReadFeedback,
     proseIssues: countProseIssues([rev2Source]),
     details: { artifactId, batchId: batch.id, browserCheck },
@@ -583,6 +591,8 @@ export async function runEval06(sandbox) {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1]),
+    compilerWarnings: countCompilerWarnings([turn1]),
+    v2ChurnCount: sandbox.measureV2Churn(seedIds),
     toolSelectionOk: searchedPaymentsNs && statusTrace.callCount >= 1,
     proseIssues: countProseIssues([summarySource]),
     details: {

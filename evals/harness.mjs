@@ -14,7 +14,11 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseHarnessEvents } from "./parsers.mjs";
+import {
+  countCompilerWarnings,
+  countV2Churn,
+  parseHarnessEvents,
+} from "./parsers.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..");
@@ -344,6 +348,9 @@ export async function createEvalSandbox(options) {
       timeoutMs,
     });
     const parsed = parseHarnessEvents(cli, raw.stdout);
+    const compilerWarnings = countCompilerWarnings([
+      { toolTrace: parsed.toolTrace },
+    ]);
     return {
       turn: turnNum,
       cli,
@@ -353,6 +360,7 @@ export async function createEvalSandbox(options) {
       mcpConnected: parsed.mcpConnected,
       model: parsed.model,
       costUsd: parsed.costUsd,
+      compilerWarnings,
       toolCallOrder: parsed.toolTrace.map((t) => t.tool),
       toolTrace: parsed.toolTrace,
       errors: parsed.errors,
@@ -360,6 +368,13 @@ export async function createEvalSandbox(options) {
       rawEventCount: parsed.rawEventCount,
       stderrTail: raw.stderr.slice(-500),
     };
+  }
+
+  function measureV2Churn(excludeIds = new Set(), expectedRevision = 1) {
+    const artifacts = hub.store
+      .listArtifacts()
+      .filter((a) => !excludeIds.has(a.id) && a.kind !== "url");
+    return countV2Churn(artifacts, expectedRevision);
   }
 
   async function cleanup() {
@@ -381,6 +396,7 @@ export async function createEvalSandbox(options) {
     url: bound.url,
     port: bound.port,
     runTurn,
+    measureV2Churn,
     cleanup,
   };
 }

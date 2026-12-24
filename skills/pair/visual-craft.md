@@ -11,8 +11,8 @@ what the reviewer needs in order to read it.
 | Numbers over time or across categories | `Chart` or `Plot` |
 | Rows the reviewer compares or looks up | `Table` or `DataTable` |
 | An equation | `Formula` |
-| An interface that exists | A screenshot, or the running app through `attach_url` |
-| An interface that does not exist yet | A working prototype with real states |
+| An interface that exists | A real rendered screenshot, or the running app through `attach_url` |
+| An interface that does not exist yet | A clickable prototype with real states |
 | An open choice | `Decision`, next to the thing it is about |
 
 ## Leave out decoration
@@ -31,11 +31,17 @@ what the reviewer needs in order to read it.
 - Do not color a preferred option green or an alternative red. Say "Recommended"
   in words.
 
-## Show options
+## Show real visual proof
 
-When options differ in something the reviewer could see, show each one. This
-covers a layout, a flow, a structure, code, a chart, or an interaction. Never
-describe a UI choice only in prose or in a table of adjectives.
+When options differ in something the reviewer can see or operate, show real
+rendered screenshots (captured from the running app or prototype and embedded as
+`data:` URIs or uploaded to the hub) or a clickable prototype (built in React on
+the page, in a scratch directory, or in a separate git worktree and exposed
+through `attach_url`). This applies to every layout, visual style, flow, chart,
+or interaction choice, and to every build review of a visual change.
+
+Never use fake mocks, gray placeholder boxes, ASCII art, or walls of prose to
+represent a UI choice.
 
 - Render every option with the same content, at the same size, and in the same
   states, so only the difference stands out.
@@ -43,11 +49,13 @@ describe a UI choice only in prose or in a table of adjectives.
   Put wide ones in `Tabs`, or one under another.
 - Give each figure the same name as its option in the `Decision`, and put the
   `Decision` directly after the figures.
-- Draw a mock of an existing screen from a screenshot of that screen, with its
-  real text, spacing, and data. Never hand-draw an approximation, and never use
-  gray boxes or placeholder text in place of an interface.
+- Base any visual comparison of an existing screen on real screenshots of that
+  screen with real text, spacing, and data. Never hand-draw an approximation.
 - Make an interaction work. When the choice is how something opens, drags, or
-  animates, publish a prototype the reviewer can operate.
+  animates, publish a clickable prototype the reviewer can operate.
+- On build reviews, capture real before and after browser screenshots at desktop
+  and 375px widths (with `?pair_preview=1` on live hub pages) to prove the
+  running change works.
 - Use a plain `Decision` without figures only when a label and one line are
   enough to judge each option.
 
@@ -57,11 +65,12 @@ real.
 
 ## Prototypes
 
-Build a prototype from React state on the page, or as its own HTML artifact with
-its styles and scripts inline. Give it the states the reviewer must judge, such
-as empty, loading, error, and long text. Design for the width it will have, and
-check it at 375px. Use real project code or a screenshot where you can, so the
-reviewer judges the product and not the mock.
+Build a prototype from React state on the page, as a self-contained HTML
+artifact with inline styles and scripts, or in a separate git worktree served
+through `attach_url`. Give it the states the reviewer must judge, such as empty,
+loading, error, and long text. Design for the width it will have, and check it
+at 375px. Use real project code or real rendered screenshots where you can, so
+the reviewer judges the product and not a stub.
 
 ## Code
 

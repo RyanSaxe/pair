@@ -6,7 +6,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { craftChecks, verifyComponentDiscoveryPage } from "./browser.mjs";
-import { countCompileRetries, countProseIssues } from "./parsers.mjs";
+import {
+  countCompilerWarnings,
+  countCompileRetries,
+  countProseIssues,
+} from "./parsers.mjs";
 
 const RETRY_TS_V1 = `export interface ChargeRequest {
   readonly customerId: string;
@@ -280,6 +284,8 @@ export async function runEval07(sandbox) {
     passed: Object.values(checks).every(Boolean),
     checks,
     compileRetries: countCompileRetries([turn1]),
+    compilerWarnings: countCompilerWarnings([turn1]),
+    v2ChurnCount: sandbox.measureV2Churn(),
     toolSelectionOk: calledCreateArtifact && Boolean(artifact),
     proseIssues: countProseIssues([source]),
     details: {

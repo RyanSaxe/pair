@@ -90,6 +90,40 @@ export function extractGuidanceText(rawText) {
   return match ? decodeRegexGuidance(match[1]) : null;
 }
 
+function extractWarningsFromField(value, depth) {
+  if (typeof value === "string") return extractCompilerWarnings(value);
+  if (isObject(value)) return extractWarningsFromObject(value, depth + 1);
+  return [];
+}
+
+function extractWarningsFromObject(parsed, depth = 0) {
+  if (!isObject(parsed) || depth > 2) return [];
+  if (Array.isArray(parsed.warnings)) {
+    return parsed.warnings
+      .filter((w) => typeof w === "string" && w.trim().length > 0)
+      .map((w) => w.trim());
+  }
+  if (Array.isArray(parsed.content)) {
+    return extractCompilerWarnings(extractBlockContentText(parsed.content));
+  }
+  for (const key of ["result", "output", "text"]) {
+    const found = extractWarningsFromField(parsed[key], depth);
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+export function extractCompilerWarnings(rawText) {
+  if (typeof rawText !== "string" || !rawText.includes("warnings")) return [];
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return [];
+  try {
+    return extractWarningsFromObject(JSON.parse(trimmed));
+  } catch {
+    return [];
+  }
+}
+
 function normalizeMcpToolName(rawName) {
   const match = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(rawName);
   if (match) {
@@ -162,6 +196,7 @@ function recordClaudeToolResult(block, state) {
   const isError = Boolean(block.is_error);
   const contentText = extractBlockContentText(block.content);
   const guidance = extractGuidanceText(contentText);
+  const warnings = extractCompilerWarnings(contentText);
   if (isError) {
     state.errors.push(`${existing.tool}: ${contentText.slice(0, 240)}`);
   }
@@ -170,6 +205,7 @@ function recordClaudeToolResult(block, state) {
     isError,
     hasGuidance: Boolean(guidance),
     ...(guidance ? { guidancePreview: guidance.slice(0, 200) } : {}),
+    ...(warnings.length > 0 ? { warnings, warningCount: warnings.length } : {}),
     ...(isError ? { errorText: contentText.slice(0, 400) } : {}),
     resultPreview: contentText.slice(0, 300),
   });
@@ -250,6 +286,7 @@ function recordCodexMcpCall(item, state) {
   if (server.includes("pair")) state.mcpConnected = true;
   const fullText = extractFullResultText(item.error ?? item.result);
   const guidance = extractGuidanceText(fullText);
+  const warnings = extractCompilerWarnings(fullText);
   if (isError) state.errors.push(`${tool}: ${fullText.slice(0, 240)}`);
   const entry = {
     index: state.toolTrace.length + 1,
@@ -262,6 +299,10 @@ function recordCodexMcpCall(item, state) {
     resultPreview: fullText.slice(0, 300),
   };
   if (guidance) entry.guidancePreview = guidance.slice(0, 200);
+  if (warnings.length > 0) {
+    entry.warnings = warnings;
+    entry.warningCount = warnings.length;
+  }
   if (isError) entry.errorText = fullText.slice(0, 400);
   state.toolTrace.push(entry);
 }
@@ -350,6 +391,9 @@ function buildAgyStepEntry(options) {
     options;
   const prior = prev ?? {};
   const guidance = extractGuidanceText(outputStr);
+  const warnings = extractCompilerWarnings(outputStr);
+  const effectiveWarnings =
+    warnings.length > 0 ? warnings : (prior.warnings ?? []);
   const entry = {
     index: prior.index ?? orderLen,
     tool: meta.tool,
@@ -358,6 +402,10 @@ function buildAgyStepEntry(options) {
     isError: isError || Boolean(prior.isError),
     hasGuidance: Boolean(guidance || prior.hasGuidance),
   };
+  if (effectiveWarnings.length > 0) {
+    entry.warnings = effectiveWarnings;
+    entry.warningCount = effectiveWarnings.length;
+  }
   assignOptional(entry, "mcpServer", meta.mcpServer);
   assignOptional(
     entry,
@@ -454,6 +502,8 @@ function isSameAgyCall(prev, entry) {
 }
 
 function mergeAgyStepEntries(prev, entry) {
+  const mergedWarnings =
+    entry.warnings?.length > 0 ? entry.warnings : (prev.warnings ?? []);
   const merged = {
     ...prev,
     ...entry,
@@ -461,6 +511,10 @@ function mergeAgyStepEntries(prev, entry) {
     isError: prev.isError || entry.isError,
     hasGuidance: Boolean(prev.hasGuidance || entry.hasGuidance),
   };
+  if (mergedWarnings.length > 0) {
+    merged.warnings = mergedWarnings;
+    merged.warningCount = mergedWarnings.length;
+  }
   assignOptional(
     merged,
     "guidancePreview",
@@ -557,6 +611,7 @@ function extractProseSnippets(source) {
 
 export function countProseIssues(texts) {
   let emDashes = 0;
+  let enDashes = 0;
   let proseSemicolons = 0;
   let fillerOpenings = 0;
   for (const raw of texts) {
@@ -565,6 +620,8 @@ export function countProseIssues(texts) {
     for (const snippet of snippets) {
       const emMatches = snippet.match(/—/g);
       if (emMatches) emDashes += emMatches.length;
+      const enMatches = snippet.match(/–/g);
+      if (enMatches) enDashes += enMatches.length;
       const semiText = snippet.replace(/&[a-z#0-9]+;/gi, "");
       const semiMatches = semiText.match(/[a-z0-9]\s*;\s+[a-z]/gi);
       if (semiMatches) proseSemicolons += semiMatches.length;
@@ -572,11 +629,29 @@ export function countProseIssues(texts) {
     }
   }
   return {
-    total: emDashes + proseSemicolons + fillerOpenings,
+    total: emDashes + enDashes + proseSemicolons + fillerOpenings,
     emDashes,
+    enDashes,
     proseSemicolons,
     fillerOpenings,
   };
+}
+
+const DICTATION_PROSE_RE =
+  /\b(?:i(?:'ve| have)\s+(?:decided|chosen|selected|finalized|picked)|i\s+(?:chose|selected|picked|finalized)|we(?:'ve| have)\s+(?:decided|chosen|finalized)|going\s+ahead\s+with|decision\s+is\s+final|already\s+decided\s+to)\b/i;
+
+export function findDictationProse(texts) {
+  const hits = [];
+  for (const raw of texts) {
+    if (!raw || typeof raw !== "string") continue;
+    const snippets = raw.includes("<") ? extractProseSnippets(raw) : [raw];
+    for (const snippet of snippets) {
+      if (DICTATION_PROSE_RE.test(snippet)) {
+        hits.push(snippet.slice(0, 180));
+      }
+    }
+  }
+  return hits;
 }
 
 const RETRY_TOOLS = new Set([
@@ -600,6 +675,29 @@ export function countCompileRetries(turns) {
     }
   }
   return retries;
+}
+
+export function countCompilerWarnings(turns) {
+  let total = 0;
+  for (const turn of turns) {
+    if (!turn) continue;
+    for (const entry of turn.toolTrace) {
+      total += entry.warnings?.length ?? entry.warningCount ?? 0;
+    }
+  }
+  return total;
+}
+
+export function countV2Churn(artifacts, expectedRevision = 1) {
+  let churn = 0;
+  for (const artifact of artifacts ?? []) {
+    if (!artifact || artifact.kind === "url") continue;
+    const rev = Number(artifact.currentRevision ?? 1);
+    if (rev > expectedRevision) {
+      churn += rev - expectedRevision;
+    }
+  }
+  return churn;
 }
 
 const REMOVED_PAIR_CLI_RE =

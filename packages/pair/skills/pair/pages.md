@@ -2,6 +2,10 @@
 
 ## Publish the page list, then each page
 
+Split distinct topics into separate focused pages instead of writing one long
+mega-page. Lead each page with diagrams, code diffs, and comparison tables
+instead of walls of prose.
+
 Start a round with one call that updates Agreed and lists the pages:
 
 ```js
@@ -17,7 +21,11 @@ update_collection({
 ```
 
 Name each page for the topic it covers, such as "Retry policy", not for what you
-expect to find. Then publish each page when it is ready:
+expect to find. Keep every collection page `title` to at most 40 characters (and
+every collection or standalone artifact `title` to at most 60 characters), and
+put any longer headline inside `<Page title="...">`.
+
+Then publish each page as soon as it is ready:
 
 ```js
 create_artifact({
@@ -29,12 +37,19 @@ create_artifact({
 });
 ```
 
-- Pass `status: "pending"` or `"started"` only for a page with no published
-  content in this round. The call replaces the page's content with what you
-  pass, and an omitted `content` is empty.
+- `kind` defaults to `"html"` in `pages` and `create_artifact`. Always pass
+  `kind: "tsx"` explicitly for TSX pages.
+- Pass `status: "pending"` or `status: "started"` with no `content` for
+  placeholder pages in `update_collection`, so the hub registers the outline
+  entry without storing an empty backing artifact. Pass `status: "published"`
+  (or publish with `create_artifact`) only once the page has real content.
+- Never call `update_collection` with `status: "pending"` or `"started"` on a
+  page that already has published content in this round, because an omitted
+  `content` field replaces the page with empty content.
 - While you write a page, call `set_status` with `targetId: collectionId`,
-  `runId` set to the page ID, and a `text` that says what you are doing. Set
-  `state: "done"` on that `runId` when you publish the page.
+  `runId` set to the page ID, `state: "running"`, and a `text` that says what
+  you are doing (with a rough ETA for slow steps). Set `state: "done"` on that
+  `runId` when you publish the page.
 - When a topic continues in the next round, keep its page ID and its control
   IDs. Read the earlier source first with `read_artifact`.
 - To correct a page before the reviewer answers the round, call `read_artifact`
@@ -58,8 +73,8 @@ export default function RetryPolicy() {
   return (
     <Page title="Retry policy">
       <p>
-        Checkout retries a failed charge once, so a brief gateway outage costs
-        one slow request instead of a failed order.
+        Checkout can retry a failed charge once, trading one slower request for
+        fewer failed orders during brief gateway restarts.
       </p>
       <Section title="Where the retry runs">
         <Diagram
@@ -102,14 +117,19 @@ export default function RetryPolicy() {
   scroll inside their own container.
 - Give each block a distinct title, caption, or `file`, so you can tell which
   block a note is about.
-- Keep images small, and embed each local image as a `data:` URI. Crop a
-  screenshot to the part that matters.
+- Keep images small, and embed each local image as a `data:` URI or hub upload.
+  Crop a screenshot to the part that matters.
 - Never put a reviewer's comment into a page's HTML or scripts where it could
   run.
 
 ## Ask decisions
 
-- Put each open choice in one `Decision` with a question as its `label`.
+- Put real trade-offs, product behavior choices, UX options, and architecture
+  forks into `Decision` controls with a question as `label`. Settle routine or
+  mechanical implementation details yourself and note them briefly in prose
+  without a `Decision`.
+- Write neutral prose above each `Decision`. Never state an unsettled option as
+  already chosen before the reviewer answers.
 - Give each `Decision`, each `Checklist`, and each option a stable semantic ID
   that names the topic or choice (such as `id="retry-delay"` and
   `value: "fixed-200ms"`, not `d1` or `q1`). Keep the IDs the same in later
@@ -123,13 +143,17 @@ export default function RetryPolicy() {
 - When the answer is prose, ask one question with a `Textarea` bound through
   `useFeedbackState`, and say what you will decide with the answer.
 - When a decision is settled, record it on Agreed and remove its `Decision` from
-  the next round. Remove every `Decision` before switching to `phase: "plan"`.
-  You may keep a `Checklist` in `phase: "plan"` for rollout or verification
-  steps.
+  the next round.
+- Keep every `phase: "plan"` page free of `Decision` controls. The hub refuses
+  to transition a session to `phase: "plan"` while any page in the active round
+  still contains a `Decision`. You may keep a `Checklist` in `phase: "plan"` for
+  rollout or verification steps.
 
 ## Check the page
 
 Open a page in a headless browser when it has a diagram, a chart, or a script
-you wrote. Publishing does not check Mermaid syntax or runtime errors. Look at a
-screenshot at 375px and at desktop width. Fix anything clipped, empty, or
-overlapping before you tell the reviewer the page is ready.
+you wrote. Always append `?pair_preview=1` (or `?__pair_preview=1`) to any live
+hub page URL you open in a headless browser, so your check does not clear the
+reviewer's seen or unread badges. Publishing does not check Mermaid syntax or
+runtime errors. Look at a screenshot at 375px and at desktop width. Fix anything
+clipped, empty, or overlapping before you tell the reviewer the page is ready.

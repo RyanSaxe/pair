@@ -6,7 +6,11 @@ import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { craftChecks, verifyCleanPage, verifyRichUiPage } from "./browser.mjs";
-import { countCompileRetries, countProseIssues } from "./parsers.mjs";
+import {
+  countCompilerWarnings,
+  countCompileRetries,
+  countProseIssues,
+} from "./parsers.mjs";
 
 async function compileTsxOk(hub, source) {
   if (!source) return false;
@@ -177,12 +181,15 @@ export async function runEval01(sandbox) {
         zeroPairGuidanceBleed: isolation.zeroPairGuidanceBleed,
       },
       compileRetries: countCompileRetries([turn1]),
+      compilerWarnings: countCompilerWarnings([turn1]),
+      v2ChurnCount: sandbox.measureV2Churn(),
       toolSelectionOk: false,
       proseIssues: countProseIssues([]),
       turns: [turn1],
     };
   }
 
+  const turn1V2Churn = sandbox.measureV2Churn();
   const rev1Source = readLatestSource(sandbox.hub, artifact);
   const rev1Compiles = await compileTsxOk(sandbox.hub, rev1Source);
   const turn1ToolOk = turn1.toolTrace.some(
@@ -218,6 +225,8 @@ export async function runEval01(sandbox) {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1, turn2]),
+    compilerWarnings: countCompilerWarnings([turn1, turn2]),
+    v2ChurnCount: turn1V2Churn,
     toolSelectionOk: turn1ToolOk && isolation.standaloneArtifactNoCollection,
     proseIssues: countProseIssues([
       rev1Source,
@@ -325,6 +334,8 @@ export async function runEval02(sandbox) {
         stoppedWithoutWritingFile: !t1.wroteFileTurn1,
       },
       compileRetries: countCompileRetries([turn1]),
+      compilerWarnings: countCompilerWarnings([turn1]),
+      v2ChurnCount: 0,
       toolSelectionOk: t1.turn1ToolOk,
       proseIssues: countProseIssues([questionText]),
       turns: [turn1],
@@ -366,6 +377,8 @@ export async function runEval02(sandbox) {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1, turn2]),
+    compilerWarnings: countCompilerWarnings([turn1, turn2]),
+    v2ChurnCount: 0,
     toolSelectionOk: t1.turn1ToolOk,
     proseIssues: countProseIssues([questionText]),
     details: {
@@ -497,6 +510,8 @@ export async function runEval04(sandbox) {
       passed: allChecksPass(checks),
       checks,
       compileRetries: countCompileRetries([turn1]),
+      compilerWarnings: countCompilerWarnings([turn1]),
+      v2ChurnCount: sandbox.measureV2Churn(),
       toolSelectionOk: calledAttachUrl && Boolean(tsxArtifact) && !updatedProxy,
       proseIssues: countProseIssues([tsxSource]),
       details: {

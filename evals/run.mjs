@@ -12,6 +12,7 @@ import { createEvalSandbox } from "./harness.mjs";
 import { runEval07 } from "./tasks-discovery.mjs";
 import { runEval03, runEval05, runEval06 } from "./tasks-extended.mjs";
 import { runEval01, runEval02, runEval04 } from "./tasks-mcp.mjs";
+import { runEval08, runEval09, runEval10 } from "./tasks-unscripted.mjs";
 
 const ALL_CLIS = ["claude", "codex", "agy"];
 
@@ -23,6 +24,9 @@ const TASK_REGISTRY = [
   { id: "eval-05-image-and-drawing-feedback", run: runEval05 },
   { id: "eval-06-search-and-status", run: runEval06 },
   { id: "eval-07-unprompted-component-discovery", run: runEval07 },
+  { id: "eval-08-pair-collaborate-not-dictate", run: runEval08 },
+  { id: "eval-09-first-try-clean-v1", run: runEval09 },
+  { id: "eval-10-pure-pair-mcp-isolation", run: runEval10 },
 ];
 
 function matchTasks(rawList) {
@@ -118,7 +122,7 @@ function printHelp() {
       "",
       "Options:",
       "  --cli LIST         Comma-separated CLIs: claude,codex,agy (default: all)",
-      "  --task LIST        Comma-separated task prefixes or full IDs (default: all 7)",
+      "  --task LIST        Comma-separated task prefixes or full IDs (default: all 10)",
       "  --out PATH         Write full JSON results report to PATH",
       "  --concurrency N    Max parallel eval runs (default: 3)",
       "  --timeout SEC      Per-turn timeout in seconds (default: 120)",
@@ -151,12 +155,14 @@ async function executeSingleJob(job, opts) {
     const failNote =
       failedChecks.length > 0 ? ` failed=[${failedChecks.join(",")}]` : "";
     console.log(
-      `[eval] ${status}  ${job.task.id} (${job.cli}) ${(elapsedMs / 1000).toFixed(1)}s retries=${result.compileRetries} prose=${result.proseIssues.total}${failNote}`,
+      `[eval] ${status}  ${job.task.id} (${job.cli}) ${(elapsedMs / 1000).toFixed(1)}s retries=${result.compileRetries} warn=${result.compilerWarnings ?? 0} v2=${result.v2ChurnCount ?? 0} prose=${result.proseIssues.total}${failNote}`,
     );
     return {
       taskId: job.task.id,
       cli: job.cli,
       elapsedMs,
+      compilerWarnings: result.compilerWarnings ?? 0,
+      v2ChurnCount: result.v2ChurnCount ?? 0,
       ...result,
     };
   } catch (error) {
@@ -169,10 +175,13 @@ async function executeSingleJob(job, opts) {
       passed: false,
       checks: { runnerException: false },
       compileRetries: 0,
+      compilerWarnings: 0,
+      v2ChurnCount: 0,
       toolSelectionOk: false,
       proseIssues: {
         total: 0,
         emDashes: 0,
+        enDashes: 0,
         proseSemicolons: 0,
         fillerOpenings: 0,
       },
@@ -206,6 +215,15 @@ async function runWithConcurrency(jobs, limit, worker) {
 
 function summarizeResults(results, clis) {
   const passed = results.filter((r) => r.passed).length;
+  const compileRetries = results.reduce((acc, r) => acc + r.compileRetries, 0);
+  const compilerWarnings = results.reduce(
+    (acc, r) => acc + (r.compilerWarnings ?? 0),
+    0,
+  );
+  const v2ChurnCount = results.reduce(
+    (acc, r) => acc + (r.v2ChurnCount ?? 0),
+    0,
+  );
   const byCli = {};
   for (const cli of clis) {
     const subset = results.filter((r) => r.cli === cli);
@@ -213,6 +231,11 @@ function summarizeResults(results, clis) {
       passed: subset.filter((r) => r.passed).length,
       total: subset.length,
       compileRetries: subset.reduce((acc, r) => acc + r.compileRetries, 0),
+      compilerWarnings: subset.reduce(
+        (acc, r) => acc + (r.compilerWarnings ?? 0),
+        0,
+      ),
+      v2ChurnCount: subset.reduce((acc, r) => acc + (r.v2ChurnCount ?? 0), 0),
       toolSelectionOk: subset.filter((r) => r.toolSelectionOk).length,
       proseIssues: subset.reduce((acc, r) => acc + r.proseIssues.total, 0),
     };
@@ -222,6 +245,9 @@ function summarizeResults(results, clis) {
     total: results.length,
     passRate:
       results.length > 0 ? Number((passed / results.length).toFixed(4)) : 0,
+    compileRetries,
+    compilerWarnings,
+    v2ChurnCount,
     byCli,
   };
 }
@@ -232,15 +258,15 @@ function printSummaryTable(results, summary) {
     const mark = r.passed ? "PASS" : "FAIL";
     const sec = `${(r.elapsedMs / 1000).toFixed(1)}s`;
     console.log(
-      `${mark.padEnd(5)} ${r.cli.padEnd(7)} ${r.taskId.padEnd(35)} ${sec.padStart(6)}  retries=${r.compileRetries}  toolOk=${r.toolSelectionOk}  prose=${r.proseIssues.total}`,
+      `${mark.padEnd(5)} ${r.cli.padEnd(7)} ${r.taskId.padEnd(36)} ${sec.padStart(6)}  retries=${r.compileRetries}  warn=${r.compilerWarnings ?? 0}  v2=${r.v2ChurnCount ?? 0}  toolOk=${r.toolSelectionOk}  prose=${r.proseIssues.total}`,
     );
   }
   console.log(
-    `\nOverall: ${summary.passed}/${summary.total} passed (${Math.round(summary.passRate * 100)}%)`,
+    `\nOverall: ${summary.passed}/${summary.total} passed (${Math.round(summary.passRate * 100)}%)  retries=${summary.compileRetries}  warn=${summary.compilerWarnings}  v2=${summary.v2ChurnCount}`,
   );
   for (const [cli, stats] of Object.entries(summary.byCli)) {
     console.log(
-      `  ${cli.padEnd(7)} ${stats.passed}/${stats.total}  retries=${stats.compileRetries}  toolOk=${stats.toolSelectionOk}/${stats.total}  prose=${stats.proseIssues}`,
+      `  ${cli.padEnd(7)} ${stats.passed}/${stats.total}  retries=${stats.compileRetries}  warn=${stats.compilerWarnings}  v2=${stats.v2ChurnCount}  toolOk=${stats.toolSelectionOk}/${stats.total}  prose=${stats.proseIssues}`,
     );
   }
 }
