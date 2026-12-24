@@ -37,12 +37,7 @@ import {
   readSafeInsets,
   type DockSlot,
   type SafeInsets,
-} from "../state/dockModel.ts";
-import {
-  formatAnswersCount,
-  formatNotesCount,
-  formatThreadsCount,
-} from "../state/dockPriority.ts";
+} from "../dock/dockGeometry.ts";
 import { latestWakeFailure, UNDO_DELETE_DURATION_MS } from "../state/status.ts";
 import { useOverlayStore } from "../store/overlayStore.ts";
 import {
@@ -94,6 +89,15 @@ export interface SendPopoverProps {
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }
+
+const formatNotesCount = (count: number): string =>
+  count === 1 ? "1 note" : `${count} notes`;
+const formatThreadsCount = (included: number, total: number): string =>
+  included === total
+    ? `${included} included`
+    : `${included} of ${total} included`;
+const formatAnswersCount = (count: number): string =>
+  count === 1 ? "1 answer" : `${count} answers`;
 
 const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";

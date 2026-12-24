@@ -15,7 +15,7 @@ import {
   computeDesktopDockPanelStyle,
   fitFixedPanelSize,
   sendPopoverStyle,
-} from "./dockAnchorLayout.ts";
+} from "./dock/dockAnchor.ts";
 import { splitCodeViewRanges } from "./highlights.ts";
 import type { SurfaceSize } from "./hooks/surfaceInteraction.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
@@ -24,7 +24,7 @@ import {
   edgeOfSlot,
   type DockSlot,
   type SafeInsets,
-} from "./state/dockModel.ts";
+} from "./dock/dockGeometry.ts";
 import { readViewportSize, readVisualViewport } from "./viewport.ts";
 
 export { sendPopoverStyle };

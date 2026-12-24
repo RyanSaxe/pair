@@ -13,7 +13,11 @@ import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
   DOCK_ICON_PRIORITIES,
   partitionByPriority,
-} from "../src/state/dockPriority.ts";
+} from "../src/dock/dockGeometry.ts";
+import {
+  createInitialDockState,
+  reduceDockState,
+} from "../src/dock/dockMachine.ts";
 import {
   collectNamespaces,
   parseSnippetHighlights,
@@ -385,4 +389,60 @@ void test("partitionByPriority always pins neverOverflow dock items outside over
     extreme.overflow.every((it) => !it.neverOverflow),
     "No neverOverflow item should appear in overflow",
   );
+});
+
+void test("reduceDockState keeps overflow closed while folded or dragging and settles expanded sizes cleanly", () => {
+  let state = createInitialDockState({ folded: false, compact: false });
+  assert.equal(state.still, true);
+  assert.equal(state.overflowOpen, false);
+
+  state = reduceDockState(state, { type: "mount_settled" });
+  assert.equal(state.still, false);
+
+  // Overflow opens when expanded and idle, then closes atomically on drag_move
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, true);
+  state = reduceDockState(state, {
+    type: "drag_move",
+    offset: { x: 120, y: 240 },
+    previewSlot: "rm",
+    previewSeamEdge: null,
+  });
+  assert.equal(state.drag.active, true);
+  assert.equal(state.overflowOpen, false);
+  // Overflow cannot reopen while dragging
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, false);
+  state = reduceDockState(state, { type: "drag_end" });
+  assert.equal(state.drag.active, false);
+
+  // Toggling fold increments foldSeq, starts animation, suppresses tips, and blocks overflow
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, true);
+  state = reduceDockState(state, { type: "toggle_folded" });
+  assert.equal(state.folded, true);
+  assert.equal(state.animatingFold, true);
+  assert.equal(state.suppressTips, true);
+  assert.equal(state.overflowOpen, false);
+  assert.equal(state.foldSeq, 1);
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, false);
+
+  // Unfolding + measuring + finishing fold animation records settled expanded bar size
+  state = reduceDockState(state, { type: "toggle_folded" });
+  assert.equal(state.folded, false);
+  state = reduceDockState(state, {
+    type: "dock_measured",
+    size: { w: 360, h: 42 },
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.settledSizes.bar, null);
+  state = reduceDockState(state, {
+    type: "finish_fold_anim",
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.animatingFold, false);
+  assert.deepEqual(state.settledSizes.bar, { w: 360, h: 42 });
 });

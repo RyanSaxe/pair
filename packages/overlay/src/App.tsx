@@ -4,7 +4,13 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { measureSelectorBox } from "./anchors.ts";
-import { Dock } from "./components/Dock.tsx";
+import { Dock } from "./dock/Dock.tsx";
+import {
+  createDockStore,
+  useActiveDockSlot,
+  useDockStore,
+} from "./dock/dockMachine.ts";
+import { useSafeRect } from "./dock/safeRect.ts";
 import { NavProgressBar } from "./components/NavProgressBar.tsx";
 import { countCurrentRouteComments } from "./components/pageComments.ts";
 import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
@@ -18,7 +24,6 @@ import * as stageOps from "./drawing/stageSession.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
-import { useActiveDockSlot } from "./hooks/useDockController.ts";
 import { useNotifications } from "./hooks/useNotifications.ts";
 import {
   useHashTarget,
@@ -30,7 +35,6 @@ import {
   useSendFileUploads,
   useSidebarOpenAttr,
 } from "./hooks/useOverlayEffects.ts";
-import { useSafeRect } from "./hooks/useSafeRect.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import {
   useCloseDockPopoverOnRouteChange,
@@ -50,7 +54,6 @@ import {
   filterItemsByRevision,
   navigateHostOrAssign,
 } from "./route.ts";
-import { useDockFolded } from "./state/dockModel.ts";
 import { useHubUnseenSummary } from "./state/hubSeen.ts";
 import {
   countUnifiedInboxItems,
@@ -389,6 +392,7 @@ function createAppController(deps: AppControllerDeps) {
 
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [kernel] = useState(() => createOverlayKernel(props));
+  const [dockStore] = useState(() => createDockStore(props.config.artifactId));
   const { store, runtime, commands } = kernel;
   const state = useSyncExternalStore(
     store.subscribe,
@@ -657,7 +661,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     );
   };
 
-  const dockFold = useDockFolded(props.config.artifactId);
+  const dockState = useDockStore(dockStore);
   const activeDockSlot = useActiveDockSlot();
   useOverlayShortcuts({
     surface,
@@ -666,7 +670,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onTriggerDockAction: ctrl.triggerDockAction,
     onEscape: handleEscape,
     onToggleSheet: ctrl.toggleSheet,
-    onToggleFolded: dockFold.toggleFolded,
+    onToggleFolded: () => dockStore.dispatch({ type: "toggle_folded" }),
     onToggleOrientation: toggleDockSlotEdge,
     onToggleShortcuts: ctrl.toggleShortcuts,
     onToggleComment: () => {
@@ -801,7 +805,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           sendUploads={sendUploads}
           dockLayout={{
             slot: activeDockSlot,
-            folded: dockFold.folded,
+            folded: dockState.folded,
             safe: safeRect,
           }}
           settingsSections={dockActions.settingsSections}
@@ -832,32 +836,22 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onPingRun={(runId) => props.transport.pingRun?.(runId)}
         />
         <Dock
-          hidden={!flags.dockVisible || dockActions.dockHidden}
-          folded={dockFold.folded}
+          dockStore={dockStore}
+          dockHidden={dockActions.dockHidden}
           frameSelector={props.config.frameSelector}
           frameEdges={props.config.frameEdges}
           reviewCount={sendDraftCount}
           bellUnreadCount={bellUnreadCount}
           hubsUpdateCount={hubsSummary.updateCount}
           pageCommentCount={pageCommentCount}
-          commentMode={state.pickMode}
-          captureMode={state.captureMode}
           showOutline={showOutlineTrigger}
-          outlineOpen={surface.kind === "outline"}
           outlineKind={pres.outlineKind}
           outlineIsPast={pres.outlineIsPast}
           outlineBadgeCount={outlineBadge.badgeCount}
-          commentsOpen={surface.kind === "comments"}
-          switcherOpen={
-            surface.kind === "sheet" && surface.initialTab === "hubs"
-          }
-          settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideTooltips={pres.hideDockTooltips}
           dockActions={dockActions.actions}
           readOnlyNotes={readOnlyNotes}
-          safe={safeRect}
-          onToggleFold={dockFold.toggleFolded}
           onGuardPageClick={(ms) => {
             guardPageClickUntilRef.current = performance.now() + ms;
           }}

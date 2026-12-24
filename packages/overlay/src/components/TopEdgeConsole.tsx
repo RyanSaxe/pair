@@ -24,7 +24,7 @@ import {
   type CalmRunSummary,
   type ConsoleViewModel,
 } from "../state/consoleModel.ts";
-import type { StatusSlot } from "../state/dockModel.ts";
+import type { StatusSlot } from "../dock/dockGeometry.ts";
 import {
   readActiveStatusSlot,
   readActiveStatusVisibility,

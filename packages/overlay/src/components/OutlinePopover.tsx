@@ -21,14 +21,14 @@ import type {
   OverlayOutlinePage,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { useDockAnchoredSurface } from "../dockAnchorLayout.ts";
+import { useDockAnchoredSurface } from "../hooks/useDockLifecycle.ts";
 import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
 import {
   canonicalizeRevisionHref,
   navigateHostOrAssign,
   stripRevisionQuery,
 } from "../route.ts";
-import type { DockSlot } from "../state/dockModel.ts";
+import type { DockSlot } from "../dock/dockGeometry.ts";
 import {
   buildOutlineExportHref,
   countUnreadRepliesForPage,

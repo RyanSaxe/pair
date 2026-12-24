@@ -55,7 +55,6 @@ import {
   type PendingOpenItem,
 } from "../route.ts";
 import { uploadBinaryFile, type OverlayTransport } from "../transport.ts";
-import { readLayoutViewportSize } from "../viewport.ts";
 
 export function useHostModalCommands(
   registry: DockActionRegistry | undefined,
@@ -365,56 +364,7 @@ export function useOverlayShortcuts(opts: OverlayShortcutHandlers): void {
   }, [ref]);
 }
 
-// ── Element sizing, textarea autosizing, and rich-reply iframe sizing ──
-
-export function useElementSize(
-  ref: RefObject<HTMLElement | null>,
-  fallback: { w: number; h: number },
-): { w: number; h: number; vw: number; vh: number } {
-  const [box, setBox] = useState(() => {
-    const vp = readLayoutViewportSize();
-    return { w: fallback.w, h: fallback.h, vw: vp.width, vh: vp.height };
-  });
-
-  const measure = useCallback((): void => {
-    const el = ref.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setBox((prev) => {
-      const w = rect.width > 0 ? Math.round(rect.width) : fallback.w;
-      const h = rect.height > 0 ? Math.round(rect.height) : fallback.h;
-      const { width: vw, height: vh } = readLayoutViewportSize();
-      return prev.w === w && prev.h === h && prev.vw === vw && prev.vh === vh
-        ? prev
-        : { w, h, vw, vh };
-    });
-  }, [ref, fallback.w, fallback.h]);
-
-  useLayoutEffect(measure, [measure]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    let rafId: number | null = null;
-    const schedule = (): void => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        measure();
-      });
-    };
-    const ro = new ResizeObserver(schedule);
-    ro.observe(el);
-    window.addEventListener("resize", schedule);
-    return (): void => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      ro.disconnect();
-      window.removeEventListener("resize", schedule);
-    };
-  }, [ref, measure]);
-
-  return box;
-}
+// ── Textarea autosizing and rich-reply iframe sizing ──
 
 function measureShrinkingTextarea(
   el: HTMLTextAreaElement,

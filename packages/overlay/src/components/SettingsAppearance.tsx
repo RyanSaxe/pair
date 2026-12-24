@@ -23,7 +23,7 @@ import {
   isStatusSlot,
   type DockSlot,
   type StatusSlot,
-} from "../state/dockModel.ts";
+} from "../dock/dockGeometry.ts";
 import {
   setActivityBarMode,
   setAttachToFrame,

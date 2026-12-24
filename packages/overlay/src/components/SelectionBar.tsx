@@ -7,7 +7,7 @@ import { MessageSquare, Sparkles } from "lucide-react";
 import {
   computeSelectionBarPosition,
   type SelectionBarRect,
-} from "../selectionLayout.ts";
+} from "../dock/dockAnchor.ts";
 import { readVisualViewport } from "../viewport.ts";
 
 function preventMousePointerDown(

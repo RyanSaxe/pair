@@ -38,7 +38,7 @@ import {
   readSafeInsets,
   type DockSlot,
   type SafeInsets,
-} from "../state/dockModel.ts";
+} from "../dock/dockGeometry.ts";
 import {
   useSurfaceInteraction,
   type SurfaceInteraction,

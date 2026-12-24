@@ -11,7 +11,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
-import type { StatusSlot } from "./dockModel.ts";
+import type { StatusSlot } from "../dock/dockGeometry.ts";
 import { isOriginRelativeHref } from "./notifications.ts";
 import type { StatusVisibility } from "./overlayPrefs.ts";
 import type {

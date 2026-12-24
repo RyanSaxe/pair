@@ -23,7 +23,7 @@ import type {
   ShieldPointerHandlers,
 } from "../hooks/useCommentMode.ts";
 import type { NotificationsController } from "../hooks/useNotifications.ts";
-import type { DockSlot, SafeInsets } from "../state/dockModel.ts";
+import type { DockSlot, SafeInsets } from "../dock/dockGeometry.ts";
 import {
   IDLE_SURFACE,
   OPTIMISTIC_ID_PREFIX,

@@ -35,7 +35,7 @@ import {
   type SafeInsets,
   type VisualViewportSnapshot,
 } from "../viewport.ts";
-import { measureSafeRect } from "./useSafeRect.ts";
+import { measureSafeRect } from "../dock/safeRect.ts";
 
 export type SurfaceKey =
   | "popover"

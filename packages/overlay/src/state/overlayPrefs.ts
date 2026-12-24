@@ -19,7 +19,7 @@ import {
   type CompactSlot,
   type DockSlot,
   type StatusSlot,
-} from "./dockModel.ts";
+} from "../dock/dockGeometry.ts";
 
 export type ActivityBarMode = OverlayActivityBarMode;
 export type DefaultCommentMode = OverlayCommentMode;

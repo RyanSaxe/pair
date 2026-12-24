@@ -20,7 +20,7 @@ const OVERLAY_SRC_RE = /^packages\/overlay\/src\/.*\.tsx?$/;
 
 const ALLOWED_CLEARANCE_VAR_FILES = new Set([
   "packages/overlay/src/components/TopEdgeConsole.tsx",
-  "packages/overlay/src/hooks/useDockController.ts",
+  "packages/overlay/src/hooks/useDockLifecycle.ts",
 ]);
 
 const ALLOWED_MODAL_OVERFLOW_LOCK_FILES = new Set([
