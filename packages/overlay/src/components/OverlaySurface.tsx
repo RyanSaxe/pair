@@ -444,7 +444,10 @@ function resolveHeaderHandleProps(
     onPointerMove: sheetHandle.onPointerMove,
     onPointerUp: sheetHandle.onPointerUp,
     onPointerCancel: sheetHandle.onPointerCancel,
-    onLostPointerCapture: sheetHandle.onPointerCancel,
+    onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.target !== event.currentTarget) return;
+      sheetHandle.onPointerCancel(event);
+    },
     onClick: sheetHandle.onClick,
   };
 }

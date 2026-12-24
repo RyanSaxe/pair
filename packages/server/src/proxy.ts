@@ -46,6 +46,12 @@ export function injectOverlayBeforeBodyClose(
   return `${html.slice(0, idx)}${scriptTag}\n${html.slice(idx)}`;
 }
 
+const STRIPPED_PROXY_QUERY_PARAMS = [
+  "__pair_preview",
+  "pair_preview",
+  "__pair_theme",
+] as const;
+
 function buildTargetUrl(options: ProxyUpstreamOptions): URL {
   const base = new URL(options.upstreamUrl);
   if (options.subPath && options.subPath.length > 0) {
@@ -55,6 +61,9 @@ function buildTargetUrl(options: ProxyUpstreamOptions): URL {
   }
   if (options.search && options.search.length > 0) {
     base.search = options.search;
+    for (const key of STRIPPED_PROXY_QUERY_PARAMS) {
+      base.searchParams.delete(key);
+    }
   }
   return base;
 }
@@ -210,9 +219,31 @@ function readStreamBuffer(stream: IncomingMessage): Promise<Buffer> {
   });
 }
 
-function sendBadGateway(res: ServerResponse, message: string): void {
+function escapeHtmlText(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function sendBadGateway(
+  req: IncomingMessage,
+  res: ServerResponse,
+  message: string,
+): void {
   if (res.headersSent) {
     res.end();
+    return;
+  }
+  const accept =
+    typeof req.headers.accept === "string" ? req.headers.accept : "";
+  if (accept.toLowerCase().includes("text/html")) {
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>App unreachable</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:Canvas;color:CanvasText}main{max-width:420px;padding:20px 22px;border-radius:12px;border:1px solid color-mix(in srgb,CanvasText 14%,transparent)}h1{margin:0 0 8px;font-size:16px;font-weight:600}p{margin:0;opacity:.78}</style></head><body><main><h1>Proxied app is currently offline</h1><p>${escapeHtmlText(message)} Start the local server and reload this view.</p></main></body></html>`;
+    res.writeHead(502, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": Buffer.byteLength(html),
+    });
+    res.end(html);
     return;
   }
   const body = JSON.stringify({ error: message });
@@ -305,7 +336,11 @@ function handleUpstreamResponse(options: {
 
 export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
   if (!isLoopbackUrl(options.upstreamUrl)) {
-    sendBadGateway(options.res, "Upstream URL must be a loopback address.");
+    sendBadGateway(
+      options.req,
+      options.res,
+      "Upstream URL must be a loopback address.",
+    );
     return Promise.resolve();
   }
   const target = buildTargetUrl(options);
@@ -368,6 +403,7 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
           .catch(() => {
             if (!clientClosed) {
               sendBadGateway(
+                options.req,
                 options.res,
                 "Failed to stream upstream response.",
               );
@@ -385,7 +421,11 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
     });
     proxyReq.on("error", () => {
       if (!clientClosed) {
-        sendBadGateway(options.res, "Upstream server is unreachable.");
+        sendBadGateway(
+          options.req,
+          options.res,
+          "Upstream server is unreachable.",
+        );
       }
       finish();
     });

@@ -74,6 +74,9 @@
   white-space: nowrap;
   flex: none;
 }
+.ov-root[data-vv-coarse="true"] .cw-tab {
+  height: 38px;
+}
 @container cw-top (min-width: 700px) {
   .cw-top .cw-hd {
     display: flex;
@@ -772,9 +775,6 @@
 }
 .ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"]) .cw-tabs-hint {
   display: none;
-}
-.ov-root[data-vv-coarse="true"] .cw-tab {
-  height: 38px;
 }
 .ov-root[data-vv-coarse="true"] :is(.cw-fbtn, .cw-hub-mark-seen) {
   height: 32px;

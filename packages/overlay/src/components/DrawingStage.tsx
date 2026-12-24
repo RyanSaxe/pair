@@ -585,6 +585,9 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     const committed = commitText();
     const step = undoSceneHistory(committed.history, committed.scene);
     if (!step) return;
+    if (step.history.undo.length === 0) {
+      dialogRef.current?.focus({ preventScroll: true });
+    }
     setHistory(step.history);
     onChangeScene(step.scene);
   };
@@ -593,6 +596,9 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     const committed = commitText();
     const step = redoSceneHistory(committed.history, committed.scene);
     if (!step) return;
+    if (step.history.redo.length === 0) {
+      dialogRef.current?.focus({ preventScroll: true });
+    }
     setHistory(step.history);
     onChangeScene(step.scene);
   };
@@ -817,6 +823,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
           onClear={() => {
             const committed = commitText();
             if (committed.scene.elements.length === 0) return;
+            dialogRef.current?.focus({ preventScroll: true });
             setHistory(pushSceneHistory(committed.history, committed.scene));
             onChangeScene({ ...committed.scene, elements: [] });
           }}
