@@ -19,6 +19,10 @@ import {
   HANDLER_TOOL_SPECS_BY_NAME,
   defaultReferencesDir,
 } from "./tool-registry.ts";
+import {
+  LEASE_HEARTBEAT_INTERVAL_MS,
+  renewRunningAgentLeases,
+} from "./tool-helpers.ts";
 import type { PairToolHandlers } from "./tool-schemas.ts";
 import { createToolHandlers } from "./tools.ts";
 
@@ -124,6 +128,13 @@ export function createDaemonMcpRpcHandler(
   const reapTimer = setInterval(reapDeadSessions, SESSION_REAP_INTERVAL_MS);
   reapTimer.unref();
 
+  renewRunningAgentLeases(options.hub);
+  const renewTimer = setInterval(
+    () => renewRunningAgentLeases(options.hub),
+    LEASE_HEARTBEAT_INTERVAL_MS,
+  );
+  renewTimer.unref();
+
   const getOrCreateSession = (caller: RpcCallerContext): DaemonRpcSession => {
     const existing = sessions.get(caller.clientId);
     if (existing) return existing;
@@ -196,6 +207,7 @@ export function createDaemonMcpRpcHandler(
     rpcHandler,
     stop: (): void => {
       clearInterval(reapTimer);
+      clearInterval(renewTimer);
       sessions.clear();
     },
   };

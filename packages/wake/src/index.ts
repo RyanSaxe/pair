@@ -45,7 +45,12 @@ export type {
   StateDirOptions,
 } from "./registry.ts";
 
-export { getAncestorPids, getErrorCode, isProcessAlive } from "./process.ts";
+export {
+  getAncestorPids,
+  getErrorCode,
+  isProcessAlive,
+  isSameProcessSince,
+} from "./process.ts";
 
 export { listenSocket, sendSocketLines, sendSocketRequest } from "./socket.ts";
 export type {

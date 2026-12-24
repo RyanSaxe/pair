@@ -494,3 +494,39 @@ void test("broken entrypoint preflight leaves existing hub running and surfaces 
     /SyntaxError: simulated broken build.*hub\.log/s,
   );
 });
+
+void test("a restarted hub keeps an idle agent's session live, but not one whose process ID was reused", async (t) => {
+  const ctx = await setupIsolatedDaemonEnv(t, "pair-daemon-idle-");
+  const expiredAt = new Date(Date.now() - 60_000).toISOString();
+  const store = new PairStore(ctx.stateDir);
+  const claimedAt = {
+    "idle-agent": new Date(),
+    "reused-pid": new Date("2020-01-01T00:00:00Z"),
+  };
+  for (const [id, startedAt] of Object.entries(claimedAt)) {
+    store.createCollection({
+      id,
+      title: id,
+      lease: {
+        holderId: "claude-code:idle",
+        cli: "claude-code",
+        pid: process.pid,
+        startedAt: startedAt.toISOString(),
+        expiresAt: expiredAt,
+      },
+    });
+  }
+
+  await ctx.ensureDaemon({
+    expectedFingerprint: computeHubFingerprint(
+      getHubPackageVersion(),
+      [],
+      resolveEffectiveBuildHash(),
+    ),
+  });
+
+  const leaseExpiry = (id: string): string | undefined =>
+    new PairStore(ctx.stateDir).getCollection(id)?.lease?.expiresAt;
+  assert.ok(Date.parse(leaseExpiry("idle-agent") ?? "") > Date.now());
+  assert.equal(leaseExpiry("reused-pid"), expiredAt);
+});

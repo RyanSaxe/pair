@@ -4,6 +4,7 @@ import path from "node:path";
 import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
+  Artifact,
   Attachment,
   Collection,
   FeedbackBatch,
@@ -16,6 +17,7 @@ import {
   findAgentByAncestorPids,
   getAncestorPids,
   isProcessAlive,
+  isSameProcessSince,
   registerAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
@@ -385,7 +387,58 @@ function hasWakeableTransport(identity: AgentIdentity | null): boolean {
   return true;
 }
 
-const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+export const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Renews every lease whose agent process is still running. A restarted hub has
+ * no session for an agent until that agent calls a tool, so without this an
+ * idle agent goes offline while it waits for the reviewer.
+ */
+export function renewRunningAgentLeases(hub: PairServerHandle): void {
+  const running = new Map<string, boolean>();
+  const isRunning = (pid: number, startedAt: string): boolean => {
+    const key = `${pid} ${startedAt}`;
+    const known = running.get(key);
+    if (known !== undefined) return known;
+    const result = isSameProcessSince(pid, Date.parse(startedAt));
+    running.set(key, result);
+    return result;
+  };
+  const renew = (
+    target: Artifact | Collection,
+    update: (id: string, patch: { readonly lease: AgentLease }) => unknown,
+    broadcast: (
+      hub: PairServerHandle,
+      id: string,
+      lease: AgentLease | null,
+    ) => void,
+  ): void => {
+    const { archived, id, lease } = target;
+    if (archived || lease?.pid === undefined) return;
+    if (!isRunning(lease.pid, lease.startedAt)) return;
+    const expiresAt = new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString();
+    const next = { ...lease, expiresAt };
+    if (deriveLiveness({ archived, lease }) === "live") {
+      update(id, { lease: next });
+    } else {
+      broadcast(hub, id, next);
+    }
+  };
+  for (const artifact of hub.store.listArtifacts()) {
+    renew(
+      artifact,
+      (id, patch) => hub.store.updateArtifact(id, patch),
+      applyArtifactLeaseBroadcast,
+    );
+  }
+  for (const collection of hub.store.listCollections()) {
+    renew(
+      collection,
+      (id, patch) => hub.store.updateCollection(id, patch),
+      applyCollectionLeaseBroadcast,
+    );
+  }
+}
 
 export function createLeaseSessionManager(
   options: CreateToolHandlersOptions,

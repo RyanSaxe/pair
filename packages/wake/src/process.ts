@@ -36,6 +36,32 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+function readProcessStartMs(pid: number): number | null {
+  try {
+    const stdout = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+      timeout: PS_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const startMs = Date.parse(stdout.trim());
+    return Number.isNaN(startMs) ? null : startMs;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `pid` still names the process that held it at `sinceMs`. The system
+ * reuses process IDs, so a process that started later is a different one.
+ */
+export function isSameProcessSince(pid: number, sinceMs: number): boolean {
+  if (!isProcessAlive(pid)) return false;
+  if (process.platform === "win32") return true;
+  const startMs = readProcessStartMs(pid);
+  return startMs !== null && startMs <= sinceMs;
+}
+
 function readParentPid(pid: number): number | null {
   if (pid === process.pid) {
     return Number.isInteger(process.ppid) && process.ppid > 1
