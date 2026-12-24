@@ -1,9 +1,15 @@
 /**
  * Shared JS/TSX lexical helpers + single-pass source analyzer (UI prop errors,
- * className contrast warnings, stacked <Badge> warnings) + single-pass compiled
- * bundle validator (@/ui and @/ui/radix exports, disallowed attrs, entry
- * export, and unbound @/ui components).
+ * unmapped Tailwind token errors, stacked <Badge> errors, contrast warnings,
+ * and static <Diagram> extraction) + single-pass compiled bundle validator
+ * (@/ui and @/ui/radix exports, disallowed attrs, entry export, unbound @/ui
+ * components, and Pele Mermaid validation).
  */
+import {
+  extractConstStringBindings,
+  resolveAttrStaticString,
+  validateStaticDiagrams,
+} from "./tsx-static.ts";
 import {
   RADIX_EXPORT_NAMES,
   RADIX_MODULE_SPECIFIERS,
@@ -12,9 +18,9 @@ import {
   UI_EXPORT_NAMES,
   UI_MODULE_SPECIFIERS,
   UI_VALUE_EXPORTS,
-  checkStackedBadgeWarnings,
+  checkStackedBadgeErrors,
   checkUiTagErrors,
-  collectClassNameWarnings,
+  collectClassNameFindings,
 } from "./tsx-ui-rules.ts";
 import type { ParsedAttr, ParsedTag } from "./tsx-ui-rules.ts";
 
@@ -196,6 +202,18 @@ function parseUiComponentImports(source: string): Map<string, string> {
   return map;
 }
 
+function readJsxAttrQuotedSpan(
+  source: string,
+  start: number,
+  quote: string,
+): { readonly text: string; readonly end: number } {
+  const close = source.indexOf(quote, start + 1);
+  if (close === -1) {
+    return { text: source.slice(start + 1), end: source.length };
+  }
+  return { text: source.slice(start + 1, close), end: close + 1 };
+}
+
 function readAttrValue(
   source: string,
   pos: number,
@@ -207,7 +225,7 @@ function readAttrValue(
 } {
   const ch = source[pos];
   if (ch === '"' || ch === "'") {
-    const q = readQuotedSpan(source, pos, ch);
+    const q = readJsxAttrQuotedSpan(source, pos, ch);
     return {
       stringValue: q.text,
       exprText: null,
@@ -357,34 +375,37 @@ function scanSourceOnce(
 }
 
 export function analyzeTsxSource(source: string): {
-  readonly propErrors: string[];
+  readonly errors: string[];
   readonly warnings: string[];
+  readonly diagramSources: string[];
 } {
   const imports = parseUiComponentImports(source);
   const { tags, classGroups } = scanSourceOnce(source, imports);
+  const constStrings = extractConstStringBindings(source);
 
   const errorMap = new Map<string, string>();
   const addError = (key: string, msg: string): void => {
     if (!errorMap.has(key)) errorMap.set(key, msg);
   };
-  for (const tag of tags) checkUiTagErrors(tag, addError);
+  const diagramSources: string[] = [];
+  for (const tag of tags) {
+    checkUiTagErrors(tag, addError, constStrings);
+    if (tag.canonical === "Diagram" && tag.attrs.has("source")) {
+      const staticSource = resolveAttrStaticString(
+        tag.attrs.get("source"),
+        constStrings,
+      );
+      if (staticSource !== null) diagramSources.push(staticSource);
+    }
+  }
 
-  const badgeWarnings = new Map<string, string>();
-  checkStackedBadgeWarnings({
-    source,
-    tags,
-    imports,
-    add: (key, msg) => {
-      if (!badgeWarnings.has(key)) badgeWarnings.set(key, msg);
-    },
-  });
+  checkStackedBadgeErrors({ source, tags, imports, add: addError });
+  const classFindings = collectClassNameFindings(classGroups);
 
   return {
-    propErrors: [...errorMap.values()],
-    warnings: [
-      ...collectClassNameWarnings(classGroups),
-      ...badgeWarnings.values(),
-    ],
+    errors: [...errorMap.values(), ...classFindings.errors],
+    warnings: classFindings.warnings,
+    diagramSources,
   };
 }
 
@@ -805,12 +826,12 @@ function checkUnboundUiComponents(
   );
 }
 
-export function validateAndAnalyzeTsx(input: {
+export async function validateAndAnalyzeTsx(input: {
   readonly source: string;
   readonly code: string;
   readonly exports: readonly string[];
   readonly kind: "artifact" | "reply";
-}): string[] {
+}): Promise<string[]> {
   const mapIdx = input.code.lastIndexOf("\n//# sourceMappingURL=");
   const body = mapIdx === -1 ? input.code : input.code.slice(0, mapIdx);
 
@@ -851,12 +872,14 @@ export function validateAndAnalyzeTsx(input: {
     );
   }
 
-  const { propErrors, warnings } = analyzeTsxSource(input.source);
-  if (propErrors.length === 1) {
-    throw new Error(`Invalid @/ui prop: ${propErrors[0]}`);
+  const { errors, warnings, diagramSources } = analyzeTsxSource(input.source);
+  const diagramErrors = await validateStaticDiagrams(diagramSources);
+  const allErrors = [...errors, ...diagramErrors];
+  if (allErrors.length === 1) {
+    throw new Error(`TSX validation error: ${allErrors[0]}`);
   }
-  if (propErrors.length > 1) {
-    throw new Error(`Invalid @/ui props:\n- ${propErrors.join("\n- ")}`);
+  if (allErrors.length > 1) {
+    throw new Error(`TSX validation errors:\n- ${allErrors.join("\n- ")}`);
   }
   return warnings;
 }

@@ -725,6 +725,7 @@ export function createPairPlugin(
         event,
         configDir: state.configDir,
         env: state.env,
+        phase: session?.phase,
         proposals: session?.proposals,
       });
     },

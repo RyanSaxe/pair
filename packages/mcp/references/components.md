@@ -63,10 +63,10 @@ Built-in theme presets are `catppuccin`, `warm`, `neutral`, `tokyo-night`, and
 
 Passing `data` to `create_artifact` or `update_artifact` stores JSON alongside
 the revision. The server serves that JSON at `/a/<id>/data.json` and
-`/a/<id>/rev/<n>/data.json`, and embeds it in the rendered HTML inside a
-`<script type="application/json" id="pair-revision-data">` tag. In TSX
-artifacts, read this data via the `data` prop on your default export or via
-`useArtifactData()`.
+`/a/<id>/rev/<n>/data.json`, and embeds it in rendered TSX documents inside a
+`<script id="__pair_data__" type="application/json">` tag. In TSX artifacts,
+pass a plain JSON object for `data` and read it via the `data` prop on your
+default export or via `useArtifactData()` (arrays and primitives return `{}`).
 
 ## `@/ui` components for TSX artifacts
 
@@ -108,8 +108,8 @@ Tailwind utility classes in `className` cleanly override defaults.
 - `Alert`: Status or alert banner taking optional `id`, optional `title`,
   optional `tone` (`"default"`, `"accent"`, `"ok"`, `"warn"`, `"danger"`), and
   `children`.
-- `Callout`: Highlighted aside with optional `id`, optional `tone` (`"accent"`,
-  `"ok"`, `"warn"`, `"danger"`), optional `title`, and `children`.
+- `Callout`: Highlighted aside with optional `id`, optional `tone` (`"default"`,
+  `"accent"`, `"ok"`, `"warn"`, `"danger"`), optional `title`, and `children`.
 - `Metric` and `MetricGrid`: `MetricGrid` lays out `Metric` tiles, each taking
   `label`, `value` (`string | number`), and optional `delta`.
 - `Tabs`: Tabbed panels taking `tabs` (`{ id, label, content }[]`), optional
@@ -143,8 +143,10 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 ### Structured review blocks
 
 - `Decision`: Single-choice selector bound automatically to overlay feedback
-  inputs. Takes `id`, `label`, `options` (`{ value, label, description? }[]`),
-  and optional `defaultValue`.
+  inputs. Takes `id`, `label`, and `options`
+  (`{ value, label, description? }[]`, where every option requires a non-empty
+  `value` or `id` string). Do not pass `defaultValue`, because decisions start
+  unselected.
 - `Checklist`: Multi-select checkbox list bound automatically to overlay
   feedback inputs. Takes `id`, `label`, `items` (`{ id, label, detail? }[]`),
   and optional `defaultChecked`.
@@ -180,7 +182,9 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 
 ### Bridge hooks
 
-- `useArtifactData()`: Returns the current revision's `data` payload.
+- `useArtifactData()`: Returns the current revision's `data` payload from
+  `<script id="__pair_data__">` as a plain JSON object. Arrays, null, and
+  primitives return `{}`.
 - `useFeedbackState(key, initialValue, options?)`: Returns `[value, setValue]`
   and includes the value in the reviewer's next feedback batch. `options` takes
   `label`, `kind` (`"decision"`, `"checklist"`, `"text"`), `pageId`,
@@ -353,16 +357,18 @@ export default function RetrySummary() {
 - Validate TSX and HTML before publishing. Invalid TSX or HTML with unclosed
   `<script>` or `<style>` tags is rejected immediately with a diagnostic.
 - Compare every prop name and value with this reference before publishing. The
-  compiler rejects unknown `"@/ui"` imports and structural `@/ui` prop
-  mismatches, and it emits non-blocking warnings for broken theme tokens. Pass
-  Mermaid text to `Diagram` in `source`, not as children.
+  compiler rejects unknown `"@/ui"` imports, structural `@/ui` prop mismatches,
+  unmapped Tailwind color tokens, stacked `<Badge>` strips, and invalid static
+  `Diagram` Mermaid syntax, and it emits non-blocking warnings for contrast or
+  fixed-color classes. Pass Mermaid text to `Diagram` in `source`, not as
+  children.
 - Give every `Decision`, `Checklist`, and option a stable semantic ID that names
   the topic or choice (such as `id="retry-delay"` and `value: "fixed-200ms"`,
-  not `d1` or `q1`). Remove every `Decision` before switching a session to
-  `phase: "plan"`. `Checklist` is allowed in `phase: "plan"` for rollout or
-  verification steps.
+  not `d1` or `q1`).
 - Open a page that has a diagram, a chart, or custom script in a browser before
-  you share it. Publishing does not check Mermaid syntax or runtime errors.
+  you share it. The compiler validates static `Diagram` Mermaid syntax at
+  publish time, while dynamic diagrams and runtime errors appear only in the
+  browser.
 
 ### Writing
 

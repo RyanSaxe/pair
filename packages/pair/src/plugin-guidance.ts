@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { PluginAfterToolEvent } from "@ryansaxe/pair-protocol";
 import { resolveConfigDir } from "@ryansaxe/pair-server";
 import type { PairProposal } from "./session-types.ts";
+import type { SessionPhase } from "./workflow.ts";
 
 const SAFE_MOMENT_RE = /^[a-z0-9-]+$/;
 
@@ -22,20 +23,20 @@ const proposalShape = "proposals: [{ id, title, delivers, state }]";
 
 const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
   start: [
-    "Round 1 begins now.",
-    "- Share the session URL in one short line.",
+    "Share the session URL in one short line.",
     `- Read ${guide("SKILL.md")} and ${guide("agreements.md")} if you have not read them in this session.`,
-    `- Before you research, build, or write anything, call update_collection with metadata: { ${agreedShape} } and pages. Set status: "started" on the first page you begin immediately and status: "pending" on the remaining pages. Use items: [] until a decision is settled.`,
+    `- Before you research, build, or write anything, call update_collection with metadata: { ${agreedShape} } and all planned pages. Set status: "started" on the first page you begin immediately and status: "pending" on the remaining pages. Use items: [] until a decision is settled.`,
+    '- Split distinct topics or independent decisions across separate pages, and keep each page title at or under 40 characters (put the full headline inside <Page title="...">).',
     `- For follow-up work, include ${proposalShape} in metadata. Always pass delivers. Use state: "open" for new proposals.`,
     "- Call set_status with runId set to the page ID whenever you start a page, publish each page with create_artifact as soon as it is ready (never wait for the whole round to finish), and update set_status at least every five minutes.",
   ].join("\n"),
   agreed: [
     "Agreed is updated. Now write the round's pages.",
     `- Before the session's first page, read ${guide("writing.md")}, ${guide("pages.md")}, and ${guide("visual-craft.md")}.`,
+    '- Pre-publish checks: keep prose above each Decision neutral and put your recommendation inside the option description, show visual or UI choices as rendered figures or interactive prototypes instead of prose, split distinct topics across separate pages, and keep each page title at or under 40 characters (put the full headline inside <Page title="...">).',
     "- Publish each page with create_artifact({ collectionId, pageId, ... }) as soon as it is finished and checked against writing.md. Do not hold finished pages back until the whole round is done.",
-    "- Choose each component by what the reviewer needs to see. Show options that differ visually as rendered figures or working prototypes, not as prose.",
     "- Leave out decoration that repeats nearby text, such as Badge pills above a heading.",
-    '- Call set_status with runId set to the page ID while you work on a page, and mark that runId state: "done" once the page is published.',
+    '- Call set_status with runId set to the page ID while you work on a page, update set_status at least every five minutes, and mark that runId state: "done" once the page is published.',
   ].join("\n"),
   publish: [
     "The session's pages are updated.",
@@ -43,17 +44,17 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     '- If you published the last page, close the handled feedback batch with reply_feedback, call set_status with state: "done", say in the chat what changed, and end your turn.',
   ].join("\n"),
   "read-feedback": [
-    `Before you research, build, or write anything for the next round, call update_collection with round set one higher than the current round, metadata: { ${agreedShape} }, and all planned pages (status: "started" on the first page you begin immediately, status: "pending" on the rest).`,
-    "- Publish each page with create_artifact as soon as it is ready so the reviewer can read completed pages while remaining pages are still in progress.",
+    `After Send, the hub already opened the next round (check collection.round). Before you research, build, or write anything for the next round, call update_collection with that active round number instead of incrementing it again, metadata: { ${agreedShape} }, and all planned pages (status: "started" on the first page you begin immediately, status: "pending" on the rest).`,
+    '- Split distinct topics or independent decisions across separate pages, keep each page title at or under 40 characters (put the full headline inside <Page title="...">), and publish each page with create_artifact as soon as it is ready so the reviewer can read completed pages while remaining pages are still in progress.',
     "- Pass an object for metadata.agreed. Use items for the list of settled decisions. Never use alignments as a key.",
     "- Open every attachment, and read each thread about a decision with read_thread.",
     "- Compare every note with the alignments on Agreed. Record only what the reviewer settled, with sourceLabel and their exact words in sourceQuote.",
     "- Treat Agreed as the live contract, not a round-by-round log: merge related alignments, rewrite changed ones in place, and remove items that are superseded or no longer active scope.",
     "- A decision with no chosen option and a question with no answer are still open. A recommendation without a comment is settled only when everythingElseLooksGood is true.",
     "- When the reviewer asks you to decide, take the option you recommended, and say in the alignment's detail that you chose it.",
-    `- When a note asks for other work, include ${proposalShape} in metadata unless a proposal already covers it. Always pass delivers. Use state: "open" for new proposals.`,
+    `- When the reviewer asks for other work in a note, include ${proposalShape} in metadata unless a proposal already covers it. Always pass delivers. Use state: "open" for new proposals.`,
     "- Write plain, direct sentences in pages, Agreed items, and replies without em dashes, prose semicolons, or filler openings.",
-    "- When an open choice differs visually, show rendered screenshots or interactive prototypes instead of describing visual options in prose.",
+    "- Keep prose above each Decision neutral and put your recommendation inside the option description. When an open choice differs visually, show rendered screenshots or interactive prototypes instead of describing visual options in prose.",
   ].join("\n"),
   "read-plan": [
     "The reviewer asked for a plan or a change to it. Make the next round a complete plan.",
@@ -105,7 +106,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
   ].join("\n"),
   plan: "The plan has no open decisions. Share planUrl with the reviewer and end your turn. Build only after they approve it.",
   iterate:
-    "Show the options for each open question, and recommend one with your reason. Show visual or UI options as rendered figures or interactive prototypes, never as prose. Do not build.",
+    "Show the options for each open question, keep prose above each Decision neutral, and place your recommendation with its reason inside the option description. Show visual or UI options as rendered figures or interactive prototypes, never as prose. Do not build.",
 };
 
 const FEEDBACK_INTENT_MOMENTS: Readonly<Record<string, string>> = {
@@ -122,27 +123,61 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function parseSessionPhase(value: unknown): SessionPhase | undefined {
+  if (value === "iterate" || value === "plan" || value === "build") {
+    return value;
+  }
+  return undefined;
+}
+
+function readPhaseFromRecord(
+  record: Record<string, unknown>,
+): SessionPhase | undefined {
+  const direct = parseSessionPhase(Reflect.get(record, "phase"));
+  if (direct) return direct;
+  const meta = Reflect.get(record, "metadata");
+  return isRecord(meta)
+    ? parseSessionPhase(Reflect.get(meta, "phase"))
+    : undefined;
+}
+
+function resolveActiveSessionPhase(
+  event: PluginAfterToolEvent,
+  sessionPhase?: SessionPhase,
+): SessionPhase {
+  return (
+    sessionPhase ??
+    readPhaseFromRecord(event.result) ??
+    readPhaseFromRecord(event.input) ??
+    "iterate"
+  );
+}
+
+function phaseMomentFor(phase: SessionPhase): string {
+  if (phase === "build") return "build-review";
+  if (phase === "plan") return "plan";
+  return "iterate";
+}
+
 function resolveUpdateCollectionMoments(
-  input: Record<string, unknown>,
+  event: PluginAfterToolEvent,
+  sessionPhase?: SessionPhase,
 ): string[] {
-  const moments = new Set<string>();
-  const metadata = input.metadata;
+  const moments = new Set<string>([
+    phaseMomentFor(resolveActiveSessionPhase(event, sessionPhase)),
+  ]);
+  const metadata = event.input.metadata;
   if (isRecord(metadata)) {
-    const phase = Reflect.get(metadata, "phase");
-    if (phase === "build") moments.add("build-review");
-    else if (phase === "plan") moments.add("plan");
-    else if (phase === "iterate") moments.add("iterate");
     if (Reflect.get(metadata, "agreed") !== undefined) moments.add("agreed");
     if (metadata.proposals !== undefined) moments.add("proposals");
   }
-  if (input.pages !== undefined || input.round !== undefined) {
+  if (event.input.pages !== undefined || event.input.round !== undefined) {
     moments.add("publish");
   }
   return [...moments];
 }
 
 const STATIC_TOOL_MOMENTS: Readonly<Record<string, string>> = {
-  create_collection: "start",
   create_artifact: "publish",
   update_artifact: "publish",
   reply_feedback: "reply",
@@ -161,7 +196,10 @@ function selectFeedbackMoments(result: Record<string, unknown>): string[] {
   return [...moments];
 }
 
-function selectMomentNames(event: PluginAfterToolEvent): string[] {
+function selectMomentNames(
+  event: PluginAfterToolEvent,
+  sessionPhase?: SessionPhase,
+): string[] {
   if (event.tool === "read_feedback") {
     return selectFeedbackMoments(event.result);
   }
@@ -171,8 +209,14 @@ function selectMomentNames(event: PluginAfterToolEvent): string[] {
       ? []
       : ["read-thread"];
   }
+  if (event.tool === "create_collection") {
+    return [
+      "start",
+      phaseMomentFor(resolveActiveSessionPhase(event, sessionPhase)),
+    ];
+  }
   if (event.tool === "update_collection") {
-    return resolveUpdateCollectionMoments(event.input);
+    return resolveUpdateCollectionMoments(event, sessionPhase);
   }
   const momentName = STATIC_TOOL_MOMENTS[event.tool];
   return momentName ? [momentName] : [];
@@ -224,6 +268,7 @@ export function buildPairAfterToolGuidance(options: {
   readonly event: PluginAfterToolEvent;
   readonly configDir?: string;
   readonly env?: NodeJS.ProcessEnv;
+  readonly phase?: SessionPhase;
   readonly proposals?: readonly PairProposal[];
 }): string | undefined {
   const momentsDir = path.join(
@@ -231,7 +276,7 @@ export function buildPairAfterToolGuidance(options: {
     "moments",
   );
   const texts: string[] = [];
-  for (const momentName of selectMomentNames(options.event)) {
+  for (const momentName of selectMomentNames(options.event, options.phase)) {
     const base = GUIDANCE_BY_MOMENT[momentName];
     const custom = readCustomMomentFile(momentsDir, momentName);
     if (base) texts.push(base);

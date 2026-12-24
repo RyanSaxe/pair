@@ -36,7 +36,11 @@ void test("get_component_reference without a component returns the list and the 
   const index = text.slice(0, text.indexOf(contents.text.trim()));
   assert.match(index, /`Diagram`/);
   assert.match(index, /`useFeedbackState`/);
-  assert.doesNotMatch(text, /@ryansaxe\/pair(?!-)|providerId/);
+  assert.doesNotMatch(text, /@ryansaxe\/pair(?!-)|providerId|phase:\s*"plan"/);
+  assert.match(text, /id="__pair_data__"/);
+  assert.doesNotMatch(text, /id="pair-revision-data"/);
+  assert.match(text, /plain JSON object/);
+  assert.match(text, /`Callout`:[\s\S]*?"default"/);
 });
 
 void test("get_component_reference returns one component in any case with its props, examples, and craft rules", async (t) => {

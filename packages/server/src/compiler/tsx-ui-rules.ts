@@ -2,6 +2,11 @@
  * Declarative @/ui and @/ui/radix export manifests, structural prop validation
  * rules, Tailwind contrast/unmapped token checks, and stacked <Badge> guards.
  */
+import {
+  parseStaticObjectArray,
+  resolveAttrStaticString,
+} from "./tsx-static.ts";
+import type { StaticObjectItem } from "./tsx-static.ts";
 
 export const UI_EXPORT_NAMES = [
   "Accordion",
@@ -135,9 +140,9 @@ const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
   Callout: {
     badProps: mapBad(
       ["variant", "type", "severity", "color"],
-      '<Callout> uses tone="accent" | "ok" | "warn" | "danger", not "$".',
+      '<Callout> uses tone="default" | "accent" | "ok" | "warn" | "danger", not "$".',
     ),
-    allowedTones: ACCENT_TONES,
+    allowedTones: FULL_TONES,
   },
   Alert: {
     badProps: mapBad(
@@ -250,6 +255,8 @@ const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
         '<Decision> uses "label" for the prompt heading, not "$".',
       ),
       name: '<Decision> requires "id" (used as the feedback key), not "name".',
+      defaultValue:
+        '<Decision> must not pass "defaultValue" because decisions start unselected so the reviewer chooses. Put your recommendation in the option description instead.',
     },
   },
   Checklist: {
@@ -335,8 +342,172 @@ const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
   Metric: { badProps: { title: '<Metric> uses "label", not "title".' } },
 };
 
+const FORMULA_PART_ID_RE = /^[a-zA-Z0-9_-]+$/;
+const MAX_FORMULA_PARTS = 6;
+
+function checkDecisionOptionItem(
+  item: StaticObjectItem,
+  add: AddFinding,
+): void {
+  const valProp = item.props.get("value");
+  const idProp = item.props.get("id");
+  const hasVal = valProp !== undefined && !valProp.isExplicitlyEmpty;
+  const hasId = idProp !== undefined && !idProp.isExplicitlyEmpty;
+  if (hasVal || hasId) return;
+  if (!valProp && !idProp) {
+    if (!item.hasSpread) {
+      add(
+        "ui-decision-option-key",
+        '<Decision> every option must include a non-empty "value" (or "id") string.',
+      );
+    }
+    return;
+  }
+  const keyName = valProp ? "value" : "id";
+  add(
+    "ui-decision-option-empty",
+    `<Decision> option "${keyName}" must be a non-empty string.`,
+  );
+}
+
+function checkChecklistItemEntry(
+  item: StaticObjectItem,
+  add: AddFinding,
+): void {
+  const idProp = item.props.get("id");
+  if (!idProp && !item.hasSpread) {
+    if (item.props.has("value")) {
+      add(
+        "ui-checklist-item-value",
+        '<Checklist> items require "id" (non-empty string), not "value".',
+      );
+    } else {
+      add(
+        "ui-checklist-item-id",
+        '<Checklist> every item must include a non-empty "id" string.',
+      );
+    }
+    return;
+  }
+  if (idProp?.isExplicitlyEmpty) {
+    add(
+      "ui-checklist-item-empty",
+      '<Checklist> item "id" must be a non-empty string.',
+    );
+  }
+}
+
+function collectFormulaPartIds(
+  items: ReadonlyArray<StaticObjectItem | null>,
+  add: AddFinding,
+): { readonly seenIds: Set<string>; readonly allStatic: boolean } {
+  const seenIds = new Set<string>();
+  let allStatic = true;
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx];
+    if (!item) {
+      allStatic = false;
+      continue;
+    }
+    const idProp = item.props.get("id");
+    if (!idProp) {
+      if (item.hasSpread) allStatic = false;
+      else seenIds.add(`part-${idx}`);
+      continue;
+    }
+    if (idProp.isExplicitlyEmpty) {
+      add(
+        "ui-formula-part-id-empty",
+        '<Formula> part "id" must be a non-empty string matching ^[a-zA-Z0-9_-]+$.',
+      );
+      allStatic = false;
+      continue;
+    }
+    if (idProp.staticString === null) {
+      allStatic = false;
+      continue;
+    }
+    const trimmed = idProp.staticString.trim();
+    if (!FORMULA_PART_ID_RE.test(trimmed)) {
+      add(
+        `ui-formula-part-id-invalid:${trimmed}`,
+        `<Formula> part id "${idProp.staticString}" is invalid (expected ^[a-zA-Z0-9_-]+$).`,
+      );
+    } else if (seenIds.has(trimmed)) {
+      add(
+        `ui-formula-part-id-dup:${trimmed}`,
+        `<Formula> duplicate part id "${trimmed}".`,
+      );
+    } else {
+      seenIds.add(trimmed);
+    }
+  }
+  return { seenIds, allStatic };
+}
+
+function checkFormulaTexPartLinks(opts: {
+  readonly staticTex: string;
+  readonly hasPartsProp: boolean;
+  readonly knownIds: ReadonlySet<string> | null;
+  readonly add: AddFinding;
+}): void {
+  for (const match of opts.staticTex.matchAll(/\\part\{([^}]*)\}/g)) {
+    const id = match[1] ?? "";
+    if (!opts.hasPartsProp) {
+      opts.add(
+        `ui-formula-part-missing-prop:${id}`,
+        `<Formula> uses \\part{${id}} in "tex" without a "parts" prop.`,
+      );
+    } else if (opts.knownIds !== null && !opts.knownIds.has(id)) {
+      opts.add(
+        `ui-formula-part-unmatched:${id}`,
+        `<Formula> \\part{${id}} in "tex" has no matching entry in "parts".`,
+      );
+    }
+  }
+}
+
+function checkFormulaPartsAndTex(
+  tag: ParsedTag,
+  add: AddFinding,
+  constStrings?: ReadonlyMap<string, string>,
+): void {
+  const partsAttr = tag.attrs.get("parts");
+  const parsedParts = partsAttr?.exprText
+    ? parseStaticObjectArray(partsAttr.exprText)
+    : null;
+  let knownIds: Set<string> | null = null;
+  if (parsedParts !== null) {
+    if (parsedParts.items.length > MAX_FORMULA_PARTS) {
+      add(
+        "ui-formula-parts-limit",
+        `<Formula> supports at most ${MAX_FORMULA_PARTS} annotated parts (found ${parsedParts.items.length}). Split complex equations into separate <Formula> blocks.`,
+      );
+    }
+    const collected = collectFormulaPartIds(parsedParts.items, add);
+    if (!parsedParts.hasSpread && collected.allStatic) {
+      knownIds = collected.seenIds;
+    }
+  }
+  const staticTex = resolveAttrStaticString(tag.attrs.get("tex"), constStrings);
+  if (staticTex === null) return;
+  checkFormulaTexPartLinks({
+    staticTex,
+    hasPartsProp: partsAttr !== undefined,
+    knownIds,
+    add,
+  });
+}
+
 const SPECIAL_CHECKS: Readonly<
-  Record<string, (tag: ParsedTag, add: AddFinding) => void>
+  Record<
+    string,
+    (
+      tag: ParsedTag,
+      add: AddFinding,
+      constStrings?: ReadonlyMap<string, string>,
+    ) => void
+  >
 > = {
   DataTable(tag, add) {
     const colsExpr = tag.attrs.get("columns")?.exprText ?? "";
@@ -351,6 +522,24 @@ const SPECIAL_CHECKS: Readonly<
       );
     }
   },
+  Decision(tag, add) {
+    const optsExpr = tag.attrs.get("options")?.exprText;
+    if (!optsExpr) return;
+    const parsed = parseStaticObjectArray(optsExpr);
+    if (!parsed) return;
+    for (const item of parsed.items) {
+      if (item) checkDecisionOptionItem(item, add);
+    }
+  },
+  Checklist(tag, add) {
+    const itemsExpr = tag.attrs.get("items")?.exprText;
+    if (!itemsExpr) return;
+    const parsed = parseStaticObjectArray(itemsExpr);
+    if (!parsed) return;
+    for (const item of parsed.items) {
+      if (item) checkChecklistItemEntry(item, add);
+    }
+  },
   CodeView(tag, add) {
     if (tag.attrs.has("before") !== tag.attrs.has("after")) {
       add(
@@ -359,7 +548,7 @@ const SPECIAL_CHECKS: Readonly<
       );
     }
   },
-  Formula(tag, add) {
+  Formula(tag, add, constStrings) {
     if (tag.attrs.has("inline") && tag.attrs.has("parts")) {
       add(
         "ui-formula-inline-parts",
@@ -380,6 +569,7 @@ const SPECIAL_CHECKS: Readonly<
         '<Formula> tex={...} contains LaTeX commands starting with \\f/\\t/\\n/\\r/\\b in a JS string literal. Wrap with String.raw`...` or pass a plain JSX string tex="..." so JS does not eat backslashes.',
       );
     }
+    checkFormulaPartsAndTex(tag, add, constStrings);
   },
   Slider(tag, add) {
     for (const prop of ["value", "defaultValue"] as const) {
@@ -423,7 +613,11 @@ function checkEnumProp(opts: {
   );
 }
 
-export function checkUiTagErrors(tag: ParsedTag, add: AddFinding): void {
+export function checkUiTagErrors(
+  tag: ParsedTag,
+  add: AddFinding,
+  constStrings?: ReadonlyMap<string, string>,
+): void {
   if (tag.attrs.has("class")) {
     add(
       `ui-class-prop:${tag.canonical}`,
@@ -445,7 +639,7 @@ export function checkUiTagErrors(tag: ParsedTag, add: AddFinding): void {
   checkEnumProp({ tag, prop: "tone", allowed: rule.allowedTones, add });
   checkEnumProp({ tag, prop: "variant", allowed: rule.allowedVariants, add });
   checkEnumProp({ tag, prop: "size", allowed: rule.allowedSizes, add });
-  SPECIAL_CHECKS[tag.canonical]?.(tag, add);
+  SPECIAL_CHECKS[tag.canonical]?.(tag, add, constStrings);
 }
 
 const SURFACE_TEXT_SUGGESTIONS: Readonly<Record<string, string>> = {
@@ -527,18 +721,22 @@ function countFmt(n: number): string {
   return n > 1 ? ` (${n}x)` : "";
 }
 
-function matchClassTokenWarning(
-  rawToken: string,
-  dark: { readonly hasDarkBg: boolean; readonly hasDarkText: boolean },
-): {
+interface ClassFindingMatch {
+  readonly severity: "error" | "warning";
   readonly key: string;
   readonly token: string;
   readonly format: (t: string, n: number) => string;
-} | null {
+}
+
+function matchClassTokenFinding(
+  rawToken: string,
+  dark: { readonly hasDarkBg: boolean; readonly hasDarkText: boolean },
+): ClassFindingMatch | null {
   const { base, hasDarkVariant } = stripVariantAndOpacity(rawToken);
   const surfaceHint = SURFACE_TEXT_SUGGESTIONS[base];
   if (surfaceHint) {
     return {
+      severity: "warning",
       key: `surface-text:${base}`,
       token: base,
       format: (t, n) =>
@@ -547,6 +745,7 @@ function matchClassTokenWarning(
   }
   if (TEXT_BG_TOKENS.has(base)) {
     return {
+      severity: "warning",
       key: `text-bg:${base}`,
       token: base,
       format: (t, n) =>
@@ -556,6 +755,7 @@ function matchClassTokenWarning(
   const unmappedHint = UNMAPPED_TOKEN_SUGGESTIONS[base];
   if (unmappedHint) {
     return {
+      severity: "error",
       key: `unmapped:${base}`,
       token: base,
       format: (t, n) =>
@@ -567,6 +767,7 @@ function matchClassTokenWarning(
     (base.startsWith("text-") && dark.hasDarkText);
   if (!hasDarkVariant && !paired && FIXED_COLOR_RE.test(base)) {
     return {
+      severity: "warning",
       key: `fixed-color:${base}`,
       token: base,
       format: (t, n) =>
@@ -576,10 +777,23 @@ function matchClassTokenWarning(
   return null;
 }
 
-export function collectClassNameWarnings(
+function recordClassHit(
+  hits: Map<string, ClassWarningHit>,
+  match: ClassFindingMatch,
+): void {
+  const existing = hits.get(match.key);
+  if (existing) {
+    existing.count += 1;
+  } else {
+    hits.set(match.key, { token: match.token, format: match.format, count: 1 });
+  }
+}
+
+export function collectClassNameFindings(
   groups: readonly (readonly string[])[],
-): string[] {
-  const hits = new Map<string, ClassWarningHit>();
+): { readonly errors: string[]; readonly warnings: string[] } {
+  const errorHits = new Map<string, ClassWarningHit>();
+  const warningHits = new Map<string, ClassWarningHit>();
   for (const literals of groups) {
     const tokens = literals.join(" ").split(/\s+/).filter(Boolean);
     const parsed = tokens.map(stripVariantAndOpacity);
@@ -592,14 +806,15 @@ export function collectClassNameWarnings(
       ),
     };
     for (const rawToken of tokens) {
-      const m = matchClassTokenWarning(rawToken, dark);
+      const m = matchClassTokenFinding(rawToken, dark);
       if (!m) continue;
-      const existing = hits.get(m.key);
-      if (existing) existing.count += 1;
-      else hits.set(m.key, { token: m.token, format: m.format, count: 1 });
+      recordClassHit(m.severity === "error" ? errorHits : warningHits, m);
     }
   }
-  return [...hits.values()].map((h) => h.format(h.token, h.count));
+  return {
+    errors: [...errorHits.values()].map((h) => h.format(h.token, h.count)),
+    warnings: [...warningHits.values()].map((h) => h.format(h.token, h.count)),
+  };
 }
 
 function skipWsAndJsxComments(source: string, start: number): number {
@@ -653,7 +868,7 @@ function checkBadgeTagPlacement(opts: {
   }
 }
 
-export function checkStackedBadgeWarnings(opts: {
+export function checkStackedBadgeErrors(opts: {
   readonly source: string;
   readonly tags: readonly ParsedTag[];
   readonly imports: ReadonlyMap<string, string>;

@@ -254,7 +254,7 @@ async function bundleTsx(
     throw new Error("TSX compiler produced no output bundle.");
   }
   const outputMeta = Object.values(result.metafile.outputs)[0];
-  const warnings = validateAndAnalyzeTsx({
+  const warnings = await validateAndAnalyzeTsx({
     source,
     code: output.text,
     exports: outputMeta?.exports ?? [],

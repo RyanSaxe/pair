@@ -204,7 +204,7 @@ void test("RADIX_VALUE_EXPORTS matches packages/ui/src/radix.ts 1-to-1 and tsx-v
   );
 });
 
-void test("tsx craft guards reject data-pair-ignore and warn on stacked <Badge> strips or badges above headings", async () => {
+void test("tsx craft guards reject data-pair-ignore, stacked <Badge> strips, and badges above headings", async () => {
   const compiler = createTsxCompiler();
   const disallowedCases = [
     {
@@ -237,10 +237,11 @@ void test("tsx craft guards reject data-pair-ignore and warn on stacked <Badge> 
   }
 
   const valid = await compiler.compile(`
-    import { CodeView, Formula, Page } from "@/ui";
+    import { Callout, CodeView, Formula, Page } from "@/ui";
     export default function Clean() {
       return (
         <Page title="Review Guide">
+          <Callout tone="default" title="Summary">Neutral callout</Callout>
           <p>Author pages must never set data-pair-ignore on content.</p>
           <CodeView language="ts" code="const x = 1;" />
           <Formula tex="a^2 + b^2 = c^2" />
@@ -250,36 +251,39 @@ void test("tsx craft guards reject data-pair-ignore and warn on stacked <Badge> 
   `);
   assert.equal(valid.warnings, undefined);
 
-  const stacked = await compiler.compile(`
-    import { Badge } from "@/ui";
-    export default function Stacked() {
-      return (
-        <div>
-          <Badge>RFC</Badge>
-          <Badge tone="accent">v2</Badge>
-          <h1>Architecture</h1>
-        </div>
-      );
-    }
-  `);
-  assert.ok(stacked.warnings?.some((w) => w.includes("consecutive <Badge>")));
-  assert.ok(stacked.warnings?.some((w) => w.includes("directly above")));
+  await assert.rejects(
+    () =>
+      compiler.compile(`
+        import { Badge } from "@/ui";
+        export default function Stacked() {
+          return (
+            <div>
+              <Badge>RFC</Badge>
+              <Badge tone="accent">v2</Badge>
+              <h1>Architecture</h1>
+            </div>
+          );
+        }
+      `),
+    /consecutive <Badge>[\s\S]*directly above/,
+  );
 
-  const wrappedAboveHeading = await compiler.compile(`
-    import { Badge as Pill } from "@/ui";
-    export default function Wrapped() {
-      return (
-        <main>
-          <div className="flex gap-2">
-            <Pill tone="ok">Ready</Pill>
-          </div>
-          <h2>Summary</h2>
-        </main>
-      );
-    }
-  `);
-  assert.ok(
-    wrappedAboveHeading.warnings?.some((w) => w.includes("directly above")),
+  await assert.rejects(
+    () =>
+      compiler.compile(`
+        import { Badge as Pill } from "@/ui";
+        export default function Wrapped() {
+          return (
+            <main>
+              <div className="flex gap-2">
+                <Pill tone="ok">Ready</Pill>
+              </div>
+              <h2>Summary</h2>
+            </main>
+          );
+        }
+      `),
+    /directly above/,
   );
 
   const cleanBadges = await compiler.compile(`
@@ -430,7 +434,7 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
     content: `
       export default function Warned() {
         return (
-          <div className="bg-surface bg-white">
+          <div className="bg-white">
             <p className="text-muted">First</p>
             <p className={"text-muted bg-foreground"}>Second</p>
           </div>
@@ -438,15 +442,30 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
       }
     `,
   });
-  assert.ok(warnedArt.warnings && warnedArt.warnings.length >= 4);
+  assert.ok(warnedArt.warnings && warnedArt.warnings.length >= 3);
   assert.ok(
     warnedArt.warnings.some((w) => w.includes('Class "text-muted" (2x)')),
   );
   assert.ok(
     warnedArt.warnings.some((w) => w.includes('Class "bg-foreground"')),
   );
-  assert.ok(warnedArt.warnings.some((w) => w.includes('Class "bg-surface"')));
   assert.ok(warnedArt.warnings.some((w) => w.includes('Class "bg-white"')));
+
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "unmapped-tokens",
+        title: "Unmapped Tokens",
+        kind: "tsx",
+        content: `
+          export default function Unmapped() {
+            return <div className="bg-surface bg-wash border-line text-ok">Broken</div>;
+          }
+        `,
+      }),
+    /Class "bg-surface"[\s\S]*Class "bg-wash"[\s\S]*Class "border-line"[\s\S]*Class "text-ok"/,
+  );
+  assert.equal(env.server.store.getArtifact("unmapped-tokens"), null);
 
   const updatedArt = await handlers.update_artifact({
     id: "warned-tokens",
@@ -543,16 +562,13 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
     kind: "tsx",
     content: `
       export default function WarnedClasses() {
-        return <div className="bg-white dark:border-border text-gray-800 bg-wash border-line text-ok">Check</div>;
+        return <div className="bg-white dark:border-border text-gray-800">Check</div>;
       }
     `,
   });
   const cw = classWarned.warnings ?? [];
   assert.ok(cw.some((w) => w.includes('Class "bg-white"')));
   assert.ok(cw.some((w) => w.includes('Class "text-gray-800"')));
-  assert.ok(cw.some((w) => w.includes('Class "bg-wash"')));
-  assert.ok(cw.some((w) => w.includes('Class "border-line"')));
-  assert.ok(cw.some((w) => w.includes('Class "text-ok"')));
 
   const localCustom = await handlers.create_artifact({
     id: "local-custom-table",
@@ -567,4 +583,201 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
     `,
   });
   assert.equal(localCustom.warnings, undefined);
+});
+
+void test("TSX compiler validates Decision/Checklist/Formula contracts, Pele Mermaid syntax, TSX-as-HTML, and empty published pages before storing v1", async (t) => {
+  const env = await startHub(t, { prefix: "pair-drifts-test-" });
+  const handlers = createToolHandlers({ hub: env.server, baseUrl: env.url });
+
+  // Decision: reject missing value/id and reject defaultValue
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-decision",
+        title: "Bad Decision",
+        kind: "tsx",
+        content: `
+          import { Decision } from "@/ui";
+          export default function D() {
+            return (
+              <Decision
+                id="retry"
+                label="Retry policy"
+                defaultValue="fast"
+                options={[{ label: "Fast" }, { value: "   ", label: "Blank" }]}
+              />
+            );
+          }
+        `,
+      }),
+    /must not pass "defaultValue"[\s\S]*non-empty "value" \(or "id"\)[\s\S]*option "value" must be a non-empty string/,
+  );
+  assert.equal(env.server.store.getArtifact("bad-decision"), null);
+
+  // Checklist: reject value used instead of id and missing/empty id
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-checklist",
+        title: "Bad Checklist",
+        kind: "tsx",
+        content: `
+          import { Checklist } from "@/ui";
+          export default function C() {
+            return (
+              <Checklist
+                id="rollout"
+                label="Rollout"
+                items={[{ value: "a", label: "Wrong key" }, { id: "", label: "Empty" }]}
+              />
+            );
+          }
+        `,
+      }),
+    /require "id" \(non-empty string\), not "value"[\s\S]*item "id" must be a non-empty string/,
+  );
+
+  // Formula: reject >6 parts, invalid part id regex, duplicate part id, unmatched \part{id}, and missing parts prop
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-formula-parts",
+        title: "Bad Formula",
+        kind: "tsx",
+        content:
+          String.raw`
+          import { Formula } from "@/ui";
+          export default function F() {
+            return (
+              <>
+                <Formula
+                  tex={String.raw` +
+          "`\\part{a}{A} + \\part{ghost}{G}`" +
+          String.raw`}
+                  parts={[
+                    { id: "a", symbol: "A", label: "A", text: "first" },
+                    { id: "a", symbol: "A2", label: "Dup", text: "dup" },
+                    { id: "bad id", symbol: "B", label: "Bad", text: "bad" },
+                    { id: "p4", symbol: "C", label: "C", text: "c" },
+                    { id: "p5", symbol: "D", label: "D", text: "d" },
+                    { id: "p6", symbol: "E", label: "E", text: "e" },
+                    { id: "p7", symbol: "F", label: "F", text: "f" },
+                  ]}
+                />
+                <Formula tex="\part{orphan}{X}" />
+              </>
+            );
+          }
+        `,
+      }),
+    /at most 6 annotated parts[\s\S]*duplicate part id "a"[\s\S]*part id "bad id" is invalid[\s\S]*\\part\{ghost\}[\s\S]*\\part\{orphan\}[\s\S]*without a "parts" prop/,
+  );
+
+  // Valid Formula with matching \part{id} and valid Diagram compile cleanly
+  const validVisuals = await handlers.create_artifact({
+    id: "valid-visuals",
+    title: "Valid Visuals",
+    kind: "tsx",
+    content: [
+      'import { Callout, Checklist, Decision, Diagram, Formula } from "@/ui";',
+      'const FLOW = `flowchart LR\n  A["Client"] --> B["Hub"]`;',
+      "export default function Ok() {",
+      "  return (",
+      "    <div>",
+      '      <Callout tone="default">Neutral note</Callout>',
+      '      <Decision id="db" label="DB" options={[{ id: "sqlite", label: "SQLite" }]} />',
+      '      <Checklist id="steps" label="Steps" items={[{ id: "s1", label: "Migrate" }]} />',
+      '      <Formula tex={String.raw`\\part{load}{L} = \\part{rate}{\\lambda}`} parts={[{ id: "load", symbol: "L", label: "Load", text: "In flight" }, { id: "rate", symbol: String.raw`\\lambda`, label: "Rate", text: "RPS" }]} />',
+      "      <Diagram source={FLOW} />",
+      "    </div>",
+      "  );",
+      "}",
+    ].join("\n"),
+  });
+  assert.equal(validVisuals.revision, 1);
+
+  // Pele rejects invalid static Mermaid syntax (inline and const binding) before storing v1
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-mermaid-inline",
+        title: "Bad Mermaid",
+        kind: "tsx",
+        content: [
+          'import { Diagram } from "@/ui";',
+          "export default function D() {",
+          '  return <Diagram source={"flowchart LR\\n  A --> --> B"} />;',
+          "}",
+        ].join("\n"),
+      }),
+    /Invalid <Diagram> Mermaid syntax/i,
+  );
+  assert.equal(env.server.store.getArtifact("bad-mermaid-inline"), null);
+
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-mermaid-const",
+        title: "Bad Mermaid Const",
+        kind: "tsx",
+        content: [
+          'import { Diagram } from "@/ui";',
+          'const BAD = "not a real mermaid header\\nfoo bar";',
+          "export default function D() { return <Diagram source={BAD} />; }",
+        ].join("\n"),
+      }),
+    /Invalid <Diagram> Mermaid syntax/i,
+  );
+
+  // TSX syntax passed with kind: "html" is rejected everywhere, while HTML code examples pass
+  const tsxAsHtml =
+    'import { Page } from "@/ui";\nexport default function Oops() { return <Page title="Hi" />; }';
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "tsx-in-html",
+        title: "TSX in HTML",
+        kind: "html",
+        content: tsxAsHtml,
+      }),
+    /Pass kind: "tsx" instead of kind: "html"/,
+  );
+  await assert.rejects(
+    () =>
+      handlers.create_collection({
+        id: "tsx-in-col-html",
+        title: "TSX in Collection HTML",
+        pages: [{ id: "p1", title: "Page", kind: "html", content: tsxAsHtml }],
+      }),
+    /Pass kind: "tsx" instead of kind: "html"/,
+  );
+  validateHtmlContent(
+    '<!doctype html><html><body><pre><code>import { Page } from "@/ui";\nexport default function Demo() {}</code></pre><script type="module">import { x } from "react";</script></body></html>',
+  );
+
+  // Empty published pages are rejected on create_collection / update_collection while pending/started pass
+  await assert.rejects(
+    () =>
+      handlers.create_collection({
+        id: "empty-pub-col",
+        title: "Empty Published",
+        pages: [
+          { id: "p1", title: "Blank", status: "published", content: "  " },
+        ],
+      }),
+    /status "published" with empty content/i,
+  );
+  const draftCol = await handlers.create_collection({
+    id: "draft-ok-col",
+    title: "Draft Allowed",
+    pages: [{ id: "p1", title: "Pending", status: "pending", content: "" }],
+  });
+  await assert.rejects(
+    () =>
+      handlers.update_collection({
+        collectionId: draftCol.id,
+        pages: [{ id: "p1", title: "Blank", status: "published", content: "" }],
+      }),
+    /status "published" with empty content/i,
+  );
 });

@@ -170,10 +170,10 @@ async function setupBrowserHub(
         kind: "tsx",
         status: "published",
         content: `import {Diagram} from "@/ui";
-        export default function Architecture(){
+        export default function Architecture({ data }: { data: { missing?: string } }){
           return <div style={{height:3000}}>
             <Diagram source="flowchart LR; Browser --> Hub"/>
-            <Diagram source="" />
+            <Diagram source={data.missing ?? ""} />
           </div>
         }`,
       },

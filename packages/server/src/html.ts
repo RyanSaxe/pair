@@ -432,10 +432,28 @@ function advanceHtmlToken(content: string, lower: string, pos: number): number {
 
 const MUTED_TEXT_COLOR_RE =
   /(?:^|[;{\s])color\s*:\s*var\(\s*--muted\s*(?:,|\))/i;
+const HTML_NON_PROSE_BLOCKS_RE =
+  /<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<pre\b[^>]*>[\s\S]*?<\/pre\s*>|<code\b[^>]*>[\s\S]*?<\/code\s*>/gi;
+const TSX_IMPORT_AS_HTML_RE =
+  /(?:^|[;\n])\s*import\s+(?:type\s+)?(?:\*\s+as\s+[\w$]+|[\w$]+(?:\s*,\s*\{[^}]*\})?|\{[^}]*\})\s+from\s+["'](?:@\/ui(?:\/radix)?|@ryansaxe\/pair-ui(?:\/radix)?|@pair-mcp\/sdk|react|lucide-react|echarts|@observablehq\/plot|pele|temml|@\/components\/[^"']+)["']/;
+const TSX_EXPORT_AS_HTML_RE =
+  /(?:^|[;\n])\s*export\s+(?:default\s+(?:async\s+)?(?:function|class)\b|default\s*\(|(?:async\s+)?function\s+[A-Z][\w$]*\s*\()/;
+
+function looksLikeTsxInHtml(content: string): boolean {
+  const topLevel = content.replace(HTML_NON_PROSE_BLOCKS_RE, "");
+  return (
+    TSX_IMPORT_AS_HTML_RE.test(topLevel) || TSX_EXPORT_AS_HTML_RE.test(topLevel)
+  );
+}
 
 export function validateHtmlContent(content: string): void {
   if (content.trim().length === 0) {
     throw new Error("Invalid HTML: content must not be empty.");
+  }
+  if (looksLikeTsxInHtml(content)) {
+    throw new Error(
+      'Invalid HTML: content contains TSX module syntax. Pass kind: "tsx" instead of kind: "html".',
+    );
   }
   if (MUTED_TEXT_COLOR_RE.test(content)) {
     throw new Error(

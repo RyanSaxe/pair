@@ -71,11 +71,21 @@ function isBatchPending(batch: FeedbackBatch): boolean {
   return batch.repliedAt === undefined && batch.outcome === undefined;
 }
 
-async function validateArtifactContent(
-  hub: PairServerHandle,
-  kind: Artifact["kind"],
-  content: string,
-): Promise<string[]> {
+async function validateArtifactContent(options: {
+  readonly hub: PairServerHandle;
+  readonly kind: Artifact["kind"];
+  readonly content: string;
+  readonly status?: "pending" | "started" | "published";
+}): Promise<string[]> {
+  const { hub, kind, content, status } = options;
+  const effectiveStatus = status ?? "published";
+  if (content.trim().length === 0) {
+    if (effectiveStatus !== "published") return [];
+    if (kind === "html") validateHtmlContent(content);
+    throw new Error(
+      'Published content must not be empty. Provide page content or set status to "pending" or "started".',
+    );
+  }
   if (kind === "tsx") {
     const compiled = await hub.tsxCompiler.compile(content);
     return compiled.warnings ?? [];
@@ -98,11 +108,12 @@ function buildCreateArtifactHandler(
       targetId: (_input, res) => res.collectionId ?? res.id,
     },
     run: async (input): Promise<CreateArtifactResult> => {
-      const warnings = await validateArtifactContent(
+      const warnings = await validateArtifactContent({
         hub,
-        input.kind,
-        input.content,
-      );
+        kind: input.kind,
+        content: input.content,
+        status: input.collectionId ? input.status : "published",
+      });
       if (input.collectionId) {
         return createCollectionPageArtifact({
           handlerOptions: options,
@@ -251,11 +262,12 @@ function buildUpdateArtifactHandler(
     run: async (input): Promise<UpdateArtifactResult> => {
       const existing = resolveUpdatableArtifact(hub, input);
       const nextKind = input.kind ?? existing.kind;
-      const warnings = await validateArtifactContent(
+      const warnings = await validateArtifactContent({
         hub,
-        nextKind,
-        input.content,
-      );
+        kind: nextKind,
+        content: input.content,
+        status: input.status,
+      });
       const linked = findCollectionForArtifact({
         hub,
         artifactId: existing.id,

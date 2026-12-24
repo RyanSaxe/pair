@@ -23,6 +23,7 @@
     "@ryansaxe/pair-ui": "*",
     "@ryansaxe/pair-wake": "*",
     "esbuild": "^0.25.4",
+    "pele": "^1.12.0",
     "shiki": "^4.6.0",
     "tailwindcss": "^4.3.5",
     "zod": "^3.25.0"

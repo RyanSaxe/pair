@@ -116,11 +116,13 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
   assert.equal(fbRead.pendingCount, 1);
   assert.match(
     String(fbRead.guidance),
-    /call update_collection with round set one higher/i,
+    /already opened the next round \(check collection\.round\)/i,
   );
+  assert.match(String(fbRead.guidance), /instead of incrementing it again/i);
+  assert.doesNotMatch(String(fbRead.guidance), /round set one higher/i);
   assert.match(
     String(fbRead.guidance),
-    /Publish each page with create_artifact as soon as it is ready/i,
+    /publish each page with create_artifact as soon as it is ready/i,
   );
   assert.match(String(fbRead.guidance), /em dashes/i);
   assert.match(
@@ -573,4 +575,84 @@ void test("streaming plan rounds: open Work progress, plugin guidance without ge
   assert.ok(typeof okReply.feedback === "object" && okReply.feedback !== null);
   assert.equal(Reflect.get(okReply.feedback, "outcome"), "updated");
   assert.equal((await fetch(`${mcp.url}/s/stream-plan/plan`)).status, 200);
+});
+
+void test("uniform active-phase guidance: Round 1 and Round 2 iterate calls receive identical iterate guidance and accurate post-Send round guidance", async (t) => {
+  const mcp = await connectPairMcp(t, { prefix: "pair-uniform-guidance-" });
+
+  const created = await mcp.callToolJson("create_collection", {
+    id: "uniform-ses",
+    title: "Uniform Phase Guidance",
+    providerId: "pair",
+  });
+  assert.match(String(created.guidance), /Share the session URL/i);
+  assert.match(
+    String(created.guidance),
+    /keep prose above each Decision neutral/i,
+  );
+  assert.match(String(created.guidance), /Do not build\./);
+
+  const r1Plan = await mcp.callToolJson("update_collection", {
+    collectionId: "uniform-ses",
+    metadata: {
+      agreed: { task: { title: "Uniform phase test" }, items: [] },
+    },
+    pages: [
+      { id: "options", title: "Options", kind: "html", status: "started" },
+    ],
+  });
+  assert.match(
+    String(r1Plan.guidance),
+    /keep prose above each Decision neutral/i,
+  );
+  assert.match(String(r1Plan.guidance), /40 characters/i);
+  assert.match(String(r1Plan.guidance), /Do not build\./);
+
+  await mcp.callToolJson("create_artifact", {
+    collectionId: "uniform-ses",
+    pageId: "options",
+    title: "Options",
+    kind: "html",
+    content: "<h1>Options</h1><p>Comparing two paths.</p>",
+  });
+
+  // Reviewer clicks Send via overlay endpoint -> hub opens Round 2 automatically
+  const submitRes = await fetch(
+    `${mcp.url}/__pair/api/artifacts/uniform-ses/submissions`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        summary: "Explore option B further",
+        intent: "keep-iterating",
+      }),
+    },
+  );
+  assert.equal(submitRes.status, 201);
+  assert.equal(mcp.server.store.getCollection("uniform-ses")?.round, 2);
+
+  const fbRead = await mcp.callToolJson("read_feedback", {
+    targetId: "uniform-ses",
+  });
+  assert.match(
+    String(fbRead.guidance),
+    /already opened the next round \(check collection\.round\)/i,
+  );
+  assert.match(String(fbRead.guidance), /instead of incrementing it again/i);
+
+  // Round 2 update_collection without explicit metadata.phase receives identical iterate guidance
+  const r2Plan = await mcp.callToolJson("update_collection", {
+    collectionId: "uniform-ses",
+    round: 2,
+    metadata: {
+      agreed: {
+        task: { title: "Uniform phase test" },
+        items: [{ id: "g1", title: "Explore option B" }],
+      },
+    },
+    pages: [
+      { id: "options", title: "Options", kind: "html", status: "started" },
+    ],
+  });
+  assert.equal(r2Plan.guidance, r1Plan.guidance);
 });

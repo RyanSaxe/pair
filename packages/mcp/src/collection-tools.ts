@@ -10,6 +10,7 @@ import type {
   PluginCollectionPageInput,
   PluginCollectionPageResult,
 } from "@ryansaxe/pair-protocol";
+import { validateHtmlContent } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
@@ -76,20 +77,39 @@ function resolveRequiredPlugin(
   );
 }
 
-async function validateTsxPages(
+async function validateSingleCollectionPage(
+  hub: PairServerHandle,
+  page: PluginCollectionPageInput,
+  warnings: string[],
+): Promise<void> {
+  const status = page.status ?? "published";
+  const content = page.content ?? "";
+  if (content.trim().length === 0) {
+    if (status === "published") {
+      throw new Error(
+        `Page "${page.id}" has status "published" with empty content. Provide page content or set status to "pending" or "started".`,
+      );
+    }
+    return;
+  }
+  if (page.kind === "tsx") {
+    const compiled = await hub.tsxCompiler.compile(content);
+    for (const warning of compiled.warnings ?? []) {
+      warnings.push(`[page:${page.id}] ${warning}`);
+    }
+    return;
+  }
+  validateHtmlContent(content);
+}
+
+async function validateCollectionPages(
   hub: PairServerHandle,
   pages: readonly PluginCollectionPageInput[] | undefined,
 ): Promise<string[]> {
   if (!pages || pages.length === 0) return [];
   const warnings: string[] = [];
   for (const page of pages) {
-    if (page.kind !== "tsx") continue;
-    const content = page.content ?? "";
-    if (page.status !== "published" && content.trim().length === 0) continue;
-    const compiled = await hub.tsxCompiler.compile(content);
-    for (const warning of compiled.warnings ?? []) {
-      warnings.push(`[page:${page.id}] ${warning}`);
-    }
+    await validateSingleCollectionPage(hub, page, warnings);
   }
   return warnings;
 }
@@ -402,7 +422,7 @@ export function buildCreateCollectionHandler(
     },
     run: async (input): Promise<CreateCollectionResult> => {
       const plugin = resolveRequiredPlugin(hub, input.providerId);
-      const warnings = await validateTsxPages(hub, input.pages);
+      const warnings = await validateCollectionPages(hub, input.pages);
       const lease = leases.resolveForCreate(input.lease);
       const { collection: rawCollection, pluginResult } =
         await createCollectionViaPluginOrStore({ hub, plugin, input, lease });
@@ -512,7 +532,7 @@ export function buildUpdateCollectionHandler(
       if (!existing) {
         throw new Error(`Collection "${input.collectionId}" not found.`);
       }
-      const warnings = await validateTsxPages(hub, input.pages);
+      const warnings = await validateCollectionPages(hub, input.pages);
       const plugin = getCollectionPlugin(hub, existing.providerId);
       const { collection: mutated, pluginResult } =
         await updateCollectionViaPluginOrStore({
