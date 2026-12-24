@@ -23,7 +23,8 @@ import {
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import type { DockEdgeFlush, DockOrientation } from "../state/dockModel.ts";
-import { useVisualViewportSelect } from "../viewport.ts";
+
+const MAX_SUMMARY_CHIPS = 4;
 
 export interface DockSummaryChip {
   readonly id: string;
@@ -104,7 +105,7 @@ export function buildDockSummaryChips(opts: {
     });
   }
   const pageBadge = formatSendBadgeCount(opts.pageCommentCount);
-  if (pageBadge && chips.length < 3) {
+  if (pageBadge && chips.length < MAX_SUMMARY_CHIPS) {
     chips.push({
       id: "comments",
       kind: "comments",
@@ -114,7 +115,7 @@ export function buildDockSummaryChips(opts: {
       tone: "muted",
     });
   }
-  return chips.slice(0, 3);
+  return chips.slice(0, MAX_SUMMARY_CHIPS);
 }
 
 export function buildDockSummaryKey(chips: readonly DockSummaryChip[]): string {
@@ -175,11 +176,10 @@ export function DockTuckedTab(props: {
   readonly onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
   const { orientation, edgeFlush, chips, onFoldClick } = props;
-  const narrow = useVisualViewportSelect((snap) => snap.narrow);
   const ariaLabel = resolveExpandAriaLabel(chips);
 
   if (orientation === "horizontal") {
-    const showMinimal = narrow || chips.length === 0;
+    const showMinimal = chips.length === 0;
     return (
       <button
         type="button"
@@ -190,14 +190,9 @@ export function DockTuckedTab(props: {
         onClick={onFoldClick}
       >
         {showMinimal ? (
-          <>
-            <span className="dock-quiet-chev" aria-hidden="true">
-              {renderQuietChevron(orientation, edgeFlush)}
-            </span>
-            {narrow && chips.length > 0 && (
-              <span className="dock-min-dot" aria-hidden="true" />
-            )}
-          </>
+          <span className="dock-quiet-chev" aria-hidden="true">
+            {renderQuietChevron(orientation, edgeFlush)}
+          </span>
         ) : (
           <span className="dock-summary-row" aria-hidden="true">
             {chips.map((chip) => (

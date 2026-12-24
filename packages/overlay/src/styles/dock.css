@@ -696,10 +696,15 @@
 }
 
 /* Slim 26px/28px flush bottom tab mirroring .tec-tuck-btn + 44px upward hit area */
+.dock:not(.rail).min {
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+}
+
 .dock:not(.rail).min .pill.grip.is-h-tab {
   position: relative;
   width: auto;
   min-width: 0;
+  max-width: calc(var(--vv-w, 100vw) - 24px);
   height: 26px;
   min-height: 26px;
   padding: 0 12px 0 10px;
@@ -852,15 +857,7 @@
 /* Narrow-viewport full-bleed mobile Top-Edge Console and bottom Dock bars
  * (driven by the shared visualViewport source of truth: data-vv-narrow="true").
  * Includes Standard A borderless tinted Send icon with .ic-matched shoulder
- * badges and tiny 22px bring-back handles when minimized. */
-
-.dock-min-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-}
+ * badges and compact bring-back tabs with live summary chips when minimized. */
 
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min):not(.dragging) {
   --dock-pad: 6px;
@@ -949,9 +946,9 @@
 }
 
 .ov-root[data-vv-narrow="true"] .dock:not(.rail).min .pill.grip.is-h-tab {
-  height: 22px;
-  min-height: 22px;
-  padding: 0 14px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 12px;
   gap: 5px;
 }
 

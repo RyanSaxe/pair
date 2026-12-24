@@ -129,13 +129,6 @@
   --tec-chip-h: 28px;
 }
 
-@keyframes tec-drawer-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-
 .tec-tuck-btn,
 .tec-left-trigger,
 .tec-ic-btn,
@@ -641,7 +634,6 @@
   padding: 6px;
   box-sizing: border-box;
   gap: 2px;
-  animation: tec-drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Single unified clickable run row — glyph center aligned to 17.5px axis */

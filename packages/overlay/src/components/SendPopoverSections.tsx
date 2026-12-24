@@ -629,6 +629,7 @@ export function SendFooterBar(props: {
           className="btn lg primary send-submit-btn"
           disabled={!props.canSend}
           title={props.sendDisabledReason}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={props.onSubmit}
         >
           {props.sending ? "Sending…" : "Send to agent"}

@@ -131,6 +131,19 @@ function acquireRootOverflowLock(): () => void {
   };
 }
 
+function isInteractiveTouchControl(
+  path: readonly EventTarget[],
+  container: HTMLElement,
+): boolean {
+  for (const node of path) {
+    if (node === container) break;
+    if (node instanceof Element && node.matches('button, a, [role="button"]')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function attachModalScrollLock(container: HTMLElement): () => void {
   const releaseRootOverflow = acquireRootOverflowLock();
   let touchStart: {
@@ -139,6 +152,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     lastX: number;
     lastY: number;
     insideContainer: boolean;
+    interactiveControl: boolean;
   } | null = null;
   const onWheel = (event: WheelEvent): void => {
     if (!canConsumeWheelInContainer(event, container)) {
@@ -151,12 +165,16 @@ function attachModalScrollLock(container: HTMLElement): () => void {
       touchStart = null;
       return;
     }
+    const path = event.composedPath();
+    const insideContainer = path.includes(container);
     touchStart = {
       x: first.clientX,
       y: first.clientY,
       lastX: first.clientX,
       lastY: first.clientY,
-      insideContainer: event.composedPath().includes(container),
+      insideContainer,
+      interactiveControl:
+        insideContainer && isInteractiveTouchControl(path, container),
     };
   };
   const onTouchEnd = (): void => {
@@ -173,6 +191,9 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     const dy = first.clientY - touchStart.lastY;
     touchStart.lastX = first.clientX;
     touchStart.lastY = first.clientY;
+    if (touchStart.interactiveControl) {
+      return;
+    }
     if (
       touchStart.insideContainer &&
       Math.hypot(first.clientX - touchStart.x, first.clientY - touchStart.y) <

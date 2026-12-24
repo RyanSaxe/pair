@@ -33,6 +33,7 @@ import {
 import {
   DOCK_ICON_PRIORITIES,
   formatActionTip,
+  HIGH_PRIORITY_HOST_THRESHOLD,
 } from "../state/dockPriority.ts";
 import type { DockOverflowItem } from "./DockOverflow.tsx";
 
@@ -103,11 +104,16 @@ function buildHostIconItem(
   onTrigger?: (action: DockActionConfig) => void,
 ): DockOverflowItem {
   const badge = formatHostActionBadge(action.badge);
+  const priority = action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction;
+  const neverOverflow =
+    Boolean(badge) ||
+    (slot === "start" && priority >= HIGH_PRIORITY_HOST_THRESHOLD);
   return {
     id: `action:${action.id}`,
     slot,
     group: slot === "start" ? "nav" : "meta",
-    priority: action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction,
+    priority,
+    neverOverflow,
     label: action.label,
     tip: formatActionTip(action.label, action.shortcut),
     ariaLabel: badge ? `${action.label} (${badge})` : action.label,
@@ -145,6 +151,7 @@ function buildOutlineIconItem(
     slot: "start",
     group: "nav",
     priority: DOCK_ICON_PRIORITIES.outline,
+    neverOverflow: true,
     label,
     tip,
     ariaLabel: badge ? `${label} (${newCount} new)` : label,
@@ -197,6 +204,7 @@ function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
       slot: "core",
       group: "nav",
       priority: DOCK_ICON_PRIORITIES.switcher,
+      neverOverflow: true,
       label: "Hubs",
       tip,
       ariaLabel,
@@ -286,6 +294,7 @@ export function buildDockIconItems(
       slot: "core",
       group: "meta",
       priority: DOCK_ICON_PRIORITIES.bell,
+      neverOverflow: true,
       label: bellTitle,
       tip: `${bellTitle} · ⌘K`,
       ariaLabel: bellLabel,

@@ -336,6 +336,28 @@ export function canonicalizeRevisionHref(
   return formatHrefParts(parts.pathname, parts.params, parts.hashPart);
 }
 
+const AUTOMATED_BROWSER_UA_RE = /HeadlessChrome|Playwright/i;
+
+export function isExplicitPreviewUrl(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get("pair_preview") === "1" || params.get("__pair_preview") === "1"
+  );
+}
+
+export function isReadOnlyPreviewEnvironment(): boolean {
+  if (typeof window === "undefined") return false;
+  if (isExplicitPreviewUrl()) {
+    return true;
+  }
+  if (typeof navigator !== "undefined") {
+    if (navigator.webdriver) return true;
+    if (AUTOMATED_BROWSER_UA_RE.test(navigator.userAgent)) return true;
+  }
+  return false;
+}
+
 export function appendPreviewParam(href: string): string {
   const [withoutHash, hash = ""] = href.split("#", 2);
   const [pathname, query = ""] = (withoutHash || "/").split("?", 2);

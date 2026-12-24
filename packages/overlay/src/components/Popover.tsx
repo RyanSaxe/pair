@@ -371,6 +371,7 @@ function renderAskNowSlot(p: PopoverProps): ReactElement | undefined {
       className="pop-ask-now"
       disabled={disabled}
       data-tip="Ask the agent now"
+      onMouseDown={(event) => event.preventDefault()}
       onClick={p.onAskNow}
     >
       <Sparkles size={12} aria-hidden="true" />

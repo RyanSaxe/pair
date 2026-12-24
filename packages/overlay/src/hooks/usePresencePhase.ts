@@ -158,27 +158,49 @@ function syncFoldState<T>(
   return { phase: nextPhase, exitValue: nextExit };
 }
 
+export interface FoldPresenceOptions {
+  readonly animateOnMount?: boolean;
+  readonly onExited?: () => void;
+}
+
 export function useFoldPresence<T>(
   value: T | null,
   exitMs = 190,
+  options?: FoldPresenceOptions,
 ): FoldPresenceResult<T> {
-  const [state, setState] = useState<FoldState<T>>(() => ({
-    phase: value === null ? "hidden" : "open",
-    exitValue: value,
-  }));
+  const animateOnMount = options?.animateOnMount === true;
+  const onExitedRef = useRef(options?.onExited);
+  useEffect(() => {
+    onExitedRef.current = options?.onExited;
+  });
+
+  const [state, setState] = useState<FoldState<T>>(() => {
+    if (value === null) return { phase: "hidden", exitValue: null };
+    return {
+      phase: animateOnMount && !prefersReducedMotion() ? "entering" : "open",
+      exitValue: value,
+    };
+  });
 
   const synced = syncFoldState(state, value);
   if (synced !== null) setState(synced);
   const current = synced ?? state;
 
+  const prevPhaseRef = useRef<FoldPresencePhase>(current.phase);
+
   useEffect(() => {
+    const prevPhase = prevPhaseRef.current;
+    prevPhaseRef.current = current.phase;
+    if (current.phase === "hidden" && prevPhase !== "hidden") {
+      onExitedRef.current?.();
+      return undefined;
+    }
     if (current.phase === "entering") {
-      const raf = window.requestAnimationFrame(() =>
+      return afterFirstPaint(() => {
         setState((prev) =>
           prev.phase === "entering" ? { ...prev, phase: "open" } : prev,
-        ),
-      );
-      return (): void => window.cancelAnimationFrame(raf);
+        );
+      });
     }
     if (current.phase === "exiting") {
       const timer = window.setTimeout(

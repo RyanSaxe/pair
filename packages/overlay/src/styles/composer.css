@@ -34,6 +34,7 @@
   border: 1px solid var(--line);
   transition: border-color 0.15s;
   min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -60,7 +61,7 @@
 }
 
 .composer-footer {
-  flex: none;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   background: var(--page);
@@ -233,30 +234,33 @@
   margin-left: 0;
 }
 
-.ov-root[data-vv-short="true"] .composer-atts-shelf {
+.ov-root[data-vv-short="true"] .composer-atts-shelf,
+.ov-root[data-vv-kb="true"] .composer-atts-shelf {
   padding: 6px 8px 2px;
 }
 
-.ov-root[data-vv-short="true"] .composer-atts-shelf .att {
+.ov-root[data-vv-short="true"] .composer-atts-shelf .att,
+.ov-root[data-vv-kb="true"] .composer-atts-shelf .att {
   width: 38px;
   height: 38px;
 }
 
-.ov-root[data-vv-coarse="true"][data-vv-short="true"]
-  .composer-atts-shelf
-  .att {
+.ov-root[data-vv-coarse="true"][data-vv-short="true"] .composer-atts-shelf .att,
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"] .composer-atts-shelf .att {
   width: 44px;
   height: 44px;
 }
 
-.ov-root[data-vv-short="true"] .composer-atts-shelf .att-file-chip {
+.ov-root[data-vv-short="true"] .composer-atts-shelf .att-file-chip,
+.ov-root[data-vv-kb="true"] .composer-atts-shelf .att-file-chip {
   height: 38px;
 }
 
 .composer-scroll {
   flex: 1 1 auto;
-  min-height: 44px;
-  overflow: hidden;
+  min-height: 36px;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -298,7 +302,7 @@
 }
 
 .composer-bar {
-  flex: none;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -387,8 +391,16 @@
   }
 }
 
+.ov-root[data-vv-kb="true"] .composer-scroll {
+  max-height: max(36px, calc(var(--vv-h, 100dvh) - 168px));
+}
+
 .ov-root[data-vv-kb="true"] .composer textarea {
-  max-height: min(132px, max(66px, calc(var(--vv-h, 100dvh) - 185px)));
+  max-height: min(120px, max(36px, calc(var(--vv-h, 100dvh) - 204px)));
+}
+
+.ov-root[data-vv-kb="true"] .composer-bar {
+  padding: 4px 6px;
 }
 
 .msg-ack,

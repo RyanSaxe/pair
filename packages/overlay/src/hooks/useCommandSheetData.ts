@@ -16,6 +16,7 @@ import type {
   ArtifactIndexEntry,
   Attachment,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { isExplicitPreviewUrl } from "../route.ts";
 import {
   applyDomSearchHighlights,
   setActiveDomHighlight,
@@ -419,6 +420,7 @@ export function useActivePaneSync(opts: {
 
   useEffect(() => {
     if (!shouldAutoMarkRead || !selectedItemKey) return undefined;
+    if (isExplicitPreviewUrl()) return undefined;
     const markIfVisible = (): void => {
       if (document.visibilityState !== "visible") return;
       const item = selectedRef.current;

@@ -59,36 +59,6 @@
   max-height: 68px;
 }
 
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-pane-bar {
-  padding: 2px 10px 2px 14px;
-}
-
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-scroll {
-  padding: 4px 14px;
-}
-
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply {
-  padding: 4px 10px 4px 12px;
-  gap: 4px;
-}
-
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply textarea {
-  min-height: 30px;
-  max-height: 44px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
-  .composer-atts-shelf {
-  padding: 3px 6px 2px;
-}
-
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply .composer-bar {
-  padding: 3px 6px;
-}
-
 .ov-root[data-vv-short="true"] .cw-toast {
   bottom: 48px;
 }
@@ -120,8 +90,7 @@
   margin: 0;
 }
 
-.ov-root[data-vv-coarse="true"] .cw-reply .composer-bar .icon-btn,
-.ov-root[data-vv-coarse="true"] .cw-reply .enter {
+.ov-root[data-vv-coarse="true"] .cw-reply .composer-bar .icon-btn {
   min-width: 38px;
   min-height: 38px;
 }
@@ -203,8 +172,36 @@
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
-.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cw-reply {
-  padding-bottom: 8px;
+/* Keyboard-open compact layout across ALL viewports (portrait phone, landscape
+ * short phone, foldables, and tablets), bounded strictly by --vv-h so the
+ * composer footer and Send button never push off-screen. */
+.ov-root[data-vv-kb="true"] .cw-pane-bar {
+  padding: 2px 10px 2px 14px;
+}
+
+.ov-root[data-vv-kb="true"] .cw-scroll {
+  padding: 4px 14px;
+}
+
+.ov-root[data-vv-kb="true"] .cw-reply,
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .sheet.cw .cw-reply {
+  padding: 4px 10px 6px;
+  gap: 4px;
+}
+
+.ov-root[data-vv-kb="true"] .cw-reply textarea {
+  min-height: 36px;
+  max-height: min(96px, max(36px, calc(var(--vv-h, 100dvh) - 216px)));
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.ov-root[data-vv-kb="true"] .cw-reply .composer-atts-shelf {
+  padding: 3px 6px 2px;
+}
+
+.ov-root[data-vv-kb="true"] .cw-reply .composer-bar {
+  padding: 3px 6px;
 }
 
 .ov-root[data-vv-narrow="true"] .cw-back {
@@ -562,7 +559,7 @@
   padding: 5px 10px 5px 12px;
 }
 
-.ov-root[data-vv-kb="true"][data-vv-short="true"] .cw-filters {
+.ov-root[data-vv-kb="true"] .cw-filters {
   padding: 4px 10px 4px 12px;
 }
 

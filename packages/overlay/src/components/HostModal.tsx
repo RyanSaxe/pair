@@ -249,6 +249,7 @@ function HostModalFooter(props: {
             className={action.primary ? "btn lg primary" : "btn lg"}
             data-hm-action={action.id}
             disabled={props.submitting || props.uploading}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={action.submit ? undefined : () => props.onAction(action)}
           >
             {action.label}

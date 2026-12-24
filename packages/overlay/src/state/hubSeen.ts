@@ -4,10 +4,13 @@
  * Workbench `Hubs` tab dot, and hub list rows stay live even while
  * `CommandSheet` is closed.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveHubLiveness, useSharedHubIndex } from "../hooks/useHubIndex.ts";
+import { isReadOnlyPreviewEnvironment } from "../route.ts";
 import { readStorageJson, writeStorageJson } from "./storage.ts";
+
+export { isReadOnlyPreviewEnvironment };
 
 export const HUB_SEEN_STORAGE_KEY = "pair-overlay:hub-seen";
 const HUB_SEEN_CHANGED_EVENT = "pair-overlay:hub-seen-changed";
@@ -260,6 +263,86 @@ export function useHubSeenMap(): HubSeenMap {
   return seenMap;
 }
 
+const HUB_ENGAGEMENT_EVENTS = [
+  "pointerdown",
+  "keydown",
+  "wheel",
+  "touchstart",
+] as const;
+
+function isDocumentVisibleAndFocused(): boolean {
+  if (typeof document === "undefined") return false;
+  return (
+    document.visibilityState === "visible" &&
+    (typeof document.hasFocus !== "function" || document.hasFocus())
+  );
+}
+
+export function useRecordCurrentHubSeen(
+  current: ArtifactIndexEntry | undefined,
+): void {
+  const currentRef = useRef(current);
+  const engagedRef = useRef(false);
+
+  useEffect(() => {
+    currentRef.current = current;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return undefined;
+    }
+    if (isReadOnlyPreviewEnvironment()) return undefined;
+
+    const maybeRecord = (): void => {
+      const entry = currentRef.current;
+      if (!entry || !engagedRef.current || !isDocumentVisibleAndFocused()) {
+        return;
+      }
+      recordHubSeen(entry);
+    };
+
+    const onTrustedInteraction = (event: Event): void => {
+      if (!event.isTrusted || !isDocumentVisibleAndFocused()) return;
+      engagedRef.current = true;
+      maybeRecord();
+    };
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        engagedRef.current = false;
+        return;
+      }
+      maybeRecord();
+    };
+
+    for (const type of HUB_ENGAGEMENT_EVENTS) {
+      window.addEventListener(type, onTrustedInteraction, {
+        capture: true,
+        passive: true,
+      });
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", maybeRecord);
+
+    return (): void => {
+      for (const type of HUB_ENGAGEMENT_EVENTS) {
+        window.removeEventListener(type, onTrustedInteraction, true);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", maybeRecord);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!current || !engagedRef.current) return;
+    if (isReadOnlyPreviewEnvironment() || !isDocumentVisibleAndFocused()) {
+      return;
+    }
+    recordHubSeen(current);
+  }, [current]);
+}
+
 export function useHubUnseenSummary(opts: {
   readonly hubBase: string;
   readonly currentArtifactId: string;
@@ -274,10 +357,11 @@ export function useHubUnseenSummary(opts: {
     refresh();
   }, [refreshSignal, refresh]);
 
-  useEffect(() => {
-    const cur = hubs.find((e) => e.artifactId === currentArtifactId);
-    if (cur) recordHubSeen(cur);
-  }, [hubs, currentArtifactId]);
+  const currentHub = useMemo(
+    () => hubs.find((e) => e.artifactId === currentArtifactId),
+    [hubs, currentArtifactId],
+  );
+  useRecordCurrentHubSeen(currentHub);
 
   useEffect(() => {
     const onFocus = (): void => refresh();

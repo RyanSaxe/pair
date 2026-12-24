@@ -11,6 +11,10 @@ import {
 import { readOverlayDistFile } from "../src/index.ts";
 import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
+  DOCK_ICON_PRIORITIES,
+  partitionByPriority,
+} from "../src/state/dockPriority.ts";
+import {
   collectNamespaces,
   parseSnippetHighlights,
 } from "../src/state/search.ts";
@@ -338,4 +342,47 @@ void test("createHttpTransport.retryWake routes cross-target Inbox retries to th
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+void test("partitionByPriority always pins neverOverflow dock items outside overflow while preserving dock slot order", () => {
+  const items = [
+    {
+      id: "outline",
+      priority: DOCK_ICON_PRIORITIES.outline,
+      neverOverflow: true,
+    },
+    {
+      id: "switcher",
+      priority: DOCK_ICON_PRIORITIES.switcher,
+      neverOverflow: true,
+    },
+    { id: "comment", priority: DOCK_ICON_PRIORITIES.comment },
+    { id: "comments", priority: DOCK_ICON_PRIORITIES.comments },
+    { id: "capture", priority: DOCK_ICON_PRIORITIES.capture },
+    { id: "general", priority: DOCK_ICON_PRIORITIES.general },
+    { id: "bell", priority: DOCK_ICON_PRIORITIES.bell, neverOverflow: true },
+    { id: "settings", priority: DOCK_ICON_PRIORITIES.settings },
+  ];
+
+  // Tight phone capacity (4 slots): all 3 pinned items + highest remaining tool (comments)
+  const tight = partitionByPriority(items, 4);
+  assert.deepEqual(
+    tight.visible.map((it) => it.id),
+    ["outline", "switcher", "comments", "bell"],
+  );
+  assert.deepEqual(
+    tight.overflow.map((it) => it.id),
+    ["capture", "general", "comment", "settings"],
+  );
+
+  // Extreme capacity smaller than pinned count still keeps every neverOverflow item visible
+  const extreme = partitionByPriority(items, 2);
+  assert.deepEqual(
+    extreme.visible.map((it) => it.id),
+    ["outline", "switcher", "bell"],
+  );
+  assert.ok(
+    extreme.overflow.every((it) => !it.neverOverflow),
+    "No neverOverflow item should appear in overflow",
+  );
 });

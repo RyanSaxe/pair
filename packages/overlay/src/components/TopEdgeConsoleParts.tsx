@@ -491,17 +491,23 @@ export function OfflineDrawerBody(props: {
   );
 }
 
-function FoldShelf<T>(props: {
+export function FoldShelf<T>(props: {
   readonly value: T | null;
+  readonly animateOnMount?: boolean;
+  readonly onExited?: () => void;
   readonly render: (value: T) => ReactElement;
 }): ReactElement | null {
-  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS);
+  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS, {
+    animateOnMount: props.animateOnMount,
+    onExited: props.onExited,
+  });
   if (!mounted || value === null) return null;
   return (
     <div
       className="tec-fold-shelf"
       data-open={open ? "true" : "false"}
-      aria-hidden={!open}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
     >
       <div className="tec-fold-shelf-inner">{props.render(value)}</div>
     </div>
@@ -651,6 +657,32 @@ function SecondaryReplyShelf(props: {
   );
 }
 
+interface TrackedShelfSlot {
+  readonly key: string;
+  readonly animateOnMount: boolean;
+}
+
+function shelfItemKey(item: StatusShelfItem): string {
+  return item.dismissKey ?? `${item.tone}:${item.text}`;
+}
+
+function mergeTrackedShelfSlots(
+  prev: readonly TrackedShelfSlot[],
+  shelves: readonly StatusShelfItem[],
+): readonly TrackedShelfSlot[] | null {
+  const existing = new Set(prev.map((slot) => slot.key));
+  const additions: TrackedShelfSlot[] = [];
+  for (const item of shelves) {
+    const key = shelfItemKey(item);
+    if (!existing.has(key)) {
+      existing.add(key);
+      additions.push({ key, animateOnMount: true });
+    }
+  }
+  if (additions.length === 0) return null;
+  return [...prev, ...additions];
+}
+
 export function ConsoleShelves(props: {
   readonly hasPrimary: boolean;
   readonly shelves: readonly StatusShelfItem[];
@@ -664,6 +696,23 @@ export function ConsoleShelves(props: {
   ) => Promise<DeliveryReceipt | undefined> | void;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
+  const [shelfSlots, setShelfSlots] = useState<readonly TrackedShelfSlot[]>(
+    () =>
+      props.shelves.map((item) => ({
+        key: shelfItemKey(item),
+        animateOnMount: false,
+      })),
+  );
+  const mergedSlots = mergeTrackedShelfSlots(shelfSlots, props.shelves);
+  if (mergedSlots !== null) setShelfSlots(mergedSlots);
+  const activeSlots = mergedSlots ?? shelfSlots;
+  const activeByKey = new Map(
+    props.shelves.map((item) => [shelfItemKey(item), item]),
+  );
+  const pruneShelfSlot = (key: string): void => {
+    setShelfSlots((prev) => prev.filter((slot) => slot.key !== key));
+  };
+
   return (
     <>
       <FoldShelf
@@ -686,13 +735,13 @@ export function ConsoleShelves(props: {
           />
         )}
       />
-      {props.shelves.map((item) => (
-        <div
-          key={item.dismissKey ?? `${item.tone}:${item.text}`}
-          className="tec-fold-shelf"
-          data-open="true"
-        >
-          <div className="tec-fold-shelf-inner">
+      {activeSlots.map((slot) => (
+        <FoldShelf
+          key={slot.key}
+          value={activeByKey.get(slot.key) ?? null}
+          animateOnMount={slot.animateOnMount}
+          onExited={() => pruneShelfSlot(slot.key)}
+          render={(item) => (
             <ShelfRow
               item={item}
               onStatusAction={props.onStatusAction}
@@ -700,8 +749,8 @@ export function ConsoleShelves(props: {
               onRetryWake={props.onRetryWake}
               onCopyFallback={props.onCopyFallback}
             />
-          </div>
-        </div>
+          )}
+        />
       ))}
     </>
   );

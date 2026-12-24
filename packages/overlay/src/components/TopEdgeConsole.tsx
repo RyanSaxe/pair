@@ -40,6 +40,7 @@ import { useVisualViewportSelect } from "../viewport.ts";
 import {
   ConsoleShelves,
   CopyFallbackPanel,
+  FoldShelf,
   OfflineDrawerBody,
   RunRow,
   StatusActionButtons,
@@ -130,7 +131,10 @@ function RunDrawer(props: {
             <span>Earlier · {earlier.length}</span>
             <ChevronDown size={13} aria-hidden="true" />
           </button>
-          {showEarlier && earlier.map((run) => renderRow(run, false))}
+          <FoldShelf
+            value={showEarlier ? earlier : null}
+            render={(rows) => <>{rows.map((run) => renderRow(run, false))}</>}
+          />
         </div>
       )}
     </section>
@@ -656,23 +660,29 @@ function ConsoleExpandedBody(props: {
         onRetryWake={props.onRetryWake}
         onCopyFallback={onCopyText}
       />
-      {model.primary && model.showDrawer && (
-        <RunDrawer
-          status={model.primary}
-          openThreadId={props.openThreadId}
-          staleRunMinutes={props.staleRunMinutes}
-          onBeforeLayoutChange={ctrl.onBeforeLayoutChange}
-          onOpenRun={ctrl.onOpenRun}
-          onPingRun={props.onPingRun}
-          onCopyFallback={onCopyText}
-        />
-      )}
-      {model.copyFallbackText && (
-        <CopyFallbackPanel
-          text={model.copyFallbackText}
-          onClose={() => ctrl.onCopyFallback(null)}
-        />
-      )}
+      <FoldShelf
+        value={model.primary && model.showDrawer ? model.primary : null}
+        render={(status) => (
+          <RunDrawer
+            status={status}
+            openThreadId={props.openThreadId}
+            staleRunMinutes={props.staleRunMinutes}
+            onBeforeLayoutChange={ctrl.onBeforeLayoutChange}
+            onOpenRun={ctrl.onOpenRun}
+            onPingRun={props.onPingRun}
+            onCopyFallback={onCopyText}
+          />
+        )}
+      />
+      <FoldShelf
+        value={model.copyFallbackText}
+        render={(text) => (
+          <CopyFallbackPanel
+            text={text}
+            onClose={() => ctrl.onCopyFallback(null)}
+          />
+        )}
+      />
     </>
   );
 }

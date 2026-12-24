@@ -32,8 +32,8 @@ import {
   computeHubUnseenDelta,
   computeTotalHubUnseenCount,
   markAllHubsSeen,
-  recordHubSeen,
   useHubSeenMap,
+  useRecordCurrentHubSeen,
   type HubUnseenDelta,
 } from "../state/hubSeen.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
@@ -361,12 +361,12 @@ export function useWorkbenchHubsController(opts: {
     hubIndex.refresh();
   }, [opts.refreshSignal, hubIndex]);
 
-  useEffect(() => {
-    const current = hubIndex.hubs.find(
-      (item) => item.artifactId === opts.currentArtifactId,
-    );
-    if (current) recordHubSeen(current);
-  }, [hubIndex.hubs, opts.currentArtifactId]);
+  const currentHub = useMemo(
+    () =>
+      hubIndex.hubs.find((item) => item.artifactId === opts.currentArtifactId),
+    [hubIndex.hubs, opts.currentArtifactId],
+  );
+  useRecordCurrentHubSeen(currentHub);
 
   useEffect(
     () => (): void => {

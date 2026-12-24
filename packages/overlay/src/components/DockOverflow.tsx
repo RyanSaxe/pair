@@ -26,6 +26,7 @@ export interface DockOverflowItem {
   readonly slot: "start" | "core" | "end";
   readonly group?: DockItemGroup;
   readonly priority: number;
+  readonly neverOverflow?: boolean;
   readonly label: string;
   readonly tip: string;
   readonly ariaLabel: string;

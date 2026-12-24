@@ -165,6 +165,7 @@ function ComposerSubmitButton(props: {
       data-ready={props.canSubmit ? "true" : undefined}
       data-tip={props.label}
       aria-label={props.label}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={props.onSubmit}
     >
       <span className="ic">

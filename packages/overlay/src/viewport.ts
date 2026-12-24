@@ -11,6 +11,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 
 export const XS_VIEWPORT_MAX_PX = 380;
 export const NARROW_VIEWPORT_MAX_PX = 640;
@@ -213,7 +214,7 @@ function readRawVisualMetrics(coarse: boolean): {
   };
 }
 
-function measureVisualViewport(): VisualViewportSnapshot {
+function measureRawVisualViewport(): VisualViewportSnapshot {
   if (typeof window === "undefined") return SSR_SNAPSHOT;
   const coarse = isCoarsePointer();
   const raw = readRawVisualMetrics(coarse);
@@ -233,11 +234,32 @@ function measureVisualViewport(): VisualViewportSnapshot {
   };
 }
 
+function measureVisualViewport(): VisualViewportSnapshot {
+  const next = measureRawVisualViewport();
+  if (lockedTapGeometry !== null && Date.now() < tapGeometryLockUntilMs) {
+    return {
+      ...next,
+      top: lockedTapGeometry.top,
+      height: lockedTapGeometry.height,
+      kb: lockedTapGeometry.kb,
+      keyboardOpen: lockedTapGeometry.keyboardOpen,
+    };
+  }
+  return next;
+}
+
 function snapshotKey(snap: VisualViewportSnapshot): string {
   return `${snap.top}:${snap.left}:${snap.width}:${snap.height}:${snap.layoutWidth}:${snap.layoutHeight}:${snap.kb}:${snap.keyboardOpen ? 1 : 0}:${snap.coarse ? 1 : 0}`;
 }
 
 type ViewportListener = (snapshot: VisualViewportSnapshot) => void;
+
+interface LockedTapGeometry {
+  readonly top: number;
+  readonly height: number;
+  readonly kb: number;
+  readonly keyboardOpen: boolean;
+}
 
 const listeners = new Set<ViewportListener>();
 let currentSnapshot: VisualViewportSnapshot | null = null;
@@ -247,6 +269,69 @@ let rafId: number | null = null;
 let settleEarlyTimerId: number | null = null;
 let settleTimerId: number | null = null;
 let blurGraceUntilMs = 0;
+let tapGeometryLockUntilMs = 0;
+let lockedTapGeometry: LockedTapGeometry | null = null;
+let tapUnlockRafId: number | null = null;
+let tapLockTimerId: number | null = null;
+
+function isOverlayButtonPointerDown(event: PointerEvent): boolean {
+  let hitButton = false;
+  for (const node of event.composedPath()) {
+    if (!(node instanceof Element)) continue;
+    if (!hitButton && node.matches('button:not([disabled]), [role="button"]')) {
+      hitButton = true;
+    }
+    if (node.id === OVERLAY_HOST_ID) return hitButton;
+  }
+  return false;
+}
+
+function clearTapGeometryTimers(): void {
+  if (typeof window === "undefined") return;
+  if (tapUnlockRafId !== null) {
+    window.cancelAnimationFrame(tapUnlockRafId);
+    tapUnlockRafId = null;
+  }
+  if (tapLockTimerId !== null) {
+    window.clearTimeout(tapLockTimerId);
+    tapLockTimerId = null;
+  }
+}
+
+function releaseTapGeometryLock(): void {
+  clearTapGeometryTimers();
+  tapGeometryLockUntilMs = 0;
+  lockedTapGeometry = null;
+  notifyIfChanged();
+}
+
+function handleTapPointerDown(event: PointerEvent): void {
+  if (!isEditableFocusActive() || !isOverlayButtonPointerDown(event)) return;
+  const stable = currentSnapshot ?? measureRawVisualViewport();
+  clearTapGeometryTimers();
+  lockedTapGeometry = {
+    top: stable.top,
+    height: stable.height,
+    kb: stable.kb,
+    keyboardOpen: stable.keyboardOpen,
+  };
+  tapGeometryLockUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
+  if (typeof window !== "undefined") {
+    tapLockTimerId = window.setTimeout(
+      releaseTapGeometryLock,
+      FOCUS_BLUR_GRACE_MS + 16,
+    );
+  }
+}
+
+function handleTapPointerEnd(): void {
+  if (lockedTapGeometry === null || typeof window === "undefined") return;
+  if (tapUnlockRafId !== null) return;
+  tapUnlockRafId = window.requestAnimationFrame(() => {
+    tapUnlockRafId = null;
+    releaseTapGeometryLock();
+  });
+}
 
 function isEditableFocusActive(): boolean {
   if (isEditableElementFocused()) return true;
@@ -332,12 +417,27 @@ function attachGlobalListeners(): () => void {
   window.addEventListener("focus", scheduleSync, { passive: true });
   window.addEventListener("focusin", handleFocusIn, true);
   window.addEventListener("focusout", handleFocusOut, true);
+  window.addEventListener("pointerdown", handleTapPointerDown, {
+    passive: true,
+    capture: true,
+  });
+  window.addEventListener("pointerup", handleTapPointerEnd, {
+    passive: true,
+    capture: true,
+  });
+  window.addEventListener("pointercancel", handleTapPointerEnd, {
+    passive: true,
+    capture: true,
+  });
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
   vv?.addEventListener("scroll", notifyIfChanged, { passive: true });
   coarseMql?.addEventListener("change", notifyIfChanged);
 
   return (): void => {
     blurGraceUntilMs = 0;
+    clearTapGeometryTimers();
+    tapGeometryLockUntilMs = 0;
+    lockedTapGeometry = null;
     detachDoc();
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
@@ -357,6 +457,9 @@ function attachGlobalListeners(): () => void {
     window.removeEventListener("focus", scheduleSync);
     window.removeEventListener("focusin", handleFocusIn, true);
     window.removeEventListener("focusout", handleFocusOut, true);
+    window.removeEventListener("pointerdown", handleTapPointerDown, true);
+    window.removeEventListener("pointerup", handleTapPointerEnd, true);
+    window.removeEventListener("pointercancel", handleTapPointerEnd, true);
     vv?.removeEventListener("resize", notifyIfChanged);
     vv?.removeEventListener("scroll", notifyIfChanged);
     coarseMql?.removeEventListener("change", notifyIfChanged);

@@ -30,11 +30,11 @@ const COMPACT_BAR_STRIDE_PX = 38;
 
 export const DOCK_ICON_PRIORITIES = {
   outline: 95,
-  bell: 88,
-  comments: 86,
-  capture: 84,
+  bell: 92,
+  switcher: 88,
+  comments: 84,
+  capture: 78,
   general: 70,
-  switcher: 65,
   comment: 45,
   settings: 35,
   defaultHostAction: 50,
@@ -54,6 +54,7 @@ export interface PriorityItem {
   readonly id: string;
   readonly priority: number;
   readonly slot?: "start" | "core" | "end";
+  readonly neverOverflow?: boolean;
 }
 
 export interface DockVisibleCapacityInput {
@@ -170,14 +171,21 @@ export function partitionByPriority<T extends PriorityItem>(
     return { visible: [...items], overflow: [] };
   }
   const indexed = items.map((item, idx) => ({ item, idx }));
-  const ranked = indexed.toSorted(
-    (a, b) => b.item.priority - a.item.priority || a.idx - b.idx,
-  );
-  const keepIndices = new Set(ranked.slice(0, maxVisible).map((e) => e.idx));
+  const pinned = indexed.filter((entry) => entry.item.neverOverflow === true);
+  const overflowable = indexed
+    .filter((entry) => entry.item.neverOverflow !== true)
+    .toSorted((a, b) => b.item.priority - a.item.priority || a.idx - b.idx);
+  const remainingSlots = Math.max(0, maxVisible - pinned.length);
+  const keepIndices = new Set<number>([
+    ...pinned.map((entry) => entry.idx),
+    ...overflowable.slice(0, remainingSlots).map((entry) => entry.idx),
+  ]);
   const visible = indexed
     .filter((entry) => keepIndices.has(entry.idx))
     .map((entry) => entry.item);
-  const overflow = ranked.slice(maxVisible).map((entry) => entry.item);
+  const overflow = overflowable
+    .slice(remainingSlots)
+    .map((entry) => entry.item);
   return { visible, overflow };
 }
 

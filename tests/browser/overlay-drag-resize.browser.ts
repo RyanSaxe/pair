@@ -53,7 +53,7 @@ async function openHarness(
     contextOptions: options,
   });
   if (!opened) return null;
-  await opened.page.locator('[data-act="general"]').waitFor();
+  await opened.page.locator(".dock").waitFor();
   return {
     page: opened.page,
     feedback: async () =>
@@ -369,7 +369,15 @@ void test("WebKit 375x812 touch viewport disables drag and resize handles and ig
       JSON.stringify({ width: 900, height: 700 }),
     );
   });
-  await page.locator('[data-act="general"]').tap();
+  await page.locator('[data-act="switcher"]').waitFor({ state: "visible" });
+  const generalBtn = page.locator('[data-act="general"]');
+  if (await generalBtn.isVisible()) {
+    await generalBtn.tap();
+  } else {
+    await page.locator(".overflow-btn").tap();
+    await generalBtn.waitFor({ state: "visible" });
+    await generalBtn.tap();
+  }
   const box = await settledBox(page.locator(".popover"));
   assert.ok(box.width <= 375 && box.height < 400);
   assert.equal(await page.locator(".rz").count(), 0);
