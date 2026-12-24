@@ -15,7 +15,7 @@ import type {
   WorkbenchListSection,
 } from "../hooks/workbenchTypes.ts";
 
-export const INBOX_UNREAD_SECTION = "Unread";
+const INBOX_UNREAD_SECTION = "Unread";
 export const INBOX_TOP_SCROLL_THRESHOLD_PX = 8;
 const INCOMING_ANIM_CLEAR_MS = 1150;
 
@@ -59,7 +59,7 @@ function collectUnreadKeys(
   return unreadKeys;
 }
 
-export function createInboxOrderState(
+function createInboxOrderState(
   epochKey: string,
   rawSections: readonly WorkbenchListSection[],
 ): InboxOrderState {
@@ -273,7 +273,7 @@ function resolveSurfacedMeta(
   };
 }
 
-export function reconcileInboxOrderState(
+function reconcileInboxOrderState(
   prev: InboxOrderState,
   rawSections: readonly WorkbenchListSection[],
   opts: {
@@ -338,7 +338,7 @@ export function reconcileInboxOrderState(
   };
 }
 
-export function flushDeferredInboxUnread(
+function flushDeferredInboxUnread(
   prev: InboxOrderState,
   rawSections: readonly WorkbenchListSection[],
 ): InboxReconcileResult {
@@ -373,7 +373,7 @@ export function flushDeferredInboxUnread(
   };
 }
 
-export function projectInboxOrderSections(
+function projectInboxOrderSections(
   rawSections: readonly WorkbenchListSection[],
   state: InboxOrderState,
 ): WorkbenchListSection[] {

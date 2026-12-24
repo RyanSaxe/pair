@@ -632,11 +632,7 @@ function handleModeStatusAction(
   }
 }
 
-export {
-  handleOverlayShortcutKey,
-  isEditableKeyboardContext,
-  useOverlayShortcuts,
-} from "./overlayShortcuts.ts";
+export { useOverlayShortcuts } from "./overlayShortcuts.ts";
 
 export function useStagePersistDispatch(opts: {
   config: OverlayConfig;

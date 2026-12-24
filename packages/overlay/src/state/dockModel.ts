@@ -113,8 +113,8 @@ export const DEFAULT_FRAME_SEAM_EDGES: readonly FrameSeamEdge[] = [
   "bottom",
 ];
 
-export const FRAME_SEAM_ATTACH_GAP_PX = 14;
-export const FRAME_SEAM_DETACH_GAP_PX = 2;
+const FRAME_SEAM_ATTACH_GAP_PX = 14;
+const FRAME_SEAM_DETACH_GAP_PX = 2;
 const FRAME_SEAM_DRAG_HIT_PX = 36;
 const MOBILE_BREAKPOINT_PX = 640;
 const VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX = 420;

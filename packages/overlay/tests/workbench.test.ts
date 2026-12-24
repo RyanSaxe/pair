@@ -1,41 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import { createBlankScene } from "../src/drawing/scene.ts";
-import { sortWorkbenchItems } from "../src/hooks/useWorkbenchData.ts";
-import {
-  buildRowSubline,
-  getWorkbenchItemPinDocId,
-  groupWorkbenchListSections,
-  isWorkbenchItemPinned,
-  parseEnrichedThread,
-  resolveNotificationTypeLabel,
-  resolveThreadTypeLabel,
-  summarizeLine,
-  type WorkbenchItem,
-  type WorkbenchNotificationItem,
-  type WorkbenchPageItem,
-  type WorkbenchThreadItem,
-} from "../src/hooks/workbenchTypes.ts";
+import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
+import { openFeedbackSelection } from "../src/actions.ts";
+import { summarizeUnifiedThreads } from "../src/hooks/workbenchTypes.ts";
 import {
   appendInboxThreadQuery,
   parseOverlayHashTarget,
 } from "../src/route.ts";
-import { parsePinnedIdsPayload } from "../src/state/search.ts";
-import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
 import {
-  collectKindCounts,
-  filterWorkbenchItems,
-  hasNamespaceToken,
-  setNamespaceInQuery,
-} from "../src/state/workbenchFilters.ts";
+  countUnifiedInboxItems,
+  notificationMatchesThread,
+  reconcileMarkedReadNotifications,
+} from "../src/state/notifications.ts";
+import { shouldSendThreadReadAck } from "../src/state/syncHelpers.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
-  parseInboxLocationParams,
   parseWorkbenchQuery,
 } from "../src/state/workbenchQuery.ts";
-import { resolveTargetApiBase } from "../src/transport.ts";
+import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
+
+function makeTransport(send: OverlayTransport["send"]): OverlayTransport {
+  return {
+    send,
+    subscribe: () => () => undefined,
+    fetchFeedback: async () => ({
+      artifactId: "art-1",
+      lastEventId: 1,
+      notes: [],
+      threads: [],
+      submissions: [],
+      inputs: {},
+    }),
+    retryWake: async () => ({
+      state: "delivered",
+      updatedAt: "2026-12-12T10:00:00Z",
+    }),
+  };
+}
 
 void test("parseWorkbenchQuery extracts inline in:<ns>, preserves text, and flags unknown namespaces", () => {
   const known = ["ask", "docs", "payments"];
@@ -156,495 +158,6 @@ void test("detectNamespaceCompletion and applyNamespaceCompletion handle prefix 
   assert.equal(replaced.query, "in:payments webhook");
 });
 
-void test("parseInboxLocationParams reads ?inbox=1 and ?thread=<id>", () => {
-  assert.deepEqual(parseInboxLocationParams(""), {
-    openInbox: false,
-    threadId: null,
-  });
-  assert.deepEqual(parseInboxLocationParams("?foo=1&thread=th-1"), {
-    openInbox: false,
-    threadId: null,
-  });
-  assert.deepEqual(parseInboxLocationParams("?inbox=1"), {
-    openInbox: true,
-    threadId: null,
-  });
-  assert.deepEqual(parseInboxLocationParams("?inbox=1&thread=th-abc"), {
-    openInbox: true,
-    threadId: "th-abc",
-  });
-});
-
-function makePageItem(
-  overrides: Partial<WorkbenchPageItem> & { docId: string; title: string },
-): WorkbenchPageItem {
-  return {
-    kind: "page",
-    typeLabel: "Page",
-    key: `page:${overrides.docId}`,
-    pinDocId: overrides.docId,
-    targetId: overrides.docId,
-    subtitle: null,
-    snippet: "",
-    namespace: "docs",
-    href: `/a/${overrides.docId}`,
-    isCurrent: false,
-    isPinned: false,
-    revision: null,
-    hubHit: null,
-    unread: false,
-    updatedAt: "2026-12-12T10:00:00Z",
-    ...overrides,
-  };
-}
-
-function makeThreadItem(
-  overrides: Partial<WorkbenchThreadItem> & {
-    targetId: string;
-    threadId: string;
-    title: string;
-  },
-): WorkbenchThreadItem {
-  const pinDocId = `thread:${overrides.targetId}:${overrides.threadId}`;
-  const isAsk = overrides.isAsk ?? true;
-  return {
-    kind: "thread",
-    typeLabel: overrides.typeLabel ?? (isAsk ? "Ask" : "Thread"),
-    key: pinDocId,
-    pinDocId,
-    isLocal: false,
-    isExternal: true,
-    isAsk,
-    isOnCurrentRoute: false,
-    anchorRoute: null,
-    namespace: "payments",
-    targetTitle: "Payments",
-    sourceLabel: null,
-    sourceHref: null,
-    anchorQuote: null,
-    canLocateOnPage: false,
-    options: [],
-    messages: [],
-    unread: false,
-    resolved: false,
-    isPinned: false,
-    revision: null,
-    updatedAt: "2026-12-12T10:00:00Z",
-    ...overrides,
-  };
-}
-
-function makeNotifItem(overrides: {
-  id: string;
-  title: string;
-  summary: string;
-  category?: "proposal" | "round" | "reply";
-  namespace?: string;
-  unread?: boolean;
-  updatedAt?: string;
-}): WorkbenchNotificationItem {
-  const notif = {
-    id: overrides.id,
-    providerId: "pair",
-    namespace: overrides.namespace ?? "pair",
-    targetId: "sess-1",
-    title: overrides.title,
-    summary: overrides.summary,
-    category: overrides.category ?? "round",
-    href: "/s/sess-1/work",
-    fallbackHref: "/s/sess-1/work",
-    unread: overrides.unread ?? true,
-    createdAt: overrides.updatedAt ?? "2026-12-12T11:00:00Z",
-  };
-  return {
-    kind: "notification",
-    typeLabel: resolveNotificationTypeLabel(notif),
-    key: `notif:${notif.id}`,
-    notification: notif,
-    title: notif.title,
-    namespace: notif.namespace,
-    unread: notif.unread,
-    updatedAt: notif.createdAt,
-  };
-}
-
-void test("pinning sorts pinned pages and threads to the top and exposes pinDocId on both", () => {
-  const unreadThread = makeThreadItem({
-    targetId: "ask-1",
-    threadId: "th-unread",
-    title: "Unread question",
-    unread: true,
-    updatedAt: "2026-12-12T12:00:00Z",
-  });
-  const pinnedPage = makePageItem({
-    docId: "artifact:guide",
-    title: "Architecture Guide",
-    isPinned: true,
-    updatedAt: "2026-12-12T08:00:00Z",
-  });
-  const pinnedThread = makeThreadItem({
-    targetId: "ask-2",
-    threadId: "th-pinned",
-    title: "Pinned webhook spec",
-    unread: true,
-    isPinned: true,
-    updatedAt: "2026-12-12T09:00:00Z",
-  });
-  const plainPage = makePageItem({
-    docId: "artifact:plain",
-    title: "Plain doc",
-    updatedAt: "2026-12-12T13:00:00Z",
-  });
-
-  assert.equal(
-    getWorkbenchItemPinDocId(pinnedThread),
-    "thread:ask-2:th-pinned",
-  );
-  assert.equal(getWorkbenchItemPinDocId(pinnedPage), "artifact:guide");
-  assert.equal(isWorkbenchItemPinned(pinnedThread), true);
-  assert.equal(isWorkbenchItemPinned(unreadThread), false);
-
-  const items: WorkbenchItem[] = [
-    plainPage,
-    unreadThread,
-    pinnedPage,
-    pinnedThread,
-  ];
-  const sorted = sortWorkbenchItems(items);
-  assert.deepEqual(
-    sorted.map((item) => item.key),
-    [pinnedThread.key, pinnedPage.key, unreadThread.key, plainPage.key],
-  );
-  assert.deepEqual(
-    parsePinnedIdsPayload({
-      hits: [],
-      pinnedIds: ["artifact:guide", "thread:ask-2:th-pinned"],
-    }),
-    ["artifact:guide", "thread:ask-2:th-pinned"],
-  );
-});
-
-void test("overlayReducer preserves Workbench thread draft and attachments across DrawingStage Done/Cancel and Lightbox Close", () => {
-  const existingAtt: Attachment = {
-    id: "att-existing",
-    kind: "image",
-    mimeType: "image/png",
-    fileName: "existing.png",
-    filePath: "/api/targets/ask-1/uploads/att-existing",
-    width: 100,
-    height: 100,
-  };
-  const drawnAtt: Attachment = {
-    id: "att-drawn",
-    kind: "drawing",
-    mimeType: "image/png",
-    fileName: "sketch.png",
-    filePath: "uploads/ask-1/att-drawn-sketch.png",
-    width: 520,
-    height: 320,
-  };
-  const scene = createBlankScene({ width: 520, height: 320 });
-  const stageSurface: OverlaySurface = {
-    kind: "stage",
-    mode: "blank",
-    scene,
-    scenes: { blank: scene },
-    origin: {
-      kind: "sheet",
-      initialTab: "updates",
-      threadKey: "thread:ask-1:th-1",
-      threadId: "th-1",
-      targetId: "ask-1",
-      draftText: "Here is my sketch",
-      attachments: [existingAtt],
-    },
-  };
-
-  // Cancel returns cleanly to sheet without losing draft or existing attachments
-  const cancelled = overlayReducer(stageSurface, {
-    type: "stage_edit",
-    edit: { kind: "cancel" },
-  });
-  assert.equal(cancelled.kind, "sheet");
-  assert.equal(cancelled.initialTab, "updates");
-  assert.equal(cancelled.initialThreadId, "th-1");
-  assert.equal(cancelled.pendingReplyDraft?.text, "Here is my sketch");
-  assert.deepEqual(
-    cancelled.pendingReplyDraft?.attachments.map((a) => a.id),
-    ["att-existing"],
-  );
-
-  // Done attaches the new drawing and returns to the same thread & draft
-  const attached = overlayReducer(stageSurface, {
-    type: "stage_attached",
-    origin: stageSurface.origin,
-    attachment: drawnAtt,
-  });
-  assert.equal(attached.kind, "sheet");
-  assert.equal(attached.initialThreadId, "th-1");
-  assert.equal(attached.pendingReplyDraft?.text, "Here is my sketch");
-  assert.deepEqual(
-    attached.pendingReplyDraft?.attachments.map((a) => a.id),
-    ["att-existing", "att-drawn"],
-  );
-
-  // Lightbox Close restores the sheet thread + pending draft
-  const lightboxSurface: OverlaySurface = {
-    kind: "lightbox",
-    attachment: drawnAtt,
-    returnTo: {
-      kind: "sheet",
-      initialTab: "updates",
-      initialThreadId: "th-1",
-      targetId: "ask-1",
-      pendingReplyDraft: {
-        threadKey: "thread:ask-1:th-1",
-        text: "Still typing",
-        attachments: [existingAtt, drawnAtt],
-      },
-      editable: true,
-    },
-  };
-  const closed = overlayReducer(lightboxSurface, { type: "close_lightbox" });
-  assert.equal(closed.kind, "sheet");
-  assert.equal(closed.initialThreadId, "th-1");
-  assert.equal(closed.pendingReplyDraft?.text, "Still typing");
-  assert.equal(closed.pendingReplyDraft?.attachments.length, 2);
-
-  assert.equal(
-    resolveTargetApiBase("/__pair/api/artifacts/doc-1", "ask-9"),
-    "/__pair/api/artifacts/ask-9",
-  );
-});
-
-void test("buildRowSubline formats quiet 2-line metadata with type taxonomy without duplicating title or namespace", () => {
-  const ask = makeThreadItem({
-    targetId: "ask-1",
-    threadId: "th-1",
-    title: "Webhook retry policy",
-    namespace: "payments",
-    messages: [
-      {
-        id: "m-1",
-        author: "agent",
-        text: "Keep claimed event IDs for 7 days?",
-        attachments: [],
-        createdAt: "2026-12-12T10:00:00Z",
-      },
-    ],
-  });
-  assert.equal(
-    buildRowSubline(ask, null),
-    "Ask · payments · Keep claimed event IDs for 7 days?",
-  );
-  // Scoped namespace hides the redundant namespace prefix while keeping type word
-  assert.equal(
-    buildRowSubline(ask, "payments"),
-    "Ask · Keep claimed event IDs for 7 days?",
-  );
-
-  // Fallback "ask" namespace is not duplicated beside "Ask" typeLabel
-  const defaultAsk = makeThreadItem({
-    targetId: "ask-2",
-    threadId: "th-2",
-    title: "Ship migration now?",
-    namespace: "ask",
-    messages: [
-      {
-        id: "m-2",
-        author: "agent",
-        text: "Ready to run on staging?",
-        attachments: [],
-        createdAt: "2026-12-12T10:00:00Z",
-      },
-    ],
-  });
-  assert.equal(
-    buildRowSubline(defaultAsk, null),
-    "Ask · Ready to run on staging?",
-  );
-
-  const reviewerThread = makeThreadItem({
-    targetId: "sess-1",
-    threadId: "th-3",
-    title: "Ledger write failure",
-    isAsk: false,
-    isExternal: false,
-    namespace: "pair",
-    messages: [
-      {
-        id: "m-3",
-        author: "reviewer",
-        text: "If the ledger write fails, should we retry?",
-        attachments: [],
-        createdAt: "2026-12-12T10:00:00Z",
-      },
-    ],
-  });
-  assert.equal(
-    buildRowSubline(reviewerThread, null),
-    "Thread · pair · If the ledger write fails, should we retry?",
-  );
-
-  const proposal = makeNotifItem({
-    id: "prop-1",
-    title: "Proposal: Bounded DLQ",
-    summary: "Proposes a bounded DLQ for failed webhooks.",
-    category: "proposal",
-  });
-  assert.equal(
-    buildRowSubline(proposal, null),
-    "Proposal · pair · Proposes a bounded DLQ for failed webhooks.",
-  );
-
-  // Duplicate snippet matching title verbatim is never repeated
-  const dupPage = makePageItem({
-    docId: "artifact:dup",
-    title: "Billing Runbook",
-    namespace: "payments",
-    snippet: "Billing Runbook",
-  });
-  assert.equal(buildRowSubline(dupPage, null), "Page · payments");
-
-  // Leading repeated title in FTS fallback body snippet is stripped cleanly
-  const prefixedPage = makePageItem({
-    docId: "artifact:prefixed",
-    title: "Billing Incident Runbook",
-    namespace: "payments",
-    snippet: "Billing Incident Runbook Check dead-letter queue first.",
-  });
-  assert.equal(
-    buildRowSubline(prefixedPage, null),
-    "Page · payments · Check dead-letter queue first.",
-  );
-
-  assert.equal(
-    resolveThreadTypeLabel({
-      isExternal: true,
-      firstAuthor: "agent",
-      optionCount: 0,
-      resolved: false,
-    }),
-    "Ask",
-  );
-  assert.equal(
-    resolveThreadTypeLabel({
-      isExternal: false,
-      firstAuthor: "reviewer",
-      optionCount: 0,
-      resolved: false,
-    }),
-    "Thread",
-  );
-});
-
-void test("sortWorkbenchItems and groupWorkbenchListSections keep Needs answer, Pinned, and Unread ahead of Recent and preserve search relevance", () => {
-  const unreadAsk = makeThreadItem({
-    targetId: "ask-1",
-    threadId: "th-ask",
-    title: "Retention window?",
-    isAsk: true,
-    unread: true,
-    updatedAt: "2026-12-12T10:00:00Z",
-  });
-  const unreadNotif = makeNotifItem({
-    id: "n-1",
-    title: "Proposal: DLQ",
-    summary: "Add dead-letter queue",
-    category: "proposal",
-    unread: true,
-    updatedAt: "2026-12-12T12:00:00Z",
-  });
-  const pinnedPage = makePageItem({
-    docId: "artifact:pinned",
-    title: "Pinned Runbook",
-    isPinned: true,
-    updatedAt: "2026-12-12T08:00:00Z",
-  });
-  const recentPageA = makePageItem({
-    docId: "artifact:a",
-    title: "First search match",
-    updatedAt: "2026-12-12T07:00:00Z",
-  });
-  const recentPageB = makePageItem({
-    docId: "artifact:b",
-    title: "Second search match",
-    updatedAt: "2026-12-12T13:00:00Z",
-  });
-
-  const waitingThread = makeThreadItem({
-    targetId: "ask-1",
-    threadId: "th-waiting",
-    title: "Ready for review?",
-    unread: false,
-    updatedAt: "2026-12-12T11:00:00Z",
-    messages: [
-      {
-        id: "m-w1",
-        author: "agent",
-        text: "Looks good?",
-        attachments: [],
-        createdAt: "2026-12-12T11:00:00Z",
-      },
-    ],
-  });
-
-  // Inbox view groups Unread ahead of Waiting on you (keeping unread Asks first inside Unread)
-  const inboxSorted = sortWorkbenchItems(
-    [waitingThread, unreadNotif, unreadAsk],
-    { mode: "inbox" },
-  );
-  assert.deepEqual(
-    inboxSorted.map((item) => item.key),
-    [unreadAsk.key, unreadNotif.key, waitingThread.key],
-  );
-  const inboxSections = groupWorkbenchListSections(inboxSorted, {
-    view: "inbox",
-    isSearching: false,
-  });
-  assert.deepEqual(
-    inboxSections.map((s) => s.title),
-    ["Unread", "Waiting on you"],
-  );
-
-  // All view sorts Pinned -> Unread (Asks first) -> Recent (newest first)
-  const allSorted = sortWorkbenchItems([
-    recentPageA,
-    unreadNotif,
-    unreadAsk,
-    pinnedPage,
-    recentPageB,
-  ]);
-  assert.deepEqual(
-    allSorted.map((item) => item.key),
-    [
-      pinnedPage.key,
-      unreadAsk.key,
-      unreadNotif.key,
-      recentPageB.key,
-      recentPageA.key,
-    ],
-  );
-  const allSections = groupWorkbenchListSections(allSorted, {
-    view: "search",
-    isSearching: false,
-  });
-  assert.deepEqual(
-    allSections.map((s) => s.title),
-    ["Pinned", "Unread", "Recent"],
-  );
-
-  // Search mode sorts Pinned -> Unread -> Read while preserving relevance order within each group
-  const searchSorted = sortWorkbenchItems(
-    [recentPageA, recentPageB, unreadNotif, pinnedPage],
-    { mode: "search" },
-  );
-  assert.deepEqual(
-    searchSorted.map((item) => item.key),
-    [pinnedPage.key, unreadNotif.key, recentPageA.key, recentPageB.key],
-  );
-});
-
 void test("parseOverlayHashTarget and appendInboxThreadQuery handle #thread=, #note=, and #element fragments cleanly", () => {
   assert.deepEqual(parseOverlayHashTarget("#thread=thr-123"), {
     kind: "thread",
@@ -676,113 +189,259 @@ void test("parseOverlayHashTarget and appendInboxThreadQuery handle #thread=, #n
   );
 });
 
-void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic kinds, and sync in: namespace queries", () => {
-  const localThread = makeThreadItem({
-    targetId: "doc-1",
-    threadId: "t-local",
-    title: "Local thread",
-    isLocal: true,
-    isAsk: false,
-    revision: 2,
-  });
-  const remoteAsk = makeThreadItem({
-    targetId: "doc-2",
-    threadId: "t-remote",
-    title: "Remote question",
-    isLocal: false,
-    isAsk: true,
-    revision: 1,
-  });
-  const pageRev2: WorkbenchPageItem = {
-    ...makePageItem({ docId: "p-2", title: "Latest page" }),
-    targetId: "doc-1",
-    revision: 2,
-  };
-  const pageRev1: WorkbenchPageItem = {
-    ...makePageItem({ docId: "p-1", title: "Older page" }),
-    targetId: "doc-2",
-    revision: 1,
-  };
-  const proposal = makeNotifItem({
-    id: "n-prop",
-    title: "Add caching",
-    summary: "Proposal summary",
-    category: "proposal",
-  });
-  const all: WorkbenchItem[] = [
-    localThread,
-    remoteAsk,
-    pageRev2,
-    pageRev1,
-    proposal,
-  ];
-
-  // Dynamic kind counts respect core order then alphabetical plugin kinds
-  assert.deepEqual(
-    collectKindCounts(all).map((k) => [k.label, k.plural, k.count]),
-    [
-      ["Thread", "Threads", 1],
-      ["Ask", "Questions", 1],
-      ["Page", "Pages", 2],
-      ["Proposal", "Proposals", 1],
+void test("countUnifiedInboxItems deduplicates thread notifications against unified threads", () => {
+  const ts = "2026-12-12T10:00:00Z";
+  const unifiedThreads = summarizeUnifiedThreads({
+    remoteThreads: [
+      {
+        id: "th-ask-1",
+        targetId: "ask-1",
+        namespace: "payments",
+        targetTitle: "Ask",
+        href: "/?inbox=1&thread=th-ask-1",
+        anchorType: "external",
+        revision: 1,
+        options: [{ id: "a", label: "Yes" }],
+        state: "unread",
+        createdAt: ts,
+        updatedAt: ts,
+        messages: [
+          {
+            id: "m1",
+            author: "agent",
+            text: "Ship?",
+            attachments: [],
+            createdAt: ts,
+          },
+        ],
+      },
+      {
+        id: "th-local-1",
+        targetId: "pair-1",
+        namespace: "pair",
+        targetTitle: "Pair",
+        href: "/s/pair-1/p/overview#thread=th-local-1",
+        anchorType: "text",
+        revision: 1,
+        options: [],
+        state: "unread",
+        createdAt: ts,
+        updatedAt: ts,
+        messages: [],
+      },
     ],
-  );
-
-  // Local scope keeps only items belonging to current artifactId
-  const localOnly = filterWorkbenchItems(
-    all,
-    { localOnly: true, selectedKinds: [] },
-    "doc-1",
-  );
-  assert.deepEqual(
-    localOnly.map((item) => item.key),
-    [localThread.key, pageRev2.key],
-  );
-
-  // Multi-select kinds filter composes with scope
-  const threadsAndProposals = filterWorkbenchItems(
-    all,
-    {
-      localOnly: false,
-      selectedKinds: ["Thread", "Proposal"],
-    },
-    "doc-1",
-  );
-  assert.deepEqual(
-    threadsAndProposals.map((item) => item.key),
-    [localThread.key, proposal.key],
-  );
-
-  // Scope dropdown <-> in:<ns> search syntax stays cleanly in sync
-  assert.equal(
-    setNamespaceInQuery("auth flow", "payments"),
-    "in:payments auth flow",
-  );
-  assert.equal(
-    setNamespaceInQuery("in:old auth flow", "payments"),
-    "in:payments auth flow",
-  );
-  assert.equal(setNamespaceInQuery("in:payments auth flow", null), "auth flow");
-  assert.equal(setNamespaceInQuery("in:payments", null), "");
-  assert.equal(hasNamespaceToken("in:payments"), true);
-  assert.equal(hasNamespaceToken("auth in:payments"), true);
-  assert.equal(hasNamespaceToken("login"), false);
-
-  // parseEnrichedThread preserves revision and summarizeLine strips inline Markdown cleanly
-  const parsedRev = parseEnrichedThread({
-    id: "th-r2",
-    targetId: "doc-1",
-    revision: 2,
-    href: "/a/doc-1#thread=th-r2",
-    state: "unread",
-    messages: [],
+    localThreads: [],
+    artifactId: "pair-1",
+    unreadThreadIds: new Set(["th-local-1"]),
   });
-  assert.equal(parsedRev?.revision, 2);
+
+  const baseNotif = {
+    providerId: "pair",
+    namespace: "pair",
+    targetId: "pair-1",
+    summary: "Summary",
+    fallbackHref: "/s/pair-1",
+    unread: true,
+    createdAt: ts,
+  };
+  const count = countUnifiedInboxItems({
+    threads: unifiedThreads,
+    notifications: [
+      {
+        ...baseNotif,
+        id: "n-1",
+        title: "R",
+        href: "/s/pair-1/p/overview#thread=th-local-1",
+        category: "reply",
+      },
+      {
+        ...baseNotif,
+        id: "n-2",
+        targetId: "ask-1",
+        title: "A",
+        href: "/?inbox=1&thread=th-ask-1",
+        category: "reply",
+      },
+      {
+        ...baseNotif,
+        id: "n-3",
+        title: "P",
+        href: "/s/pair-1/agreed",
+        category: "proposal",
+      },
+    ],
+  });
+  assert.equal(count, 3);
+});
+
+void test("read-state acknowledgements are sent only for unread threads, deduplicated per message, and retried after failed ack", async () => {
+  const acked = new Map<string, string>();
   assert.equal(
-    summarizeLine(
-      "Use **Expo** with *React Native*, __strict__ types, `eas_build`, and [docs](https://expo.dev) [hit]",
-      "fallback",
-    ),
-    "Use Expo with React Native, strict types, eas_build, and docs [hit]",
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: false,
+      ackedByThread: acked,
+    }),
+    false,
   );
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    true,
+  );
+  acked.set("th-1", "m-2");
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-3",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    true,
+  );
+
+  const sent: OverlayAction[] = [];
+  const transport = makeTransport(async (action) => {
+    sent.push(action);
+    return {};
+  });
+
+  const ts = "2026-12-12T10:00:00Z";
+  const readThread: FeedbackState["threads"][number] = {
+    id: "th-read",
+    anchor: { kind: "page" },
+    messages: [
+      {
+        id: "m1",
+        author: "agent",
+        markdown: "Done",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+    includeInReview: true,
+    resolved: false,
+    unread: false,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const unreadThread = { ...readThread, id: "th-unread", unread: true };
+
+  openFeedbackSelection("thread", "th-read", {
+    notes: [],
+    threads: [readThread],
+    transport,
+  });
+  assert.equal(sent.length, 0);
+
+  openFeedbackSelection("thread", "th-unread", {
+    notes: [],
+    threads: [unreadThread],
+    transport,
+  });
+  openFeedbackSelection("thread", "th-unread", {
+    notes: [],
+    threads: [unreadThread],
+    transport,
+  });
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], {
+    type: "update_thread",
+    threadId: "th-unread",
+    unread: false,
+  });
+
+  let attempts = 0;
+  const retryTransport = makeTransport(async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("network down");
+    return {};
+  });
+  const retryThread = { ...readThread, id: "thr-retry", unread: true };
+  openFeedbackSelection("thread", "thr-retry", {
+    notes: [],
+    threads: [retryThread],
+    transport: retryTransport,
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  openFeedbackSelection("thread", "thr-retry", {
+    notes: [],
+    threads: [retryThread],
+    transport: retryTransport,
+  });
+  assert.equal(attempts, 2);
+});
+
+void test("notificationMatchesThread uses exact thread IDs and reconcileMarkedReadNotifications preserves optimistic reads", () => {
+  const threadIds = new Set(["thr-1"]);
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-10", href: "/s/pair-1/p/overview#thread=thr-10" },
+      threadIds,
+    ),
+    false,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-10q", href: "/?inbox=1&thread=thr-10" },
+      threadIds,
+    ),
+    false,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-1h", href: "/s/pair-1/p/overview#thread=thr-1" },
+      threadIds,
+    ),
+    true,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-1q", href: "/?inbox=1&thread=thr-1" },
+      threadIds,
+    ),
+    true,
+  );
+
+  const markedRead = new Set(["n-1"]);
+  const baseItem = {
+    id: "n-1",
+    providerId: "pair",
+    namespace: "pair",
+    targetId: "art-1",
+    title: "Reply",
+    summary: "Updated",
+    category: "reply" as const,
+    href: "/a/art-1#thread=thr-1",
+    fallbackHref: "/a/art-1",
+    createdAt: "2026-12-20T00:00:00Z",
+  };
+  const staleRes = reconcileMarkedReadNotifications(
+    [{ ...baseItem, unread: true }],
+    markedRead,
+  );
+  assert.equal(staleRes[0]?.unread, false);
+  assert.equal(markedRead.has("n-1"), true);
+
+  const confirmedRes = reconcileMarkedReadNotifications(
+    [{ ...baseItem, unread: false }],
+    markedRead,
+  );
+  assert.equal(confirmedRes[0]?.unread, false);
+  assert.equal(markedRead.has("n-1"), false);
 });

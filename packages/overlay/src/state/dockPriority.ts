@@ -9,7 +9,7 @@
 
 import { edgeOfSlot, orientationOfSlot, type DockSlot } from "./dockModel.ts";
 
-export const CORE_DOCK_VISIBLE_ICONS = 3;
+const CORE_DOCK_VISIBLE_ICONS = 3;
 export const HIGH_PRIORITY_HOST_THRESHOLD = 80;
 
 const DESKTOP_RAIL_CHROME_PX = 96;

@@ -256,7 +256,7 @@ function computeHorizontalDockStyle(
   };
 }
 
-export function computeFreeDockAnchoredStyle(
+function computeFreeDockAnchoredStyle(
   opts: FreeDockAnchorOptions,
 ): CSSProperties {
   return opts.dock.isVertical

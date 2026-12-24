@@ -22,7 +22,7 @@ export const EDGE_SAMPLE_COUNT = 9;
 export const EDGE_PROBE_OFFSET_PX = 4;
 export const MIN_EDGE_SPAN_RATIO = 0.6;
 export const MAX_EDGE_THICKNESS_RATIO = 0.35;
-export const MAX_EDGE_INSET_PX = 96;
+const MAX_EDGE_INSET_PX = 96;
 export const EDGE_TOUCH_TOLERANCE_PX = 8;
 export const SCROLL_DEBOUNCE_MS = 300;
 
@@ -126,7 +126,7 @@ function measureVerticalEdgeInset(candidate: EdgeCandidateInput): number {
   );
 }
 
-export function evaluateEdgeCandidate(candidate: EdgeCandidateInput): number {
+function evaluateEdgeCandidate(candidate: EdgeCandidateInput): number {
   if (candidate.viewport.width <= 0 || candidate.viewport.height <= 0) {
     return 0;
   }

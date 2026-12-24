@@ -239,7 +239,7 @@ export function parseSettingsFieldConfig(
   return parseFieldByKind(base, rec);
 }
 
-export function parseSettingsSectionConfig(
+function parseSettingsSectionConfig(
   raw: unknown,
 ): SettingsSectionConfig | null {
   const rec = toRecord(raw);

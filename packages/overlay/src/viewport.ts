@@ -111,7 +111,7 @@ function isKeyboardViewportOpen(raw: {
   return raw.rawTop > 0 || delta > 40;
 }
 
-export function normalizeVisualViewportOffsets(raw: {
+function normalizeVisualViewportOffsets(raw: {
   readonly layoutWidth: number;
   readonly layoutHeight: number;
   readonly width: number;

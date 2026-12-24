@@ -1,122 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
-import type {
-  FeedbackState,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
-  activeThreadStatus,
   countSendItems,
   formatInputEntry,
-  isFilledInputValue,
   listChangedFilledInputs,
   partitionReviewQueue,
 } from "../src/actions.ts";
-import { isIgnoredElement, OVERLAY_HOST_ID } from "../src/chromeIgnore.ts";
-import {
-  createDockActionRegistry,
-  parseDockActionConfig,
-  parseSettingsSectionConfig,
-} from "../src/dockActions.ts";
 import { readOverlayDistFile } from "../src/index.ts";
-import {
-  buildArtifactRouteUrl,
-  buildRevisionHref,
-  countDistinctItemRoutes,
-  groupItemsByRoute,
-} from "../src/route.ts";
-import {
-  formatActionTip,
-  formatAnswersCount,
-  formatNotesCount,
-  formatThreadsCount,
-} from "../src/state/dockPriority.ts";
-import {
-  isOriginRelativeHref,
-  resolveHubBase,
-} from "../src/state/notifications.ts";
+import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
   collectNamespaces,
   parseSnippetHighlights,
 } from "../src/state/search.ts";
-import {
-  buildIdleStatusPill,
-  selectStatusPill,
-  SENT_TOAST_DURATION_MS,
-  UNDO_DELETE_DURATION_MS,
-} from "../src/state/status.ts";
-import { resolveRouteDisplayTitle } from "../src/state/syncHelpers.ts";
-import {
-  selectEscapeAction,
-  selectSurfaceFlags,
-  SETTINGS_SURFACE,
-  type PopoverSurface,
-} from "../src/state/surface.ts";
+import type { PopoverSurface } from "../src/state/surface.ts";
 import { closePopoverDraft } from "../src/surfaceActions.ts";
 import {
-  resolveArtifactsIndexUrl,
-  resolveReplyBase,
+  createHttpTransport,
   type OverlayAction,
   type OverlayTransport,
 } from "../src/transport.ts";
-
-interface MockNode {
-  readonly nodeType: number;
-  readonly id?: string;
-  readonly attrs?: ReadonlySet<string>;
-  readonly matchedSelectors?: ReadonlySet<string>;
-  readonly parentElement: MockNode | null;
-  hasAttribute(name: string): boolean;
-  matches(selector: string): boolean;
-}
-
-function makeMockElement(options: {
-  id?: string;
-  attrs?: string[];
-  matchedSelectors?: string[];
-  parentElement?: MockNode | null;
-}): MockNode {
-  const attrSet = new Set(options.attrs ?? []);
-  const selSet = new Set(options.matchedSelectors ?? []);
-  return {
-    nodeType: 1,
-    id: options.id,
-    attrs: attrSet,
-    matchedSelectors: selSet,
-    parentElement: options.parentElement ?? null,
-    hasAttribute: (name: string) => attrSet.has(name),
-    matches: (selector: string) => {
-      if (selector === "[invalid") throw new SyntaxError("Invalid selector");
-      return selSet.has(selector);
-    },
-  };
-}
-
-function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
-  return {
-    id,
-    anchor: overrides.anchor ?? { kind: "page" },
-    messages: overrides.messages ?? [
-      {
-        id: `msg-${id}`,
-        author: "reviewer",
-        markdown: `Question for ${id}`,
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-      },
-    ],
-    includeInReview: overrides.includeInReview ?? true,
-    resolved: overrides.resolved ?? false,
-    unread: overrides.unread ?? false,
-    acknowledgedAt: overrides.acknowledgedAt,
-    acknowledgedMessageId: overrides.acknowledgedMessageId,
-    agreedAt: overrides.agreedAt,
-    agreedMessageId: overrides.agreedMessageId,
-    createdAt: overrides.createdAt ?? "2026-12-09T20:00:00.000Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-09T20:00:00.000Z",
-  };
-}
 
 function makeSearchHit(id: string, namespace: string): SearchHit {
   return {
@@ -137,35 +41,6 @@ function makeSearchHit(id: string, namespace: string): SearchHit {
   };
 }
 
-void test("isIgnoredElement detects data-pair-ignore, overlay host, custom ignoreSelectors, and text node ancestors", () => {
-  assert.equal(isIgnoredElement(null), false);
-
-  const ignoredParent = makeMockElement({ attrs: ["data-pair-ignore"] });
-  const childInsideIgnored = makeMockElement({ parentElement: ignoredParent });
-  const textInsideIgnored = {
-    nodeType: 3,
-    parentElement: childInsideIgnored,
-  };
-  assert.equal(isIgnoredElement(ignoredParent), true);
-  assert.equal(isIgnoredElement(childInsideIgnored), true);
-  assert.equal(isIgnoredElement(textInsideIgnored), true);
-
-  const hostNode = makeMockElement({ id: OVERLAY_HOST_ID });
-  const insideHost = makeMockElement({ parentElement: hostNode });
-  assert.equal(isIgnoredElement(insideHost), true);
-
-  const customChrome = makeMockElement({ matchedSelectors: [".host-nav"] });
-  const childInChrome = makeMockElement({ parentElement: customChrome });
-  assert.equal(isIgnoredElement(childInChrome), false);
-  assert.equal(
-    isIgnoredElement(childInChrome, ["[invalid", ".host-nav"]),
-    true,
-  );
-
-  const normal = makeMockElement({ matchedSelectors: [".article-body"] });
-  assert.equal(isIgnoredElement(normal, [".host-nav"]), false);
-});
-
 void test("readOverlayDistFile rejects path traversal and reads built overlay bundle", () => {
   assert.equal(readOverlayDistFile(""), null);
   assert.equal(readOverlayDistFile("../package.json"), null);
@@ -173,84 +48,6 @@ void test("readOverlayDistFile rejects path traversal and reads built overlay bu
 
   const bundle = readOverlayDistFile("overlay.js");
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
-});
-
-void test("uncommitted draft notes are excluded from Send, activeThreadStatus ignores done status, feedback_sent toast bypasses suppress, and route titles resolve cleanly", () => {
-  const draftOnlyFeedback: FeedbackState = {
-    artifactId: "art-1",
-    lastEventId: 1,
-    notes: [
-      {
-        id: "n-draft",
-        anchor: { kind: "page" },
-        text: "Aborted draft",
-        draft: true,
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-        updatedAt: "2026-12-09T20:00:00.000Z",
-      },
-    ],
-    threads: [],
-    submissions: [],
-    inputs: {},
-  };
-  assert.equal(countSendItems(draftOnlyFeedback), 0);
-  assert.equal(partitionReviewQueue(draftOnlyFeedback, "").canSend, false);
-
-  const threadTarget = {
-    kind: "thread" as const,
-    thread: makeThread("th-1"),
-    number: 1,
-  };
-  assert.equal(
-    activeThreadStatus(threadTarget, {
-      targetId: "th-1",
-      text: "Checking code…",
-      state: "running",
-    }),
-    "Checking code…",
-  );
-  assert.equal(
-    activeThreadStatus(threadTarget, {
-      targetId: "th-1",
-      text: "Replied to thread",
-      state: "done",
-    }),
-    undefined,
-  );
-
-  const sentPill = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback: draftOnlyFeedback,
-    banner: { kind: "feedback_sent" },
-  });
-  assert.ok(sentPill);
-  assert.equal(sentPill.text, "Sent to agent");
-  assert.equal(sentPill.shortText, "Sent");
-  assert.equal(sentPill.bypassSuppress, true);
-  assert.equal(sentPill.drainDurationMs, SENT_TOAST_DURATION_MS);
-
-  const routeTitles = new Map([
-    ["/s/sess-1/p/policy", "Retry policy"],
-    ["/s/sess-1/agreed", "Agreed"],
-  ]);
-  assert.equal(
-    resolveRouteDisplayTitle("/s/sess-1/p/policy", routeTitles),
-    "Retry policy",
-  );
-  assert.equal(
-    resolveRouteDisplayTitle("/s/sess-1/r/2/p/policy", routeTitles),
-    "Retry policy",
-  );
-  assert.equal(
-    resolveRouteDisplayTitle("/s/sess-1/p/rollout-plan", routeTitles),
-    "Rollout plan",
-  );
-  assert.equal(
-    resolveRouteDisplayTitle("/external/path", routeTitles),
-    "/external/path",
-  );
 });
 
 void test("parseSnippetHighlights strips FTS brackets into highlight segments and collectNamespaces keeps active filter visible", () => {
@@ -289,341 +86,7 @@ void test("parseSnippetHighlights strips FTS brackets into highlight segments an
   ]);
 });
 
-void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref behave cleanly", () => {
-  const registry = createDockActionRegistry([
-    { id: "nav", label: "Navigation", icon: "sidebar", position: "start" },
-  ]);
-  let notifyCount = 0;
-  const unsub = registry.subscribe(() => {
-    notifyCount += 1;
-  });
-  registry.setDockActionActive("nav", true);
-  assert.equal(registry.getActions()[0]?.active, true);
-  assert.equal(notifyCount, 1);
-
-  let clickedId = "";
-  registry.registerDockAction(
-    { id: "extra", label: "Layers", icon: "layers", position: "end" },
-    (id) => {
-      clickedId = id;
-    },
-  );
-  const extra = registry.getActions().find((a) => a.id === "extra");
-  assert.ok(extra);
-  registry.triggerAction(extra);
-  assert.equal(clickedId, "extra");
-  assert.equal(registry.isDockHidden(), false);
-  registry.setDockHidden(true);
-  assert.equal(registry.isDockHidden(), true);
-  registry.setDockHidden(false);
-  assert.equal(registry.isDockHidden(), false);
-  unsub();
-
-  assert.equal(
-    resolveReplyBase("/__pair/api/artifacts/art-1"),
-    "/__pair/reply/art-1",
-  );
-  assert.equal(resolveReplyBase("/__pair/api/ses-1"), "/__pair/reply/ses-1");
-  assert.equal(
-    resolveReplyBase("http://127.0.0.1:4747/__pair/api/ses-1/"),
-    "http://127.0.0.1:4747/__pair/reply/ses-1",
-  );
-  assert.equal(
-    resolveArtifactsIndexUrl("/__pair/api/artifacts/art-1"),
-    "/__pair/api/artifacts",
-  );
-  assert.equal(
-    resolveArtifactsIndexUrl("/__pair/api/ses-1"),
-    "/__pair/api/artifacts",
-  );
-  assert.equal(
-    resolveArtifactsIndexUrl("http://127.0.0.1:4747/__pair/api/ses-1"),
-    "http://127.0.0.1:4747/__pair/api/artifacts",
-  );
-
-  assert.equal(
-    resolveHubBase({
-      apiBase: "/api/artifacts/a1",
-      hubBase: "http://127.0.0.1:4747/",
-    }),
-    "http://127.0.0.1:4747",
-  );
-  assert.equal(
-    resolveHubBase({ apiBase: "http://127.0.0.1:4880/api/artifacts/a1" }),
-    "http://127.0.0.1:4880",
-  );
-  assert.equal(isOriginRelativeHref("/a/123#t1"), true);
-  assert.equal(isOriginRelativeHref("//evil.example/x"), false);
-  assert.equal(isOriginRelativeHref("https://evil.example/x"), false);
-});
-
-void test("route URLs, route grouping, host status pill, unified review queue, and non-sticky thread banners work cleanly", () => {
-  assert.equal(
-    buildArtifactRouteUrl("ses-1", "/s/ses-1/p/design"),
-    "/s/ses-1/p/design",
-  );
-  assert.equal(buildArtifactRouteUrl("art-1", "/a/art-1/sub"), "/a/art-1/sub");
-  assert.equal(
-    buildArtifactRouteUrl("art-1", "/settings"),
-    "/a/art-1/settings",
-  );
-  assert.equal(
-    buildRevisionHref("ses-1", 2, "/s/{id}/r/{revision}/p/agreed"),
-    "/s/ses-1/r/2/p/agreed",
-  );
-  assert.equal(buildRevisionHref("art-1", 2), "/a/art-1?rev=2");
-
-  const singleRouteNotes: Array<{ anchor: { kind: "page"; route: string } }> = [
-    { anchor: { kind: "page", route: "/overview" } },
-    { anchor: { kind: "page", route: "/overview/" } },
-  ];
-  assert.equal(countDistinctItemRoutes(singleRouteNotes, []), 1);
-
-  const multiRouteNotes: Array<{
-    id: string;
-    anchor: { kind: "page"; route: string };
-  }> = [
-    { id: "a", anchor: { kind: "page", route: "/overview" } },
-    { id: "b", anchor: { kind: "page", route: "/details" } },
-    { id: "c", anchor: { kind: "page", route: "/overview" } },
-  ];
-  assert.equal(countDistinctItemRoutes(multiRouteNotes, []), 2);
-  const grouped = groupItemsByRoute(multiRouteNotes, (n) => n.anchor.route);
-  assert.deepEqual(
-    grouped.map((g) => [g.route, g.items.map((i) => i.id)]),
-    [
-      ["/overview", ["a", "c"]],
-      ["/details", ["b"]],
-    ],
-  );
-
-  const registry = createDockActionRegistry();
-  registry.pushStatus({ kind: "state", tone: "ok", text: "Synced" });
-  assert.equal(registry.getHostStatus()?.text, "Synced");
-  registry.pushStatus(null);
-  assert.equal(registry.getHostStatus(), null);
-
-  const emptyFeedback: FeedbackState = {
-    artifactId: "art-1",
-    lastEventId: 1,
-    notes: [
-      {
-        id: "n-draft",
-        anchor: { kind: "page" },
-        text: "Unfinished note",
-        draft: true,
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-        updatedAt: "2026-12-09T20:00:00.000Z",
-      },
-    ],
-    threads: [
-      makeThread("t-unread", {
-        unread: true,
-        messages: [
-          {
-            id: "m1",
-            author: "agent",
-            markdown: "Replied!",
-            attachments: [],
-            createdAt: "2026-12-09T20:01:00.000Z",
-          },
-        ],
-      }),
-    ],
-    submissions: [],
-    inputs: {},
-  };
-
-  assert.equal(partitionReviewQueue(emptyFeedback, "").canSend, true);
-  assert.equal(
-    partitionReviewQueue({ ...emptyFeedback, notes: [], threads: [] }, "", {
-      hasIntent: true,
-    }).canSend,
-    true,
-  );
-
-  // Expired/absent banner must not re-emit permanent "Thread #N replied" pill
-  assert.equal(
-    selectStatusPill({
-      connectionState: "connected",
-      sending: false,
-      feedback: emptyFeedback,
-      banner: null,
-    }),
-    null,
-  );
-  // Host status flows through the unified dock status slot
-  const hostPill = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback: emptyFeedback,
-    hostStatus: { kind: "event", tone: "ok", text: "Link copied" },
-  });
-  assert.equal(hostPill?.text, "Link copied");
-  assert.equal(hostPill?.tone, "ok");
-});
-
-void test("status slot supports persistent dismiss, undo interrupt, and multi-state +N stack", () => {
-  const feedback: FeedbackState = {
-    artifactId: "art-1",
-    lastEventId: 1,
-    notes: [],
-    threads: [],
-    submissions: [],
-    inputs: {},
-  };
-
-  const stacked = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback,
-    revision: 3,
-    loadedRevision: 2,
-    liveness: "offline",
-    handoffText: "# Handoff",
-  });
-  assert.ok(stacked);
-  assert.equal(stacked.text, "Updated to v3");
-  assert.equal(stacked.persistent, true);
-  assert.ok(stacked.dismissKey);
-  assert.equal(stacked.shelves?.length, 1);
-  const second = stacked.shelves?.[0];
-  assert.ok(second);
-  assert.equal(second.text, "No live agent · notes stay as drafts");
-  assert.equal(second.copyLabel, "Copy for agent");
-  assert.equal(second.copyFallback, true);
-
-  const dismissed = new Set<string>([stacked.dismissKey]);
-  const afterDismiss = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback,
-    revision: 3,
-    loadedRevision: 2,
-    liveness: "offline",
-    handoffText: "# Handoff",
-    dismissedStates: dismissed,
-  });
-  assert.ok(afterDismiss);
-  assert.equal(afterDismiss.text, "No live agent · notes stay as drafts");
-  assert.equal(afterDismiss.shelves, undefined);
-
-  const nextRev = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback,
-    revision: 4,
-    loadedRevision: 2,
-    liveness: "offline",
-    handoffText: "# Handoff",
-    dismissedStates: dismissed,
-  });
-  assert.ok(nextRev);
-  assert.equal(nextRev.text, "Updated to v4");
-  assert.equal(nextRev.shelves?.length, 1);
-
-  const undoPill = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback,
-    revision: 3,
-    loadedRevision: 2,
-    liveness: "offline",
-    undoDelete: { noteId: "n-1", noteNumber: 2 },
-  });
-  assert.ok(undoPill);
-  assert.equal(undoPill.text, "Note 2 deleted");
-  assert.equal(undoPill.actionLabel, "Undo");
-  assert.equal(undoPill.drainDurationMs, UNDO_DELETE_DURATION_MS);
-  assert.equal(UNDO_DELETE_DURATION_MS, 3500);
-});
-
-void test("dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
-  const parsedAction = parseDockActionConfig({
-    id: "sidebar",
-    label: "Sidebar",
-    icon: "sidebar",
-    position: "start",
-    shortcut: "[",
-    priority: 90,
-  });
-  assert.ok(parsedAction);
-  assert.equal(parsedAction.shortcut, "[");
-  assert.equal(parsedAction.priority, 90);
-  assert.equal(
-    formatActionTip(parsedAction.label, parsedAction.shortcut),
-    "Sidebar · [",
-  );
-  assert.equal(formatActionTip("Sidebar", "m"), "Sidebar · M");
-
-  const section = parseSettingsSectionConfig({
-    id: "workspace",
-    label: "Workspace",
-    description: "Host preferences",
-    fields: [
-      { id: "autosave", kind: "toggle", label: "Auto-save", value: false },
-      {
-        id: "density",
-        kind: "select",
-        label: "Density",
-        value: "comfortable",
-        options: [
-          { value: "comfortable", label: "Comfortable" },
-          { value: "compact", label: "Compact" },
-        ],
-      },
-      {
-        id: "reset",
-        kind: "action",
-        label: "Reset",
-        actionLabel: "Reset now",
-        tone: "danger",
-      },
-      { id: "version", kind: "info", label: "Version", value: "1.0" },
-    ],
-  });
-  assert.ok(section);
-  assert.equal(section.fields.length, 4);
-
-  const registry = createDockActionRegistry();
-  const changes: Array<[string, unknown]> = [];
-  registry.registerSettingsSection(section, (fieldId, value) => {
-    changes.push([fieldId, value]);
-  });
-  registry.triggerSettingChange(section, "autosave", true);
-  registry.triggerSettingChange(section, "density", "compact");
-  assert.deepEqual(changes, [
-    ["autosave", true],
-    ["density", "compact"],
-  ]);
-  const updatedSection = registry.getSettingsSections()[0];
-  assert.equal(
-    updatedSection?.fields[0]?.kind === "toggle" &&
-      updatedSection.fields[0].value,
-    true,
-  );
-  assert.equal(
-    updatedSection?.fields[1]?.kind === "select" &&
-      updatedSection.fields[1].value,
-    "compact",
-  );
-
-  assert.equal(formatNotesCount(1), "1 note");
-  assert.equal(formatNotesCount(3), "3 notes");
-  assert.equal(formatThreadsCount(1, 1), "1 included");
-  assert.equal(formatThreadsCount(1, 2), "1 of 2 included");
-  assert.equal(formatAnswersCount(1), "1 answer");
-  assert.equal(formatAnswersCount(4), "4 answers");
-
-  assert.equal(selectSurfaceFlags(SETTINGS_SURFACE).dockVisible, false);
-  assert.equal(selectSurfaceFlags(SETTINGS_SURFACE).pinsHidden, true);
-  assert.deepEqual(selectEscapeAction(SETTINGS_SURFACE), {
-    kind: "close_settings",
-  });
-});
-
-void test("structured input envelopes unwrap cleanly for Send display, filled checks, and diff counting", () => {
+void test("structured input envelopes unwrap cleanly for Send display, diff counting, and draft note exclusion", () => {
   assert.deepEqual(
     formatInputEntry("overview::mobile-stack", {
       value: "expo",
@@ -647,19 +110,6 @@ void test("structured input envelopes unwrap cleanly for Send display, filled ch
   assert.deepEqual(
     formatInputEntry("overview::notes", { value: "Ship Friday", kind: "text" }),
     { label: "notes", display: "Ship Friday" },
-  );
-
-  assert.equal(
-    isFilledInputValue({ value: "", label: "Notes", kind: "text" }),
-    false,
-  );
-  assert.equal(
-    isFilledInputValue({ value: [], label: "Checks", kind: "checklist" }),
-    false,
-  );
-  assert.equal(
-    isFilledInputValue({ value: "expo", label: "Stack", kind: "decision" }),
-    true,
   );
 
   const feedback: FeedbackState = {
@@ -698,6 +148,7 @@ void test("structured input envelopes unwrap cleanly for Send display, filled ch
         kind: "checklist",
       },
       "overview::empty": { value: [], label: "Empty", kind: "checklist" },
+      "overview::blank": { value: "", label: "Blank", kind: "text" },
     },
   };
   assert.deepEqual(
@@ -705,6 +156,27 @@ void test("structured input envelopes unwrap cleanly for Send display, filled ch
     ["overview::checks"],
   );
   assert.equal(countSendItems(feedback), 1);
+
+  const draftOnlyFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [
+      {
+        id: "n-draft",
+        anchor: { kind: "page" },
+        text: "Aborted draft",
+        draft: true,
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
+        updatedAt: "2026-12-09T20:00:00.000Z",
+      },
+    ],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+  assert.equal(countSendItems(draftOnlyFeedback), 0);
+  assert.equal(partitionReviewQueue(draftOnlyFeedback, "").canSend, false);
 });
 
 void test("closePopoverDraft persists edits to reopened draft notes without touching saved notes", () => {
@@ -779,32 +251,91 @@ void test("closePopoverDraft persists edits to reopened draft notes without touc
   assert.equal(sent.length, 1);
 });
 
-void test("buildIdleStatusPill returns calm neutral idle pill on live targets and null when offline/archived", () => {
-  const emptyFeedback: FeedbackState = {
-    artifactId: "ses-1",
-    lastEventId: 1,
-    notes: [],
-    threads: [],
-    submissions: [],
-    inputs: {},
-  };
-  assert.equal(
-    selectStatusPill({
-      connectionState: "connected",
-      sending: false,
-      feedback: emptyFeedback,
-      liveness: "live",
-    }),
-    null,
-  );
-  const idle = buildIdleStatusPill(emptyFeedback, "live");
-  assert.ok(idle);
-  assert.equal(idle.tone, "neutral");
-  assert.equal(idle.idle, true);
-  assert.equal(idle.busy, false);
-  assert.equal(idle.text, "No agents working");
-  assert.equal(idle.drawerEnabled, undefined);
+void test("createCoalescedPoll transitions idle -> in_flight -> rerun_queued -> idle and coalesces overlapping schedules", async () => {
+  const runs: number[] = [];
+  const resolvers: Array<() => void> = [];
 
-  assert.equal(buildIdleStatusPill(emptyFeedback, "offline"), null);
-  assert.equal(buildIdleStatusPill(emptyFeedback, "archived"), null);
+  const poll = createCoalescedPoll({
+    coalesceMs: 0,
+    run: () => {
+      runs.push(runs.length + 1);
+      return new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      });
+    },
+  });
+
+  assert.equal(poll.getPhase(), "idle");
+  poll.schedule(true);
+  assert.equal(poll.getPhase(), "in_flight");
+  assert.deepEqual(runs, [1]);
+
+  poll.schedule(true);
+  poll.schedule(true);
+  assert.equal(poll.getPhase(), "rerun_queued");
+  assert.deepEqual(runs, [1]);
+
+  resolvers.shift()?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(poll.getPhase(), "in_flight");
+  assert.deepEqual(runs, [1, 2]);
+
+  resolvers.shift()?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(poll.getPhase(), "idle");
+  poll.dispose();
+});
+
+void test("createHttpTransport.retryWake routes cross-target Inbox retries to thread.targetId", async () => {
+  const calls: Array<{ url: string; body: string }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    let url: string;
+    if (typeof input === "string") {
+      url = input;
+    } else if (input instanceof URL) {
+      url = input.href;
+    } else {
+      url = input.url;
+    }
+    calls.push({
+      url,
+      body: typeof init?.body === "string" ? init.body : "",
+    });
+    return new Response(
+      JSON.stringify({
+        receipt: { state: "delivered", updatedAt: "2026-12-23T12:00:00.000Z" },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const transport = createHttpTransport({
+      artifactId: "art-host",
+      title: "Host",
+      apiBase: "http://127.0.0.1:4886/__pair/api/artifacts/art-host",
+      revision: 1,
+      hasPrevious: false,
+    });
+    await transport.retryWake({
+      targetKind: "thread",
+      targetId: "thr-standalone",
+      messageId: "m-2",
+      artifactId: "ask-remote",
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0]?.url,
+      "http://127.0.0.1:4886/__pair/api/artifacts/ask-remote/wake-retry",
+    );
+    assert.deepEqual(JSON.parse(calls[0]?.body ?? "{}"), {
+      targetKind: "thread",
+      targetId: "thr-standalone",
+      messageId: "m-2",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

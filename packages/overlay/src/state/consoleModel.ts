@@ -22,7 +22,7 @@ import type {
 
 export const MINUTE_MS = 60_000;
 export const DONE_PILL_DRAIN_MS = 8_000;
-export const MAX_DRAWER_STEPS = 5;
+const MAX_DRAWER_STEPS = 5;
 
 export interface CalmElapsedFormat {
   readonly text: string;
@@ -94,7 +94,7 @@ const RUN_STATE_ORDER: Readonly<Record<LiveRun["state"], number>> = {
 };
 const WAITING_FOR_YOU_PATTERN = /^waiting for (?:you|review)\b/i;
 
-export function formatCalmElapsed(elapsedMs: number): CalmElapsedFormat {
+function formatCalmElapsed(elapsedMs: number): CalmElapsedFormat {
   const safeMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
   const minutes = Math.floor(safeMs / MINUTE_MS);
   if (minutes < 1) return { text: "just now", isJustNow: true, minutes: 0 };
@@ -126,10 +126,7 @@ export function formatCalmMobileText(
     : `${mobileLabel} · ${elapsed.text}`;
 }
 
-export function msUntilNextMinuteBoundary(
-  startedAtMs: number,
-  nowMs: number,
-): number {
+function msUntilNextMinuteBoundary(startedAtMs: number, nowMs: number): number {
   if (!Number.isFinite(startedAtMs) || !Number.isFinite(nowMs)) {
     return MINUTE_MS;
   }
@@ -530,7 +527,7 @@ function isPersistentAttentionShelf(item: StatusShelfItem): boolean {
   );
 }
 
-export function statusAttentionKey(status: StatusPillModel | null): string {
+function statusAttentionKey(status: StatusPillModel | null): string {
   if (!status) return "idle";
   const shelfKey = (status.shelves ?? [])
     .filter(isPersistentAttentionShelf)

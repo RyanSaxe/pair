@@ -59,7 +59,6 @@ import { measureSafeRect } from "./useSafeRect.ts";
 
 export {
   composeSurfaceTranslate,
-  resolveDragRelease,
   type ResizeEdge,
   type SheetDetent,
   type SurfaceKey,

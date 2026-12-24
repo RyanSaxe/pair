@@ -456,7 +456,7 @@ export function formatInputEntry(
   return { label, display: formatted || (meta?.emptyText ?? "None selected") };
 }
 
-export function isFilledInputValue(raw: unknown): boolean {
+function isFilledInputValue(raw: unknown): boolean {
   const value = unwrapInputValue(raw);
   if (value === null || value === undefined || value === false) return false;
   if (typeof value === "string") return value.trim().length > 0;

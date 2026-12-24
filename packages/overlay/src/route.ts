@@ -368,28 +368,6 @@ export function reloadLatestRevision(): void {
   window.location.reload();
 }
 
-export function buildRevisionHref(
-  artifactId: string,
-  revision: number,
-  template?: string,
-): string {
-  const encodedId = encodeURIComponent(artifactId);
-  if (template) {
-    const href = template
-      .replaceAll("{id}", encodedId)
-      .replaceAll("{artifactId}", encodedId)
-      .replaceAll("{revision}", String(revision));
-    if (
-      href.startsWith("/") &&
-      !href.startsWith("//") &&
-      !href.startsWith("/\\")
-    ) {
-      return href;
-    }
-  }
-  return `/a/${encodedId}?rev=${revision}`;
-}
-
 export function savePendingOpen(
   artifactId: string,
   item: PendingOpenItem,
