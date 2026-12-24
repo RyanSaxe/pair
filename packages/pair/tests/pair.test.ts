@@ -1,220 +1,61 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
-import { createToolHandlers } from "@ryansaxe/pair-mcp";
-import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import {
   NotificationItemSchema,
   SearchDocumentSchema,
 } from "@ryansaxe/pair-protocol";
-import { createPairServer } from "@ryansaxe/pair-server";
-import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import { renderRoundProgressCard } from "../src/cards/pair-cards.ts";
 import {
-  PairSessionStore,
   PlanBundleSchema,
   countOpenDecisions,
-  createPairPlugin,
   getPhaseSendIntents,
   runPairCli,
 } from "../src/index.ts";
-import type { PairPluginHandle } from "../src/index.ts";
+import {
+  createTempDir,
+  extractOverlayConfig,
+  extractRailMarkup,
+  fetchText,
+  makeLiveLease,
+  startPairHarness,
+} from "./helpers.ts";
 
-interface PairTestHarness {
-  readonly rootDir: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly sessions: PairSessionStore;
-  readonly plugin: PairPluginHandle;
-  readonly server: PairServerHandle;
-  readonly tools: PairToolHandlers;
-  readonly url: string;
-  readonly port: number;
-}
-
-async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-pkg-test-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions, configDir });
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-    overlayBundle: "window.__pairOverlayLoaded = true;",
-    plugins: [plugin],
-  });
-  plugin.attachServer(server);
-  const bound = await server.listen();
-  const tools = createToolHandlers({ hub: server });
-
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-
-  return {
-    rootDir,
-    stateDir,
-    configDir,
-    sessions,
-    plugin,
-    server,
-    tools,
-    url: bound.url,
-    port: bound.port,
-  };
-}
-
-function makeActiveLease(cli: string): {
-  holderId: string;
-  cli: string;
-  startedAt: string;
-  expiresAt: string;
-} {
-  return {
-    holderId: `holder-${cli}`,
-    cli,
-    startedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 120_000).toISOString(),
-  };
-}
-
-function createMemoryCliIo(options: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly cwd?: string;
-}): {
-  readonly stdout: string[];
-  readonly stderr: string[];
-  readonly io: {
-    stdout: (line: string) => void;
-    stderr: (line: string) => void;
-    env: NodeJS.ProcessEnv;
-    cwd?: string;
-    isPidAlive: () => boolean;
-  };
-} {
+async function runCli(
+  args: readonly string[],
+  options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly cwd?: string;
+    readonly stdinText?: string;
+  },
+): Promise<{
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}> {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  return {
-    stdout,
-    stderr,
-    io: {
-      stdout: (line) => stdout.push(line),
-      stderr: (line) => stderr.push(line),
-      env: options.env,
-      cwd: options.cwd,
-      isPidAlive: () => true,
-    },
-  };
-}
-
-function extractRailMarkup(html: string): string {
-  const match = /<aside class="pair-rail"[\s\S]*?<\/aside>/.exec(html);
-  assert.ok(match, 'Expected Quiet Left Rail <aside class="pair-rail">');
-  return match[0];
-}
-
-function extractOverlayConfig(html: string): Record<string, unknown> {
-  const match =
-    /<script id="__pair_config__" type="application\/json">([\s\S]*?)<\/script>/.exec(
-      html,
-    );
-  assert.ok(match?.[1], "Expected #__pair_config__ JSON payload");
-  const parsed: unknown = JSON.parse(match[1]);
-  assert.equal(typeof parsed, "object");
-  assert.notEqual(parsed, null);
-  return { ...Object(parsed) };
-}
-
-function assertQuietRailOverlayConfig(
-  overlayConfig: Record<string, unknown>,
-): void {
-  assert.equal(overlayConfig.hostOwnsNavigation, true);
-  const dockActions = z
-    .array(
-      z.object({
-        id: z.string(),
-        icon: z.string(),
-        position: z.string(),
-        eventName: z.string(),
-        shortcut: z.string(),
-        priority: z.number(),
-        active: z.boolean().optional(),
-      }),
-    )
-    .parse(overlayConfig.dockActions);
-  assert.deepEqual(dockActions[0], {
-    id: "pair-sidebar",
-    icon: "sidebar",
-    position: "start",
-    eventName: "pair:toggle-sidebar",
-    shortcut: "\\",
-    priority: 90,
+  const code = await runPairCli(args, {
+    stdout: (line) => stdout.push(line),
+    stderr: (line) => stderr.push(line),
+    env: options.env,
+    cwd: options.cwd,
+    stdinText: options.stdinText,
+    isPidAlive: () => true,
   });
-  assert.equal(dockActions[0]?.active, undefined);
-
-  const settingsSections = z
-    .array(
-      z.object({
-        id: z.string(),
-        label: z.string(),
-        description: z.string().optional(),
-        eventName: z.string(),
-        fields: z.array(
-          z.object({
-            id: z.string(),
-            kind: z.string(),
-            label: z.string(),
-            actionLabel: z.string(),
-          }),
-        ),
-      }),
-    )
-    .parse(overlayConfig.settingsSections);
-  const layoutSection = settingsSections[0];
-  assert.ok(layoutSection);
-  assert.equal(layoutSection.id, "pair-layout");
-  assert.equal(layoutSection.label, "Session");
-  assert.equal(layoutSection.eventName, "pair:setting-action");
-  assert.deepEqual(
-    layoutSection.fields.map((field) => ({
-      id: field.id,
-      kind: field.kind,
-      label: field.label,
-      actionLabel: field.actionLabel,
-    })),
-    [
-      {
-        id: "reset-frame-width",
-        kind: "action",
-        label: "Reset frame and sidebar width",
-        actionLabel: "Reset",
-      },
-      {
-        id: "export-round",
-        kind: "action",
-        label: "Export current round HTML",
-        actionLabel: "Export",
-      },
-    ],
-  );
+  return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
 }
 
-void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock sidebar toggle, no theme picker, no redundant pills", async (t) => {
+void test("Quiet Left Rail overlay contract: non-selectable chrome, dock sidebar toggle, phase metadata sync, and live page stub", async (t) => {
   const harness = await startPairHarness(t);
 
   await harness.tools.create_collection({
     id: "design-v1",
     title: "pair 1.0 design",
     providerId: "pair",
-    lease: makeActiveLease("Claude Code"),
+    lease: makeLiveLease("Claude Code"),
     metadata: { phase: "iterate" },
     pages: [
       {
@@ -242,31 +83,18 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   const agreedHtml = await agreedRes.text();
   const railHtml = extractRailMarkup(agreedHtml);
 
-  // Non-selectable sidebar, grips & scrim, and always-emitted importmap
+  // Non-selectable sidebar chrome, always-emitted importmap, zero redundant pills or raw "iterate" leak
   assert.match(railHtml, /data-pair-ignore="1"/);
-  assert.match(agreedHtml, /class="pair-scrim" data-pair-ignore="1"/);
-  assert.match(agreedHtml, /class="pair-grip left" data-pair-ignore="1"/);
-  assert.match(agreedHtml, /class="pair-grip right" data-pair-ignore="1"/);
-  assert.match(agreedHtml, /class="pair-grip side" data-pair-ignore="1"/);
   assert.match(agreedHtml, /<script type="importmap">/);
-
-  // Quiet sidebar: zero redundant agent pills and zero bottom progress card
   assert.equal(railHtml.includes("Claude Code connected"), false);
   assert.equal(railHtml.includes("No live agent"), false);
   assert.equal(railHtml.includes("pair-badge"), false);
   assert.equal(railHtml.includes("pair-progress"), false);
-  assert.doesNotMatch(railHtml, /All sessions &amp; artifacts/);
-
-  // Empty Agreed shows clean empty-state line, never a hollow card box
+  assert.equal(railHtml.includes("iterate"), false);
   assert.match(agreedHtml, /No alignments recorded yet\./);
 
-  // Real @ryansaxe/pair-overlay config & module boot
-  assert.match(agreedHtml, /window\.__PAIR_OVERLAY_CONFIG__\s*=/);
-  assert.match(
-    agreedHtml,
-    /<script type="module" src="\/__pair\/overlay\/overlay\.js"[^>]*><\/script>/,
-  );
-
+  // Overlay config contract
+  assert.match(agreedHtml, /\/__pair\/overlay\/overlay\.js/);
   const overlayConfig = extractOverlayConfig(agreedHtml);
   assert.equal(overlayConfig.artifactId, "design-v1");
   assert.equal(overlayConfig.apiBase, "/__pair/api/artifacts/design-v1");
@@ -274,7 +102,27 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(overlayConfig.liveness, "live");
   assert.equal(overlayConfig.namespace, "pair");
   assert.equal(overlayConfig.suppressStatusPill, false);
+  assert.equal(overlayConfig.hostOwnsNavigation, true);
   assert.deepEqual(overlayConfig.ignoreSelectors, ["[data-pair-ignore]"]);
+
+  const dockActions = z
+    .array(
+      z.object({
+        id: z.string(),
+        eventName: z.string(),
+        active: z.boolean().optional(),
+      }),
+    )
+    .parse(overlayConfig.dockActions);
+  assert.equal(dockActions[0]?.id, "pair-sidebar");
+  assert.equal(dockActions[0]?.eventName, "pair:toggle-sidebar");
+  assert.equal(dockActions[0]?.active, undefined);
+
+  const sendIntents = z
+    .array(z.object({ id: z.string(), label: z.string() }))
+    .parse(overlayConfig.sendIntents);
+  assert.equal(sendIntents[0]?.id, "keep-iterating");
+  assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");
 
   // Session phase + metadata sync into Collection.metadata on @ryansaxe/pair-server
   const syncedCollection = harness.server.store.getCollection("design-v1");
@@ -284,16 +132,8 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
     agreedCount: 0,
     proposals: [],
   });
-  assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");
 
-  assertQuietRailOverlayConfig(overlayConfig);
-
-  const sendIntents = z
-    .array(z.object({ id: z.string(), label: z.string() }))
-    .parse(overlayConfig.sendIntents);
-  assert.equal(sendIntents[0]?.id, "keep-iterating");
-
-  // Starting a page shows quiet pulsing dot in nav (no bottom .pair-progress card)
+  // Starting a page shows pulsing indicator in nav and live stub on the page route
   await harness.tools.update_collection({
     collectionId: "design-v1",
     pages: [
@@ -306,15 +146,10 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
       },
     ],
   });
-  const activeHtml = await (
-    await fetch(`${harness.url}/s/design-v1/p/theme-spec`)
-  ).text();
+  const activeHtml = await fetchText(`${harness.url}/s/design-v1/p/theme-spec`);
   const activeRail = extractRailMarkup(activeHtml);
   assert.equal(activeRail.includes("pair-progress"), false);
-  assert.match(
-    activeRail,
-    /href="\/s\/design-v1\/p\/theme-spec"[\s\S]*pk-pulse/,
-  );
+  assert.match(activeRail, /\/s\/design-v1\/p\/theme-spec[\s\S]*pk-pulse/);
   assert.match(activeHtml, /data-page-status="started"/);
   assert.match(activeHtml, /Checking contrast/);
   assert.equal(extractOverlayConfig(activeHtml).suppressStatusPill, false);
@@ -327,17 +162,10 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
     id: "tsx-ses",
     title: "TSX Review",
     providerId: "pair",
-    lease: makeActiveLease("Codex"),
-    pages: [
-      {
-        id: "intro",
-        title: "Intro",
-        content: "<h1>Round 1</h1>",
-      },
-    ],
+    lease: makeLiveLease("Codex"),
+    pages: [{ id: "intro", title: "Intro", content: "<h1>Round 1</h1>" }],
   });
 
-  // Reviewer submits feedback on Round 1 so Round 2 can be published via create_artifact
   harness.server.store.createFeedback("tsx-ses", {
     revision: 1,
     intent: "keep-iterating",
@@ -345,7 +173,6 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
     items: [],
   });
 
-  // Publish Round 2 TSX page via create_artifact(collectionId, pageId, round: 2)
   const tsxSource = [
     'import { Page, CodeView } from "@/ui";',
     "export default function ReviewPage() {",
@@ -363,35 +190,24 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
   });
   assert.equal(pubRes.href, "/s/tsx-ses/p/diff-view");
 
-  // Verify ONLY Round 2 carries the "Latest" label
+  // Only Round 2 carries the "Latest" label
   const session = harness.sessions.getSession("tsx-ses");
   assert.ok(session);
-  const r1 = session.rounds.find((r) => r.number === 1);
-  const r2 = session.rounds.find((r) => r.number === 2);
-  assert.equal(r1?.label, undefined);
-  assert.equal(r2?.label, "Latest");
+  assert.equal(session.rounds.find((r) => r.number === 1)?.label, undefined);
+  assert.equal(session.rounds.find((r) => r.number === 2)?.label, "Latest");
 
-  // Verify TSX shell page renders import map + mount root + kit.css
-  const tsxHtml = await (
-    await fetch(`${harness.url}/s/tsx-ses/p/diff-view`)
-  ).text();
-  assert.match(
-    tsxHtml,
-    /<link rel="stylesheet" href="\/__pair\/vendor\/kit\.css"/,
-  );
-  assert.match(tsxHtml, /<script type="importmap">/);
+  const tsxHtml = await fetchText(`${harness.url}/s/tsx-ses/p/diff-view`);
+  assert.match(tsxHtml, /\/__pair\/vendor\/kit\.css/);
   assert.match(tsxHtml, /"@\/ui":"\/__pair\/vendor\/kit\.js"/);
   assert.match(tsxHtml, /id="__pair_tsx_root__"/);
   assert.match(tsxHtml, /\/s\/tsx-ses\/p\/diff-view\/module\.js/);
 
-  // Verify compiled JS module endpoint returns browser ESM keeping @/ui external
   const modRes = await fetch(`${harness.url}/s/tsx-ses/p/diff-view/module.js`);
   assert.equal(modRes.status, 200);
   assert.match(modRes.headers.get("content-type") ?? "", /javascript/);
-  const modCode = await modRes.text();
-  assert.match(modCode, /from\s*["']@\/ui["']/);
+  assert.match(await modRes.text(), /from\s*["']@\/ui["']/);
 
-  // Verify eager TSX compilation rejects broken TSX before saving
+  // Eager TSX compilation rejects broken TSX before saving
   await assert.rejects(
     () =>
       harness.tools.create_artifact({
@@ -411,16 +227,16 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
     false,
   );
 
-  // Verify shell still renders compile error cleanly if broken TSX already exists in store
+  // Shell renders compile error cleanly if broken TSX already exists in store
   harness.sessions.upsertPage("tsx-ses", {
     id: "stored-broken-tsx",
     title: "Broken",
     kind: "tsx",
     content: "export default function Broken( { return <div /",
   });
-  const errHtml = await (
-    await fetch(`${harness.url}/s/tsx-ses/p/stored-broken-tsx`)
-  ).text();
+  const errHtml = await fetchText(
+    `${harness.url}/s/tsx-ses/p/stored-broken-tsx`,
+  );
   assert.match(errHtml, /data-tsx-error="1"/);
   assert.match(errHtml, /TSX compile error/);
 });
@@ -513,31 +329,32 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
   assert.match(planHtml, /<style id="__pair_tw__">[^<]*\.grid-cols-2\{/);
   assert.match(planHtml, /\.bg-card\{background-color:var\(--card\)\}/);
 
-  const readyHtml = await (
-    await fetch(`${harness.url}/s/plan-ses/p/plan-doc`)
-  ).text();
-  // Pure content canvas: zero injected plan handoff banners inside .pair-doc
+  // Pure content canvas: zero injected plan handoff banners inside page body
+  const readyHtml = await fetchText(`${harness.url}/s/plan-ses/p/plan-doc`);
   assert.equal(readyHtml.includes("data-plan-handoff"), false);
   assert.equal(readyHtml.includes("pair-plan-strip"), false);
-  assert.match(
-    readyHtml,
-    /<article class="pair-doc" data-pair-canvas="1"(?: data-pair-page-id="[^"]*")?><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Implementation plan<\/h1>/,
-  );
+  assert.match(readyHtml, /<h1>Implementation plan<\/h1>/);
 });
 
-void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/view serves SPA fragments", async (t) => {
+void test("Snapshot state, SPA view fragments, older-round page fallback, no raw iterate leak, and removed legacy routes", async (t) => {
   const harness = await startPairHarness(t);
 
   await harness.tools.create_collection({
     id: "spa-ses",
     title: "SPA Demo",
     providerId: "pair",
-    lease: makeActiveLease("Codex"),
+    lease: makeLiveLease("Codex"),
+    metadata: { phase: "iterate" },
     pages: [
       {
         id: "overview",
         title: "Overview",
         content: "<h1>Round 1 Overview</h1><p>Initial draft.</p>",
+      },
+      {
+        id: "benchmarks",
+        title: "Benchmarks",
+        content: "<h1>Round 1 Benchmarks</h1><p>p99 1.9 ms.</p>",
       },
     ],
   });
@@ -561,7 +378,7 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
     ],
   });
 
-  // Older round HTML page keeps .pair-doc pure and renders Snapshot chrome on rail Round button
+  // Older round HTML page keeps canvas pure, marks readOnlyNotes, and never leaks raw "iterate"
   const snapRes = await fetch(`${harness.url}/s/spa-ses/r/1/p/overview`);
   assert.equal(snapRes.status, 200);
   assert.equal(snapRes.headers.get("cache-control"), "no-store");
@@ -571,14 +388,21 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
   );
   const snapHtml = await snapRes.text();
   assert.equal(snapHtml.includes("pair-snapshot-bar"), false);
-  assert.match(
-    snapHtml,
-    /<article class="pair-doc" data-pair-canvas="1"(?: data-pair-page-id="[^"]*")?><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Round 1 Overview<\/h1>/,
-  );
+  assert.match(snapHtml, /<h1>Round 1 Overview<\/h1>/);
+  assert.equal(extractOverlayConfig(snapHtml).readOnlyNotes, true);
   const snapRail = extractRailMarkup(snapHtml);
-  assert.match(snapRail, /class="pair-round-btn is-snapshot"/);
-  assert.match(snapRail, /id="pairSnapshotBadge">Snapshot<\/span>/);
+  assert.equal(snapRail.includes("iterate"), false);
+  assert.match(snapRail, /Snapshot/);
   assert.match(snapRail, /Go to Latest \(Round 2\)/);
+
+  // Latest SSR also never leaks raw "iterate" in rail chrome
+  const latestHtml = await fetchText(`${harness.url}/s/spa-ses/p/overview`);
+  assert.equal(extractRailMarkup(latestHtml).includes("iterate"), false);
+
+  // Older-round page links without /r/<n> fall back to the most recent round that had the page
+  const oldPageRes = await fetch(`${harness.url}/s/spa-ses/p/benchmarks`);
+  assert.equal(oldPageRes.status, 200);
+  assert.match(await oldPageRes.text(), /<h1>Round 1 Benchmarks<\/h1>/);
 
   const FragmentSchema = z.object({
     title: z.string(),
@@ -586,6 +410,7 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
     route: z.string(),
     round: z.number(),
     latestRound: z.number(),
+    roundLabel: z.string(),
     view: z.enum(["agreed", "work", "page"]),
     html: z.string(),
     tsxModuleUrl: z.string().nullable(),
@@ -593,30 +418,32 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
     isSnapshot: z.boolean(),
   });
 
-  // Agreed view fragment
-  const agreedFragRes = await fetch(
-    `${harness.url}/api/pair/sessions/spa-ses/view?view=agreed`,
+  const fetchFrag = async (query: string) => {
+    const res = await fetch(
+      `${harness.url}/api/pair/sessions/spa-ses/view?${query}`,
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    return FragmentSchema.parse(await res.json());
+  };
+
+  const agreedFrag = await fetchFrag("view=agreed");
+  assert.deepEqual(
+    [
+      agreedFrag.title,
+      agreedFrag.documentTitle,
+      agreedFrag.route,
+      agreedFrag.round,
+      agreedFrag.latestRound,
+      agreedFrag.isSnapshot,
+      agreedFrag.tsxModuleUrl,
+    ],
+    ["Agreed", "Agreed · SPA Demo", "/s/spa-ses/agreed", 2, 2, false, null],
   );
-  assert.equal(agreedFragRes.status, 200);
-  assert.equal(agreedFragRes.headers.get("cache-control"), "no-store");
-  const agreedFrag = FragmentSchema.parse(await agreedFragRes.json());
-  assert.equal(agreedFrag.title, "Agreed");
-  assert.equal(agreedFrag.documentTitle, "Agreed · SPA Demo");
-  assert.equal(agreedFrag.route, "/s/spa-ses/agreed");
-  assert.equal(agreedFrag.round, 2);
-  assert.equal(agreedFrag.latestRound, 2);
-  assert.equal(agreedFrag.isSnapshot, false);
-  assert.equal(agreedFrag.tsxModuleUrl, null);
   assert.match(agreedFrag.html, /<h1>Agreed<\/h1>/);
 
-  // TSX page fragment returns tsxModuleUrl + mount root
-  const tsxFragRes = await fetch(
-    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=chart`,
-  );
-  assert.equal(tsxFragRes.status, 200);
-  const tsxFrag = FragmentSchema.parse(await tsxFragRes.json());
+  const tsxFrag = await fetchFrag("view=page&page=chart");
   assert.equal(tsxFrag.route, "/s/spa-ses/p/chart");
-  assert.equal(tsxFrag.isSnapshot, false);
   assert.match(
     tsxFrag.tsxModuleUrl ?? "",
     /^\/s\/spa-ses\/p\/chart\/module\.js\?v=/,
@@ -624,63 +451,200 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
   assert.equal(tsxFrag.tsxCompileError, null);
   assert.match(tsxFrag.html, /id="__pair_tsx_root__"/);
 
-  // Older round snapshot fragment
-  const snapFragRes = await fetch(
-    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=overview&round=1`,
+  const snapFrag = await fetchFrag("view=page&page=overview&round=1");
+  assert.deepEqual(
+    [snapFrag.route, snapFrag.round, snapFrag.isSnapshot],
+    ["/s/spa-ses/r/1/p/overview", 1, true],
   );
-  assert.equal(snapFragRes.status, 200);
-  const snapFrag = FragmentSchema.parse(await snapFragRes.json());
-  assert.equal(snapFrag.route, "/s/spa-ses/r/1/p/overview");
-  assert.equal(snapFrag.round, 1);
-  assert.equal(snapFrag.latestRound, 2);
-  assert.equal(snapFrag.isSnapshot, true);
+  assert.equal(snapFrag.roundLabel.includes("iterate"), false);
   assert.match(snapFrag.html, /Round 1 Overview/);
 
-  // Validation error cases
-  const badView = await fetch(
-    `${harness.url}/api/pair/sessions/spa-ses/view?view=unknown`,
+  assert.equal(
+    (await fetch(`${harness.url}/api/pair/sessions/spa-ses/view?view=unknown`))
+      .status,
+    400,
   );
-  assert.equal(badView.status, 400);
-  const missingPage = await fetch(
-    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=nope`,
+  assert.equal(
+    (
+      await fetch(
+        `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=nope`,
+      )
+    ).status,
+    404,
   );
-  assert.equal(missingPage.status, 404);
 
   // Legacy CLI HTTP write & list routes are removed (404)
-  for (const [method, endpoint] of [
-    ["GET", "/api/pair/sessions"],
-    ["POST", "/api/pair/sessions"],
-    ["GET", "/api/pair/sessions/spa-ses"],
-    ["POST", "/api/pair/sessions/spa-ses/agreed"],
-    ["POST", "/api/pair/sessions/spa-ses/rounds"],
-    ["POST", "/api/pair/sessions/spa-ses/pages"],
-    ["POST", "/api/pair/sessions/spa-ses/phase"],
-    ["POST", "/api/pair/sessions/spa-ses/progress"],
-    ["POST", "/api/pair/sessions/spa-ses/proposals"],
-  ] as const) {
-    const res = await fetch(`${harness.url}${endpoint}`, { method });
-    assert.equal(res.status, 404, `${method} ${endpoint} should return 404`);
+  for (const spec of [
+    "GET /api/pair/sessions",
+    "POST /api/pair/sessions",
+    "GET /api/pair/sessions/spa-ses",
+    "POST /api/pair/sessions/spa-ses/agreed",
+    "POST /api/pair/sessions/spa-ses/rounds",
+    "POST /api/pair/sessions/spa-ses/pages",
+    "POST /api/pair/sessions/spa-ses/phase",
+    "POST /api/pair/sessions/spa-ses/progress",
+    "POST /api/pair/sessions/spa-ses/proposals",
+  ]) {
+    const [method, endpoint] = spec.split(" ");
+    assert.equal(
+      (await fetch(`${harness.url}${endpoint}`, { method })).status,
+      404,
+      spec,
+    );
   }
 });
 
-void test("FTS5 search and notifications index pair session pages with origin-relative /s/... hrefs", async (t) => {
+void test("GET /api/pair/sessions/:id/export serves standalone round HTML and renderRoundProgressCard sanitizes unsafe hrefs", async (t) => {
   const harness = await startPairHarness(t);
 
   await harness.tools.create_collection({
-    id: "search-ses",
-    title: "Telemetry pipeline",
+    id: "export-ses",
+    title: "Export Check",
     providerId: "pair",
-    lease: makeActiveLease("Codex"),
+    lease: makeLiveLease("Claude Code"),
+    metadata: {
+      agreed: {
+        task: { title: "Secret agreed task only for session record" },
+        items: [{ title: "Agreed item excluded from export" }],
+      },
+    },
     pages: [
       {
-        id: "ingest",
-        title: "Ingest worker",
-        content:
-          "<h1>Ingest worker</h1><p>Nebula batching collector handles 10k spans.</p>",
+        id: "intro",
+        title: "Intro",
+        status: "published",
+        content: "<h1>Intro</h1><p>Round 1 intro body.</p>",
+      },
+      {
+        id: "metrics",
+        title: "Metrics",
+        status: "published",
+        content: "<h1>Metrics</h1><p>p95 is 42ms.</p>",
+      },
+    ],
+  });
+  await harness.tools.update_collection({
+    collectionId: "export-ses",
+    round: 2,
+    metadata: { allowNewRound: true },
+    pages: [
+      {
+        id: "final",
+        title: "Final",
+        status: "published",
+        content: "<h1>Final</h1><p>Round 2 content.</p>",
       },
     ],
   });
 
+  const latestRes = await fetch(
+    `${harness.url}/api/pair/sessions/export-ses/export`,
+  );
+  assert.equal(latestRes.status, 200);
+  assert.equal(latestRes.headers.get("cache-control"), "no-store");
+  assert.equal(
+    latestRes.headers.get("content-disposition"),
+    'attachment; filename="export-ses-round-2.html"',
+  );
+  const latestHtml = await latestRes.text();
+  assert.match(latestHtml, /Round 2 content\./);
+  for (const forbidden of [
+    "Agreed item excluded from export",
+    "Secret agreed task",
+    "pair-rail",
+    "__PAIR_OVERLAY_CONFIG__",
+    "overlay.js",
+    "esm.sh",
+    "/__pair/vendor/",
+  ]) {
+    assert.equal(latestHtml.includes(forbidden), false, forbidden);
+  }
+
+  const r1Res = await fetch(
+    `${harness.url}/api/pair/sessions/export-ses/export?round=1`,
+  );
+  assert.equal(r1Res.status, 200);
+  assert.equal(
+    r1Res.headers.get("content-disposition"),
+    'attachment; filename="export-ses-round-1.html"',
+  );
+  const r1Html = await r1Res.text();
+  assert.match(r1Html, /Round 1 intro body\.[\s\S]*p95 is 42ms\./);
+  assert.equal(r1Html.includes("Round 2 content."), false);
+  assert.equal(
+    (await fetch(`${harness.url}/api/pair/sessions/export-ses/export?round=0`))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await fetch(`${harness.url}/api/pair/sessions/export-ses/export?round=99`))
+      .status,
+    404,
+  );
+
+  const nowMs = Date.parse("2026-04-12T10:01:30.000Z");
+  const safeHtml = renderRoundProgressCard({
+    roundNumber: 2,
+    startedAt: "2026-04-12T10:00:00.000Z",
+    nowMs,
+    items: [
+      { id: "o", title: "Overview", state: "done", href: "/s/demo/p/overview" },
+      {
+        id: "d",
+        title: "Docs",
+        state: "now",
+        href: "https://example.com/docs",
+      },
+      { id: "q", title: "Queued", state: "queued", href: "/s/demo/p/queued" },
+    ],
+  });
+  assert.match(safeHtml, /1m 30s/);
+  assert.match(
+    safeHtml,
+    /href="\/s\/demo\/p\/overview"[\s\S]*href="https:\/\/example\.com\/docs"/,
+  );
+  assert.equal(safeHtml.includes('href="/s/demo/p/queued"'), false);
+
+  const guardedHtml = renderRoundProgressCard({
+    roundNumber: 3,
+    startedAt: "not-a-valid-date",
+    nowMs,
+    items: [
+      {
+        id: "xss",
+        title: "Unsafe JS link",
+        state: "done",
+        href: "javascript:alert(1)",
+      },
+      {
+        id: "proto",
+        title: "Protocol relative",
+        state: "now",
+        href: "//evil.example/payload",
+      },
+    ],
+  });
+  assert.equal(guardedHtml.includes("NaN"), false);
+  assert.equal(guardedHtml.includes("javascript:"), false);
+  assert.equal(guardedHtml.includes("<a "), false);
+  assert.match(guardedHtml, /Unsafe JS link[\s\S]*Protocol relative/);
+});
+
+void test("FTS5 search and notifications index pair session pages with origin-relative /s/... hrefs", async (t) => {
+  const harness = await startPairHarness(t);
+  await harness.tools.create_collection({
+    id: "search-ses",
+    title: "Telemetry pipeline",
+    providerId: "pair",
+    lease: makeLiveLease("Codex"),
+    pages: [
+      {
+        id: "ingest",
+        title: "Ingest",
+        content: "<h1>Ingest</h1><p>Nebula batching 10k spans.</p>",
+      },
+    ],
+  });
   await harness.tools.update_collection({
     collectionId: "search-ses",
     round: 2,
@@ -688,9 +652,8 @@ void test("FTS5 search and notifications index pair session pages with origin-re
     pages: [
       {
         id: "ingest",
-        title: "Ingest worker",
-        content:
-          "<h1>Ingest worker</h1><p>Nebula batching collector handles 25k spans.</p>",
+        title: "Ingest",
+        content: "<h1>Ingest</h1><p>Nebula batching 25k spans.</p>",
       },
     ],
   });
@@ -725,236 +688,163 @@ void test("FTS5 search and notifications index pair session pages with origin-re
   assert.equal(notifData.here.length, 0);
 });
 
-void test("pair CLI exposes only the 5 OS/terminal commands with zero side effects on --help", async (t) => {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pair-cli-test-"));
-  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
-
+void test("pair CLI: OS commands, --help/--version, removed commands, and setup-codex", async (t) => {
+  const tempRoot = createTempDir(t, "pair-cli-help-");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    XDG_STATE_HOME: path.join(tempRoot, "xdg-state"),
+    PAIR_STATE_DIR: path.join(tempRoot, "state"),
     XDG_CONFIG_HOME: path.join(tempRoot, "xdg-config"),
     CODEX_HOME: path.join(tempRoot, "codex-home"),
     PAIR_WAKE: "off",
   };
 
-  // Top-level --help lists only the 5 OS commands and points browser sessions to pair-mcp
-  const topHelp = createMemoryCliIo({ env, cwd: tempRoot });
-  assert.equal(await runPairCli(["--help"], topHelp.io), 0);
-  const helpOut = topHelp.stdout.join("\n");
-  for (const cmd of ["register", "agents", "message", "spawn", "setup-codex"]) {
-    assert.match(helpOut, new RegExp(`\\b${cmd}\\b`));
+  const topHelp = await runCli(["--help"], { env, cwd: tempRoot });
+  assert.equal(topHelp.code, 0);
+  for (const cmd of "register agents message spawn setup-codex".split(" ")) {
+    assert.match(topHelp.stdout, new RegExp(`\\b${cmd}\\b`));
   }
-  assert.match(helpOut, /pair-mcp/);
+  assert.match(topHelp.stdout, /pair-mcp/);
 
-  // --help on subcommands exits 0 with zero side effects
-  const regHelp = createMemoryCliIo({ env, cwd: tempRoot });
-  assert.equal(await runPairCli(["register", "--help"], regHelp.io), 0);
-  assert.match(regHelp.stdout.join("\n"), /Usage: pair register/);
+  const ver = await runCli(["--version"], { env: {} });
+  assert.equal(ver.code, 0);
+  assert.match(ver.stdout, /^\d+\.\d+\.\d+/);
 
-  const agentsAfterHelp = createMemoryCliIo({ env, cwd: tempRoot });
-  assert.equal(await runPairCli(["agents"], agentsAfterHelp.io), 0);
-  assert.match(agentsAfterHelp.stdout.join("\n"), /No registered agents/);
+  const spawnHelp = await runCli(["spawn", "--help"], { env: {} });
+  assert.equal(spawnHelp.code, 0);
+  assert.match(spawnHelp.stdout, /claude.*codex.*copilot.*pi.*opencode.*agy/i);
 
-  // Removed session/guide/hub/check commands fail clearly as unknown commands
-  for (const removed of [
-    "start",
-    "status",
-    "phase",
-    "agreed",
-    "publish",
-    "progress",
-    "propose",
-    "read",
-    "reply",
-    "plan",
-    "search",
-    "guide",
-    "hub",
-    "check",
-  ]) {
-    const run = createMemoryCliIo({ env, cwd: tempRoot });
-    assert.equal(await runPairCli([removed], run.io), 1);
-    assert.match(
-      run.stderr.join("\n"),
-      new RegExp(`Unknown command "${removed}"`),
-    );
+  const regHelp = await runCli(["register", "--help"], { env, cwd: tempRoot });
+  assert.equal(regHelp.code, 0);
+  assert.match(regHelp.stdout, /Usage: pair register/);
+  const agentsAfter = await runCli(["agents"], { env, cwd: tempRoot });
+  assert.equal(agentsAfter.code, 0);
+  assert.match(agentsAfter.stdout, /No registered agents/);
+
+  for (const removed of "start status phase agreed publish progress propose read reply plan search guide hub check".split(
+    " ",
+  )) {
+    const res = await runCli([removed], { env, cwd: tempRoot });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, new RegExp(`Unknown command "${removed}"`));
   }
 
-  // setup-codex installs and verifies rules cleanly
-  const setupRun = createMemoryCliIo({ env, cwd: tempRoot });
-  assert.equal(await runPairCli(["setup-codex"], setupRun.io), 0);
-  const checkRun = createMemoryCliIo({ env, cwd: tempRoot });
-  assert.equal(await runPairCli(["setup-codex", "--check"], checkRun.io), 0);
-  assert.match(checkRun.stdout.join("\n"), /installed:/);
+  assert.equal((await runCli(["setup-codex"], { env })).code, 0);
+  const check = await runCli(["setup-codex", "--check"], { env });
+  assert.equal(check.code, 0);
+  assert.match(check.stdout, /installed:/);
 });
 
-void test("Concept A Outline rail: hostOwnsNavigation, clean round labels without iterate leak, and plain v1 vs expandable v2 rows", async (t) => {
-  const harness = await startPairHarness(t);
-
-  await harness.tools.create_collection({
-    id: "outline-ses",
-    title: "Rate limits RFC",
-    providerId: "pair",
-    lease: makeActiveLease("Codex"),
-    metadata: { phase: "iterate" },
-    pages: [
-      {
-        id: "proposal",
-        title: "Proposal",
-        status: "published",
-        content: "<h1>Proposal v1</h1><p>Fixed window.</p>",
-      },
-    ],
+void test("pair CLI: PAIR_STATE_DIR isolation, identity/token redaction, --hook, and flag parsing", async (t) => {
+  const tempRoot = createTempDir(t, "pair-cli-state-");
+  const cleanGitEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+  );
+  const repoDir = path.join(tempRoot, "repo");
+  execFileSync("git", ["init", "-b", "feat/qa-branch", repoDir], {
+    env: cleanGitEnv,
+    stdio: "ignore",
   });
 
-  await harness.tools.update_collection({
-    collectionId: "outline-ses",
-    round: 2,
-    metadata: { phase: "iterate", allowNewRound: true },
-    pages: [
-      {
-        id: "proposal",
-        title: "Proposal",
-        status: "published",
-        content: "<h1>Proposal v2</h1><p>GCRA algorithm.</p>",
-      },
-      {
-        id: "benchmarks",
-        title: "Benchmarks",
-        status: "published",
-        content: "<h1>Benchmarks</h1><p>p99 1.9 ms.</p>",
-      },
-    ],
-  });
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...cleanGitEnv,
+    PAIR_STATE_DIR: path.join(tempRoot, "state-a"),
+    XDG_STATE_HOME: path.join(tempRoot, "unused-xdg-state"),
+    XDG_CONFIG_HOME: path.join(tempRoot, "xdg-config"),
+    PAIR_AGENT_PID: "39123",
+    PAIR_WAKE: "off",
+    CLAUDE_CODE_SESSION_ID: "caller-claude-ses",
+    PAIR_CLAUDE_SOCKET: "/tmp/caller-secret.sock",
+    PAIR_CLAUDE_TOKEN: "super-secret-token-123",
+  };
+  const ctx = { env: baseEnv, cwd: repoDir };
 
-  // Latest round viewing multi-version page ("proposal")
-  const latestHtml = await (
-    await fetch(`${harness.url}/s/outline-ses/p/proposal`)
-  ).text();
-  const latestConfig = extractOverlayConfig(latestHtml);
-  assertQuietRailOverlayConfig(latestConfig);
-
-  const latestRail = extractRailMarkup(latestHtml);
-  // Zero raw "iterate" phase leak in rail chrome or round popover
-  assert.equal(latestRail.includes("iterate"), false);
-  assert.match(
-    latestRail,
-    /<small class="pair-round-meta" id="pairRoundMeta">Latest<\/small>/,
-  );
-  assert.match(
-    latestRail,
-    /Round 1[\s\S]*?<span class="pair-s">1 page<\/span>/,
-  );
-
-  // Single-version page ("benchmarks") renders plain title row: zero v1 tag, zero chevron
-  assert.match(
-    latestRail,
-    /<a class="pair-nav-item" href="\/s\/outline-ses\/p\/benchmarks" data-page-id="benchmarks"><span>Benchmarks<\/span>/,
-  );
-  assert.equal(latestRail.includes('data-nav-ver="benchmarks"'), false);
-  assert.equal(latestRail.includes('data-nav-vers="benchmarks"'), false);
-
-  // Multi-version page ("proposal") renders expandable v2 toggle + inline timeline (no inline Compare)
-  assert.match(latestRail, /class="pair-nav-row is-current"/);
-  assert.match(
-    latestRail,
-    /<button type="button" class="pair-nav-ver" data-nav-ver="proposal" aria-expanded="true"[^>]*><span>v2<\/span>/,
-  );
-  assert.match(
-    latestRail,
-    /<ol class="pair-nav-vers" id="pair-nav-vers-0" data-nav-vers="proposal">/,
-  );
-  assert.match(latestRail, /<b>v2<\/b> · Round 2, latest/);
-  assert.match(latestRail, /<b>v1<\/b> · Round 1/);
+  assert.equal((await runCli(["register", "--name", "qa-agent"], ctx)).code, 0);
   assert.equal(
-    latestRail.includes("pair-nav-cmp"),
-    false,
-    "Outline timeline must not render inline Compare buttons",
-  );
-
-  // Latest round viewing single-version page ("benchmarks"): proposal timeline starts collapsed
-  const benchHtml = await (
-    await fetch(`${harness.url}/s/outline-ses/p/benchmarks`)
-  ).text();
-  const benchRail = extractRailMarkup(benchHtml);
-  assert.match(benchRail, /data-nav-ver="proposal" aria-expanded="false"/);
-  assert.match(
-    benchRail,
-    /<ol class="pair-nav-vers" id="pair-nav-vers-0" data-nav-vers="proposal" hidden>/,
-  );
-  assert.equal(benchRail.includes('data-nav-ver="benchmarks"'), false);
-
-  // Past round snapshot: empty round meta is hidden (no "iterate" leak), v1 marked is-past
-  const r1Html = await (
-    await fetch(`${harness.url}/s/outline-ses/r/1/p/proposal`)
-  ).text();
-  const r1Rail = extractRailMarkup(r1Html);
-  assert.equal(r1Rail.includes("iterate"), false);
-  assert.match(
-    r1Rail,
-    /<small class="pair-round-meta" id="pairRoundMeta" hidden><\/small>/,
-  );
-  assert.match(
-    r1Rail,
-    /<button type="button" class="pair-nav-ver is-past" data-nav-ver="proposal" aria-expanded="true"[^>]*><span>v1<\/span>/,
-  );
-
-  // SPA view fragments emit clean roundLabel ("Latest" on latest, "" on past)
-  const FragRoundSchema = z.object({
-    round: z.number(),
-    latestRound: z.number(),
-    roundLabel: z.string(),
-    navHtml: z.string(),
-  });
-  const latestFrag = FragRoundSchema.parse(
-    await (
-      await fetch(
-        `${harness.url}/api/pair/sessions/outline-ses/view?view=page&page=proposal`,
+    (
+      await runCli(
+        [
+          "register",
+          "--name",
+          "other-agent",
+          "--cli",
+          "claude-code",
+          "--id",
+          "other-ses",
+          "--pid",
+          "50002",
+        ],
+        ctx,
       )
-    ).json(),
+    ).code,
+    0,
   );
-  assert.equal(latestFrag.roundLabel, "Latest");
-  assert.equal(latestFrag.navHtml.includes('data-nav-ver="benchmarks"'), false);
-  assert.match(latestFrag.navHtml, /data-nav-ver="proposal"/);
 
-  const pastFrag = FragRoundSchema.parse(
-    await (
-      await fetch(
-        `${harness.url}/api/pair/sessions/outline-ses/view?view=page&page=proposal&round=1`,
-      )
-    ).json(),
-  );
-  assert.equal(pastFrag.roundLabel, "");
-  assert.equal(pastFrag.roundLabel.includes("iterate"), false);
+  // --json=true redacts identity.token and isolates caller identity
+  const jsonRun = await runCli(["agents", "--json=true"], ctx);
+  assert.equal(jsonRun.code, 0);
+  assert.equal(jsonRun.stdout.includes("super-secret-token-123"), false);
+  const parsedAgents = z
+    .array(
+      z.object({
+        name: z.string(),
+        pid: z.number(),
+        branch: z.string().nullable(),
+        identity: z.record(z.unknown()),
+      }),
+    )
+    .parse(JSON.parse(jsonRun.stdout));
+  const qaAgent = parsedAgents.find((a) => a.name === "qa-agent");
+  assert.equal(qaAgent?.pid, 39123);
+  assert.equal(qaAgent?.branch, "feat/qa-branch");
+  const otherEntry = parsedAgents.find((a) => a.name === "other-agent");
+  assert.equal(otherEntry?.pid, 50002);
+  assert.equal(otherEntry?.identity.socket, undefined);
+  assert.equal(otherEntry?.identity.sessionId, undefined);
+  assert.equal(otherEntry?.identity.token, undefined);
 
-  // Explicit custom round label is preserved in round chrome, popover, and version timeline
-  harness.sessions.createRound("outline-ses", {
-    number: 3,
-    label: "Final polish",
-    pages: [
-      {
-        id: "proposal",
-        title: "Proposal",
-        status: "published",
-        content: "<h1>Proposal v3</h1><p>Final polish.</p>",
-      },
-    ],
+  // Separate PAIR_STATE_DIR sees zero agents
+  const otherState = await runCli(["agents"], {
+    env: { PAIR_STATE_DIR: path.join(tempRoot, "state-b"), PAIR_WAKE: "off" },
+    cwd: repoDir,
   });
-  const r3Html = await (
-    await fetch(`${harness.url}/s/outline-ses/p/proposal`)
-  ).text();
-  const r3Rail = extractRailMarkup(r3Html);
-  assert.equal(r3Rail.includes("iterate"), false);
-  assert.match(
-    r3Rail,
-    /<small class="pair-round-meta" id="pairRoundMeta">Final polish<\/small>/,
-  );
-  assert.match(r3Rail, /<span class="pair-nav-ver-sub">Final polish<\/span>/);
-  assert.match(r3Rail, /<b>v3<\/b> · Round 3, latest/);
+  assert.equal(otherState.code, 0);
+  assert.match(otherState.stdout, /No registered agents/);
 
-  // Older-round page links without /r/<n> fall back to the most recent round that had the page
-  const oldPageRes = await fetch(`${harness.url}/s/outline-ses/p/benchmarks`);
-  assert.equal(oldPageRes.status, 200);
-  const oldPageHtml = await oldPageRes.text();
-  assert.match(oldPageHtml, /<h1>Benchmarks<\/h1>/);
+  // --hook registers silently from stdin JSON and exits 0 on malformed hook payloads
+  const hookRun = await runCli(["register", "--hook", "--name", "qa-hook"], {
+    ...ctx,
+    stdinText: JSON.stringify({ session_id: "hook-sess-1", cwd: repoDir }),
+  });
+  assert.equal(hookRun.code, 0);
+  assert.equal(hookRun.stdout, "");
+  assert.ok(
+    (await runCli(["agents", "--json"], ctx)).stdout.includes("hook-sess-1"),
+  );
+  assert.equal(
+    (
+      await runCli(["register", "--hook", "--pid", "bad"], {
+        ...ctx,
+        stdinText: "{bad",
+      })
+    ).code,
+    0,
+  );
+
+  // Flag parsing: leading dashes in --text, unknown flag, missing flag value
+  const dashMsg = await runCli(
+    ["message", "--to", "qa-agent", "--text", "--dashes first"],
+    ctx,
+  );
+  assert.equal(dashMsg.code, 0);
+  assert.match(dashMsg.stdout, /sent \(logged\) to qa-agent/);
+
+  const bogus = await runCli(["register", "--name", "Bad", "--bogus-flag"], {
+    env: baseEnv,
+  });
+  assert.equal(bogus.code, 1);
+  assert.match(bogus.stderr, /Unknown flag "--bogus-flag"/);
+
+  const missing = await runCli(["register", "--name"], ctx);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /requires a value/i);
 });

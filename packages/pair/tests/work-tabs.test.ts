@@ -1,31 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
-import { createToolHandlers } from "@ryansaxe/pair-mcp";
 import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
-import { createPairServer } from "@ryansaxe/pair-server";
-import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import { ReviewerProposalError } from "../src/index.ts";
 import {
-  PairSessionStore,
-  ReviewerProposalError,
-  countProposedWorkItems,
-  createPairPlugin,
-  partitionProposalsByTab,
-  resolveDefaultWorkTab,
-  resolveProposalWorkTab,
-} from "../src/index.ts";
-import type { PairProposal } from "../src/index.ts";
-
-interface WorkTestHarness {
-  readonly sessions: PairSessionStore;
-  readonly server: PairServerHandle;
-  readonly tools: PairToolHandlers;
-  readonly url: string;
-}
+  extractRailMarkup,
+  fetchText,
+  makeLiveLease,
+  postJson,
+  startPairHarness,
+} from "./helpers.ts";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
@@ -48,66 +32,9 @@ const ListedProposalsSchema = z.array(
   }),
 );
 
-function makeActiveLease(cli = "Claude Code") {
-  const now = new Date();
-  return {
-    holderId: "agent-work-1",
-    cli,
-    startedAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + 60_000).toISOString(),
-  };
-}
-
-function makeProposalFixture(
-  overrides: Partial<PairProposal> & { readonly id: string },
-): PairProposal {
-  const now = "2026-12-20T00:00:00.000Z";
-  return {
-    title: overrides.id,
-    delivers: `Delivers ${overrides.id}`,
-    steps: [],
-    recommend: "here",
-    planItFirst: false,
-    state: "open",
-    origin: "agent",
-    savedDraft: false,
-    images: [],
-    createdAt: now,
-    updatedAt: now,
-    ...overrides,
-  };
-}
-
-async function startWorkHarness(t: TestContext): Promise<WorkTestHarness> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-work-tabs-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const testEnv = { ...process.env, PAIR_WAKE: "off" };
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions, configDir, env: testEnv });
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    env: testEnv,
-    heartbeatMs: 0,
-    overlayBundle: "window.__pairOverlayLoaded = true;",
-    plugins: [plugin],
-  });
-  plugin.attachServer(server);
-  const bound = await server.listen();
-  const tools = createToolHandlers({
-    hub: server,
-    env: testEnv,
-    allowDefaultAgentsFallback: false,
-  });
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { server, sessions, tools, url: bound.url };
-}
+const makeActiveLease = (cli = "Claude Code") => makeLiveLease(cli);
+const startWorkHarness = (t: Parameters<typeof startPairHarness>[0]) =>
+  startPairHarness(t, "pair-work-tabs-");
 
 async function uploadTestImage(url: string, sessionId: string, name: string) {
   const res = await fetch(`${url}/__pair/api/artifacts/${sessionId}/assets`, {
@@ -137,67 +64,7 @@ async function readAgentVisibleProposals(
   return ListedProposalsSchema.parse(col.metadata?.proposals ?? []);
 }
 
-function extractRailMarkup(html: string): string {
-  const match = /<aside class="pair-rail"[\s\S]*?<\/aside>/.exec(html);
-  assert.ok(match, "Expected .pair-rail aside markup");
-  return match[0];
-}
-
-void test("Work tab partitioning, default tab selection, and sidebar Proposed badge", async (t) => {
-  const running = makeProposalFixture({ id: "p-run", state: "here" });
-  const open = makeProposalFixture({ id: "p-open", state: "open" });
-  const draft = makeProposalFixture({
-    id: "p-draft",
-    state: "open",
-    origin: "reviewer",
-    savedDraft: true,
-  });
-  const sub = makeProposalFixture({ id: "p-sub", state: "sub" });
-  const agent = makeProposalFixture({ id: "p-agent", state: "agent" });
-  const done = makeProposalFixture({ id: "p-done", state: "done" });
-  const declined = makeProposalFixture({ id: "p-dec", state: "declined" });
-
-  assert.equal(resolveProposalWorkTab(running), "running");
-  assert.equal(resolveProposalWorkTab(open), "proposed");
-  assert.equal(resolveProposalWorkTab(draft), "proposed");
-  assert.equal(resolveProposalWorkTab(sub), "done");
-  assert.equal(resolveProposalWorkTab(agent), "done");
-  assert.equal(resolveProposalWorkTab(done), "done");
-  assert.equal(resolveProposalWorkTab(declined), "done");
-
-  const grouped = partitionProposalsByTab([
-    running,
-    open,
-    draft,
-    sub,
-    agent,
-    done,
-    declined,
-  ]);
-  assert.deepEqual(
-    grouped.running.map((p) => p.id),
-    ["p-run"],
-  );
-  assert.deepEqual(
-    grouped.proposed.map((p) => p.id),
-    ["p-open", "p-draft"],
-  );
-  assert.deepEqual(
-    grouped.done.map((p) => p.id),
-    ["p-sub", "p-agent", "p-done", "p-dec"],
-  );
-  assert.equal(
-    countProposedWorkItems([running, open, draft, sub, agent, done, declined]),
-    2,
-  );
-
-  // Default tab: Proposed if non-empty, else first non-empty (Running -> Done), else Proposed
-  assert.equal(resolveDefaultWorkTab([running, open, done]), "proposed");
-  assert.equal(resolveDefaultWorkTab([running, done]), "running");
-  assert.equal(resolveDefaultWorkTab([sub, declined]), "done");
-  assert.equal(resolveDefaultWorkTab([]), "proposed");
-
-  // SSR Work view renders New work item toggle, live Round progress above tabs, and Proposed-only rail badge
+void test("Work SSR renders tabs, default Proposed tab, live Round progress above tabs, and Proposed-only rail badge", async (t) => {
   const h = await startWorkHarness(t);
   await h.tools.create_collection({
     id: "tabs-ses",
@@ -250,11 +117,14 @@ void test("Work tab partitioning, default tab selection, and sidebar Proposed ba
   assert.match(rail, /data-work-proposed-count="1"[^>]*>1<\/span>/);
 });
 
-void test("Save for later hides draft from agents, refuses agent overwrite, and supports Delete", async (t) => {
-  const h = await startWorkHarness(t);
-  await h.tools.create_collection({
-    id: "draft-ses",
-    title: "Draft Privacy",
+async function createBasicSession(
+  tools: PairToolHandlers,
+  id: string,
+  proposals?: ReadonlyArray<Record<string, unknown>>,
+): Promise<void> {
+  await tools.create_collection({
+    id,
+    title: id,
     providerId: "pair",
     lease: makeActiveLease(),
     pages: [
@@ -265,44 +135,39 @@ void test("Save for later hides draft from agents, refuses agent overwrite, and 
         content: "<p>Ok</p>",
       },
     ],
-    metadata: {
-      proposals: [
-        {
-          id: "agent-prop",
-          title: "Agent idea",
-          delivers: "Agent deliverable",
-        },
-      ],
-    },
+    ...(proposals ? { metadata: { proposals } } : {}),
   });
+}
+
+void test("Save for later hides draft from agents, refuses agent overwrite, and supports Delete", async (t) => {
+  const h = await startWorkHarness(t);
+  await createBasicSession(h.tools, "draft-ses", [
+    { id: "agent-prop", title: "Agent idea", delivers: "Agent deliverable" },
+  ]);
 
   const uploaded = await uploadTestImage(h.url, "draft-ses", "mockup.png");
-  const saveRes = await fetch(
+  const saveRes = await postJson(
     `${h.url}/api/pair/sessions/draft-ses/work-items`,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "my-secret-draft",
-        title: "Refactor billing retries",
-        delivers: "Backoff with jitter and idempotency keys.",
-        place: "sub",
-        planItFirst: true,
-        mode: "save",
-        images: [
-          {
-            id: uploaded.attachment.id,
-            name: uploaded.attachment.name,
-            mimeType: uploaded.attachment.mimeType,
-            url: uploaded.url,
-          },
-        ],
-      }),
+      id: "my-secret-draft",
+      title: "Refactor billing retries",
+      delivers: "Backoff with jitter and idempotency keys.",
+      place: "sub",
+      planItFirst: true,
+      mode: "save",
+      images: [
+        {
+          id: uploaded.attachment.id,
+          name: uploaded.attachment.name,
+          mimeType: uploaded.attachment.mimeType,
+          url: uploaded.url,
+        },
+      ],
     },
   );
   assert.equal(saveRes.status, 201);
 
-  const workHtml = await (await fetch(`${h.url}/s/draft-ses/work`)).text();
+  const workHtml = await fetchText(`${h.url}/s/draft-ses/work`);
   assert.match(
     workHtml,
     /data-proposal="my-secret-draft"[^>]*data-saved-draft="1"/,
@@ -324,13 +189,9 @@ void test("Save for later hides draft from agents, refuses agent overwrite, and 
   assert.equal(h.server.store.listFeedback("draft-ses").length, 0);
 
   // Toggling Plan first on saved draft keeps it hidden from agents
-  const toggleRes = await fetch(
+  const toggleRes = await postJson(
     `${h.url}/api/pair/sessions/draft-ses/proposals/my-secret-draft/action`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "toggle-plan", planItFirst: false }),
-    },
+    { action: "toggle-plan", planItFirst: false },
   );
   assert.equal(toggleRes.status, 200);
   assert.deepEqual(
@@ -381,54 +242,33 @@ void test("Save for later hides draft from agents, refuses agent overwrite, and 
 
 void test("Starting a saved draft exposes it to agents, creates wake feedback with image, and protects reviewer text", async (t) => {
   const h = await startWorkHarness(t);
-  await h.tools.create_collection({
-    id: "start-draft-ses",
-    title: "Start Saved Draft",
-    providerId: "pair",
-    lease: makeActiveLease(),
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        status: "published",
-        content: "<p>Ok</p>",
-      },
-    ],
-  });
+  await createBasicSession(h.tools, "start-draft-ses");
 
   const uploaded = await uploadTestImage(h.url, "start-draft-ses", "shot.png");
-  const saveRes = await fetch(
+  const saveRes = await postJson(
     `${h.url}/api/pair/sessions/start-draft-ses/work-items`,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "draft-to-start",
-        title: "Fix sticky header",
-        delivers: "Keep header pinned without horizontal overflow.",
-        place: "here",
-        planItFirst: false,
-        mode: "save",
-        images: [
-          {
-            id: uploaded.attachment.id,
-            name: uploaded.attachment.name,
-            mimeType: uploaded.attachment.mimeType,
-            url: uploaded.url,
-          },
-        ],
-      }),
+      id: "draft-to-start",
+      title: "Fix sticky header",
+      delivers: "Keep header pinned without horizontal overflow.",
+      place: "here",
+      planItFirst: false,
+      mode: "save",
+      images: [
+        {
+          id: uploaded.attachment.id,
+          name: uploaded.attachment.name,
+          mimeType: uploaded.attachment.mimeType,
+          url: uploaded.url,
+        },
+      ],
     },
   );
   assert.equal(saveRes.status, 201);
 
-  const startRes = await fetch(
+  const startRes = await postJson(
     `${h.url}/api/pair/sessions/start-draft-ses/proposals/draft-to-start/action`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "here", planItFirst: false }),
-    },
+    { action: "here", planItFirst: false },
   );
   assert.equal(startRes.status, 200);
 
@@ -495,39 +335,22 @@ void test("Starting a saved draft exposes it to agents, creates wake feedback wi
 
 void test("Direct New work item Start wakes agent and lands in its target tab", async (t) => {
   const h = await startWorkHarness(t);
-  await h.tools.create_collection({
-    id: "direct-start-ses",
-    title: "Direct Start",
-    providerId: "pair",
-    lease: makeActiveLease(),
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        status: "published",
-        content: "<p>Ok</p>",
-      },
-    ],
-  });
+  await createBasicSession(h.tools, "direct-start-ses");
 
-  const directRes = await fetch(
+  const directRes = await postJson(
     `${h.url}/api/pair/sessions/direct-start-ses/work-items`,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "direct-agent-work",
-        title: "Migrate metrics exporter",
-        delivers: "Switch exporter to OTLP.",
-        place: "agent",
-        planItFirst: true,
-        mode: "start",
-      }),
+      id: "direct-agent-work",
+      title: "Migrate metrics exporter",
+      delivers: "Switch exporter to OTLP.",
+      place: "agent",
+      planItFirst: true,
+      mode: "start",
     },
   );
   assert.equal(directRes.status, 201);
 
-  const html = await (await fetch(`${h.url}/s/direct-start-ses/work`)).text();
+  const html = await fetchText(`${h.url}/s/direct-start-ses/work`);
   assert.match(html, /data-work-active-tab="done"/);
   assert.match(
     html,
@@ -550,20 +373,7 @@ void test("Direct New work item Start wakes agent and lands in its target tab", 
 
 void test("Direct agent-started cards land in Running (here) and Done (sub, agent)", async (t) => {
   const h = await startWorkHarness(t);
-  await h.tools.create_collection({
-    id: "agent-direct-ses",
-    title: "Agent Direct Start",
-    providerId: "pair",
-    lease: makeActiveLease(),
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        status: "published",
-        content: "<p>Ok</p>",
-      },
-    ],
-  });
+  await createBasicSession(h.tools, "agent-direct-ses");
 
   await h.tools.update_collection({
     collectionId: "agent-direct-ses",

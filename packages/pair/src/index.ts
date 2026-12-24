@@ -100,13 +100,7 @@ export {
   countRoundOpenDecisions,
   renderAgreedStaticHtml,
 } from "./session-store.ts";
-export {
-  WORK_TABS,
-  countProposedWorkItems,
-  partitionProposalsByTab,
-  resolveDefaultWorkTab,
-  resolveProposalWorkTab,
-} from "./work-tabs.ts";
+export { WORK_TABS, countProposedWorkItems } from "./work-tabs.ts";
 export type { WorkTabDefinition, WorkTabId } from "./work-tabs.ts";
 export type {
   PairSessionStoreOptions,

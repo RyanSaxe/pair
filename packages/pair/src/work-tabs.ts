@@ -11,7 +11,7 @@ export type { WorkTabDefinition, WorkTabId };
 
 export const MAX_WORK_DESCRIPTION_CHARS = 4000;
 
-export function resolveProposalWorkTab(
+function resolveProposalWorkTab(
   proposal: Pick<PairProposal, "state">,
 ): WorkTabId {
   if (proposal.state === "here") return "running";
@@ -19,7 +19,7 @@ export function resolveProposalWorkTab(
   return "done";
 }
 
-export function partitionProposalsByTab(
+function partitionProposalsByTab(
   proposals: readonly PairProposal[],
 ): Record<WorkTabId, PairProposal[]> {
   const groups: Record<WorkTabId, PairProposal[]> = {
@@ -33,9 +33,7 @@ export function partitionProposalsByTab(
   return groups;
 }
 
-export function resolveDefaultWorkTab(
-  proposals: readonly PairProposal[],
-): WorkTabId {
+function resolveDefaultWorkTab(proposals: readonly PairProposal[]): WorkTabId {
   const groups = partitionProposalsByTab(proposals);
   if (groups.proposed.length > 0) return "proposed";
   for (const tab of WORK_TABS) {

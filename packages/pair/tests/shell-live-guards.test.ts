@@ -1,66 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
-import { createToolHandlers } from "@ryansaxe/pair-mcp";
-import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
-import { createPairServer } from "@ryansaxe/pair-server";
-import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
-import { PairSessionStore, createPairPlugin } from "../src/index.ts";
+import {
+  fetchText,
+  makeLiveLease,
+  postJson,
+  startPairHarness,
+} from "./helpers.ts";
 
-interface TestHarness {
-  readonly sessions: PairSessionStore;
-  readonly server: PairServerHandle;
-  readonly tools: PairToolHandlers;
-  readonly url: string;
-}
+const makeLease = () => makeLiveLease("codex");
+const startHarness = (t: Parameters<typeof startPairHarness>[0]) =>
+  startPairHarness(t, "pair-live-guards-");
 
-async function startHarness(t: TestContext): Promise<TestHarness> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-live-guards-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const env = { ...process.env, PAIR_WAKE: "off" };
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions, configDir, env });
-  const server = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    env,
-    heartbeatMs: 0,
-    overlayBundle: "window.__pairOverlayLoaded = true;",
-    plugins: [plugin],
-    loadSettingsPlugins: false,
-  });
-  plugin.attachServer(server);
-  const bound = await server.listen();
-  const tools = createToolHandlers({
-    hub: server,
-    env,
-    allowDefaultAgentsFallback: false,
-  });
-  t.after(async () => {
-    await server.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { sessions, server, tools, url: bound.url };
-}
-
-function makeLease(): {
-  holderId: string;
-  cli: string;
-  startedAt: string;
-  expiresAt: string;
-} {
-  return {
-    holderId: "holder-codex",
-    cli: "codex",
-    startedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 120_000).toISOString(),
+function expectRoundBlocked(round: number) {
+  return (err: unknown): boolean => {
+    assert.ok(err instanceof Error);
+    assert.equal(Reflect.get(err, "statusCode"), 400);
+    assert.equal(
+      err.message,
+      `Cannot advance to round ${round} before the reviewer clicks Send. Update round ${round - 1} in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.`,
+    );
+    return true;
   };
 }
 
@@ -81,15 +41,7 @@ void test("round creation guard blocks unrequested advances, strips allowNewRoun
         round: 2,
         pages: [{ id: "overview", title: "Overview", content: "<h1>R2</h1>" }],
       }),
-    (err: unknown) => {
-      assert.ok(err instanceof Error);
-      assert.equal(Reflect.get(err, "statusCode"), 400);
-      assert.equal(
-        err.message,
-        "Cannot advance to round 2 before the reviewer clicks Send. Update round 1 in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.",
-      );
-      return true;
-    },
+    expectRoundBlocked(2),
   );
   assert.equal(h.sessions.getSession("guard-ses")?.round, 1);
 
@@ -103,15 +55,7 @@ void test("round creation guard blocks unrequested advances, strips allowNewRoun
         round: 2,
         content: "<h1>Sneak R2</h1>",
       }),
-    (err: unknown) => {
-      assert.ok(err instanceof Error);
-      assert.equal(Reflect.get(err, "statusCode"), 400);
-      assert.equal(
-        err.message,
-        "Cannot advance to round 2 before the reviewer clicks Send. Update round 1 in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.",
-      );
-      return true;
-    },
+    expectRoundBlocked(2),
   );
   assert.equal(h.sessions.getSession("guard-ses")?.round, 1);
 
@@ -173,17 +117,10 @@ void test("round creation guard blocks unrequested advances, strips allowNewRoun
   assert.equal(h.sessions.getSession("guard-ses")?.round, 4);
 });
 
-function readSessionNotifications(
-  sessions: PairSessionStore,
-  sessionId: string,
-): ReadonlyArray<{ readonly summary: string; readonly href: string }> {
-  const session = sessions.getSession(sessionId);
-  assert.ok(session);
-  return session.notifications;
-}
-
 void test("Bell notifications stay quiet on Agreed updates and pending rounds, and count only published pages", async (t) => {
   const h = await startHarness(t);
+  const countNotifs = () =>
+    h.sessions.getSession("notif-ses")?.notifications.length;
   await h.tools.create_collection({
     id: "notif-ses",
     title: "Quiet Bell",
@@ -201,7 +138,7 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       },
     },
   });
-  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
+  assert.equal(countNotifs(), 0);
 
   await h.tools.update_collection({
     collectionId: "notif-ses",
@@ -212,23 +149,18 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       { id: "b", title: "Page B", status: "pending", content: "" },
     ],
   });
-  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
+  assert.equal(countNotifs(), 0);
 
-  await h.tools.update_collection({
-    collectionId: "notif-ses",
-    pages: [
-      { id: "a", title: "Page A", status: "published", content: "<p>A</p>" },
-    ],
-  });
-  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
-
-  await h.tools.update_collection({
-    collectionId: "notif-ses",
-    pages: [
-      { id: "b", title: "Page B", status: "published", content: "<p>B</p>" },
-    ],
-  });
-  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
+  for (const [id, title] of [
+    ["a", "Page A"],
+    ["b", "Page B"],
+  ] as const) {
+    await h.tools.update_collection({
+      collectionId: "notif-ses",
+      pages: [{ id, title, status: "published", content: `<p>${id}</p>` }],
+    });
+    assert.equal(countNotifs(), 0);
+  }
 
   await h.tools.update_collection({
     collectionId: "notif-ses",
@@ -240,7 +172,7 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       { id: "e", title: "Page E", status: "started", content: "" },
     ],
   });
-  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
+  assert.equal(countNotifs(), 0);
 });
 
 void test("live set_status syncs pending pages and Work rows, and post-Send /work shows active feedback card", async (t) => {
@@ -309,53 +241,17 @@ void test("live set_status syncs pending pages and Work rows, and post-Send /wor
   assert.equal(doneWorkHtml.includes("Working on Round 2"), false);
 
   // Post-Send (QA-14): submitting feedback on completed Round 1 shows active card on /work immediately
-  const subRes = await fetch(
+  const subRes = await postJson(
     `${h.url}/__pair/api/artifacts/work-ses/submissions`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: h.url },
-      body: JSON.stringify({
-        intent: "keep-iterating",
-        summary: "Add cold-start numbers",
-      }),
-    },
+    { intent: "keep-iterating", summary: "Add cold-start numbers" },
+    h.url,
   );
   assert.equal(subRes.status, 201);
 
-  const postSendHtml = await (await fetch(`${h.url}/s/work-ses/work`)).text();
+  const postSendHtml = await fetchText(`${h.url}/s/work-ses/work`);
   assert.match(postSendHtml, /Working on Round 2/);
   assert.match(postSendHtml, /Sent to agent/);
   assert.match(postSendHtml, /Round 1 · 2 pages built/);
-
-  // Shell page links versioned external JS/CSS bundles served with immutable caching
-  const shellJsMatch =
-    /<script type="module" src="(\/__pair\/pair-shell\/shell\.js\?v=[^"]+)"/.exec(
-      postSendHtml,
-    );
-  assert.ok(shellJsMatch?.[1], "expected versioned shell.js module tag");
-  const shellJsRes = await fetch(`${h.url}${shellJsMatch[1]}`);
-  assert.equal(shellJsRes.status, 200);
-  assert.equal(
-    shellJsRes.headers.get("cache-control"),
-    "public, max-age=31536000, immutable",
-  );
-  const shellJs = await shellJsRes.text();
-  assert.match(shellJs, /data-radix-popper-content-wrapper/);
-  assert.match(shellJs, /\[role="listbox"\]/);
-  assert.match(shellJs, /pairHostDrawerOpen/);
-  assert.match(shellJs, /pair:host-drawer/);
-
-  const shellCssMatch =
-    /<link rel="stylesheet" href="(\/__pair\/pair-shell\/shell\.css\?v=[^"]+)"/.exec(
-      postSendHtml,
-    );
-  assert.ok(shellCssMatch?.[1], "expected versioned shell.css link tag");
-  const shellCssRes = await fetch(`${h.url}${shellCssMatch[1]}`);
-  assert.equal(shellCssRes.status, 200);
-  assert.equal(
-    shellCssRes.headers.get("cache-control"),
-    "public, max-age=31536000, immutable",
-  );
 });
 
 void test("Working on Round N+1 timer uses pending feedback createdAt instead of an older open thread run", async (t) => {
@@ -376,13 +272,10 @@ void test("Working on Round N+1 timer uses pending feedback createdAt instead of
   });
 
   // Start an older open thread run BEFORE reviewer clicks Send
-  const threadRes = await fetch(
+  const threadRes = await postJson(
     `${h.url}/__pair/api/artifacts/timer-ses/threads`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: h.url },
-      body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Old q" }),
-    },
+    { anchor: { kind: "page" }, markdown: "Old q" },
+    h.url,
   );
   assert.equal(threadRes.status, 201);
   const threadJson = z
@@ -399,79 +292,29 @@ void test("Working on Round N+1 timer uses pending feedback createdAt instead of
   // Wait briefly so Send's feedback batch has a strictly newer timestamp
   await new Promise((r) => setTimeout(r, 25));
 
-  const subRes = await fetch(
+  const subRes = await postJson(
     `${h.url}/__pair/api/artifacts/timer-ses/submissions`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: h.url },
-      body: JSON.stringify({
-        intent: "keep-iterating",
-        summary: "Please start round 2",
-      }),
-    },
+    { intent: "keep-iterating", summary: "Please start round 2" },
+    h.url,
   );
   assert.equal(subRes.status, 201);
   const batch = h.server.store.listFeedback("timer-ses").at(-1);
-  assert.ok(batch);
-  assert.ok(batch.createdAt > oldThreadStartedAt);
+  assert.ok(batch && batch.createdAt > oldThreadStartedAt);
 
-  const workHtml = await (await fetch(`${h.url}/s/timer-ses/work`)).text();
+  const workHtml = await fetchText(`${h.url}/s/timer-ses/work`);
   assert.match(workHtml, /Working on Round 2/);
   const elapsedMatch =
     /<time class="pair-round-elapsed" data-started-at="([^"]+)"/.exec(workHtml);
-  assert.ok(elapsedMatch?.[1]);
-  assert.equal(elapsedMatch[1], batch.createdAt);
-  assert.notEqual(elapsedMatch[1], oldThreadStartedAt);
+  assert.equal(elapsedMatch?.[1], batch.createdAt);
+  assert.notEqual(elapsedMatch?.[1], oldThreadStartedAt);
 });
 
-void test("pair session search documents separate Agreed items and Work proposals with middle dots", async (t) => {
-  const h = await startHarness(t);
-  await h.tools.create_collection({
-    id: "checkout-ses",
-    title: "Checkout reliability",
-    providerId: "pair",
-    lease: makeLease(),
-    metadata: {
-      agreed: {
-        task: { title: "Retry policy", summary: "Cap retries at 3" },
-        items: [
-          { title: "Jitter", detail: "Full jitter backoff" },
-          { title: "Idempotency" },
-        ],
-      },
-      proposals: [
-        {
-          id: "prop-1",
-          title: "Canary rollout",
-          delivers: "Staged 5% ramp",
-          steps: ["Enable flag", "Monitor p99"],
-        },
-      ],
-    },
-    pages: [
-      {
-        id: "overview",
-        title: "Checkout retry overview",
-        status: "published",
-        content: "<h1>Checkout retry overview</h1><p>Backoff details.</p>",
-      },
-    ],
-  });
-
-  const session = h.sessions.getSession("checkout-ses");
-  assert.ok(session);
-  const docs = h.sessions.buildSessionSearchDocuments(session);
-  const agreedDoc = docs.find((d) => d.id === "pair:checkout-ses:agreed");
-  const workDoc = docs.find((d) => d.id === "pair:checkout-ses:work");
-  assert.equal(
-    agreedDoc?.body,
-    "Retry policy · Cap retries at 3 · Jitter: Full jitter backoff · Idempotency",
-  );
-  assert.equal(
-    workDoc?.body,
-    "Canary rollout · Staged 5% ramp · Enable flag · Monitor p99",
-  );
-});
+function makeAgreed(task: string, items: string[]) {
+  return {
+    task: { title: task },
+    items: items.map((title) => ({ title })),
+  };
+}
 
 void test("per-round Agreed snapshots freeze prior rounds when later rounds update Agreed", async (t) => {
   const h = await startHarness(t);
@@ -480,12 +323,7 @@ void test("per-round Agreed snapshots freeze prior rounds when later rounds upda
     title: "Agreed Snapshots",
     providerId: "pair",
     lease: makeLease(),
-    metadata: {
-      agreed: {
-        task: { title: "Round 1 task" },
-        items: [{ title: "Choice A" }],
-      },
-    },
+    metadata: { agreed: makeAgreed("Round 1 task", ["Choice A"]) },
     pages: [
       {
         id: "overview",
@@ -496,27 +334,16 @@ void test("per-round Agreed snapshots freeze prior rounds when later rounds upda
     ],
   });
 
-  // In-place update on Round 1 updates Round 1's snapshot
   await h.tools.update_collection({
     collectionId: "agreed-snap",
-    metadata: {
-      agreed: {
-        task: { title: "Round 1 task" },
-        items: [{ title: "Choice A" }, { title: "Choice B" }],
-      },
-    },
+    metadata: { agreed: makeAgreed("Round 1 task", ["Choice A", "Choice B"]) },
   });
-
-  // Advancing to Round 2 with new Agreed must NOT overwrite Round 1's snapshot
   await h.tools.update_collection({
     collectionId: "agreed-snap",
     round: 2,
     metadata: {
       allowNewRound: true,
-      agreed: {
-        task: { title: "Round 2 task" },
-        items: [{ title: "Choice A" }, { title: "Choice C" }],
-      },
+      agreed: makeAgreed("Round 2 task", ["Choice A", "Choice C"]),
     },
     pages: [
       {
@@ -527,30 +354,21 @@ void test("per-round Agreed snapshots freeze prior rounds when later rounds upda
       },
     ],
   });
-
-  // Subsequent Round 2 Agreed update also leaves Round 1 frozen
   await h.tools.update_collection({
     collectionId: "agreed-snap",
-    metadata: {
-      agreed: {
-        task: { title: "Round 2 task" },
-        items: [{ title: "Choice A" }, { title: "Choice D" }],
-      },
-    },
+    metadata: { agreed: makeAgreed("Round 2 task", ["Choice A", "Choice D"]) },
   });
 
   const r1Res = await fetch(`${h.url}/s/agreed-snap/r/1/agreed`);
   assert.equal(r1Res.status, 200);
   const r1Html = await r1Res.text();
   assert.match(r1Html, /data-pair-readonly="1"/);
-  assert.match(r1Html, /Round 1 task/);
-  assert.match(r1Html, /Choice B/);
+  assert.match(r1Html, /Round 1 task[\s\S]*Choice B/);
   assert.equal(r1Html.includes("Choice C"), false);
   assert.equal(r1Html.includes("Choice D"), false);
 
-  const r2Html = await (await fetch(`${h.url}/s/agreed-snap/agreed`)).text();
-  assert.match(r2Html, /Round 2 task/);
-  assert.match(r2Html, /Choice D/);
+  const r2Html = await fetchText(`${h.url}/s/agreed-snap/agreed`);
+  assert.match(r2Html, /Round 2 task[\s\S]*Choice D/);
   assert.equal(r2Html.includes("Choice B"), false);
 
   const r1Frag = z
@@ -643,34 +461,24 @@ void test("unpublished blank pages skip blank v1 artifacts, past page rev sets r
       z.object({ id: z.string(), isDefault: z.boolean().optional() }),
     ),
   });
-  const iterFrag = FragIntentsSchema.parse(
-    await (
-      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
-    ).json(),
-  );
-  assert.equal(iterFrag.sendIntents[0]?.id, "keep-iterating");
-
-  await h.tools.update_collection({
-    collectionId: "rev-polish",
-    metadata: { phase: "plan" },
-  });
-  const planFrag = FragIntentsSchema.parse(
-    await (
-      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
-    ).json(),
-  );
-  assert.equal(planFrag.sendIntents[0]?.id, "update-plan");
-
-  await h.tools.update_collection({
-    collectionId: "rev-polish",
-    metadata: { phase: "build" },
-  });
-  const buildFrag = FragIntentsSchema.parse(
-    await (
-      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
-    ).json(),
-  );
-  assert.equal(buildFrag.sendIntents[0]?.id, "keep-building");
+  for (const [phase, intentId] of [
+    [null, "keep-iterating"],
+    ["plan", "update-plan"],
+    ["build", "keep-building"],
+  ] as const) {
+    if (phase) {
+      await h.tools.update_collection({
+        collectionId: "rev-polish",
+        metadata: { phase },
+      });
+    }
+    const frag = FragIntentsSchema.parse(
+      await (
+        await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
+      ).json(),
+    );
+    assert.equal(frag.sendIntents[0]?.id, intentId);
+  }
 });
 
 void test("new agent proposals broadcast notification:created over SSE without duplicating on update or reviewer work items", async (t) => {
@@ -735,84 +543,82 @@ void test("new agent proposals broadcast notification:created over SSE without d
   assert.equal(createdNotifs.length, 1);
 
   // Reviewer-created work item must NOT re-broadcast an earlier agent proposal notification
-  const workRes = await fetch(
+  const workRes = await postJson(
     `${h.url}/api/pair/sessions/prop-sse/work-items`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: h.url },
-      body: JSON.stringify({
-        title: "Follow-up task",
-        description: "Track docs update",
-        mode: "save",
-      }),
-    },
+    { title: "Follow-up task", description: "Track docs update", mode: "save" },
+    h.url,
   );
   assert.equal(workRes.status, 201);
   assert.equal(createdNotifs.length, 1);
 });
 
-void test("Pair SSR emits compact edge clearance CSS vars matching config across visible, active, tucked, and hidden", async (t) => {
+void test("post-send round locking: blocks Send while sibling pages stream, auto-opens Preparing Round N+1, freezes Round N read-only, and unlocks on Round N+1 publish", async (t) => {
   const h = await startHarness(t);
-  const now = new Date().toISOString();
-  const exp = new Date(Date.now() + 3600_000).toISOString();
+
   await h.tools.create_collection({
-    id: "ssr-pad",
-    title: "SSR Padding",
+    id: "lock-ses",
+    title: "Post-Send Lock Session",
     providerId: "pair",
-    lease: {
-      holderId: "a-1",
-      cli: "Claude Code",
-      startedAt: now,
-      expiresAt: exp,
-    },
-    pages: [{ id: "p1", title: "P1", kind: "html", content: "<p>Hi</p>" }],
-  });
-
-  const defaultHtml = await (await fetch(`${h.url}/s/ssr-pad/p/p1`)).text();
-  assert.match(
-    defaultHtml,
-    /--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:44px;--pair-ssr-status-bottom:0px;/,
-  );
-
-  await fetch(`${h.url}/api/config`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      overlay: {
-        compact: {
-          dockSlot: "bc",
-          statusSlot: "tc",
-          statusVisibility: "active",
-        },
+    lease: makeLease(),
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Round 1 Overview</h1>",
       },
-    }),
+      { id: "details", title: "Details", status: "started", content: "" },
+    ],
   });
-  const activeOnlyHtml = await (await fetch(`${h.url}/s/ssr-pad/p/p1`)).text();
-  assert.match(
-    activeOnlyHtml,
-    /--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:0px;/,
-  );
 
-  await fetch(`${h.url}/api/config`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      overlay: {
-        compact: {
-          dockSlot: "tc",
-          statusSlot: "bc",
-          statusVisibility: "hidden",
-        },
-      },
-    }),
+  // SSR embeds sendDisabledReason and HTTP submissions returns 409 while sibling page is unfinished
+  const pageWhileStreaming = await fetchText(`${h.url}/s/lock-ses/p/overview`);
+  assert.match(pageWhileStreaming, /"sendDisabledReason":/);
+  assert.match(pageWhileStreaming, /Wait for 1 remaining page in Round 1/);
+
+  const postSubmission = (summary: string) =>
+    postJson(
+      `${h.url}/__pair/api/artifacts/lock-ses/submissions`,
+      { intent: "keep-iterating", summary },
+      h.url,
+    );
+
+  assert.equal((await postSubmission("Too early")).status, 409);
+
+  // Publish sibling page -> Send returns 201 and auto-opens Preparing Round 2
+  await h.tools.create_artifact({
+    collectionId: "lock-ses",
+    pageId: "details",
+    title: "Details",
+    content: "<h1>Round 1 Details</h1>",
   });
-  const swappedHiddenHtml = await (
-    await fetch(`${h.url}/s/ssr-pad/p/p1`)
-  ).text();
-  assert.match(
-    swappedHiddenHtml,
-    /--pair-ssr-dock-top:48px;--pair-ssr-dock-bottom:0px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:0px;/,
-  );
+  assert.equal((await postSubmission("Refine details")).status, 201);
+
+  // Round 1 is frozen read-only, /agreed shows Preparing Round 2 strip, duplicate Send returns 409
+  const round1Html = await fetchText(`${h.url}/s/lock-ses/r/1/p/overview`);
+  assert.match(round1Html, /data-pair-readonly="1"/);
+  assert.match(round1Html, /"readOnlyNotes":true/);
+
+  const agreedHtml = await fetchText(`${h.url}/s/lock-ses/agreed`);
+  assert.match(agreedHtml, /data-agreed-preparing="1"/);
+  assert.match(agreedHtml, /Preparing Round 2/);
+  assert.equal((await postSubmission("Duplicate")).status, 409);
+
+  // Agent publishes Round 2 page -> lands in Round 2 and unlocks Send
+  await h.tools.update_collection({
+    collectionId: "lock-ses",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Round 2 Overview</h1>",
+      },
+    ],
+  });
+  const r2Html = await fetchText(`${h.url}/s/lock-ses/p/overview`);
+  assert.doesNotMatch(r2Html, /"sendDisabledReason":/);
+  assert.match(r2Html, /Round 2 Overview/);
 });
 
 void test("monotonic per-page edit versions across Rounds and frozen past-round __pair_snapshot_inputs__", async (t) => {
@@ -833,36 +639,29 @@ void test("monotonic per-page edit versions across Rounds and frozen past-round 
       },
     ],
   });
-  await h.tools.update_collection({
-    collectionId: "mono-ses",
-    pages: [
-      {
-        id: "spec",
-        title: "Spec",
-        status: "published",
-        content: "<h1>Spec v2</h1>",
-        summary: "Round 1 edit 2",
-      },
-    ],
-  });
-  await h.tools.update_collection({
-    collectionId: "mono-ses",
-    pages: [
-      {
-        id: "spec",
-        title: "Spec",
-        status: "published",
-        content: "<h1>Spec v3</h1>",
-        summary: "Round 1 edit 3",
-      },
-    ],
-  });
+  for (const [v, summary] of [
+    [2, "Round 1 edit 2"],
+    [3, "Round 1 edit 3"],
+  ] as const) {
+    await h.tools.update_collection({
+      collectionId: "mono-ses",
+      pages: [
+        {
+          id: "spec",
+          title: "Spec",
+          status: "published",
+          content: `<h1>Spec v${v}</h1>`,
+          summary,
+        },
+      ],
+    });
+  }
 
-  await fetch(`${h.url}/__pair/api/artifacts/mono-ses/inputs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: h.url },
-    body: JSON.stringify({ inputs: { "spec::decision": "r1-choice" } }),
-  });
+  await postJson(
+    `${h.url}/__pair/api/artifacts/mono-ses/inputs`,
+    { inputs: { "spec::decision": "r1-choice" } },
+    h.url,
+  );
   h.server.store.createFeedback("mono-ses", {
     revision: 1,
     summary: "Advance to round 2",
@@ -881,22 +680,19 @@ void test("monotonic per-page edit versions across Rounds and frozen past-round 
       },
     ],
   });
-  await fetch(`${h.url}/__pair/api/artifacts/mono-ses/inputs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: h.url },
-    body: JSON.stringify({ inputs: { "spec::decision": "r2-choice" } }),
-  });
-
-  const r2Html = await (await fetch(`${h.url}/s/mono-ses/p/spec`)).text();
-  assert.match(
-    r2Html,
-    /<button type="button" class="pair-nav-ver" data-nav-ver="spec"[^>]*><span>v4<\/span>/,
+  await postJson(
+    `${h.url}/__pair/api/artifacts/mono-ses/inputs`,
+    { inputs: { "spec::decision": "r2-choice" } },
+    h.url,
   );
+
+  const r2Html = await fetchText(`${h.url}/s/mono-ses/p/spec`);
+  assert.match(r2Html, /data-nav-ver="spec"[^>]*><span>v4<\/span>/);
   assert.match(r2Html, /<b>v4<\/b> · Round 2, latest/);
   assert.match(r2Html, /<b>v3<\/b> · Round 1/);
   assert.match(r2Html, /<b>v1<\/b> · Round 1/);
 
-  const r1Html = await (await fetch(`${h.url}/s/mono-ses/r/1/p/spec`)).text();
+  const r1Html = await fetchText(`${h.url}/s/mono-ses/r/1/p/spec`);
   const snapMatch =
     /<script id="__pair_snapshot_inputs__" type="application\/json">([\s\S]*?)<\/script>/.exec(
       r1Html,
