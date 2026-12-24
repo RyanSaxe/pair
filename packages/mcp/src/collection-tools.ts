@@ -15,6 +15,7 @@ import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
   buildTargetUrls,
+  canCoalesceGenericPageRevision,
   formatWakeResultFields,
   maybeOpenBrowser,
   resolveBaseUrl,
@@ -116,6 +117,7 @@ async function validateCollectionPages(
 
 function upsertBackingArtifactRecord(options: {
   readonly hub: PairServerHandle;
+  readonly collectionId: string;
   readonly targetId: string;
   readonly title: string;
   readonly kind: "html" | "tsx";
@@ -127,7 +129,17 @@ function upsertBackingArtifactRecord(options: {
   readonly namespace?: string;
   readonly lease: AgentLease | null;
 }): Artifact {
-  const { hub, targetId, title, kind, content, data, summary, round } = options;
+  const {
+    hub,
+    collectionId,
+    targetId,
+    title,
+    kind,
+    content,
+    data,
+    summary,
+    round,
+  } = options;
   const revPayload = {
     title,
     kind,
@@ -136,8 +148,16 @@ function upsertBackingArtifactRecord(options: {
     summary,
     ...(round === undefined ? {} : { round }),
   };
+  const updated = canCoalesceGenericPageRevision(hub, {
+    collectionId,
+    targetId,
+    round,
+    summary,
+  })
+    ? hub.store.replaceLatestRevision(targetId, revPayload)
+    : hub.store.addRevision(targetId, revPayload);
   return (
-    hub.store.addRevision(targetId, revPayload) ??
+    updated ??
     hub.store.createArtifact({
       id: targetId,
       ...revPayload,
@@ -177,6 +197,7 @@ function upsertSingleGenericPage(options: {
   }
   const artifact = upsertBackingArtifactRecord({
     hub,
+    collectionId,
     targetId: candidateId,
     title: page.title,
     kind: page.kind === "tsx" ? "tsx" : "html",
@@ -926,6 +947,7 @@ export async function createCollectionPageArtifact(options: {
     writeArtifact: (activeCollection) => {
       const written = upsertBackingArtifactRecord({
         hub,
+        collectionId: activeCollection.id,
         targetId: targetArtifactId,
         title: input.title,
         kind: input.kind,

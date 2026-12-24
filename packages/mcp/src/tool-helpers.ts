@@ -10,7 +10,11 @@ import type {
   FeedbackBatch,
   Thread,
 } from "@ryansaxe/pair-protocol";
-import { createTargetNotification, isLoopbackUrl } from "@ryansaxe/pair-server";
+import {
+  createTargetNotification,
+  isLoopbackUrl,
+  readOverlaySidecar,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
   detectCurrentAgent,
@@ -865,6 +869,35 @@ export function assertUpdatedRevisionAfterBatch(
   }
   throw new Error(
     `Cannot reply with outcome "updated" for batch "${batch.id}": no revision was created chronologically after ${batch.createdAt}.`,
+  );
+}
+
+function hasTargetAnnotations(hub: PairServerHandle, id: string): boolean {
+  return (
+    hub.store.listFeedback(id).length > 0 ||
+    hub.store.listThreads(id).length > 0 ||
+    readOverlaySidecar(hub.store, id).notes.length > 0
+  );
+}
+
+export function canCoalesceGenericPageRevision(
+  hub: PairServerHandle,
+  opts: {
+    readonly collectionId: string;
+    readonly targetId: string;
+    readonly round?: number;
+    readonly summary?: string;
+  },
+): boolean {
+  if (opts.summary?.trim()) return false;
+  const existing = hub.store.getArtifact(opts.targetId);
+  const latest = existing?.revisions.find(
+    (rev) => rev.number === existing.currentRevision,
+  );
+  if (!latest || latest.round !== opts.round) return false;
+  return (
+    !hasTargetAnnotations(hub, opts.targetId) &&
+    !hasTargetAnnotations(hub, opts.collectionId)
   );
 }
 
