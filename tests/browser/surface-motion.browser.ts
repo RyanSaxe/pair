@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { BrowserType, Page } from "playwright-core";
+import type { TestContext } from "node:test";
+import type { BrowserContextOptions, BrowserType, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
 import {
   updateTargetStatus,
   type PairServerHandle,
 } from "../../packages/server/src/index.ts";
-import { startTestHub } from "./test-hub.ts";
+import { makeLiveLease } from "../helpers/hub.ts";
+import {
+  OVERLAY_HOST,
+  openOverlayPage,
+  overlay,
+  startTestHub,
+} from "./test-hub.ts";
 
-const HOST = "#__pair_overlay_host__";
 const SESSION_ID = "motion";
 const SHEET = ".sheet.cw";
 const CONSOLE = ".tec";
+const RECORD_MS = 1100;
 
 interface MotionFrame {
   readonly top: number;
@@ -21,43 +28,37 @@ interface MotionFrame {
   readonly opacity: number;
 }
 
-async function setupHub(): Promise<{
+async function setupHub(t: TestContext): Promise<{
   hub: PairServerHandle;
   hubUrl: string;
+  pageUrl: string;
   seedStackedReply: () => Promise<void>;
-  close: () => Promise<void>;
 }> {
-  const { hub, close } = await startTestHub({
+  const { hub } = await startTestHub({
     prefix: "pair-v1-motion-",
     withPairPlugin: true,
+    t,
   });
   const tools = createToolHandlers({ hub });
-  try {
-    await tools.create_collection({
-      id: SESSION_ID,
-      title: "Surface motion",
-      providerId: "pair",
-      namespace: "pair",
-      lease: {
-        holderId: "agent-motion",
-        cli: "Claude Code",
-        startedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  await tools.create_collection({
+    id: SESSION_ID,
+    title: "Surface motion",
+    providerId: "pair",
+    namespace: "pair",
+    lease: makeLiveLease("Claude Code", {
+      holderId: "agent-motion",
+      ttlMs: 3600_000,
+    }),
+    metadata: { phase: "iterate", proposals: [] },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<article><h1>Surface motion</h1><p>Body.</p></article>",
       },
-      metadata: { phase: "iterate", proposals: [] },
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          kind: "html",
-          content: "<article><h1>Surface motion</h1><p>Body.</p></article>",
-        },
-      ],
-    });
-  } catch (err) {
-    await close();
-    throw err;
-  }
+    ],
+  });
   const seedStackedReply = async (): Promise<void> => {
     const thread = hub.store.createThread(SESSION_ID, {
       anchor: { type: "page" },
@@ -69,15 +70,14 @@ async function setupHub(): Promise<{
       text: "Stacked cleanly under idle status.",
     });
   };
-  return { hub, hubUrl: hub.url, seedStackedReply, close };
+  return {
+    hub,
+    hubUrl: hub.url,
+    pageUrl: `${hub.url}/s/${SESSION_ID}/p/overview`,
+    seedStackedReply,
+  };
 }
 
-const RECORD_MS = 1100;
-
-/**
- * Records each element's box on every animation frame while `act` runs and
- * for long enough afterwards that any open or close transition has ended.
- */
 async function recordMotion(
   page: Page,
   selectors: readonly string[],
@@ -89,10 +89,10 @@ async function recordMotion(
         const frames: Record<string, MotionFrame[]> = {};
         for (const sel of sels) frames[sel] = [];
         let done = false;
+        const root = document.getElementById(
+          "__pair_overlay_host__",
+        )?.shadowRoot;
         const capture = (): void => {
-          const root = document.getElementById(
-            "__pair_overlay_host__",
-          )?.shadowRoot;
           for (const sel of sels) {
             const el = root?.querySelector(sel);
             if (!el) continue;
@@ -105,11 +105,6 @@ async function recordMotion(
             });
           }
         };
-        const root = document.getElementById(
-          "__pair_overlay_host__",
-        )?.shadowRoot;
-        // Sample on transitionend in capture phase so slow CI rAF ticks do not
-        // miss the final resting frame right before exit unmount.
         const onTransitionEnd = (): void => {
           if (!done) capture();
         };
@@ -144,7 +139,6 @@ function assertSteadySize(label: string, frames: readonly MotionFrame[]): void {
   }
 }
 
-/** Asserts the values move through several steps in one direction only. */
 function assertGlides(
   label: string,
   values: readonly number[],
@@ -165,66 +159,51 @@ function assertGlides(
   );
 }
 
-async function openPage(
-  browserType: BrowserType,
-  contextOptions: Parameters<
-    Awaited<ReturnType<BrowserType["launch"]>>["newContext"]
-  >[0],
-  hubUrl: string,
-): Promise<{ page: Page; close: () => Promise<void> }> {
-  const browser = await browserType.launch();
-  const context = await browser.newContext(contextOptions);
-  const page = await context.newPage();
-  await page.goto(`${hubUrl}/s/${SESSION_ID}/p/overview`);
-  await page.locator(`${HOST} .dock`).waitFor({ state: "visible" });
-  return { page, close: () => browser.close() };
-}
-
 const openInbox = (page: Page): Promise<void> =>
-  page.locator(`${HOST} .dock button[aria-label^="Inbox"]`).click();
+  overlay(page, '.dock button[aria-label^="Inbox"]').click();
 
-void test("a phone sheet slides up and back down at one size and unmounts only after it has left", async () => {
-  const { hubUrl, close } = await setupHub();
-  const session = await openPage(
-    webkit,
-    { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
-    hubUrl,
+void test("a phone sheet slides up and back down at one size and unmounts only after it has left", async (t) => {
+  const { pageUrl } = await setupHub(t);
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: pageUrl,
+    contextOptions: {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    },
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  const { [SHEET]: opening = [] } = await recordMotion(page, [SHEET], () =>
+    openInbox(page),
   );
-  try {
-    const { page } = session;
-    const { [SHEET]: opening = [] } = await recordMotion(page, [SHEET], () =>
-      openInbox(page),
-    );
-    assertSteadySize("sheet open", opening);
-    assertGlides(
-      "sheet open",
-      opening.map((frame) => frame.top),
-      -1,
-    );
-    assert.ok((opening[0]?.top ?? 0) >= 844, "sheet starts below the screen");
+  assertSteadySize("sheet open", opening);
+  assertGlides(
+    "sheet open",
+    opening.map((f) => f.top),
+    -1,
+  );
+  assert.ok((opening[0]?.top ?? 0) >= 844, "sheet starts below the screen");
 
-    const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
-      page.keyboard.press("Escape"),
-    );
-    assertSteadySize("sheet close", closing);
-    assertGlides(
-      "sheet close",
-      closing.map((frame) => frame.top),
-      1,
-    );
-    assert.ok((closing.at(-1)?.top ?? 0) >= 843, "sheet leaves the screen");
-    assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
-  } finally {
-    await session.close();
-    await close();
-  }
+  const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
+    page.keyboard.press("Escape"),
+  );
+  assertSteadySize("sheet close", closing);
+  assertGlides(
+    "sheet close",
+    closing.map((f) => f.top),
+    1,
+  );
+  assert.ok((closing.at(-1)?.top ?? 0) >= 843, "sheet leaves the screen");
+  assert.equal(await overlay(page, SHEET).count(), 0);
 });
 
 async function verifyOverflowingConsoleExpand(
   page: Page,
   hub: PairServerHandle,
 ): Promise<void> {
-  // Seed enough runs to overflow the 340px drawer so any scrollbar toggle on morph settle would shift row width and line-wrap height.
   for (let i = 1; i <= 12; i += 1) {
     updateTargetStatus(hub, SESSION_ID, {
       runId: `overflow-${i}`,
@@ -233,8 +212,7 @@ async function verifyOverflowingConsoleExpand(
       text: `Checking layout stability for overflowing working status drawer row ${i}`,
     });
   }
-  await page
-    .locator(`${HOST} ${CONSOLE}[data-busy="true"] button[aria-expanded]`)
+  await overlay(page, `${CONSOLE}[data-busy="true"] button[aria-expanded]`)
     .first()
     .waitFor({ state: "visible" });
   const expandFrames = await page.evaluate(
@@ -258,9 +236,9 @@ async function verifyOverflowingConsoleExpand(
           rowH: number;
         }> = [];
         let done = false;
+        const root = document.querySelector(hostSel)?.shadowRoot;
         const sample = (): void => {
           if (done) return;
-          const root = document.querySelector(hostSel)?.shadowRoot;
           const drawer = root?.querySelector(".tec-drawer");
           const row = root?.querySelector(".tec-run-row");
           if (drawer && row) {
@@ -277,52 +255,33 @@ async function verifyOverflowingConsoleExpand(
           requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
-        const root = document.querySelector(hostSel)?.shadowRoot;
-        const toggle = root?.querySelector<HTMLButtonElement>(
-          `${consoleSel} button[aria-expanded]`,
-        );
-        toggle?.click();
+        root
+          ?.querySelector<HTMLButtonElement>(
+            `${consoleSel} button[aria-expanded]`,
+          )
+          ?.click();
         setTimeout(() => {
           done = true;
           resolve(samples);
         }, ms);
       }),
-    { hostSel: HOST, consoleSel: CONSOLE, ms: RECORD_MS },
+    { hostSel: OVERLAY_HOST, consoleSel: CONSOLE, ms: RECORD_MS },
   );
   assert.ok(expandFrames.length > 0, "console drawer expanded with rows");
   const lastFrame = expandFrames.at(-1);
-  assert.ok(
-    lastFrame && lastFrame.scrollH > lastFrame.clientH,
-    "seeded runs must overflow .tec-drawer to exercise scrollbar gutter stability",
-  );
-  const baseClientW = expandFrames[0]?.clientW ?? 0;
-  const baseW = expandFrames[0]?.rowW ?? 0;
-  const baseH = expandFrames[0]?.rowH ?? 0;
+  assert.ok(lastFrame && lastFrame.scrollH > lastFrame.clientH);
+  const first = expandFrames[0];
+  assert.ok(first);
   for (const frame of expandFrames) {
-    assert.equal(
-      frame.overflowY,
-      "auto",
-      "drawer keeps overflow-y: auto throughout morph so no scrollbar pops in at settle",
-    );
-    assert.ok(
-      Math.abs(frame.clientW - baseClientW) < 0.5,
-      `console drawer clientWidth shifted during expand: ${baseClientW} -> ${frame.clientW}`,
-    );
-    assert.ok(
-      Math.abs(frame.rowW - baseW) < 0.5,
-      `console row width shifted during expand: ${baseW} -> ${frame.rowW}`,
-    );
-    assert.ok(
-      Math.abs(frame.rowH - baseH) < 0.5,
-      `console row height reflowed during expand: ${baseH} -> ${frame.rowH}`,
-    );
+    assert.equal(frame.overflowY, "auto");
+    assert.ok(Math.abs(frame.clientW - first.clientW) < 0.5);
+    assert.ok(Math.abs(frame.rowW - first.rowW) < 0.5);
+    assert.ok(Math.abs(frame.rowH - first.rowH) < 0.5);
   }
 }
 
-void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async () => {
-  const { hub, hubUrl, close } = await setupHub();
-  // Start with active-only desktop status so `.tec` is guaranteed absent until
-  // status update arrives, avoiding a race with the initial idle console slide-in.
+void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async (t) => {
+  const { hub, hubUrl, pageUrl } = await setupHub(t);
   await fetch(`${hubUrl}/api/config`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -330,71 +289,81 @@ void test("a desktop modal fades in and out without changing size, and the conso
       overlay: { desktop: { statusVisibility: "active" } },
     }),
   });
-  const session = await openPage(
-    chromium,
-    { viewport: { width: 1280, height: 800 } },
-    hubUrl,
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: pageUrl,
+    contextOptions: { viewport: { width: 1280, height: 800 } },
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  const { [CONSOLE]: consoleIn = [] } = await recordMotion(
+    page,
+    [CONSOLE],
+    () => {
+      updateTargetStatus(hub, SESSION_ID, {
+        runId: "main",
+        label: "Motion run",
+        state: "running",
+        text: "Working",
+      });
+      return Promise.resolve();
+    },
   );
-  try {
-    const { page } = session;
-    const { [CONSOLE]: consoleIn = [] } = await recordMotion(
-      page,
-      [CONSOLE],
-      () => {
-        updateTargetStatus(hub, SESSION_ID, {
-          runId: "main",
-          label: "Motion run",
-          state: "running",
-          text: "Working",
-        });
-        return Promise.resolve();
-      },
-    );
-    assertSteadySize("console in", consoleIn);
-    assertGlides(
-      "console in",
-      consoleIn.map((frame) => frame.top),
-      1,
-    );
+  assertSteadySize("console in", consoleIn);
+  assertGlides(
+    "console in",
+    consoleIn.map((f) => f.top),
+    1,
+  );
 
-    const { [SHEET]: opening = [], [CONSOLE]: consoleOut = [] } =
-      await recordMotion(page, [SHEET, CONSOLE], () => openInbox(page));
-    assertSteadySize("modal open", opening);
-    assertGlides(
-      "modal open",
-      opening.map((frame) => frame.opacity),
-      1,
-    );
-    assertSteadySize("console out", consoleOut);
-    assertGlides(
-      "console out",
-      consoleOut.map((frame) => frame.top),
-      -1,
-    );
-    assert.equal(await page.locator(`${HOST} ${CONSOLE}`).count(), 0);
+  const { [SHEET]: opening = [], [CONSOLE]: consoleOut = [] } =
+    await recordMotion(page, [SHEET, CONSOLE], () => openInbox(page));
+  assertSteadySize("modal open", opening);
+  assertGlides(
+    "modal open",
+    opening.map((f) => f.opacity),
+    1,
+  );
+  assertSteadySize("console out", consoleOut);
+  assertGlides(
+    "console out",
+    consoleOut.map((f) => f.top),
+    -1,
+  );
+  assert.equal(await overlay(page, CONSOLE).count(), 0);
 
-    const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
-      page.keyboard.press("Escape"),
-    );
-    assertSteadySize("modal close", closing);
-    assertGlides(
-      "modal close",
-      closing.map((frame) => frame.opacity),
-      -1,
-    );
-    assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
+  const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
+    page.keyboard.press("Escape"),
+  );
+  assertSteadySize("modal close", closing);
+  assertGlides(
+    "modal close",
+    closing.map((f) => f.opacity),
+    -1,
+  );
+  assert.equal(await overlay(page, SHEET).count(), 0);
 
-    await verifyOverflowingConsoleExpand(page, hub);
-  } finally {
-    await session.close();
-    await close();
-  }
+  await verifyOverflowingConsoleExpand(page, hub);
 });
 
-async function assertResponsiveStackedConsole(page: Page): Promise<void> {
-  await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
-  await page
-    .locator(`${HOST} ${CONSOLE} .tec-fold-shelf`)
+async function verifyStackedConsoleForBrowser(
+  t: TestContext,
+  engine: BrowserType,
+  contextOptions: BrowserContextOptions,
+): Promise<void> {
+  const { pageUrl, seedStackedReply } = await setupHub(t);
+  await seedStackedReply();
+  const opened = await openOverlayPage(t, {
+    engine,
+    url: pageUrl,
+    contextOptions,
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  await overlay(page, CONSOLE).waitFor({ state: "visible" });
+  await overlay(page, `${CONSOLE} .tec-fold-shelf`)
     .first()
     .waitFor({ state: "visible" });
   const elapsedMs = await page.evaluate(
@@ -404,11 +373,8 @@ async function assertResponsiveStackedConsole(page: Page): Promise<void> {
         let ticks = 0;
         const step = (): void => {
           ticks += 1;
-          if (ticks >= 6) {
-            resolve(performance.now() - started);
-            return;
-          }
-          requestAnimationFrame(step);
+          if (ticks >= 6) resolve(performance.now() - started);
+          else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       }),
@@ -418,33 +384,16 @@ async function assertResponsiveStackedConsole(page: Page): Promise<void> {
     `main thread stalled with stacked idle console (${Math.round(elapsedMs)}ms for 6 frames)`,
   );
   await openInbox(page);
-  await page.locator(`${HOST} ${SHEET}`).waitFor({ state: "visible" });
+  await overlay(page, SHEET).waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
-  await page.locator(`${HOST} ${SHEET}`).waitFor({ state: "hidden" });
+  await overlay(page, SHEET).waitFor({ state: "hidden" });
 }
 
-async function verifyStackedConsoleForBrowser(
-  browserType: BrowserType,
-  contextOptions: Parameters<
-    Awaited<ReturnType<BrowserType["launch"]>>["newContext"]
-  >[0],
-): Promise<void> {
-  const { hubUrl, seedStackedReply, close } = await setupHub();
-  await seedStackedReply();
-  const session = await openPage(browserType, contextOptions, hubUrl);
-  try {
-    await assertResponsiveStackedConsole(session.page);
-  } finally {
-    await session.close();
-    await close();
-  }
-}
-
-void test("idle console with stacked unread reply renders without freezing Chromium or 390px WebKit", async () => {
-  await verifyStackedConsoleForBrowser(chromium, {
+void test("idle console with stacked unread reply renders without freezing Chromium or 390px WebKit", async (t) => {
+  await verifyStackedConsoleForBrowser(t, chromium, {
     viewport: { width: 1280, height: 800 },
   });
-  await verifyStackedConsoleForBrowser(webkit, {
+  await verifyStackedConsoleForBrowser(t, webkit, {
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,

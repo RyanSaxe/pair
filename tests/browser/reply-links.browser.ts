@@ -3,41 +3,35 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
 import { waitForSurfaceSettled } from "./surface-settled.ts";
-import { startTestHub } from "./test-hub.ts";
+import { openOverlayPage, overlay, startTestHub } from "./test-hub.ts";
 
 async function setupThreadWithLinks(
   t: TestContext,
 ): Promise<{ origin: string; url: string }> {
-  const { hub: server } = await startTestHub({
-    prefix: "pair-reply-links-",
-    t,
-  });
-
-  server.store.createArtifact({
+  const { hub } = await startTestHub({ prefix: "pair-reply-links-", t });
+  hub.store.createArtifact({
     id: "reply-links",
     title: "Reply Links",
     kind: "html",
     content: "<h1>Reply links</h1><p>Target page.</p>",
   });
-
-  const thread = server.store.createThread("reply-links", {
+  const thread = hub.store.createThread("reply-links", {
     revision: 1,
     anchor: { type: "page" },
     author: "reviewer",
     text: "How do I open the new page?",
   });
-  server.store.addThreadMessage("reply-links", thread.id, {
+  hub.store.addThreadMessage("reply-links", thread.id, {
     author: "agent",
     text: "Open [the new page](/a/reply-links).",
   });
-  server.store.addThreadMessage("reply-links", thread.id, {
+  hub.store.addThreadMessage("reply-links", thread.id, {
     author: "agent",
     html: '<a id="hub-link" href="/a/reply-links">Open in a new tab</a>',
   });
-
   return {
-    origin: new URL(server.url).origin,
-    url: `${server.url}/a/reply-links#thread=${encodeURIComponent(thread.id)}`,
+    origin: new URL(hub.url).origin,
+    url: `${hub.url}/a/reply-links#thread=${encodeURIComponent(thread.id)}`,
   };
 }
 
@@ -47,22 +41,21 @@ for (const [engineName, engine] of [
 ] as const) {
   void test(`${engineName}: hub links in agent replies open usable hub pages`, async (t) => {
     const { origin, url } = await setupThreadWithLinks(t);
-    const browser = await engine.launch({ headless: true });
-    t.after(async () => {
-      await browser.close();
+    const opened = await openOverlayPage(t, {
+      engine,
+      url,
+      contextOptions: { viewport: { width: 1280, height: 860 } },
+      waitUntil: "domcontentloaded",
+      waitForDock: false,
     });
-    const page = await browser.newPage({
-      viewport: { width: 1280, height: 860 },
-    });
-    await page.goto(url, { waitUntil: "domcontentloaded" });
+    if (!opened) return;
+    const { page } = opened;
 
     const markdownLink = page.locator(".popover a", {
       hasText: "the new page",
     });
     await markdownLink.waitFor({ timeout: 10_000 });
-    await waitForSurfaceSettled(
-      page.locator("#__pair_overlay_host__ .popover"),
-    );
+    await waitForSurfaceSettled(overlay(page, ".popover"));
     assert.equal(await markdownLink.getAttribute("href"), "/a/reply-links");
 
     const frameLink = page

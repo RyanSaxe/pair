@@ -1,38 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import type { TestContext } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createPairServer } from "@ryansaxe/pair-server";
-import { COMPONENTS_RESOURCE_URI, createPairMcpServer } from "../src/index.ts";
-
-async function connectClient(t: TestContext): Promise<Client> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-reference-"));
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(rootDir, "state"),
-    configDir: path.join(rootDir, "config"),
-    heartbeatMs: 0,
-  });
-  await hub.listen();
-  const server = createPairMcpServer({ hub });
-  const client = new Client({ name: "reference-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  t.after(async () => {
-    await client.close();
-    await server.close();
-    await hub.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return client;
-}
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { connectMcpClient } from "../../../tests/helpers/mcp.ts";
+import { COMPONENTS_RESOURCE_URI } from "../src/index.ts";
 
 async function callTool(
   client: Client,
@@ -47,7 +17,10 @@ async function callTool(
 }
 
 void test("get_component_reference without a component returns the list and the full resource text, with no session-package coupling", async (t) => {
-  const client = await connectClient(t);
+  const { client } = await connectMcpClient(t, {
+    hubOptions: { prefix: "pair-mcp-reference-" },
+    clientName: "reference-test",
+  });
   const { isError, text } = await callTool(
     client,
     "get_component_reference",
@@ -67,7 +40,10 @@ void test("get_component_reference without a component returns the list and the 
 });
 
 void test("get_component_reference returns one component in any case with its props, examples, and craft rules", async (t) => {
-  const client = await connectClient(t);
+  const { client } = await connectMcpClient(t, {
+    hubOptions: { prefix: "pair-mcp-reference-" },
+    clientName: "reference-test",
+  });
   const diagram = await callTool(client, "get_component_reference", {
     component: "diagram",
   });
@@ -90,7 +66,10 @@ void test("get_component_reference returns one component in any case with its pr
 });
 
 void test("get_component_reference rejects an unknown component and lists every real @/ui export", async (t) => {
-  const client = await connectClient(t);
+  const { client } = await connectMcpClient(t, {
+    hubOptions: { prefix: "pair-mcp-reference-" },
+    clientName: "reference-test",
+  });
   const unknown = await callTool(client, "get_component_reference", {
     component: "Carousel",
   });
@@ -115,7 +94,10 @@ void test("get_component_reference rejects an unknown component and lists every 
 });
 
 void test("every agent finds get_component_reference from the server instructions and the artifact tools", async (t) => {
-  const client = await connectClient(t);
+  const { client } = await connectMcpClient(t, {
+    hubOptions: { prefix: "pair-mcp-reference-" },
+    clientName: "reference-test",
+  });
   assert.match(client.getInstructions() ?? "", /get_component_reference/);
   const { tools } = await client.listTools();
   for (const name of ["create_artifact", "update_artifact"]) {

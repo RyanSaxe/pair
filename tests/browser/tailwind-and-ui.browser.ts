@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
-import { startTestHub } from "./test-hub.ts";
+import {
+  assertNoHorizontalOverflow,
+  launchBrowserOrSkip,
+  openOverlayPage,
+  startTestHub,
+} from "./test-hub.ts";
 
 const FRAGMENT_HTML = `
 <div id="tw-grid" class="bg-card grid grid-cols-2 gap-4 p-6">
@@ -17,24 +22,14 @@ const WIDE_TABLE_FRAGMENT_HTML = `
   <table id="wide-bare-table">
     <thead>
       <tr>
-        <th>Service</th>
-        <th>Region</th>
-        <th>Cluster</th>
-        <th>Throughput</th>
-        <th>p50 Latency</th>
-        <th>p95 Latency</th>
-        <th>p99 Latency</th>
+        <th>Service</th><th>Region</th><th>Cluster</th><th>Throughput</th>
+        <th>p50 Latency</th><th>p95 Latency</th><th>p99 Latency</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <td>gateway-edge-primary</td>
-        <td>us-east-1</td>
-        <td>prod-blue-01</td>
-        <td>48,200 req/s</td>
-        <td>12.4 ms</td>
-        <td>34.8 ms</td>
-        <td>89.2 ms</td>
+        <td>gateway-edge-primary</td><td>us-east-1</td><td>prod-blue-01</td>
+        <td>48,200 req/s</td><td>12.4 ms</td><td>34.8 ms</td><td>89.2 ms</td>
       </tr>
     </tbody>
   </table>
@@ -46,28 +41,14 @@ const FULL_DOC_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <title>Zero Reset Full Doc</title>
-  <style>
-    h1 { font-size: 42px; }
-  </style>
+  <style>h1 { font-size: 42px; }</style>
 </head>
-<body>
-  <h1 id="custom-h1" class="p-6">Author Styled Heading</h1>
-</body>
+<body><h1 id="custom-h1" class="p-6">Author Styled Heading</h1></body>
 </html>`;
 
 const TSX_RADIX_AND_TW = `
 import { useState } from "react";
-import {
-  Button,
-  Card,
-  DataTable,
-  Dialog,
-  Input,
-  Page,
-  Section,
-  Select,
-  Switch,
-} from "@/ui";
+import { Button, Card, DataTable, Dialog, Input, Page, Section, Select, Switch } from "@/ui";
 
 const ROWS = [
   { id: "r1", name: "Tailwind JIT", status: "Ready", ms: 2 },
@@ -95,12 +76,7 @@ export default function TailwindRadixDemo() {
             />
           </div>
           <div className="mt-4 flex items-center gap-4">
-            <Switch
-              id="demo-switch"
-              label="Auto-refresh"
-              checked={enabled}
-              onCheckedChange={setEnabled}
-            />
+            <Switch id="demo-switch" label="Auto-refresh" checked={enabled} onCheckedChange={setEnabled} />
             <span id="switch-state">{enabled ? "ON" : "OFF"}</span>
             <Dialog
               trigger={<Button variant="primary">Open Modal</Button>}
@@ -130,9 +106,9 @@ export default function TailwindRadixDemo() {
 }
 `;
 
-async function setupBrowserHub(t: TestContext): Promise<{
-  readonly url: string;
-}> {
+async function setupBrowserHub(
+  t: TestContext,
+): Promise<{ readonly url: string }> {
   const { hub, sessions } = await startTestHub({
     prefix: "pair-tw-browser-",
     withPairPlugin: true,
@@ -140,12 +116,7 @@ async function setupBrowserHub(t: TestContext): Promise<{
   });
   assert.ok(sessions);
 
-  const artifacts: ReadonlyArray<{
-    id: string;
-    title: string;
-    kind: "html" | "tsx";
-    content: string;
-  }> = [
+  for (const body of [
     {
       id: "frag-tw",
       title: "Fragment TW",
@@ -170,8 +141,7 @@ async function setupBrowserHub(t: TestContext): Promise<{
       kind: "html",
       content: WIDE_TABLE_FRAGMENT_HTML,
     },
-  ];
-  for (const body of artifacts) {
+  ] as const) {
     hub.store.createArtifact(body);
   }
 
@@ -209,239 +179,203 @@ async function setupBrowserHub(t: TestContext): Promise<{
       },
     ],
   });
-
   return { url: hub.url };
 }
 
 void test("Chrome for Testing: Tailwind v4 fragments (light/dark), full-doc zero reset, TSX Radix + Card override, touch input zoom, and pair SPA CSS swap", async (t) => {
   const { url } = await setupBrowserHub(t);
-  const browser = await chromium.launch({ headless: true });
-  t.after(async () => {
-    await browser.close();
-  });
+  const browser = await launchBrowserOrSkip(t, chromium);
+  if (!browser) return;
 
-  // 1. HTML fragment in light mode and dark mode
-  const lightCtx = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
-    colorScheme: "light",
-  });
-  const lightPage = await lightCtx.newPage();
-  const lightErrors: string[] = [];
-  lightPage.on("pageerror", (err) => lightErrors.push(err.message));
-  lightPage.on("console", (msg) => {
-    if (msg.type() === "error") lightErrors.push(msg.text());
-  });
+  const withPage = async (
+    opts: Parameters<typeof browser.newContext>[0],
+    targetUrl: string,
+    fn: (
+      page: import("playwright-core").Page,
+      errors: string[],
+    ) => Promise<void>,
+  ) => {
+    const ctx = await browser.newContext(opts);
+    try {
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+      await page.goto(targetUrl, { waitUntil: "load" });
+      await fn(page, errors);
+    } finally {
+      await ctx.close();
+    }
+  };
+  const desktop = { viewport: { width: 1280, height: 860 } };
 
-  await lightPage.goto(`${url}/a/frag-tw`, { waitUntil: "load" });
-  const lightMetrics = await lightPage.evaluate(() => {
-    const grid = document.getElementById("tw-grid");
-    const cellA = document.getElementById("tw-cell-a");
-    if (!grid || !cellA) return null;
-    const gs = getComputedStyle(grid);
-    const cs = getComputedStyle(cellA);
-    return {
-      display: gs.display,
-      cols: gs.gridTemplateColumns.split(" ").filter(Boolean).length,
-      gap: gs.gap,
-      padding: gs.padding,
-      bg: gs.backgroundColor,
-      color: cs.color,
-    };
-  });
-  assert.ok(lightMetrics);
-  assert.equal(lightMetrics.display, "grid");
-  assert.equal(lightMetrics.cols, 2);
-  assert.equal(lightMetrics.gap, "16px");
-  assert.equal(lightMetrics.padding, "24px");
-  assert.equal(lightMetrics.bg, "rgb(248, 249, 251)");
-  assert.notEqual(lightMetrics.color, "rgb(255, 255, 255)");
-  assert.deepEqual(lightErrors, []);
-  await lightCtx.close();
+  // 1. HTML fragment in light and dark mode
+  await withPage(
+    { ...desktop, colorScheme: "light" },
+    `${url}/a/frag-tw`,
+    async (page, errors) => {
+      const m = await page.evaluate(() => {
+        const grid = document.getElementById("tw-grid");
+        const cellA = document.getElementById("tw-cell-a");
+        if (!grid || !cellA) return null;
+        const gs = getComputedStyle(grid);
+        return {
+          display: gs.display,
+          cols: gs.gridTemplateColumns.split(" ").filter(Boolean).length,
+          gap: gs.gap,
+          padding: gs.padding,
+          bg: gs.backgroundColor,
+          color: getComputedStyle(cellA).color,
+        };
+      });
+      assert.ok(m);
+      assert.equal(m.display, "grid");
+      assert.equal(m.cols, 2);
+      assert.equal(m.gap, "16px");
+      assert.equal(m.padding, "24px");
+      assert.equal(m.bg, "rgb(248, 249, 251)");
+      assert.notEqual(m.color, "rgb(255, 255, 255)");
+      assert.deepEqual(errors, []);
+    },
+  );
 
-  const darkCtx = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
-    colorScheme: "dark",
-  });
-  const darkPage = await darkCtx.newPage();
-  await darkPage.goto(`${url}/a/frag-tw`, { waitUntil: "load" });
-  const darkMetrics = await darkPage.evaluate(() => {
-    const grid = document.getElementById("tw-grid");
-    const cellA = document.getElementById("tw-cell-a");
-    if (!grid || !cellA) return null;
-    return {
-      bg: getComputedStyle(grid).backgroundColor,
-      color: getComputedStyle(cellA).color,
-    };
-  });
-  assert.ok(darkMetrics);
-  assert.equal(darkMetrics.bg, "rgb(30, 30, 46)");
-  assert.equal(darkMetrics.color, "rgb(255, 255, 255)");
-  await darkCtx.close();
+  await withPage(
+    { ...desktop, colorScheme: "dark" },
+    `${url}/a/frag-tw`,
+    async (page) => {
+      const darkMetrics = await page.evaluate(() => {
+        const grid = document.getElementById("tw-grid");
+        const cellA = document.getElementById("tw-cell-a");
+        return grid && cellA
+          ? {
+              bg: getComputedStyle(grid).backgroundColor,
+              color: getComputedStyle(cellA).color,
+            }
+          : null;
+      });
+      assert.deepEqual(darkMetrics, {
+        bg: "rgb(30, 30, 46)",
+        color: "rgb(255, 255, 255)",
+      });
+    },
+  );
 
   // 2. Full HTML doc preserves author h1 { font-size: 42px } AND applies Tailwind p-6
-  const fullCtx = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
+  await withPage(desktop, `${url}/a/full-tw`, async (page) => {
+    const fullMetrics = await page.evaluate(() => {
+      const h1 = document.getElementById("custom-h1");
+      if (!h1) return null;
+      const cs = getComputedStyle(h1);
+      return {
+        fontSize: cs.fontSize,
+        padding: cs.padding,
+        hasAuthorClass:
+          document.documentElement.classList.contains("author-doc"),
+        preset: document.documentElement.dataset.themePreset,
+      };
+    });
+    assert.deepEqual(fullMetrics, {
+      fontSize: "42px",
+      padding: "24px",
+      hasAuthorClass: true,
+      preset: "catppuccin",
+    });
   });
-  const fullPage = await fullCtx.newPage();
-  await fullPage.goto(`${url}/a/full-tw`, { waitUntil: "load" });
-  const fullMetrics = await fullPage.evaluate(() => {
-    const h1 = document.getElementById("custom-h1");
-    if (!h1) return null;
-    const cs = getComputedStyle(h1);
-    return {
-      fontSize: cs.fontSize,
-      padding: cs.padding,
-      hasAuthorClass: document.documentElement.classList.contains("author-doc"),
-      preset: document.documentElement.dataset.themePreset,
-    };
-  });
-  assert.ok(fullMetrics);
-  assert.equal(fullMetrics.fontSize, "42px");
-  assert.equal(fullMetrics.padding, "24px");
-  assert.equal(fullMetrics.hasAuthorClass, true);
-  assert.equal(fullMetrics.preset, "catppuccin");
-  await fullCtx.close();
 
   // 3. TSX artifact with Radix Dialog/Select/Switch + DataTable + Input + Card p-8 override
-  const tsxCtx = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
-    colorScheme: "light",
-  });
-  const tsxPage = await tsxCtx.newPage();
-  const tsxErrors: string[] = [];
-  tsxPage.on("pageerror", (err) => tsxErrors.push(err.message));
-  tsxPage.on("console", (msg) => {
-    if (msg.type() === "error") tsxErrors.push(msg.text());
-  });
+  await withPage(
+    { ...desktop, colorScheme: "light" },
+    `${url}/a/tsx-radix`,
+    async (page, errors) => {
+      await page.waitForSelector("#demo-input");
+      await page.waitForSelector("#demo-switch");
+      assert.equal(
+        await page
+          .locator(".pk-card")
+          .first()
+          .evaluate((el) => getComputedStyle(el).padding),
+        "32px",
+      );
+      assert.equal(await page.locator("#switch-state").textContent(), "OFF");
+      await page.locator("#demo-switch").click();
+      assert.equal(await page.locator("#switch-state").textContent(), "ON");
+      assert.equal(
+        await page.locator("#demo-switch").getAttribute("aria-checked"),
+        "true",
+      );
 
-  await tsxPage.goto(`${url}/a/tsx-radix`, { waitUntil: "load" });
-  await tsxPage.waitForSelector("#demo-input");
-  await tsxPage.waitForSelector("#demo-switch");
+      await page.getByRole("button", { name: "Open Modal" }).click();
+      await page.waitForSelector('[role="dialog"]');
+      assert.equal(
+        await page.locator("#dialog-body-text").textContent(),
+        "Dialog body rendered cleanly.",
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForSelector('[role="dialog"]', { state: "detached" });
 
-  // Card with className="p-8" computes 32px padding over .pk-card default
-  const cardPadding = await tsxPage.evaluate(() => {
-    const card = document.querySelector(".pk-card");
-    return card ? getComputedStyle(card).padding : null;
-  });
-  assert.equal(cardPadding, "32px");
-
-  // Toggle Radix Switch
-  assert.equal(await tsxPage.locator("#switch-state").textContent(), "OFF");
-  await tsxPage.locator("#demo-switch").click();
-  assert.equal(await tsxPage.locator("#switch-state").textContent(), "ON");
-  assert.equal(
-    await tsxPage.locator("#demo-switch").getAttribute("aria-checked"),
-    "true",
+      const tableText = (await page.locator("table").textContent()) ?? "";
+      assert.match(tableText, /Tailwind JIT/);
+      assert.match(tableText, /Radix Primitives/);
+      assert.deepEqual(errors, []);
+    },
   );
 
-  // Open Radix Dialog on click
-  await tsxPage.getByRole("button", { name: "Open Modal" }).click();
-  await tsxPage.waitForSelector('[role="dialog"]');
-  const dialogText = await tsxPage.locator("#dialog-body-text").textContent();
-  assert.equal(dialogText, "Dialog body rendered cleanly.");
-  await tsxPage.keyboard.press("Escape");
-  await tsxPage.waitForSelector('[role="dialog"]', { state: "detached" });
+  // 4. Touch/mobile viewport keeps Input & DataTable search >= 16px and wide bare <table> within 375px
+  await withPage(
+    { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true },
+    `${url}/a/tsx-radix`,
+    async (page) => {
+      await page.waitForSelector("#demo-input");
+      await page.waitForSelector(".pk-table-search");
+      const inputFontPx = await page
+        .locator("#demo-input")
+        .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+      const tableSearchFontPx = await page
+        .locator(".pk-table-search")
+        .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+      assert.ok(inputFontPx >= 16);
+      assert.ok(tableSearchFontPx >= 16);
 
-  // DataTable rendered both rows
-  const tableText = await tsxPage.locator("table").textContent();
-  assert.match(tableText ?? "", /Tailwind JIT/);
-  assert.match(tableText ?? "", /Radix Primitives/);
-  assert.deepEqual(
-    tsxErrors,
-    [],
-    `Console/page errors: ${tsxErrors.join("; ")}`,
+      await page.goto(`${url}/a/wide-table-frag`, { waitUntil: "load" });
+      await assertNoHorizontalOverflow(page, "wide-table-frag 375px");
+    },
   );
-  await tsxCtx.close();
-
-  // 4. Touch/mobile viewport keeps Input & DataTable search font-size >= 16px
-  //    and prevents wide bare <table> HTML fragments from overflowing 375px
-  const touchCtx = await browser.newContext({
-    viewport: { width: 375, height: 812 },
-    hasTouch: true,
-    isMobile: true,
-  });
-  const touchPage = await touchCtx.newPage();
-  await touchPage.goto(`${url}/a/tsx-radix`, { waitUntil: "load" });
-  await touchPage.waitForSelector("#demo-input");
-  await touchPage.waitForSelector(".pk-table-search");
-  const touchFonts = await touchPage.evaluate(() => {
-    const input = document.getElementById("demo-input");
-    const search = document.querySelector(".pk-table-search");
-    return {
-      inputFontPx: input
-        ? Number.parseFloat(getComputedStyle(input).fontSize)
-        : 0,
-      tableSearchFontPx: search
-        ? Number.parseFloat(getComputedStyle(search).fontSize)
-        : 0,
-    };
-  });
-  assert.ok(
-    touchFonts.inputFontPx >= 16,
-    `Expected touch Input font-size >= 16px, got ${touchFonts.inputFontPx}px`,
-  );
-  assert.ok(
-    touchFonts.tableSearchFontPx >= 16,
-    `Expected DataTable search font-size >= 16px, got ${touchFonts.tableSearchFontPx}px`,
-  );
-
-  await touchPage.goto(`${url}/a/wide-table-frag`, { waitUntil: "load" });
-  const wideTableMobile = await touchPage.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth,
-  }));
-  assert.ok(
-    wideTableMobile.scrollWidth <= wideTableMobile.innerWidth,
-    `Expected wide bare table fragment not to overflow 375px (${wideTableMobile.scrollWidth} > ${wideTableMobile.innerWidth})`,
-  );
-  await touchCtx.close();
 
   // 5. pair session SPA navigation swaps #__pair_tw__ dynamically
-  const spaCtx = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
+  await withPage(desktop, `${url}/s/spa-tw/p/p1`, async (page) => {
+    assert.equal(
+      await page
+        .locator("#spa-box-1")
+        .evaluate((el) => getComputedStyle(el).padding),
+      "24px",
+    );
+    await page.locator('.pair-nav-item[data-page-id="p2"]').click();
+    await page.waitForSelector("#spa-box-2");
+    assert.equal(
+      await page
+        .locator("#spa-box-2")
+        .evaluate((el) => getComputedStyle(el).padding),
+      "40px",
+    );
   });
-  const spaPage = await spaCtx.newPage();
-  await spaPage.goto(`${url}/s/spa-tw/p/p1`, { waitUntil: "load" });
-  const pad1 = await spaPage.evaluate(() => {
-    const el = document.getElementById("spa-box-1");
-    return el ? getComputedStyle(el).padding : null;
-  });
-  assert.equal(pad1, "24px");
-  await spaPage.locator('.pair-nav-item[data-page-id="p2"]').click();
-  await spaPage.waitForSelector("#spa-box-2");
-  const pad2 = await spaPage.evaluate(() => {
-    const el = document.getElementById("spa-box-2");
-    return el ? getComputedStyle(el).padding : null;
-  });
-  assert.equal(pad2, "40px");
-  await spaCtx.close();
 });
 
 void test("Playwright WebKit (375px touch): TSX Radix + Tailwind Input >= 16px with zero errors", async (t) => {
   const { url } = await setupBrowserHub(t);
-
-  let browser;
-  try {
-    browser = await webkit.launch({ headless: true });
-  } catch (err) {
-    if (process.env.CI) throw err;
-    t.skip("Playwright WebKit is not installed locally");
-    return;
-  }
-  t.after(async () => {
-    await browser.close();
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: `${url}/a/tsx-radix`,
+    contextOptions: {
+      viewport: { width: 375, height: 812 },
+      hasTouch: true,
+      colorScheme: "dark",
+    },
+    waitForDock: false,
   });
-
-  const context = await browser.newContext({
-    viewport: { width: 375, height: 812 },
-    hasTouch: true,
-    colorScheme: "dark",
-  });
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-
-  await page.goto(`${url}/a/tsx-radix`, { waitUntil: "load" });
+  if (!opened) return;
+  const { page, errors } = opened;
   await page.waitForSelector("#demo-input");
   await page.waitForSelector(".pk-table-search");
   const metrics = await page.evaluate(() => {
@@ -466,8 +400,8 @@ void test("Playwright WebKit (375px touch): TSX Radix + Tailwind Input >= 16px w
 
 void test("WebKit phone keeps the previous page during rapid switches and restores both scroll positions", async (t) => {
   const { url } = await setupBrowserHub(t);
-  const browser = await webkit.launch();
-  t.after(() => browser.close());
+  const browser = await launchBrowserOrSkip(t, webkit);
+  if (!browser) return;
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -476,7 +410,7 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
   page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(url + "/s/spa-tw/p/p1");
+  await page.goto(`${url}/s/spa-tw/p/p1`);
   const goTo = (id: string) =>
     page.locator(`.pair-nav-item[data-page-id="${id}"]`).tap();
   const slow = Promise.withResolvers<void>();
@@ -501,7 +435,8 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
   assert.ok(await page.locator("#spa-box-1").isVisible());
   imports.resolve();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 0);
+  const readScrollY = () => page.evaluate(() => Math.round(window.scrollY));
+  assert.equal(await readScrollY(), 0);
   await page.evaluate(() => window.scrollTo(0, 940));
   await page.locator('[data-act="action:pair-sidebar"]').tap();
   await goTo("p1");
@@ -509,25 +444,28 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
   await page.evaluate(() => window.scrollTo(0, 1280));
   await page.goBack();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 940);
+  assert.equal(await readScrollY(), 940);
   await page.goBack();
   await page.locator("#spa-box-1").waitFor();
-  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 620);
+  assert.equal(await readScrollY(), 620);
   await page.goForward();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 940);
+  assert.equal(await readScrollY(), 940);
   await page.goForward();
   await page.locator("#spa-box-1").waitFor();
-  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 1280);
+  assert.equal(await readScrollY(), 1280);
   assert.deepEqual(errors, []);
 });
 
 void test("Diagram renders Mermaid as SVG and explains a missing source on an untyped TSX page", async (t) => {
   const { url } = await setupBrowserHub(t);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  await page.goto(url + "/s/spa-tw/p/p3");
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${url}/s/spa-tw/p/p3`,
+    waitForDock: false,
+  });
+  if (!opened) return;
+  const { page } = opened;
   const figures = page.locator('figure[data-diagram="mermaid"]');
   await figures.first().locator("svg").first().waitFor();
   assert.match(await figures.first().innerText(), /Browser/);

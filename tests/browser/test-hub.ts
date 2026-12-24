@@ -1,8 +1,16 @@
+import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import type { Browser, BrowserType } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserContextOptions,
+  BrowserType,
+  Locator,
+  Page,
+} from "playwright-core";
 import {
   PairSessionStore,
   createPairPlugin,
@@ -10,6 +18,16 @@ import {
 import type { PairPluginHandle } from "../../packages/pair/src/index.ts";
 import { createPairServer } from "../../packages/server/src/index.ts";
 import type { PairServerHandle } from "../../packages/server/src/index.ts";
+import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
+
+export const OVERLAY_HOST = "#__pair_overlay_host__";
+
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 export interface StartTestHubOptions {
   readonly prefix?: string;
@@ -111,4 +129,103 @@ export async function launchBrowserOrSkip(
     t.skip(`${label ?? engine.name()} is not installed locally`);
     return null;
   }
+}
+
+export function overlay(page: Page, selector: string): Locator {
+  return page.locator(`${OVERLAY_HOST} ${selector}`);
+}
+
+export async function settledBox(surface: Locator): Promise<Box> {
+  await waitForSurfaceSettled(surface);
+  const box = await surface.boundingBox();
+  assert.ok(box);
+  return box;
+}
+
+export function assertNear(
+  actual: number,
+  expected: number,
+  label: string,
+): void {
+  assert.ok(
+    Math.abs(actual - expected) <= 2,
+    `${label}: expected about ${expected}, got ${actual}`,
+  );
+}
+
+export async function dragBetween(
+  handle: Locator,
+  by: { readonly x: number; readonly y: number },
+): Promise<void> {
+  const box = await handle.boundingBox();
+  assert.ok(box);
+  const { mouse } = handle.page();
+  const startX = box.x + box.width / 2;
+  const startY = box.y + box.height / 2;
+  await mouse.move(startX, startY);
+  await mouse.down();
+  await mouse.move(startX + by.x / 2, startY + by.y / 2);
+  await mouse.move(startX + by.x, startY + by.y);
+  await mouse.up();
+}
+
+export async function waitOverlaySettled(page: Page): Promise<void> {
+  await waitForFrames(page, 3);
+  await page.evaluate(async () => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    if (!sr) return;
+    await Promise.allSettled(sr.getAnimations().map((a) => a.finished));
+  });
+}
+
+export async function assertNoHorizontalOverflow(
+  page: Page,
+  label = "viewport",
+): Promise<void> {
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  assert.ok(
+    scrollWidth <= innerWidth + 1,
+    `${label}: horizontal overflow scrollWidth=${scrollWidth} > innerWidth=${innerWidth}`,
+  );
+}
+
+export interface OpenOverlayPageOptions {
+  readonly engine: BrowserType;
+  readonly url: string;
+  readonly contextOptions?: BrowserContextOptions;
+  readonly waitUntil?: "load" | "domcontentloaded" | "networkidle";
+  readonly waitForDock?: boolean;
+  readonly collectConsoleErrors?: boolean;
+}
+
+export interface OpenedOverlayPage {
+  readonly browser: Browser;
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly errors: string[];
+}
+
+export async function openOverlayPage(
+  t: TestContext,
+  options: OpenOverlayPageOptions,
+): Promise<OpenedOverlayPage | null> {
+  const browser = await launchBrowserOrSkip(t, options.engine);
+  if (!browser) return null;
+  const context = await browser.newContext(options.contextOptions);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  if (options.collectConsoleErrors) {
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+  }
+  await page.goto(options.url, { waitUntil: options.waitUntil ?? "load" });
+  if (options.waitForDock !== false) {
+    await overlay(page, ".dock").waitFor({ state: "visible", timeout: 15_000 });
+  }
+  return { browser, context, page, errors };
 }

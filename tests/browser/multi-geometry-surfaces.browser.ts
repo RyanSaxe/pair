@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import { updateTargetStatus } from "../../packages/server/src/index.ts";
+import { makeLiveLease } from "../helpers/hub.ts";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
 import {
-  updateTargetStatus,
-  type PairServerHandle,
-} from "../../packages/server/src/index.ts";
-import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
-import { startTestHub } from "./test-hub.ts";
+  assertNoHorizontalOverflow,
+  launchBrowserOrSkip,
+  overlay,
+  startTestHub,
+  waitOverlaySettled,
+} from "./test-hub.ts";
 
 interface GeometrySpec {
   readonly id: string;
@@ -31,69 +36,36 @@ interface SurfaceSpec {
   readonly primarySel: string;
 }
 
+const makeGeo = (
+  id: string,
+  engine: "chromium" | "webkit",
+  dims: readonly [
+    width: number,
+    height: number,
+    touch: boolean,
+    kbHeight: number | null,
+    kbOffsetTop: number,
+    checkToolbarShift?: boolean,
+  ],
+): GeometrySpec => ({
+  id,
+  engine,
+  width: dims[0],
+  height: dims[1],
+  hasTouch: dims[2],
+  isMobile: dims[2],
+  kbHeight: dims[3],
+  kbOffsetTop: dims[4],
+  checkToolbarShift: dims[5],
+});
+
 const GEOMETRIES: readonly GeometrySpec[] = [
-  {
-    id: "desktop-1280x800",
-    engine: "chromium",
-    width: 1280,
-    height: 800,
-    hasTouch: false,
-    isMobile: false,
-    kbHeight: null,
-    kbOffsetTop: 0,
-  },
-  {
-    id: "phone-portrait-390x844",
-    engine: "webkit",
-    width: 390,
-    height: 844,
-    hasTouch: true,
-    isMobile: true,
-    kbHeight: 360,
-    kbOffsetTop: 48,
-  },
-  {
-    id: "phone-landscape-844x390",
-    engine: "webkit",
-    width: 844,
-    height: 390,
-    hasTouch: true,
-    isMobile: true,
-    kbHeight: 175,
-    kbOffsetTop: 32,
-  },
-  {
-    id: "foldable-720x540",
-    engine: "chromium",
-    width: 720,
-    height: 540,
-    hasTouch: true,
-    isMobile: true,
-    kbHeight: 220,
-    kbOffsetTop: 48,
-    checkToolbarShift: true,
-  },
-  {
-    id: "foldable-820x600",
-    engine: "chromium",
-    width: 820,
-    height: 600,
-    hasTouch: true,
-    isMobile: true,
-    kbHeight: 220,
-    kbOffsetTop: 48,
-    checkToolbarShift: true,
-  },
-  {
-    id: "ipad-landscape-1024x768",
-    engine: "webkit",
-    width: 1024,
-    height: 768,
-    hasTouch: true,
-    isMobile: true,
-    kbHeight: 360,
-    kbOffsetTop: 48,
-  },
+  makeGeo("desktop-1280x800", "chromium", [1280, 800, false, null, 0]),
+  makeGeo("phone-portrait-390x844", "webkit", [390, 844, true, 360, 48]),
+  makeGeo("phone-landscape-844x390", "webkit", [844, 390, true, 175, 32]),
+  makeGeo("foldable-720x540", "chromium", [720, 540, true, 220, 48, true]),
+  makeGeo("foldable-820x600", "chromium", [820, 600, true, 220, 48, true]),
+  makeGeo("ipad-landscape-1024x768", "webkit", [1024, 768, true, 360, 48]),
 ];
 
 const OVERLAY_SURFACES: readonly SurfaceSpec[] = [
@@ -154,17 +126,12 @@ interface BoxRect {
   readonly left: number;
   readonly right: number;
   readonly bottom: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 interface VVState {
   readonly top: number;
-  readonly left: number;
-  readonly width: number;
   readonly height: number;
   readonly innerWidth: number;
-  readonly innerHeight: number;
 }
 
 interface SurfaceCheckResult {
@@ -173,154 +140,135 @@ interface SurfaceCheckResult {
   readonly vv: VVState;
 }
 
-async function setupHub(): Promise<{
-  hub: PairServerHandle;
-  hubUrl: string;
-  sessionId: string;
-  close: () => Promise<void>;
-}> {
-  const { hub, close } = await startTestHub({
+async function setupHub(t: TestContext) {
+  const { hub } = await startTestHub({
     prefix: "pair-v1-multi-geo-",
     withPairPlugin: true,
+    t,
   });
-
   const tools = createToolHandlers({ hub });
   const sessionId = "geo-audit";
-  const lease = {
+  const lease = makeLiveLease("Claude Code", {
     holderId: "agent-geo",
-    cli: "Claude Code",
-    startedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-  };
+    ttlMs: 3600_000,
+  });
 
-  try {
-    await tools.create_artifact({
-      id: "embedded-proto",
-      title: "Embedded Prototype Frame",
-      kind: "html",
-      content:
-        '<!doctype html><html><body><p id="inner-proto">Nested prototype</p></body></html>',
-      namespace: "artifact",
-    });
-    const overviewWithIframe = `${OVERVIEW_HTML}\n<iframe id="geo-embedded-frame" src="/a/embedded-proto" style="width:100%;height:120px;border:0"></iframe>`;
+  await tools.create_artifact({
+    id: "embedded-proto",
+    title: "Embedded Prototype Frame",
+    kind: "html",
+    content:
+      '<!doctype html><html><body><p id="inner-proto">Nested prototype</p></body></html>',
+    namespace: "artifact",
+  });
+  const overviewWithIframe = `${OVERVIEW_HTML}\n<iframe id="geo-embedded-frame" src="/a/embedded-proto" style="width:100%;height:120px;border:0"></iframe>`;
 
-    await tools.create_collection({
-      id: sessionId,
-      title: "Multi-Geometry Audit",
-      providerId: "pair",
-      namespace: "pair",
-      lease,
-      metadata: {
-        phase: "iterate",
-        proposals: [
-          {
-            id: "prop-viewport",
-            title: "Unify visualViewport surface bounds",
-            delivers: "Drive every modal, popover, and dock from one source.",
-            state: "open",
-          },
-          {
-            id: "prop-dock",
-            title: "Publish dock clearance CSS variables",
-            delivers:
-              "Keep host cards clear of the floating dock at every width.",
-            state: "here",
-          },
-        ],
+  await tools.create_collection({
+    id: sessionId,
+    title: "Multi-Geometry Audit",
+    providerId: "pair",
+    namespace: "pair",
+    lease,
+    metadata: {
+      phase: "iterate",
+      proposals: [
+        {
+          id: "prop-viewport",
+          title: "Unify visualViewport surface bounds",
+          delivers: "Drive every modal, popover, and dock from one source.",
+          state: "open",
+        },
+        {
+          id: "prop-dock",
+          title: "Publish dock clearance CSS variables",
+          delivers:
+            "Keep host cards clear of the floating dock at every width.",
+          state: "here",
+        },
+      ],
+    },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: overviewWithIframe,
       },
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          kind: "html",
-          content: overviewWithIframe,
-        },
-        {
-          id: "details",
-          title: "Details",
-          kind: "html",
-          content: "<article><h1>Details</h1><p>Second page.</p></article>",
-        },
-      ],
-    });
+      {
+        id: "details",
+        title: "Details",
+        kind: "html",
+        content: "<article><h1>Details</h1><p>Second page.</p></article>",
+      },
+    ],
+  });
 
-    await tools.update_collection({
-      collectionId: sessionId,
-      round: 2,
-      metadata: { allowNewRound: true },
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          kind: "html",
-          content: `${overviewWithIframe}\n<!-- round 2 -->`,
-        },
-        {
-          id: "details",
-          title: "Details",
-          kind: "html",
-          content:
-            "<article><h1>Details v2</h1><p>Second page updated.</p></article>",
-        },
-      ],
-    });
+  await tools.update_collection({
+    collectionId: sessionId,
+    round: 2,
+    metadata: { allowNewRound: true },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: `${overviewWithIframe}\n<!-- round 2 -->`,
+      },
+      {
+        id: "details",
+        title: "Details",
+        kind: "html",
+        content:
+          "<article><h1>Details v2</h1><p>Second page updated.</p></article>",
+      },
+    ],
+  });
 
-    hub.store.createThread(sessionId, {
+  hub.store.createThread(sessionId, {
+    anchor: {
+      type: "element",
+      selector: "#geo-para",
+      route: `/s/${sessionId}/p/overview`,
+      pageId: "overview",
+    },
+    text: "Verify mark clamping and modal pin isolation.",
+  });
+  hub.store.createThread(sessionId, {
+    anchor: {
+      type: "region",
+      selector: "#geo-region",
+      rect: { x: 0.02, y: 0.1, width: 1.35, height: 4.5 },
+      route: `/s/${sessionId}/p/overview`,
+      pageId: "overview",
+      label: "Wide desktop region",
+    },
+    text: "Oversized desktop region mark must not cause horizontal overflow.",
+  });
+  hub.store.createThread(sessionId, {
+    anchor: {
+      type: "element",
+      selector: ".pair-work-head",
+      route: `/s/${sessionId}/work`,
+    },
+    text: "Work header pin for menu-isolation check.",
+  });
+
+  await fetch(`${hub.url}/__pair/api/artifacts/${sessionId}/notes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
       anchor: {
-        type: "element",
+        kind: "element",
         selector: "#geo-para",
+        label: "Overview paragraph",
         route: `/s/${sessionId}/p/overview`,
         pageId: "overview",
       },
-      text: "Verify mark clamping and modal pin isolation.",
-    });
-    hub.store.createThread(sessionId, {
-      anchor: {
-        type: "region",
-        selector: "#geo-region",
-        rect: { x: 0.02, y: 0.1, width: 1.35, height: 4.5 },
-        route: `/s/${sessionId}/p/overview`,
-        pageId: "overview",
-        label: "Wide desktop region",
-      },
-      text: "Oversized desktop region mark must not cause horizontal overflow.",
-    });
-    hub.store.createThread(sessionId, {
-      anchor: {
-        type: "element",
-        selector: ".pair-work-head",
-        route: `/s/${sessionId}/work`,
-      },
-      text: "Work header pin for menu-isolation check.",
-    });
-
-    await fetch(`${hub.url}/__pair/api/artifacts/${sessionId}/notes`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        anchor: {
-          kind: "element",
-          selector: "#geo-para",
-          label: "Overview paragraph",
-          route: `/s/${sessionId}/p/overview`,
-          pageId: "overview",
-        },
-        text: "Draft note to populate SendPopover.",
-      }),
-    });
-
-    hub.indexDb.rebuild();
-  } catch (err) {
-    await close();
-    throw err;
-  }
-
-  return {
-    hub,
-    hubUrl: hub.url,
-    sessionId,
-    close,
-  };
+      text: "Draft note to populate SendPopover.",
+    }),
+  });
+  hub.indexDb.rebuild();
+  return { hub, hubUrl: hub.url, sessionId };
 }
 
 async function installVVShim(context: BrowserContext): Promise<void> {
@@ -339,11 +287,7 @@ async function installVVShim(context: BrowserContext): Promise<void> {
       vv.dispatchEvent(new Event("scroll"));
     });
     const proto: unknown = Object.getPrototypeOf(vv);
-    const props: ReadonlyArray<"height" | "offsetTop"> = [
-      "height",
-      "offsetTop",
-    ];
-    for (const prop of props) {
+    for (const prop of ["height", "offsetTop"] as const) {
       const desc =
         proto && typeof proto === "object"
           ? Object.getOwnPropertyDescriptor(proto, prop)
@@ -361,54 +305,22 @@ async function installVVShim(context: BrowserContext): Promise<void> {
 
 async function setSimulatedVV(
   page: Page,
-  height: number,
-  offsetTop = 0,
+  vv: { readonly height: number; readonly offsetTop?: number } | null,
 ): Promise<void> {
-  await page.evaluate(
-    ({ h, top }) => {
-      const fn: unknown = Reflect.get(window, "pairSimVV");
-      if (typeof fn === "function") {
-        fn(h, top);
-      }
-    },
-    { h: height, top: offsetTop },
-  );
-  await waitSettle(page);
-}
-
-async function clearSimulatedVV(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const fn: unknown = Reflect.get(window, "pairClearVV");
+  await page.evaluate((next) => {
+    const fn: unknown = Reflect.get(window, next ? "pairSimVV" : "pairClearVV");
     if (typeof fn === "function") {
-      fn();
+      if (next) fn(next.height, next.offsetTop ?? 0);
+      else fn();
     }
-  });
-  await waitSettle(page);
-}
-
-async function waitSettle(page: Page): Promise<void> {
-  await waitForFrames(page, 3);
-  await page.evaluate(async () => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    if (!sr) return;
-    await Promise.allSettled(
-      sr.getAnimations().map((animation) => animation.finished),
-    );
-  });
+  }, vv);
+  await waitOverlaySettled(page);
 }
 
 async function gotoOverlayPage(page: Page, url: string): Promise<void> {
   await page.goto(url, { waitUntil: "load" });
-  await page.waitForFunction(
-    () =>
-      Boolean(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector(".dock"),
-      ),
-    { timeout: 10_000 },
-  );
-  await waitSettle(page);
+  await overlay(page, ".dock").waitFor({ state: "visible", timeout: 10_000 });
+  await waitOverlaySettled(page);
 }
 
 async function clickDockItem(
@@ -421,74 +333,60 @@ async function clickDockItem(
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
       if (!sr) return false;
       const needle = query.toLowerCase();
-      const buttons = [...sr.querySelectorAll<HTMLElement>(".dock button")];
+      const match = (btn: HTMLElement) =>
+        (btn.getAttribute("aria-label") ?? "").toLowerCase().includes(needle) ||
+        (btn.textContent ?? "").toLowerCase().includes(needle);
       const direct =
-        buttons.find((btn) => {
-          const aria = (btn.getAttribute("aria-label") ?? "").toLowerCase();
-          const text = (btn.textContent ?? "").toLowerCase();
-          return aria.includes(needle) || text.includes(needle);
-        }) ?? (fallback ? sr.querySelector<HTMLElement>(fallback) : null);
+        [...sr.querySelectorAll<HTMLElement>(".dock button")].find(match) ??
+        (fallback ? sr.querySelector<HTMLElement>(fallback) : null);
       if (direct && direct.getBoundingClientRect().width > 0) {
         direct.click();
         return true;
       }
-      const more = sr.querySelector<HTMLElement>(
+      sr.querySelector<HTMLElement>(
         '.dock button[aria-label="More dock actions"]',
-      );
-      if (!more) return false;
-      more.click();
+      )?.click();
       return false;
     },
     { query: labelQuery, fallback: fallbackSelector ?? "" },
   );
 
   if (!clicked) {
-    await page
-      .locator("#__pair_overlay_host__ .dock-overflow-menu")
-      .waitFor({ state: "visible" });
+    await overlay(page, ".dock-overflow-menu").waitFor({ state: "visible" });
     const overflowClicked = await page.evaluate((query) => {
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-      if (!sr) return false;
       const needle = query.toLowerCase();
-      const items = [
-        ...sr.querySelectorAll<HTMLElement>(".dock-overflow-menu button"),
-      ];
-      const item = items.find((btn) => {
-        const aria = (btn.getAttribute("aria-label") ?? "").toLowerCase();
-        const text = (btn.textContent ?? "").toLowerCase();
-        return aria.includes(needle) || text.includes(needle);
-      });
+      const item = [
+        ...(sr?.querySelectorAll<HTMLElement>(".dock-overflow-menu button") ??
+          []),
+      ].find(
+        (btn) =>
+          (btn.getAttribute("aria-label") ?? "")
+            .toLowerCase()
+            .includes(needle) ||
+          (btn.textContent ?? "").toLowerCase().includes(needle),
+      );
       if (!item) return false;
       item.click();
       return true;
     }, labelQuery);
-    assert.ok(
-      overflowClicked,
-      `Expected dock action matching "${labelQuery}" in dock or overflow menu`,
-    );
+    assert.ok(overflowClicked, `Expected dock action "${labelQuery}"`);
   }
-  await waitSettle(page);
+  await waitOverlaySettled(page);
 }
 
 async function measureBox(
   page: Page,
   selector: string,
 ): Promise<BoxRect | null> {
-  return page.evaluate((sel) => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const el = sr?.querySelector(sel);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return null;
-    return {
-      top: r.top,
-      left: r.left,
-      right: r.right,
-      bottom: r.bottom,
-      width: r.width,
-      height: r.height,
-    };
-  }, selector);
+  const box = await overlay(page, selector).first().boundingBox();
+  if (!box || box.width <= 0 || box.height <= 0) return null;
+  return {
+    top: box.y,
+    left: box.x,
+    right: box.x + box.width,
+    bottom: box.y + box.height,
+  };
 }
 
 async function measureSurface(
@@ -496,9 +394,7 @@ async function measureSurface(
   surfaceSelector: string,
   primarySelector: string,
 ): Promise<SurfaceCheckResult> {
-  await waitForSurfaceSettled(
-    page.locator(`#__pair_overlay_host__ ${surfaceSelector}`).first(),
-  );
+  await waitForSurfaceSettled(overlay(page, surfaceSelector).first());
   const [rect, primaryRect, vv] = await Promise.all([
     measureBox(page, surfaceSelector),
     measureBox(page, primarySelector),
@@ -506,11 +402,8 @@ async function measureSurface(
       const vp = window.visualViewport;
       return {
         top: vp ? Math.max(0, vp.offsetTop) : 0,
-        left: vp ? Math.max(0, vp.offsetLeft) : 0,
-        width: vp ? vp.width : window.innerWidth,
         height: vp ? vp.height : window.innerHeight,
         innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
       };
     }),
   ]);
@@ -527,24 +420,59 @@ function assertInsideVisualViewport(
   const vvBottom = res.vv.top + res.vv.height;
   assert.ok(
     res.rect.top >= vvTop - tol,
-    `${label}: top ${res.rect.top} above visualViewport top ${vvTop}`,
+    `${label}: top ${res.rect.top} < ${vvTop}`,
   );
   assert.ok(
     res.rect.bottom <= vvBottom + tol,
-    `${label}: bottom ${res.rect.bottom} below visualViewport bottom ${vvBottom}`,
+    `${label}: bottom ${res.rect.bottom} > ${vvBottom}`,
   );
   assert.ok(res.rect.left >= -tol, `${label}: left ${res.rect.left} < 0`);
   assert.ok(
     res.rect.right <= res.vv.innerWidth + tol,
-    `${label}: right ${res.rect.right} > innerWidth ${res.vv.innerWidth}`,
+    `${label}: right ${res.rect.right} > ${res.vv.innerWidth}`,
   );
   if (res.primaryRect) {
     assert.ok(
       res.primaryRect.top >= vvTop - tol &&
         res.primaryRect.bottom <= vvBottom + tol,
-      `${label}: primary control [${res.primaryRect.top}, ${res.primaryRect.bottom}] outside visualViewport [${vvTop}, ${vvBottom}]`,
+      `${label}: primary control outside visualViewport [${vvTop}, ${vvBottom}]`,
     );
   }
+}
+
+async function verifyDrawerCanvasAndHeight(
+  page: Page,
+  geo: GeometrySpec,
+): Promise<void> {
+  const bgParity = await page.evaluate(() => {
+    const app = document.querySelector(".pair-app");
+    return {
+      htmlBg: getComputedStyle(document.documentElement).backgroundColor,
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+      appBg: app ? getComputedStyle(app).backgroundColor : "",
+    };
+  });
+  assert.equal(bgParity.bodyBg, bgParity.appBg);
+  assert.equal(bgParity.htmlBg, bgParity.appBg);
+
+  await clickDockItem(page, "Toggle sidebar");
+  const drawer = await page.evaluate(() => {
+    const rail = document.querySelector(".pair-rail");
+    const nav = document.querySelector(".pair-nav");
+    const items = [...document.querySelectorAll(".pair-nav-item")].filter(
+      (el) => el.getBoundingClientRect().height > 0,
+    ).length;
+    return {
+      railHeight: rail?.getBoundingClientRect().height ?? 0,
+      navHeight: nav?.getBoundingClientRect().height ?? 0,
+      items,
+      innerHeight: window.innerHeight,
+    };
+  });
+  assert.ok(drawer.railHeight >= drawer.innerHeight - 2);
+  assert.ok(drawer.navHeight >= 120 && drawer.items >= 2);
+  await page.click(".pair-scrim", { position: { x: geo.width - 20, y: 20 } });
+  await waitOverlaySettled(page);
 }
 
 async function verifyGeometry(
@@ -561,120 +489,54 @@ async function verifyGeometry(
     await installVVShim(context);
     const page = await context.newPage();
     await gotoOverlayPage(page, overviewUrl);
-
-    const overflow = await page.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-    }));
-    assert.ok(
-      overflow.scrollWidth <= overflow.innerWidth + 1,
-      `${geo.id}: horizontal overflow scrollWidth=${overflow.scrollWidth} > innerWidth=${overflow.innerWidth}`,
-    );
+    await assertNoHorizontalOverflow(page, geo.id);
 
     if (geo.checkToolbarShift) {
       const readSlots = () =>
-        page.evaluate(() => {
-          const sr = document.getElementById(
-            "__pair_overlay_host__",
-          )?.shadowRoot;
-          return sr?.querySelectorAll(".dock .dock-items > button").length ?? 0;
-        });
+        overlay(page, ".dock .dock-items > button").count();
       const beforeSlots = await readSlots();
-      await setSimulatedVV(page, geo.height - 95, 0);
+      await setSimulatedVV(page, { height: geo.height - 95, offsetTop: 0 });
       const afterSlots = await readSlots();
-      await clearSimulatedVV(page);
-      assert.equal(
-        afterSlots,
-        beforeSlots,
-        `${geo.id}: dock slot count changed from ${beforeSlots} to ${afterSlots} on -95px toolbar shift`,
-      );
+      await setSimulatedVV(page, null);
+      assert.equal(afterSlots, beforeSlots, `${geo.id}: dock slot shift`);
     }
 
-    // Drawer geometries (<= 820px or short coarse landscape): full-bleed canvas color & full-height drawer
     if (geo.width <= 820 || (geo.hasTouch && geo.height <= 500)) {
-      const bgParity = await page.evaluate(() => {
-        const app = document.querySelector(".pair-app");
-        return {
-          htmlBg: getComputedStyle(document.documentElement).backgroundColor,
-          bodyBg: getComputedStyle(document.body).backgroundColor,
-          appBg: app ? getComputedStyle(app).backgroundColor : "",
-        };
-      });
-      assert.equal(
-        bgParity.bodyBg,
-        bgParity.appBg,
-        `${geo.id}: body background (${bgParity.bodyBg}) must match .pair-app (${bgParity.appBg}) with zero bottom color seam`,
-      );
-      assert.equal(
-        bgParity.htmlBg,
-        bgParity.appBg,
-        `${geo.id}: html background (${bgParity.htmlBg}) must match .pair-app (${bgParity.appBg}) with zero bottom color seam`,
-      );
-
-      await clickDockItem(page, "Toggle sidebar");
-      await waitSettle(page);
-      const drawer = await page.evaluate(() => {
-        const rail = document.querySelector(".pair-rail");
-        const nav = document.querySelector(".pair-nav");
-        const items = [...document.querySelectorAll(".pair-nav-item")].filter(
-          (el) => el.getBoundingClientRect().height > 0,
-        ).length;
-        return {
-          railHeight: rail?.getBoundingClientRect().height ?? 0,
-          navHeight: nav?.getBoundingClientRect().height ?? 0,
-          items,
-          innerHeight: window.innerHeight,
-        };
-      });
-      assert.ok(
-        drawer.railHeight >= drawer.innerHeight - 2,
-        `${geo.id}: open sidebar drawer collapsed to ${drawer.railHeight}px (expected >= ${drawer.innerHeight - 2}px)`,
-      );
-      assert.ok(
-        drawer.navHeight >= 120 && drawer.items >= 2,
-        `${geo.id}: open sidebar nav collapsed (${JSON.stringify(drawer)})`,
-      );
-      await page.click(".pair-scrim", {
-        position: { x: geo.width - 20, y: 20 },
-      });
-      await waitSettle(page);
+      await verifyDrawerCanvasAndHeight(page, geo);
     }
 
     for (const s of OVERLAY_SURFACES) {
       await clickDockItem(page, s.action, s.fallback);
       if (s.afterOpenSel) {
-        await page.locator(`#__pair_overlay_host__ ${s.afterOpenSel}`).click();
-        await waitSettle(page);
+        await overlay(page, s.afterOpenSel).click();
+        await waitOverlaySettled(page);
       }
       if (geo.kbHeight !== null) {
-        await setSimulatedVV(page, geo.kbHeight, geo.kbOffsetTop);
+        await setSimulatedVV(page, {
+          height: geo.kbHeight,
+          offsetTop: geo.kbOffsetTop,
+        });
       }
       const res = await measureSurface(page, s.surfaceSel, s.primarySel);
       assertInsideVisualViewport(`${geo.id}/${s.name}`, res);
-      if (geo.kbHeight !== null) {
-        await clearSimulatedVV(page);
-      }
+      if (geo.kbHeight !== null) await setSimulatedVV(page, null);
       await page.keyboard.press("Escape");
-      await page
-        .locator(`#__pair_overlay_host__ ${s.surfaceSel}`)
-        .waitFor({ state: "detached" });
-      await waitSettle(page);
+      await overlay(page, s.surfaceSel).waitFor({ state: "detached" });
+      await waitOverlaySettled(page);
     }
   } finally {
     await context.close();
   }
 }
 
-interface WorkClearanceSpec {
-  readonly label: string;
-  readonly width: number;
-  readonly height: number;
-  readonly workUrl: string;
-}
-
 async function verifyWorkDockNoPageShift(
   browser: Browser,
-  spec: WorkClearanceSpec,
+  spec: {
+    readonly label: string;
+    readonly width: number;
+    readonly height: number;
+    readonly workUrl: string;
+  },
 ): Promise<void> {
   const ctx = await browser.newContext({
     viewport: { width: spec.width, height: spec.height },
@@ -684,36 +546,20 @@ async function verifyWorkDockNoPageShift(
   try {
     const page = await ctx.newPage();
     await gotoOverlayPage(page, spec.workUrl);
-    const readDoc = (): Promise<string> =>
-      page.evaluate(() => {
-        const doc = document.querySelector(".pair-doc");
-        if (!doc) throw new Error("missing .pair-doc");
+    const readDoc = () =>
+      page.locator(".pair-doc").evaluate((doc) => {
         const r = doc.getBoundingClientRect();
         const cs = getComputedStyle(doc);
         return `${Math.round(r.width)}:${Math.round(r.left)}:${cs.paddingLeft}:${cs.paddingRight}:${cs.paddingBottom}`;
       });
     const before = await readDoc();
-    await page.evaluate(() => {
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector<HTMLButtonElement>(".dock .grip")
-        ?.click();
-    });
-    await page
-      .locator("#__pair_overlay_host__ .dock.min:not(.folding)")
-      .waitFor();
-    await waitSettle(page);
+    await overlay(page, ".dock .grip").click();
+    await overlay(page, ".dock.min:not(.folding)").waitFor();
+    await waitOverlaySettled(page);
     assert.equal(await readDoc(), before, `${spec.label}: fold shifted doc`);
-    await page.evaluate(() => {
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector<HTMLElement>(".dock.min .grip")
-        ?.click();
-    });
-    await page
-      .locator("#__pair_overlay_host__ .dock:not(.min):not(.folding)")
-      .waitFor();
-    await waitSettle(page);
+    await overlay(page, ".dock.min .grip").click();
+    await overlay(page, ".dock:not(.min):not(.folding)").waitFor();
+    await waitOverlaySettled(page);
     assert.equal(await readDoc(), before, `${spec.label}: unfold shifted doc`);
   } finally {
     await ctx.close();
@@ -721,269 +567,183 @@ async function verifyWorkDockNoPageShift(
 }
 
 async function countVisiblePins(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    if (!sr) return 0;
-    return [...sr.querySelectorAll(".ov-pin, .mark-corner-trigger")].filter(
-      (el) => {
+  return overlay(page, ".ov-pin, .mark-corner-trigger").evaluateAll(
+    (els) =>
+      els.filter((el) => {
         const r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0;
-      },
-    ).length;
-  });
+      }).length,
+  );
 }
 
-void test("multi-geometry overlay surfaces, visualViewport keyboard bounds, and dock stability", async () => {
-  const { hubUrl, sessionId, close } = await setupHub();
-  const browsers = {
-    chromium: await chromium.launch(),
-    webkit: await webkit.launch(),
-  };
+void test("multi-geometry overlay surfaces, visualViewport keyboard bounds, and dock stability", async (t) => {
+  const { hubUrl, sessionId } = await setupHub(t);
+  const chrome = await launchBrowserOrSkip(t, chromium);
+  const wk = await launchBrowserOrSkip(t, webkit);
+  if (!chrome || !wk) return;
+  const browsers = { chromium: chrome, webkit: wk };
 
-  try {
-    const overviewUrl = `${hubUrl}/s/${sessionId}/p/overview`;
-    for (const geo of GEOMETRIES) {
-      await verifyGeometry(browsers[geo.engine], geo, overviewUrl);
-    }
-  } finally {
-    await browsers.chromium.close();
-    await browsers.webkit.close();
-    await close();
+  const overviewUrl = `${hubUrl}/s/${sessionId}/p/overview`;
+  for (const geo of GEOMETRIES) {
+    await verifyGeometry(browsers[geo.engine], geo, overviewUrl);
   }
 });
 
-void test("Pair shell geometry-driven dock clearance, short-landscape drawer, and modal-aware PinsLayer", async () => {
-  const { hub, hubUrl, sessionId, close } = await setupHub();
-  const browsers = {
-    chromium: await chromium.launch(),
-    webkit: await webkit.launch(),
-  };
+void test("Pair shell geometry-driven dock clearance, short-landscape drawer, and modal-aware PinsLayer", async (t) => {
+  const { hub, hubUrl, sessionId } = await setupHub(t);
+  const chrome = await launchBrowserOrSkip(t, chromium);
+  const wk = await launchBrowserOrSkip(t, webkit);
+  if (!chrome || !wk) return;
 
-  try {
-    const workUrl = `${hubUrl}/s/${sessionId}/work`;
-    const overviewUrl = `${hubUrl}/s/${sessionId}/p/overview`;
+  const workUrl = `${hubUrl}/s/${sessionId}/work`;
+  const overviewUrl = `${hubUrl}/s/${sessionId}/p/overview`;
 
-    await verifyWorkDockNoPageShift(browsers.chromium, {
-      label: "foldable-720x540",
-      width: 720,
-      height: 540,
-      workUrl,
-    });
-    await verifyWorkDockNoPageShift(browsers.webkit, {
-      label: "ipad-1024x768",
-      width: 1024,
-      height: 768,
-      workUrl,
-    });
+  await verifyWorkDockNoPageShift(chrome, {
+    label: "foldable-720x540",
+    width: 720,
+    height: 540,
+    workUrl,
+  });
+  await verifyWorkDockNoPageShift(wk, {
+    label: "ipad-1024x768",
+    width: 1024,
+    height: 768,
+    workUrl,
+  });
 
-    // Short landscape touch (844x390 WebKit) defaults sidebar rail to drawer mode
-    const landscapeCtx = await browsers.webkit.newContext({
-      viewport: { width: 844, height: 390 },
-      hasTouch: true,
-      isMobile: true,
-    });
-    try {
-      const page = await landscapeCtx.newPage();
-      await gotoOverlayPage(page, workUrl);
-      const layout = await page.evaluate(() => {
-        const rail = document.querySelector(".pair-rail");
-        const doc = document.querySelector(".pair-doc");
-        const railRect = rail?.getBoundingClientRect();
-        const docRect = doc?.getBoundingClientRect();
-        return {
-          railHiddenOffCanvas: !railRect || railRect.right <= 2,
-          docWidth: docRect?.width ?? 0,
-          innerWidth: window.innerWidth,
-        };
-      });
-      assert.equal(
-        layout.railHiddenOffCanvas,
-        true,
-        `844x390 landscape should default rail to off-canvas drawer: ${JSON.stringify(layout)}`,
-      );
-      assert.ok(
-        layout.docWidth >= layout.innerWidth * 0.85,
-        `844x390 landscape doc should not be squeezed by rail: ${JSON.stringify(layout)}`,
-      );
-    } finally {
-      await landscapeCtx.close();
-    }
+  // Short landscape touch (844x390 WebKit) defaults sidebar rail to off-canvas drawer
+  const landscapeCtx = await wk.newContext({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const landscapePage = await landscapeCtx.newPage();
+  await gotoOverlayPage(landscapePage, workUrl);
+  const layout = await landscapePage.evaluate(() => {
+    const railRect = document
+      .querySelector(".pair-rail")
+      ?.getBoundingClientRect();
+    const docRect = document
+      .querySelector(".pair-doc")
+      ?.getBoundingClientRect();
+    return {
+      railHiddenOffCanvas: !railRect || railRect.right <= 2,
+      docWidth: docRect?.width ?? 0,
+      innerWidth: window.innerWidth,
+    };
+  });
+  assert.equal(layout.railHiddenOffCanvas, true);
+  assert.ok(layout.docWidth >= layout.innerWidth * 0.85);
+  await landscapeCtx.close();
 
-    // Modal-aware PinsLayer hides background pins behind <dialog:modal> and .pair-prop-menu
-    const desktopCtx = await browsers.chromium.newContext({
-      viewport: { width: 1280, height: 800 },
-    });
-    try {
-      const page = await desktopCtx.newPage();
-      // Sidebar unseen-page badge stays visible even when desktop sidebar is open,
-      // and clears as each new page is visited
-      await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/agreed`);
-      const badgeBefore = await page.evaluate(() => {
-        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-        const btn = sr?.querySelector('[data-act="action:pair-sidebar"]');
-        return btn?.querySelector(".bell-cnt")?.textContent?.trim() ?? "";
-      });
-      assert.equal(
-        badgeBefore,
-        "2",
-        `Expected sidebar dock badge "2" for two unseen pages, got "${badgeBefore}"`,
-      );
+  // Desktop: sidebar unseen badge, past-round Top-Edge Console, run drawer, ceiling retract, iframe & modal-aware PinsLayer
+  const desktopCtx = await chrome.newContext({
+    viewport: { width: 1280, height: 800 },
+  });
+  const page = await desktopCtx.newPage();
 
-      // Past-round view uses Unified Top-Edge Console with zero layout shift
-      await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/r/1/p/overview`);
-      const readHeadingTop = (): Promise<number> =>
-        page.evaluate(
-          () =>
-            document.querySelector(".pair-doc h1")?.getBoundingClientRect()
-              .top ?? -1,
-        );
-      const pastState = await page.evaluate(() => {
-        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-        const tec = sr?.querySelector(".tec");
-        return {
-          hasBoxedBanner:
-            document.querySelector(".pair-past-round-banner") !== null,
-          hasLegacyPill: sr ? sr.querySelector(".status-pill") !== null : false,
-          consoleText: tec ? (tec.textContent ?? "") : "",
-        };
-      });
-      assert.equal(pastState.hasBoxedBanner, false);
-      assert.equal(pastState.hasLegacyPill, false);
-      assert.match(pastState.consoleText, /Round 1 · Read only/);
-      assert.match(pastState.consoleText, /Round 2/);
-      const baselineHeadingTop = await readHeadingTop();
+  await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/agreed`);
+  assert.equal(
+    (
+      await overlay(
+        page,
+        '[data-act="action:pair-sidebar"] .bell-cnt',
+      ).textContent()
+    )?.trim(),
+    "2",
+  );
 
-      // Expanded single-run drawer renders one timeline, never clips, and never shifts page layout
-      updateTargetStatus(hub, sessionId, {
-        runId: "main",
-        label: "Verification run",
-        state: "running",
-        text: "Checking a long status message that must wrap cleanly inside the Top-Edge Console without clipping past the border",
-      });
-      const toggleRunBtn = page.locator(
-        '#__pair_overlay_host__ button[aria-label="Toggle run list"]',
-      );
-      await toggleRunBtn.waitFor({ state: "visible" });
-      await toggleRunBtn.click();
-      await page
-        .locator("#__pair_overlay_host__ .tec-drawer")
-        .waitFor({ state: "visible" });
-      const drawerCheck = await page.evaluate(() => {
-        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-        const drawer = sr?.querySelector(".tec-drawer");
-        const tec = sr?.querySelector(".tec");
-        const textEl = sr?.querySelector(".tec-tl-text");
-        if (!sr || !drawer || !tec || !textEl) {
-          return { timelineCount: 0, scrollOverflow: 99, textClipsRight: true };
-        }
-        return {
-          timelineCount: sr.querySelectorAll(".tec-tl").length,
-          scrollOverflow: drawer.scrollWidth - drawer.clientWidth,
-          textClipsRight:
-            textEl.getBoundingClientRect().right >
-            tec.getBoundingClientRect().right + 1,
-        };
-      });
-      assert.equal(drawerCheck.timelineCount, 1);
-      assert.ok(drawerCheck.scrollOverflow <= 1);
-      assert.equal(drawerCheck.textClipsRight, false);
-      assert.equal(await readHeadingTop(), baselineHeadingTop);
-      updateTargetStatus(hub, sessionId, {
-        runId: "main",
-        state: "done",
-        text: "Done",
-      });
-      await page
-        .locator('#__pair_overlay_host__ .tec[data-idle="true"]')
-        .waitFor({ state: "visible" });
+  await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/r/1/p/overview`);
+  const readHeadingTop = () =>
+    page
+      .locator(".pair-doc h1")
+      .evaluate((el) => el.getBoundingClientRect().top);
+  assert.equal(await page.locator(".pair-past-round-banner").count(), 0);
+  assert.equal(await overlay(page, ".status-pill").count(), 0);
+  const consoleText = (await overlay(page, ".tec").textContent()) ?? "";
+  assert.match(consoleText, /Round 1 · Read only/);
+  assert.match(consoleText, /Round 2/);
+  const baselineHeadingTop = await readHeadingTop();
 
-      // Ceiling retract and expand never shift host page layout
-      await page
-        .locator(
-          '#__pair_overlay_host__ button[aria-label="Retract status console"]',
-        )
-        .click();
-      await page
-        .locator("#__pair_overlay_host__ .tec.is-tucked")
-        .waitFor({ state: "visible" });
-      await waitSettle(page);
-      assert.equal(await readHeadingTop(), baselineHeadingTop);
-      await page
-        .locator(
-          '#__pair_overlay_host__ button[aria-label="Expand status console"]',
-        )
-        .click();
-      await page
-        .locator("#__pair_overlay_host__ .tec:not(.is-tucked)")
-        .waitFor({ state: "visible" });
-      await waitSettle(page);
-      assert.equal(await readHeadingTop(), baselineHeadingTop);
+  // Expanded single-run drawer renders one timeline without clipping or layout shift
+  updateTargetStatus(hub, sessionId, {
+    runId: "main",
+    label: "Verification run",
+    state: "running",
+    text: "Checking a long status message that must wrap cleanly inside the Top-Edge Console without clipping past the border",
+  });
+  await overlay(page, 'button[aria-label="Toggle run list"]').click();
+  await overlay(page, ".tec-drawer").waitFor({ state: "visible" });
+  const drawerCheck = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const drawer = sr?.querySelector(".tec-drawer");
+    const tec = sr?.querySelector(".tec");
+    const textEl = sr?.querySelector(".tec-tl-text");
+    if (!sr || !drawer || !tec || !textEl) return null;
+    return {
+      timelineCount: sr.querySelectorAll(".tec-tl").length,
+      scrollOverflow: drawer.scrollWidth - drawer.clientWidth,
+      textClipsRight:
+        textEl.getBoundingClientRect().right >
+        tec.getBoundingClientRect().right + 1,
+    };
+  });
+  assert.ok(drawerCheck);
+  assert.equal(drawerCheck.timelineCount, 1);
+  assert.ok(drawerCheck.scrollOverflow <= 1);
+  assert.equal(drawerCheck.textClipsRight, false);
+  assert.equal(await readHeadingTop(), baselineHeadingTop);
 
-      await gotoOverlayPage(page, overviewUrl);
-      const initialPins = await countVisiblePins(page);
-      assert.ok(
-        initialPins >= 1,
-        `Expected visible pins on overview, got ${initialPins}`,
-      );
+  updateTargetStatus(hub, sessionId, {
+    runId: "main",
+    state: "done",
+    text: "Done",
+  });
+  await overlay(page, '.tec[data-idle="true"]').waitFor({ state: "visible" });
 
-      // Nested Pair artifact iframe must not double-mount a second overlay host
-      const frame = page.frameLocator("#geo-embedded-frame");
-      await frame.locator("#inner-proto").waitFor({ state: "visible" });
-      await waitSettle(page);
-      assert.equal(
-        await frame.locator("#__pair_overlay_host__").count(),
-        0,
-        "Embedded Pair artifact iframe must not double-mount #__pair_overlay_host__",
-      );
+  // Ceiling retract and expand never shift host page layout
+  await overlay(page, 'button[aria-label="Retract status console"]').click();
+  await overlay(page, ".tec.is-tucked").waitFor({ state: "visible" });
+  await waitOverlaySettled(page);
+  assert.equal(await readHeadingTop(), baselineHeadingTop);
+  await overlay(page, 'button[aria-label="Expand status console"]').click();
+  await overlay(page, ".tec:not(.is-tucked)").waitFor({ state: "visible" });
+  await waitOverlaySettled(page);
+  assert.equal(await readHeadingTop(), baselineHeadingTop);
 
-      await page.evaluate(() => {
-        const dlg = document.getElementById("geo-native-modal");
-        if (dlg instanceof HTMLDialogElement) dlg.showModal();
-      });
-      await waitSettle(page);
-      assert.equal(
-        await countVisiblePins(page),
-        0,
-        "Background pins must be hidden while native showModal() dialog is open",
-      );
+  // Embedded iframe never double-mounts overlay; showModal() & .pair-prop-menu hide background pins
+  await gotoOverlayPage(page, overviewUrl);
+  assert.ok((await countVisiblePins(page)) >= 1);
+  const frame = page.frameLocator("#geo-embedded-frame");
+  await frame.locator("#inner-proto").waitFor({ state: "visible" });
+  await waitOverlaySettled(page);
+  assert.equal(await frame.locator("#__pair_overlay_host__").count(), 0);
 
-      await page.evaluate(() => {
-        const dlg = document.getElementById("geo-native-modal");
-        if (dlg instanceof HTMLDialogElement) dlg.close();
-      });
-      await waitSettle(page);
-      assert.ok(
-        (await countVisiblePins(page)) >= 1,
-        "Pins must reappear after native dialog closes",
-      );
+  await page.evaluate(() => {
+    const dlg = document.getElementById("geo-native-modal");
+    if (dlg instanceof HTMLDialogElement) dlg.showModal();
+  });
+  await waitOverlaySettled(page);
+  assert.equal(await countVisiblePins(page), 0);
 
-      await gotoOverlayPage(page, workUrl);
-      const proposedTab = page.locator('[data-work-tab-btn="proposed"]');
-      await proposedTab.click();
-      await waitSettle(page);
-      const workPins = await countVisiblePins(page);
-      assert.ok(workPins >= 1, `Expected visible pin on Work, got ${workPins}`);
+  await page.evaluate(() => {
+    const dlg = document.getElementById("geo-native-modal");
+    if (dlg instanceof HTMLDialogElement) dlg.close();
+  });
+  await waitOverlaySettled(page);
+  assert.ok((await countVisiblePins(page)) >= 1);
 
-      await page.click('[data-proposal-menu-toggle="1"]');
-      await waitSettle(page);
-      assert.equal(
-        await countVisiblePins(page),
-        0,
-        "Background pins must be hidden while .pair-prop-menu is open",
-      );
+  await gotoOverlayPage(page, workUrl);
+  await page.locator('[data-work-tab-btn="proposed"]').click();
+  await waitOverlaySettled(page);
+  assert.ok((await countVisiblePins(page)) >= 1);
 
-      await page.keyboard.press("Escape");
-      await waitSettle(page);
-      assert.ok(
-        (await countVisiblePins(page)) >= 1,
-        "Pins must reappear after .pair-prop-menu closes",
-      );
-    } finally {
-      await desktopCtx.close();
-    }
-  } finally {
-    await browsers.chromium.close();
-    await browsers.webkit.close();
-    await close();
-  }
+  await page.click('[data-proposal-menu-toggle="1"]');
+  await waitOverlaySettled(page);
+  assert.equal(await countVisiblePins(page), 0);
+
+  await page.keyboard.press("Escape");
+  await waitOverlaySettled(page);
+  assert.ok((await countVisiblePins(page)) >= 1);
+  await desktopCtx.close();
 });

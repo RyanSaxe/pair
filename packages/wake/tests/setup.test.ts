@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { createTempDir } from "../../../tests/helpers/hub.ts";
 import {
   DEFAULT_PAIR_CODEX_RULE,
   DEFAULT_WAKE_HOOK_COMMAND,
@@ -30,15 +29,12 @@ async function readJson(filePath: string): Promise<Record<string, unknown>> {
 async function seedAllSixClisWithUnrelatedHooks(
   homeDir: string,
 ): Promise<void> {
-  // 1. Antigravity (.gemini/config/hooks.json) with unrelated byor + rex hooks
   await writeJson(path.join(homeDir, ".gemini", "config", "hooks.json"), {
     byor: { PreToolUse: [{ type: "command", command: "byor check" }] },
     "pushover-notify": {
       Stop: [{ type: "command", command: "pushover-notify" }],
     },
   });
-
-  // 2. Claude Code (.claude/settings.json) with unrelated settings & SessionStart hook
   await writeJson(path.join(homeDir, ".claude", "settings.json"), {
     model: "opus",
     hooks: {
@@ -48,8 +44,6 @@ async function seedAllSixClisWithUnrelatedHooks(
       PreToolUse: [{ hooks: [{ type: "command", command: "byor hook" }] }],
     },
   });
-
-  // 3. Codex (.codex/hooks.json) with unrelated SessionStart hook
   await writeJson(path.join(homeDir, ".codex", "hooks.json"), {
     hooks: {
       SessionStart: [
@@ -57,20 +51,14 @@ async function seedAllSixClisWithUnrelatedHooks(
       ],
     },
   });
-
-  // 4. Copilot (.copilot/hooks/byor.json untouched)
   await writeJson(path.join(homeDir, ".copilot", "hooks", "byor.json"), {
     version: 1,
     hooks: { preToolUse: [{ type: "command", bash: "byor check" }] },
   });
-
-  // 5. OpenCode (.config/opencode/opencode.json) with unrelated plugin & setting
   await writeJson(path.join(homeDir, ".config", "opencode", "opencode.json"), {
     theme: "dark",
     plugin: ["/opt/custom/other-plugin.js"],
   });
-
-  // 6. Pi (.pi/agent/settings.json) with unrelated package & setting
   await writeJson(path.join(homeDir, ".pi", "agent", "settings.json"), {
     defaultModel: "claude",
     packages: ["/opt/custom/other-ext.js"],
@@ -101,27 +89,28 @@ async function assertAllSixConfigsPreservedAndInstalled(
   assert.equal(claudeHooks.SessionStart.length, 2);
 
   const codex = await readJson(path.join(homeDir, ".codex", "hooks.json"));
-  const codexHooks = z
-    .object({ SessionStart: z.array(z.unknown()) })
-    .parse(codex.hooks);
-  assert.equal(codexHooks.SessionStart.length, 2);
+  assert.equal(
+    z.object({ SessionStart: z.array(z.unknown()) }).parse(codex.hooks)
+      .SessionStart.length,
+    2,
+  );
   const codexRules = await fs.readFile(
     path.join(homeDir, ".codex", "rules", "pair.rules"),
     "utf8",
   );
   assert.ok(codexRules.includes(DEFAULT_PAIR_CODEX_RULE));
 
-  const copilotPair = await readJson(
-    path.join(homeDir, ".copilot", "hooks", "pair.json"),
-  );
-  assert.deepEqual(copilotPair, {
-    version: 1,
-    hooks: {
-      sessionStart: [
-        { type: "command", bash: DEFAULT_WAKE_HOOK_COMMAND, timeoutSec: 30 },
-      ],
+  assert.deepEqual(
+    await readJson(path.join(homeDir, ".copilot", "hooks", "pair.json")),
+    {
+      version: 1,
+      hooks: {
+        sessionStart: [
+          { type: "command", bash: DEFAULT_WAKE_HOOK_COMMAND, timeoutSec: 30 },
+        ],
+      },
     },
-  });
+  );
   assert.ok(
     await readJson(path.join(homeDir, ".copilot", "hooks", "byor.json")),
   );
@@ -148,64 +137,42 @@ async function assertAllSixConfigsPreservedAndInstalled(
 }
 
 void test("setupWakeHooks installs all 6 CLIs cleanly without clobbering unrelated hooks and is 100% idempotent", async (t) => {
-  const homeDir = mkdtempSync(path.join(os.tmpdir(), "pair-wake-setup-"));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
-
+  const homeDir = createTempDir(t, "pair-wake-setup-");
   await seedAllSixClisWithUnrelatedHooks(homeDir);
 
-  const claudeBefore = await fs.readFile(
-    path.join(homeDir, ".claude", "settings.json"),
-    "utf8",
-  );
+  const claudeSettings = path.join(homeDir, ".claude", "settings.json");
+  const claudeBefore = await fs.readFile(claudeSettings, "utf8");
 
   const beforeCheck = await setupWakeHooks({ homeDir, checkOnly: true });
   assert.equal(beforeCheck.length, 6);
-  for (const item of beforeCheck) {
-    assert.equal(item.status, "missing");
-  }
-  assert.equal(
-    await fs.readFile(path.join(homeDir, ".claude", "settings.json"), "utf8"),
-    claudeBefore,
-  );
+  assert.ok(beforeCheck.every((item) => item.status === "missing"));
+  assert.equal(await fs.readFile(claudeSettings, "utf8"), claudeBefore);
 
   const installed = await setupWakeHooks({ homeDir });
   assert.equal(installed.length, 6);
-  for (const item of installed) {
-    assert.equal(item.status, "installed");
-  }
-
+  assert.ok(installed.every((item) => item.status === "installed"));
   await assertAllSixConfigsPreservedAndInstalled(homeDir);
 
   const secondInstall = await setupWakeHooks({ homeDir });
-  for (const item of secondInstall) {
-    assert.equal(item.status, "already-configured");
-  }
-  const claudeAfter = await readJson(
-    path.join(homeDir, ".claude", "settings.json"),
+  assert.ok(
+    secondInstall.every((item) => item.status === "already-configured"),
   );
-  const claudeAfterHooks = z
-    .object({ SessionStart: z.array(z.unknown()) })
-    .parse(claudeAfter.hooks);
-  assert.equal(claudeAfterHooks.SessionStart.length, 2);
+  const claudeAfter = await readJson(claudeSettings);
+  assert.equal(
+    z.object({ SessionStart: z.array(z.unknown()) }).parse(claudeAfter.hooks)
+      .SessionStart.length,
+    2,
+  );
 
   const afterCheck = await setupWakeHooks({ homeDir, checkOnly: true });
-  for (const item of afterCheck) {
-    assert.equal(item.status, "already-configured");
-  }
+  assert.ok(afterCheck.every((item) => item.status === "already-configured"));
 });
 
 void test("setupWakeHooks handles read-only symlinks gracefully and reports not-installed CLIs", async (t) => {
-  const homeDir = mkdtempSync(path.join(os.tmpdir(), "pair-wake-symlink-"));
-  t.after(async () => {
-    // Restore write permission before cleanup
-    await fs
-      .chmod(path.join(homeDir, "nix-store-settings.json"), 0o600)
-      .catch(() => undefined);
-    rmSync(homeDir, { recursive: true, force: true });
-  });
-
-  // Simulate a Nix read-only symlink for Claude settings.json
+  const homeDir = createTempDir(t, "pair-wake-symlink-");
   const nixFile = path.join(homeDir, "nix-store-settings.json");
+  t.after(() => fs.chmod(nixFile, 0o600).catch(() => undefined));
+
   await fs.writeFile(nixFile, '{"model":"opus"}\n', { mode: 0o444 });
   await fs.mkdir(path.join(homeDir, ".claude"), { recursive: true });
   const linkPath = path.join(homeDir, ".claude", "settings.json");
@@ -216,69 +183,52 @@ void test("setupWakeHooks handles read-only symlinks gracefully and reports not-
   assert.equal(claudeRes?.status, "skipped");
   assert.match(claudeRes?.detail ?? "", /read-only symlink/i);
   assert.match(claudeRes?.snippet ?? "", /SessionStart/);
+  assert.equal((await fs.lstat(linkPath)).isSymbolicLink(), true);
+  assert.ok(
+    results
+      .filter((item) => item.cli !== "claude-code")
+      .every((r) => r.status === "not-installed"),
+  );
 
-  // Symlink must still be intact
-  const stat = await fs.lstat(linkPath);
-  assert.equal(stat.isSymbolicLink(), true);
-
-  // All other 5 CLIs have no config dirs so they report not-installed
-  for (const r of results.filter((item) => item.cli !== "claude-code")) {
-    assert.equal(r.status, "not-installed");
-  }
-
-  // runSetupCli --check exits 1 when missing, 0 after install
-  const cliHome = mkdtempSync(path.join(os.tmpdir(), "pair-wake-cli-setup-"));
-  t.after(() => rmSync(cliHome, { recursive: true, force: true }));
+  const cliHome = createTempDir(t, "pair-wake-cli-setup-");
   await fs.mkdir(path.join(cliHome, ".claude"), { recursive: true });
-  const out: string[] = [];
-  const checkBeforeCode = await runSetupCli(["--check", "--cli", "claude"], {
-    homeDir: cliHome,
-    stdout: (line) => out.push(line),
-    stderr: () => undefined,
-  });
-  assert.equal(checkBeforeCode, 1);
-
-  const installCode = await runSetupCli(["--cli", "claude"], {
+  const cliOpts = {
     homeDir: cliHome,
     stdout: () => undefined,
     stderr: () => undefined,
-  });
-  assert.equal(installCode, 0);
-
-  const checkAfterCode = await runSetupCli(["--check", "--cli", "claude"], {
-    homeDir: cliHome,
-    stdout: () => undefined,
-    stderr: () => undefined,
-  });
-  assert.equal(checkAfterCode, 0);
+  };
+  assert.equal(await runSetupCli(["--check", "--cli", "claude"], cliOpts), 1);
+  assert.equal(await runSetupCli(["--cli", "claude"], cliOpts), 0);
+  assert.equal(await runSetupCli(["--check", "--cli", "claude"], cliOpts), 0);
 });
 
 void test("bundled OpenCode and Pi listeners open wake sockets, register v1 agents, and deliver wake messages", async (t) => {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-wake-listeners-"));
+  const rootDir = createTempDir(t, "pair-wake-listeners-");
   const stateDir = path.join(rootDir, "state");
   const prevStateDir = process.env.PAIR_STATE_DIR;
   process.env.PAIR_STATE_DIR = stateDir;
   t.after(() => {
     if (prevStateDir === undefined) delete process.env.PAIR_STATE_DIR;
     else process.env.PAIR_STATE_DIR = prevStateDir;
-    rmSync(rootDir, { recursive: true, force: true });
   });
 
   // 1. OpenCode plugin
-  const opencodePluginUrl = pathToFileURL(
-    path.resolve(import.meta.dirname, "..", "listeners", "opencode-plugin.js"),
-  ).href;
-  const opencodeMod: unknown = await import(opencodePluginUrl);
+  const opencodeMod: unknown = await import(
+    pathToFileURL(
+      path.resolve(
+        import.meta.dirname,
+        "..",
+        "listeners",
+        "opencode-plugin.js",
+      ),
+    ).href
+  );
   const PairWakeFn = z
     .object({ PairWake: z.function() })
     .parse(opencodeMod).PairWake;
-
   const prompted: Array<{ readonly id: string; readonly text: string }> = [];
   const pluginHooks = z
-    .object({
-      event: z.function(),
-      dispose: z.function(),
-    })
+    .object({ event: z.function(), dispose: z.function() })
     .parse(
       await PairWakeFn({
         client: {
@@ -325,32 +275,25 @@ void test("bundled OpenCode and Pi listeners open wake sockets, register v1 agen
   pluginHooks.dispose();
 
   // 2. Pi extension
-  const piExtUrl = pathToFileURL(
-    path.resolve(import.meta.dirname, "..", "listeners", "pi-extension.js"),
-  ).href;
-  const piMod: unknown = await import(piExtUrl);
+  const piMod: unknown = await import(
+    pathToFileURL(
+      path.resolve(import.meta.dirname, "..", "listeners", "pi-extension.js"),
+    ).href
+  );
   const piInit = z.object({ default: z.function() }).parse(piMod).default;
-
   const piHandlers = new Map<string, (...args: unknown[]) => unknown>();
   const steered: string[] = [];
   piInit({
     on: (name: string, fn: (...args: unknown[]) => unknown) => {
       piHandlers.set(name, fn);
     },
-    sendUserMessage: (text: string) => {
-      steered.push(text);
-    },
+    sendUserMessage: (text: string) => steered.push(text),
   });
-  t.after(() => {
-    piHandlers.get("session_shutdown")?.();
-  });
+  t.after(() => piHandlers.get("session_shutdown")?.());
 
   piHandlers.get("session_start")?.(
     {},
-    {
-      cwd: rootDir,
-      sessionManager: { getSessionId: () => "pi-sess-99" },
-    },
+    { cwd: rootDir, sessionManager: { getSessionId: () => "pi-sess-99" } },
   );
 
   const piAgent = await findAgent("pi:pi-sess-99", {
@@ -368,9 +311,8 @@ void test("bundled OpenCode and Pi listeners open wake sockets, register v1 agen
 });
 
 void test("runRegisterCli --hook preserves detected CLI transport when stdin provides session_id", async (t) => {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-wake-reg-hook-"));
+  const rootDir = createTempDir(t, "pair-wake-reg-hook-");
   const stateDir = path.join(rootDir, "state");
-  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
 
   const code = await runRegisterCli(["--hook"], {
     stateDir,

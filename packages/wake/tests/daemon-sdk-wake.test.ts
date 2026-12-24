@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { z } from "zod";
+import { createTempDir } from "../../../tests/helpers/hub.ts";
 import { findAgent, listenSocket, wakeAgent } from "../src/index.ts";
 
 const RpcRequestSchema = z.object({
@@ -23,25 +22,13 @@ interface MockCodexDaemon {
   close(): Promise<void>;
 }
 
-function makeTempDir(t: test.TestContext, prefix: string): string {
-  const base = process.platform === "win32" ? os.tmpdir() : "/tmp";
-  const dir = mkdtempSync(path.join(base, prefix));
-  t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-  return dir;
-}
-
 function encodeUnmaskedWsTextFrame(message: unknown): Buffer {
   const payload = Buffer.from(JSON.stringify(message));
   const { length } = payload;
-  let header: Buffer;
-  if (length < 126) {
-    header = Buffer.from([0x81, length]);
-  } else {
-    header = Buffer.from([0x81, 126, 0, 0]);
-    header.writeUInt16BE(length, 2);
-  }
+  const header =
+    length < 126
+      ? Buffer.from([0x81, length])
+      : Buffer.from([0x81, 126, (length >> 8) & 0xff, length & 0xff]);
   return Buffer.concat([header, payload]);
 }
 
@@ -73,8 +60,8 @@ function decodeMaskedWsFrames(input: Buffer): [string[], Buffer] {
 }
 
 function buildUpgradeResponse(requestText: string): string {
-  const keyMatch = /^Sec-WebSocket-Key:\s*(.+)$/im.exec(requestText);
-  const key = keyMatch?.[1]?.trim() ?? "";
+  const key =
+    /^Sec-WebSocket-Key:\s*(.+)$/im.exec(requestText)?.[1]?.trim() ?? "";
   const accept = crypto
     .createHash("sha1")
     .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -93,11 +80,11 @@ async function startMockCodexDaemon(
   t: test.TestContext,
   handler: (req: RpcRequest) => unknown,
 ): Promise<MockCodexDaemon> {
-  const dir = makeTempDir(t, "pw-cdx-");
+  const dir = createTempDir(t, "pw-");
   const socketPath =
     process.platform === "win32"
       ? `\\\\.\\pipe\\${path.basename(dir)}`
-      : path.join(dir, "app-server-control.sock");
+      : path.join(dir, "c.sock");
   const calls: RpcRequest[] = [];
 
   const server = net.createServer((socket) => {
@@ -142,11 +129,10 @@ async function startMockCodexDaemon(
     server.once("error", reject);
     server.listen(socketPath, () => resolve());
   });
-  const close = async (): Promise<void> => {
-    await new Promise<void>((resolve) => {
+  const close = (): Promise<void> =>
+    new Promise((resolve) => {
       server.close(() => resolve());
     });
-  };
   t.after(close);
   return { socketPath, calls, close };
 }
@@ -180,7 +166,6 @@ void test("codexAdapter wakes an active Codex thread via app-server-control.sock
   assert.equal(result.cli, "codex");
   assert.equal(result.via, "steer");
   assert.equal(result.steerable, true);
-
   assert.deepEqual(
     daemon.calls.map((c) => c.method),
     [
@@ -244,7 +229,6 @@ void test("codexAdapter wakes an idle Codex thread via thread/queue/add + thread
     queuedSubmissionId: "sub-123",
   });
 
-  // When thread is notLoaded on the daemon, cleanly fall back to codex queue CLI
   const unloadedDaemon = await startMockCodexDaemon(t, (req) => {
     if (req.method === "initialize") return { serverInfo: { name: "codex" } };
     if (req.method === "thread/read") {
@@ -293,7 +277,7 @@ void test("codexAdapter wakes an idle Codex thread via thread/queue/add + thread
 });
 
 void test("v0 Copilot agent parses port/sdk cleanly and copilotAdapter wakes via SDK child process with immediate-to-enqueue fallback", async (t) => {
-  const root = makeTempDir(t, "pw-cop-");
+  const root = createTempDir(t, "pw-cop-");
   const stateDir = path.join(root, "state");
   const agentsDir = path.join(stateDir, "agents");
   const fakeSdkPath = path.join(root, "copilot-sdk", "index.js");
@@ -306,14 +290,8 @@ void test("v0 Copilot agent parses port/sdk cleanly and copilotAdapter wakes via
 import fs from "node:fs";
 export const approveAll = () => true;
 export class CopilotClient {
-  constructor(opts) {
-    this.opts = opts;
-    this.started = false;
-    this.stopped = false;
-  }
-  async start() {
-    this.started = true;
-  }
+  constructor(opts) { this.opts = opts; this.started = false; }
+  async start() { this.started = true; }
   async resumeSession(sessionId, opts) {
     return {
       send: async ({ prompt, mode }) => {
@@ -335,9 +313,7 @@ export class CopilotClient {
       },
     };
   }
-  async stop() {
-    this.stopped = true;
-  }
+  async stop() {}
 }
 `,
     "utf8",
@@ -378,7 +354,6 @@ export class CopilotClient {
   assert.equal(parsed.identity.port, 43210);
   assert.equal(parsed.identity.sdk, fakeSdkPath);
 
-  // Real child process: immediate succeeds
   const immediateRes = await wakeAgent(parsed, "Review feedback ready", {
     wakeMode: "live",
   });
@@ -388,7 +363,6 @@ export class CopilotClient {
   assert.equal(immediateRes.via, "immediate");
   assert.equal(immediateRes.steerable, true);
 
-  // Real child process: immediate fails -> falls back to enqueue
   const enqueueRes = await wakeAgent(parsed, "Fallback prompt", {
     wakeMode: "live",
     env: { ...process.env, REJECT_IMMEDIATE: "1" },
@@ -403,44 +377,24 @@ export class CopilotClient {
     .trim()
     .split("\n")
     .map((line): unknown => JSON.parse(line));
+  const common = {
+    url: "http://127.0.0.1:43210",
+    logLevel: "error",
+    started: true,
+    sessionId: "cop-sess-42",
+    hasApproveAll: true,
+  };
   assert.deepEqual(sdkRecords, [
-    {
-      url: "http://127.0.0.1:43210",
-      logLevel: "error",
-      started: true,
-      sessionId: "cop-sess-42",
-      hasApproveAll: true,
-      prompt: "Review feedback ready",
-      mode: "immediate",
-    },
-    {
-      url: "http://127.0.0.1:43210",
-      logLevel: "error",
-      started: true,
-      sessionId: "cop-sess-42",
-      hasApproveAll: true,
-      prompt: "Fallback prompt",
-      mode: "immediate",
-    },
-    {
-      url: "http://127.0.0.1:43210",
-      logLevel: "error",
-      started: true,
-      sessionId: "cop-sess-42",
-      hasApproveAll: true,
-      prompt: "Fallback prompt",
-      mode: "enqueue",
-    },
+    { ...common, prompt: "Review feedback ready", mode: "immediate" },
+    { ...common, prompt: "Fallback prompt", mode: "immediate" },
+    { ...common, prompt: "Fallback prompt", mode: "enqueue" },
   ]);
 
   // Socket wake remains intact when target.socket is set without port/sdk
   const received: unknown[] = [];
-  const listener = await listenSocket(
-    (payload) => {
-      received.push(payload);
-    },
-    { dir: root },
-  );
+  const listener = await listenSocket((payload) => received.push(payload), {
+    dir: root,
+  });
   t.after(() => listener.close());
 
   const socketRes = await wakeAgent(

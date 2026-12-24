@@ -815,8 +815,4 @@ export function assertUpdatedRevisionAfterBatch(
   );
 }
 
-export {
-  maybeOpenBrowser,
-  resolveTargetProviderId,
-  runPluginAfterTool,
-} from "./tool-runtime.ts";
+export { maybeOpenBrowser, runPluginAfterTool } from "./tool-runtime.ts";

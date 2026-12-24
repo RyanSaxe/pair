@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createTempDir } from "../../../tests/helpers/hub.ts";
 import {
   findAgent,
   findAgentByAncestorPids,
@@ -12,21 +11,40 @@ import {
   registerAgent,
 } from "../src/index.ts";
 
-function makeTempDir(t: test.TestContext, prefix: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-  return dir;
-}
-
 async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
+function v0CodexRecord(
+  id: string,
+  opts: {
+    readonly name: string;
+    readonly directory: string;
+    readonly pid: number;
+    readonly registeredAt: string;
+    readonly branch?: string | null;
+    readonly socket?: string;
+  },
+) {
+  return {
+    id: `codex:${id}`,
+    name: opts.name,
+    cli: "codex",
+    directory: opts.directory,
+    branch: opts.branch ?? null,
+    pid: opts.pid,
+    target: {
+      harness: "codex",
+      thread: id,
+      ...(opts.socket ? { socket: opts.socket } : {}),
+    },
+    registeredAt: opts.registeredAt,
+  };
+}
+
 void test("registry reads v0 target files (antigravity, claude, codex) alongside v1 identity files and ignores corrupt files", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-v0-parse-");
+  const stateDir = createTempDir(t, "pair-wake-v0-parse-");
   const agentsDir = path.join(stateDir, "agents");
 
   await registerAgent({
@@ -37,7 +55,6 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     isPidAlive: () => true,
     identity: { cli: "pi", id: "pi-v1-sess", socket: "/tmp/pi-v1.sock" },
   });
-
   await writeJson(path.join(agentsDir, "antigravity-conv-v0.json"), {
     id: "antigravity:conv-v0",
     name: "agy-v0",
@@ -55,7 +72,6 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     },
     registeredAt: "2026-12-16T01:00:00.000Z",
   });
-
   await writeJson(path.join(agentsDir, "claude-sess-v0.json"), {
     id: "claude:cc-v0",
     name: "claude-v0",
@@ -71,21 +87,17 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     },
     registeredAt: "2026-12-16T01:01:00.000Z",
   });
-
-  await writeJson(path.join(agentsDir, "codex-thr-v0.json"), {
-    id: "codex:thr-v0",
-    name: "codex-v0",
-    cli: "codex",
-    directory: "/repo/pair",
-    branch: "main",
-    pid: 41004,
-    target: {
-      harness: "codex",
-      thread: "thr-v0",
+  await writeJson(
+    path.join(agentsDir, "codex-thr-v0.json"),
+    v0CodexRecord("thr-v0", {
+      name: "codex-v0",
+      directory: "/repo/pair",
+      branch: "main",
+      pid: 41004,
       socket: "/tmp/codex.sock",
-    },
-    registeredAt: "2026-12-16T01:02:00.000Z",
-  });
+      registeredAt: "2026-12-16T01:02:00.000Z",
+    }),
+  );
 
   // Corrupt / invalid files must be ignored cleanly without throwing
   await fs.writeFile(
@@ -111,13 +123,10 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     registeredAt: "2026-12-16T01:04:00.000Z",
   });
 
-  const listed = await listAgents({ stateDir, isPidAlive: () => true });
-  assert.equal(listed.length, 4);
+  const opts = { stateDir, isPidAlive: () => true };
+  assert.equal((await listAgents(opts)).length, 4);
 
-  const agy = await findAgent("antigravity:conv-v0", {
-    stateDir,
-    isPidAlive: () => true,
-  });
+  const agy = await findAgent("antigravity:conv-v0", opts);
   assert.ok(agy);
   assert.equal(agy.cli, "antigravity");
   assert.equal(agy.pid, 41002);
@@ -126,10 +135,7 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
   assert.equal(agy.identity.token, "csrf-v0");
   assert.equal(agy.identity.agentapi, "/usr/local/bin/agy");
 
-  const claude = await findAgent("claude-code:cc-v0", {
-    stateDir,
-    isPidAlive: () => true,
-  });
+  const claude = await findAgent("claude-code:cc-v0", opts);
   assert.ok(claude);
   assert.equal(claude.cli, "claude-code");
   assert.equal(claude.id, "claude-code:cc-v0");
@@ -137,10 +143,7 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
   assert.equal(claude.identity.socket, "/tmp/claude-inbox.sock");
   assert.equal(claude.identity.token, "claude-tok");
 
-  const codex = await findAgent("codex:thr-v0", {
-    stateDir,
-    isPidAlive: () => true,
-  });
+  const codex = await findAgent("codex:thr-v0", opts);
   assert.ok(codex);
   assert.equal(codex.cli, "codex");
   assert.equal(codex.identity.threadId, "thr-v0");
@@ -148,7 +151,7 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
 });
 
 void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids matches nearest ancestor across primary and read-only fallback dirs", async (t) => {
-  const root = makeTempDir(t, "pair-wake-ancestor-");
+  const root = createTempDir(t, "pair-wake-ancestor-");
   const primaryStateDir = path.join(root, "custom-state");
   const xdgStateHome = path.join(root, "xdg-state");
   const fallbackAgentsDir = path.join(xdgStateHome, "pair", "agents");
@@ -157,99 +160,87 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
     XDG_STATE_HOME: xdgStateHome,
   };
 
-  // Sanity check live getAncestorPids on current process
   const selfAncestors = getAncestorPids(process.pid);
-  if (process.ppid > 1) {
-    assert.equal(selfAncestors[0], process.ppid);
-  }
+  if (process.ppid > 1) assert.equal(selfAncestors[0], process.ppid);
   assert.ok(selfAncestors.length <= 8);
   assert.deepEqual(getAncestorPids(1), []);
 
-  // Populate fallback default dir with:
-  // - a dead-PID entry (must NEVER be deleted by read-only fallback scan!)
-  // - a grandparent PID entry
-  // - two parent PID entries (newer registeredAt must win)
   const deadFallbackFile = path.join(fallbackAgentsDir, "dead-entry.json");
-  await writeJson(deadFallbackFile, {
-    id: "codex:dead-1",
-    name: "dead-codex",
-    cli: "codex",
-    directory: root,
-    branch: null,
-    pid: 50999,
-    target: { harness: "codex", thread: "dead-1" },
-    registeredAt: "2026-12-16T01:05:00.000Z",
-  });
-  await writeJson(path.join(fallbackAgentsDir, "grandparent.json"), {
-    id: "codex:gp-1",
-    name: "gp-codex",
-    cli: "codex",
-    directory: root,
-    branch: null,
-    pid: 50002,
-    target: { harness: "codex", thread: "gp-1" },
-    registeredAt: "2026-12-16T01:10:00.000Z",
-  });
-  await writeJson(path.join(fallbackAgentsDir, "parent-older.json"), {
-    id: "antigravity:conv-older",
-    name: "agy-older",
-    cli: "antigravity",
-    directory: root,
-    branch: null,
-    pid: 50001,
-    target: {
-      harness: "antigravity",
-      conversation: "conv-older",
-      address: "127.0.0.1:41001",
-      token: "tok-old",
-      agentapi: "/bin/agy",
-    },
-    registeredAt: "2026-12-16T01:00:00.000Z",
-  });
-  await writeJson(path.join(fallbackAgentsDir, "parent-newer.json"), {
-    id: "antigravity:conv-newer",
-    name: "agy-newer",
-    cli: "antigravity",
-    directory: root,
-    branch: "feat/wake",
-    pid: 50001,
-    target: {
-      harness: "antigravity",
-      conversation: "conv-newer",
-      address: "127.0.0.1:41002",
-      token: "tok-new",
-      agentapi: "/bin/agy",
-    },
-    registeredAt: "2026-12-16T01:02:00.000Z",
-  });
+  await writeJson(
+    deadFallbackFile,
+    v0CodexRecord("dead-1", {
+      name: "dead-codex",
+      directory: root,
+      pid: 50999,
+      registeredAt: "2026-12-16T01:05:00.000Z",
+    }),
+  );
+  await writeJson(
+    path.join(fallbackAgentsDir, "grandparent.json"),
+    v0CodexRecord("gp-1", {
+      name: "gp-codex",
+      directory: root,
+      pid: 50002,
+      registeredAt: "2026-12-16T01:10:00.000Z",
+    }),
+  );
+  for (const [file, conv, port, tok, at] of [
+    [
+      "parent-older.json",
+      "conv-older",
+      41001,
+      "tok-old",
+      "2026-12-16T01:00:00.000Z",
+    ],
+    [
+      "parent-newer.json",
+      "conv-newer",
+      41002,
+      "tok-new",
+      "2026-12-16T01:02:00.000Z",
+    ],
+  ] as const) {
+    await writeJson(path.join(fallbackAgentsDir, file), {
+      id: `antigravity:${conv}`,
+      name: `agy-${conv}`,
+      cli: "antigravity",
+      directory: root,
+      branch: null,
+      pid: 50001,
+      target: {
+        harness: "antigravity",
+        conversation: conv,
+        address: `127.0.0.1:${port}`,
+        token: tok,
+        agentapi: "/bin/agy",
+      },
+      registeredAt: at,
+    });
+  }
 
   const livePids = new Set([50001, 50002, 50003]);
   const checkPid = (pid: number): boolean => livePids.has(pid);
 
-  // With fallbackDefaultDir: false, empty primary dir returns null
-  const noFallback = await findAgentByAncestorPids([50001, 50002], {
-    stateDir: primaryStateDir,
-    env,
-    isPidAlive: checkPid,
-    fallbackDefaultDir: false,
-  });
-  assert.equal(noFallback, null);
+  assert.equal(
+    await findAgentByAncestorPids([50001, 50002], {
+      stateDir: primaryStateDir,
+      env,
+      isPidAlive: checkPid,
+      fallbackDefaultDir: false,
+    }),
+    null,
+  );
 
-  // With default fallback enabled, picks nearest ancestor (50001 over 50002) and newest registeredAt
   const fromFallback = await findAgentByAncestorPids([50001, 50002], {
     stateDir: primaryStateDir,
     env,
     isPidAlive: checkPid,
   });
-  assert.ok(fromFallback);
-  assert.equal(fromFallback.id, "antigravity:conv-newer");
-  assert.equal(fromFallback.pid, 50001);
-
+  assert.equal(fromFallback?.id, "antigravity:conv-newer");
+  assert.equal(fromFallback?.pid, 50001);
   // Dead PID file in fallback default dir MUST still exist (read-only guarantee)
-  const deadStat = await fs.stat(deadFallbackFile);
-  assert.equal(deadStat.isFile(), true);
+  assert.equal((await fs.stat(deadFallbackFile)).isFile(), true);
 
-  // Once a matching agent exists in primary stateDir/agents, primary dir takes precedence
   await registerAgent({
     stateDir: primaryStateDir,
     name: "primary-agy",
@@ -265,18 +256,16 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
       agentapi: "/bin/agy",
     },
   });
-
   const fromPrimary = await findAgentByAncestorPids([50001, 50002], {
     stateDir: primaryStateDir,
     env,
     isPidAlive: checkPid,
   });
-  assert.ok(fromPrimary);
-  assert.equal(fromPrimary.id, "antigravity:conv-primary");
+  assert.equal(fromPrimary?.id, "antigravity:conv-primary");
 });
 
 void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match before registeredAt", async (t) => {
-  const root = makeTempDir(t, "pair-wake-cwd-tie-");
+  const root = createTempDir(t, "pair-wake-cwd-tie-");
   const stateDir = path.join(root, "state");
   const agentsDir = path.join(stateDir, "agents");
   const workDir = path.join(root, "project", "work");
@@ -288,79 +277,73 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
   await fs.mkdir(memoriesDir, { recursive: true });
   await fs.symlink(workDir, symlinkWorkDir);
 
-  // Shared daemon PID 60001 hosts both an older session in workDir and a newer
-  // background memories session in codex-memories.
-  await writeJson(path.join(agentsDir, "codex-work.json"), {
-    id: "codex:thr-work",
-    name: "work-5d",
-    cli: "codex",
-    directory: workDir,
-    branch: "main",
-    pid: 60001,
-    target: { harness: "codex", thread: "thr-work" },
-    registeredAt: "2026-12-16T02:00:00.000Z",
-  });
-  await writeJson(path.join(agentsDir, "codex-memories.json"), {
-    id: "codex:thr-memories",
-    name: "memories-5d",
-    cli: "codex",
-    directory: memoriesDir,
-    branch: null,
-    pid: 60001,
-    target: { harness: "codex", thread: "thr-memories" },
-    registeredAt: "2026-12-16T02:05:00.000Z",
-  });
-  await writeJson(path.join(agentsDir, "codex-root.json"), {
-    id: "codex:thr-root",
-    name: "root-5d",
-    cli: "codex",
-    directory: root,
-    branch: null,
-    pid: 60001,
-    target: { harness: "codex", thread: "thr-root" },
-    registeredAt: "2026-12-16T02:04:00.000Z",
-  });
+  await writeJson(
+    path.join(agentsDir, "codex-work.json"),
+    v0CodexRecord("thr-work", {
+      name: "work-5d",
+      directory: workDir,
+      branch: "main",
+      pid: 60001,
+      registeredAt: "2026-12-16T02:00:00.000Z",
+    }),
+  );
+  await writeJson(
+    path.join(agentsDir, "codex-memories.json"),
+    v0CodexRecord("thr-memories", {
+      name: "memories-5d",
+      directory: memoriesDir,
+      pid: 60001,
+      registeredAt: "2026-12-16T02:05:00.000Z",
+    }),
+  );
+  await writeJson(
+    path.join(agentsDir, "codex-root.json"),
+    v0CodexRecord("thr-root", {
+      name: "root-5d",
+      directory: root,
+      pid: 60001,
+      registeredAt: "2026-12-16T02:04:00.000Z",
+    }),
+  );
 
   const livePids = new Set([60001, 60002]);
-  const checkPid = (pid: number): boolean => livePids.has(pid);
-
-  // Exact match via symlink (mirrors /tmp vs /private/tmp on macOS) beats newer unrelated session
-  const exactViaSymlink = await findAgentByAncestorPids([60001], {
+  const baseOpts = {
     stateDir,
-    cwd: symlinkWorkDir,
-    isPidAlive: checkPid,
+    isPidAlive: (pid: number) => livePids.has(pid),
     fallbackDefaultDir: false,
-  });
-  assert.ok(exactViaSymlink);
-  assert.equal(exactViaSymlink.id, "codex:thr-work");
+  };
 
-  // Nested cwd picks nearest containing directory (workDir distance 2 beats root distance 4 and unrelated memoriesDir)
-  const fromNested = await findAgentByAncestorPids([60001], {
-    stateDir,
-    cwd: nestedDir,
-    isPidAlive: checkPid,
-    fallbackDefaultDir: false,
-  });
-  assert.ok(fromNested);
-  assert.equal(fromNested.id, "codex:thr-work");
+  assert.equal(
+    (
+      await findAgentByAncestorPids([60001], {
+        ...baseOpts,
+        cwd: symlinkWorkDir,
+      })
+    )?.id,
+    "codex:thr-work",
+  );
+  assert.equal(
+    (await findAgentByAncestorPids([60001], { ...baseOpts, cwd: nestedDir }))
+      ?.id,
+    "codex:thr-work",
+  );
 
-  // Closer ancestor PID still outranks a more distant ancestor even if the distant ancestor matches cwd
-  await writeJson(path.join(agentsDir, "codex-closer-pid.json"), {
-    id: "codex:thr-closer",
-    name: "closer-pid",
-    cli: "codex",
-    directory: memoriesDir,
-    branch: null,
-    pid: 60002,
-    target: { harness: "codex", thread: "thr-closer" },
-    registeredAt: "2026-12-16T01:00:00.000Z",
-  });
-  const closerPidWins = await findAgentByAncestorPids([60002, 60001], {
-    stateDir,
-    cwd: workDir,
-    isPidAlive: checkPid,
-    fallbackDefaultDir: false,
-  });
-  assert.ok(closerPidWins);
-  assert.equal(closerPidWins.id, "codex:thr-closer");
+  await writeJson(
+    path.join(agentsDir, "codex-closer-pid.json"),
+    v0CodexRecord("thr-closer", {
+      name: "closer-pid",
+      directory: memoriesDir,
+      pid: 60002,
+      registeredAt: "2026-12-16T01:00:00.000Z",
+    }),
+  );
+  assert.equal(
+    (
+      await findAgentByAncestorPids([60002, 60001], {
+        ...baseOpts,
+        cwd: workDir,
+      })
+    )?.id,
+    "codex:thr-closer",
+  );
 });

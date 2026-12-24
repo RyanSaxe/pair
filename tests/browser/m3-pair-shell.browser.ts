@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import { makeLiveLease } from "../helpers/hub.ts";
 import { waitForFrames } from "./surface-settled.ts";
-import { startTestHub } from "./test-hub.ts";
-
-const SHOT_DIR = process.env.PAIR_V1_M3_SHOT_DIR ?? "";
+import {
+  assertNoHorizontalOverflow,
+  launchBrowserOrSkip,
+  openOverlayPage,
+  overlay,
+  startTestHub,
+} from "./test-hub.ts";
 
 const TSX_CARDS_PAGE = `
 import { Checklist, CodeView, Decision, Formula, Page, Section } from "@/ui";
@@ -55,38 +59,22 @@ export default function CardsPage() {
 }
 `;
 
-async function maybeShot(page: Page, name: string): Promise<void> {
-  if (SHOT_DIR.length > 0) {
-    await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage: false });
-  }
-}
-
-async function setupFullPairHub(): Promise<{
-  dir: string;
-  hubUrl: string;
-  liveSessionId: string;
-  offlineSessionId: string;
-  sseClientCount: () => number;
-  broadcastCollectionUpdated: () => void;
-  close: () => Promise<void>;
-}> {
-  const { dir, hub, close } = await startTestHub({
+async function setupFullPairHub(t: TestContext) {
+  const { hub } = await startTestHub({
     prefix: "pair-v1-m3-shell-",
     withPairPlugin: true,
+    t,
   });
-
   const tools = createToolHandlers({ hub });
 
   await tools.create_collection({
     id: "pair-1-launch",
     title: "pair 1.0 launch",
     providerId: "pair",
-    lease: {
+    lease: makeLiveLease("Claude Code", {
       holderId: "agent-claude",
-      cli: "Claude Code",
-      startedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    },
+      ttlMs: 3600_000,
+    }),
     metadata: {
       phase: "iterate",
       agreed: {
@@ -162,7 +150,6 @@ export default function SecondTsx() {
   hub.indexDb.rebuild();
 
   return {
-    dir,
     hubUrl: hub.url,
     liveSessionId: "pair-1-launch",
     offlineSessionId: "offline-research",
@@ -176,117 +163,62 @@ export default function SecondTsx() {
         seenPages: ["interactive-cards", "second-tsx"],
       });
     },
-    close,
   };
 }
 
 void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock sidebar toggle, no theme picker, hydrated TSX page)", async (t) => {
-  const env = await setupFullPairHub();
-  t.after(async () => {
-    await env.close();
+  const env = await setupFullPairHub(t);
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${env.hubUrl}/s/${env.liveSessionId}/agreed`,
+    contextOptions: {
+      viewport: { width: 1280, height: 860 },
+      colorScheme: "light",
+    },
+    collectConsoleErrors: true,
   });
-  if (SHOT_DIR.length > 0) mkdirSync(SHOT_DIR, { recursive: true });
+  if (!opened) return;
+  const { page, errors } = opened;
 
-  const browser = await chromium.launch({ headless: true });
-  t.after(async () => {
-    await browser.close();
-  });
+  assert.equal(
+    await page.locator(".pair-rail").getAttribute("data-pair-ignore"),
+    "1",
+  );
+  assert.equal(
+    await overlay(page, '[data-act="action:pair-sidebar"]').count(),
+    1,
+  );
+  await assertNoHorizontalOverflow(page, "m3 desktop light");
 
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 860 },
-    colorScheme: "light",
-  });
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
-
-  await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/agreed`, {
-    waitUntil: "load",
-  });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-
-  const shellCheck = await page.evaluate(() => {
-    const rail = document.querySelector(".pair-rail");
-    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return {
-      hasRail: Boolean(rail),
-      railIgnored: rail?.getAttribute("data-pair-ignore") === "1",
-      hasDockSidebarBtn: Boolean(
-        shadow?.querySelector('[data-act="action:pair-sidebar"]'),
-      ),
-      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-    };
-  });
-  assert.equal(shellCheck.hasRail, true);
-  assert.equal(shellCheck.railIgnored, true);
-  assert.equal(shellCheck.hasDockSidebarBtn, true);
-  assert.equal(shellCheck.overflow, false);
-  await maybeShot(page, "m3-quiet-agreed-light.png");
-
-  // Page-goes-first commenting works without toggling Pick mode: hover outlines real content cards/blocks and ignores data-pair-ignore rail
-  const pickPressedInitially = await page.evaluate(() => {
-    const pickBtn = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-act="comment"]');
-    return pickBtn?.getAttribute("aria-pressed");
-  });
-  assert.equal(pickPressedInitially, "false");
+  // Page-goes-first hover outlines real cards and ignores data-pair-ignore rail
+  assert.equal(
+    await overlay(page, '[data-act="comment"]').getAttribute("aria-pressed"),
+    "false",
+  );
   const cardBox = await page.locator(".pair-agreed-list").boundingBox();
-  assert.ok(cardBox, "Expected .pair-agreed-list card to be visible");
+  assert.ok(cardBox);
   await page.mouse.move(cardBox.x + 12, cardBox.y + 12);
-  await page.waitForFunction(() => {
-    const box = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector(".inspect-box");
-    return box instanceof HTMLElement && box.getBoundingClientRect().width > 0;
-  });
-  const hoveredCard = await page.evaluate(() => {
-    const box = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector(".inspect-box");
-    const list = document.querySelector(".pair-agreed-list");
-    const doc = document.querySelector(".pair-doc");
-    if (!(box instanceof HTMLElement) || !list || !doc) {
-      return {
-        overlapsCard: false,
-        narrowerThanPageShell: false,
-        mutatedHost: true,
-      };
-    }
-    const br = box.getBoundingClientRect();
-    const lr = list.getBoundingClientRect();
-    const dr = doc.getBoundingClientRect();
-    return {
-      overlapsCard:
-        br.right > lr.left &&
-        br.left < lr.right &&
-        br.bottom > lr.top &&
-        br.top < lr.bottom,
-      narrowerThanPageShell: br.height < dr.height,
-      mutatedHost: Boolean(
-        document.querySelector("[data-pair-comment-target]"),
-      ),
-    };
-  });
-  assert.deepEqual(hoveredCard, {
-    overlapsCard: true,
-    narrowerThanPageShell: true,
-    mutatedHost: false,
-  });
+  const inspectBox = overlay(page, ".inspect-box");
+  await inspectBox.waitFor({ state: "visible" });
+  const br = await inspectBox.boundingBox();
+  const docBox = await page.locator(".pair-doc").boundingBox();
+  assert.ok(br && docBox);
+  assert.ok(
+    br.x + br.width > cardBox.x &&
+      br.x < cardBox.x + cardBox.width &&
+      br.y + br.height > cardBox.y &&
+      br.y < cardBox.y + cardBox.height,
+  );
+  assert.ok(br.height < docBox.height);
+  assert.equal(await page.locator("[data-pair-comment-target]").count(), 0);
 
   const railBox = await page.locator(".pair-rail").boundingBox();
-  assert.ok(railBox, "Expected .pair-rail to be visible");
+  assert.ok(railBox);
   await page.mouse.move(
     railBox.x + railBox.width / 2,
     railBox.y + railBox.height / 2,
   );
-  await page.waitForFunction(() => {
-    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return !shadow?.querySelector(".inspect-box");
-  });
+  await inspectBox.waitFor({ state: "detached" });
 
   // Session dropdown outside-click closes popover without opening a Note composer
   await page.locator('[data-open="session"]').click();
@@ -301,28 +233,13 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     Boolean(document.getElementById("pairSessionPop")?.hasAttribute("hidden")),
   );
   await waitForFrames(page, 2);
-  const afterOutsideClick = await page.evaluate(() => {
-    const pop = document.getElementById("pairSessionPop");
-    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return {
-      popHidden: Boolean(pop?.hasAttribute("hidden")),
-      hasComposer: Boolean(shadow?.querySelector("textarea")),
-    };
-  });
-  assert.equal(afterOutsideClick.popHidden, true);
-  assert.equal(afterOutsideClick.hasComposer, false);
+  assert.equal(await overlay(page, "textarea").count(), 0);
 
-  // Once rail popovers are closed, everyday click-to-comment opens the composer
+  // Everyday click-to-comment opens composer once rail popovers are closed
   await page.locator(".pair-doc h1").click();
-  await page.waitForFunction(() => {
-    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return Boolean(shadow?.querySelector("textarea"));
-  });
+  await overlay(page, "textarea").waitFor();
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => {
-    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return !shadow?.querySelector("textarea");
-  });
+  await overlay(page, "textarea").waitFor({ state: "detached" });
 
   // Escape in capture phase closes Round dropdown
   await page.locator('[data-open="round"]').click();
@@ -340,33 +257,22 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     true,
   );
 
-  // Toggle sidebar from the extensible dock button and verify persistence across reload
-  await page.evaluate(() => {
-    const btn = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
-    if (btn instanceof HTMLElement) btn.click();
-  });
+  // Toggle sidebar from dock button and verify persistence across reload
+  await overlay(page, '[data-act="action:pair-sidebar"]').click();
   await page.waitForFunction(() =>
     Boolean(
       document.getElementById("pairApp")?.classList.contains("collapsed"),
     ),
   );
-  const collapsedAfterClick = await page.evaluate(() =>
-    Boolean(
-      document.getElementById("pairApp")?.classList.contains("collapsed"),
-    ),
-  );
-  assert.equal(collapsedAfterClick, true);
   await page.reload({ waitUntil: "load" });
-  const collapsedAfterReload = await page.evaluate(() =>
-    Boolean(
-      document.getElementById("pairApp")?.classList.contains("collapsed"),
-    ),
+  assert.equal(
+    await page
+      .locator("#pairApp")
+      .evaluate((el) => el.classList.contains("collapsed")),
+    true,
   );
-  assert.equal(collapsedAfterReload, true);
 
-  // Open hydrated TSX page inside pair session and click Decision
+  // Hydrated TSX page + SPA navigation saves inputs under the new page key
   await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`, {
     waitUntil: "load",
   });
@@ -377,16 +283,8 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
       document.querySelector<HTMLInputElement>('input[value="clean"]')?.checked,
     ),
   );
-  await maybeShot(page, "m3-quiet-tsx-cards-light.png");
 
-  // Reopen sidebar, SPA-navigate from interactive-cards -> second-tsx, select a Decision,
-  // and verify it saves under second-tsx (not previous page interactive-cards) and survives reload.
-  await page.evaluate(() => {
-    const btn = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
-    if (btn instanceof HTMLElement) btn.click();
-  });
+  await overlay(page, '[data-act="action:pair-sidebar"]').click();
   await page.locator('.pair-nav a[href$="/p/second-tsx"]').click();
   await page.waitForSelector('input[value="keep"]');
   await page.getByText("Keep selection", { exact: true }).click();
@@ -427,7 +325,6 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   });
 
   await page.reload({ waitUntil: "load" });
-  await page.waitForSelector('input[value="keep"]');
   await page.waitForFunction(
     () =>
       Boolean(
@@ -437,107 +334,60 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     { timeout: 4000 },
   );
 
-  // Offline session: verify empty Agreed shows clean message (no hollow box) + Copy handoff pill
+  // Offline session: empty Agreed message + offline Top-Edge Console (no legacy pill)
   await page.goto(`${env.hubUrl}/s/${env.offlineSessionId}/agreed`, {
     waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-  const offlineCheck = await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const consoleText = sr?.querySelector(".tec")?.textContent ?? "";
-    return {
-      emptyText:
-        document.body.textContent?.includes("No alignments recorded yet.") ??
-        false,
-      hasOfflineConsole:
-        consoleText.includes("No live agent") &&
-        consoleText.includes("Copy for agent"),
-      hasLegacyPill: Boolean(sr?.querySelector(".status-pill")),
-    };
-  });
-  assert.equal(offlineCheck.emptyText, true);
-  assert.equal(offlineCheck.hasOfflineConsole, true);
-  assert.equal(offlineCheck.hasLegacyPill, false);
-
+  await overlay(page, ".tec").waitFor();
+  assert.match(
+    (await page.locator("body").textContent()) ?? "",
+    /No alignments recorded yet\./,
+  );
+  const consoleText = (await overlay(page, ".tec").textContent()) ?? "";
+  assert.match(consoleText, /No live agent/);
+  assert.match(consoleText, /Copy for agent/);
+  assert.equal(await overlay(page, ".status-pill").count(), 0);
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 });
 
 void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar drawer toggle", async (t) => {
-  const env = await setupFullPairHub();
-  t.after(async () => {
-    await env.close();
+  const env = await setupFullPairHub(t);
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: `${env.hubUrl}/s/${env.liveSessionId}/agreed`,
+    contextOptions: {
+      viewport: { width: 375, height: 812 },
+      colorScheme: "dark",
+    },
   });
+  if (!opened) return;
+  const { page, errors } = opened;
 
-  let browser;
-  try {
-    browser = await webkit.launch({ headless: true });
-  } catch (err) {
-    if (process.env.CI) throw err;
-    t.skip("Playwright WebKit is not installed locally");
-    return;
-  }
-  t.after(async () => {
-    await browser.close();
-  });
+  assert.equal(
+    await overlay(page, '[data-act="action:pair-sidebar"]').count(),
+    1,
+  );
+  await assertNoHorizontalOverflow(page, "m3 375px webkit");
 
-  const context = await browser.newContext({
-    viewport: { width: 375, height: 812 },
-    colorScheme: "dark",
-  });
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-
-  await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/agreed`, {
-    waitUntil: "load",
-  });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-
-  const ok = await page.evaluate(() => ({
-    hasDockSidebarBtn: Boolean(
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]'),
-    ),
-    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-  }));
-  assert.equal(ok.hasDockSidebarBtn, true);
-  assert.equal(ok.overflow, false);
-
-  // Opening mobile sidebar drawer hides the floating dock and closing via scrim restores it
-  const dockVisibility = await page.evaluate(async () => {
-    const host = document.getElementById("__pair_overlay_host__");
-    const isDockHidden = () => {
-      const dock = host?.shadowRoot?.querySelector(".dock");
-      return (
-        !dock ||
+  // Mobile sidebar drawer hides floating dock and closing via scrim restores it
+  const isDockHidden = () =>
+    overlay(page, ".dock").evaluate(
+      (dock) =>
         dock.getAttribute("data-dock-hidden") === "true" ||
-        getComputedStyle(dock).display === "none"
-      );
-    };
-    const btn = host?.shadowRoot?.querySelector(
-      '[data-act="action:pair-sidebar"]',
+        getComputedStyle(dock).display === "none",
     );
-    const before = isDockHidden();
-    if (btn instanceof HTMLElement) btn.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const whileOpen = isDockHidden();
-    const scrim = document.querySelector(".pair-scrim");
-    if (scrim instanceof HTMLElement) scrim.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const afterClose = isDockHidden();
-    return { before, whileOpen, afterClose };
+  assert.equal(await isDockHidden(), false);
+  await overlay(page, '[data-act="action:pair-sidebar"]').click();
+  await page.waitForTimeout(80);
+  assert.equal(await isDockHidden(), true);
+  await page.locator(".pair-scrim").evaluate((el) => {
+    if (el instanceof HTMLElement) el.click();
   });
-  assert.deepEqual(dockVisibility, {
-    before: false,
-    whileOpen: true,
-    afterClose: false,
-  });
+  await page.waitForTimeout(80);
+  assert.equal(await isDockHidden(), false);
 
-  // Escape closes an open mobile sidebar drawer in the real browser shell
-  await page
-    .locator('#__pair_overlay_host__ [data-act="action:pair-sidebar"]')
-    .click();
+  // Escape closes mobile sidebar drawer
+  await overlay(page, '[data-act="action:pair-sidebar"]').click();
   await page.waitForFunction(
     () => document.documentElement.dataset.sidebar === "open",
     undefined,
@@ -550,90 +400,38 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     { timeout: 5_000 },
   );
 
-  // Live Pair sessions show calm idle status and collapse edge padding when Hidden on mobile
-  await page
-    .locator('#__pair_overlay_host__ .tec[data-idle="true"][data-phase="open"]')
-    .waitFor({ state: "visible" });
-  await page.waitForFunction(
-    () => {
-      const doc = document.querySelector(".pair-doc");
-      return doc
-        ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) >= 54
-        : false;
-    },
-    undefined,
-    { timeout: 6_000 },
-  );
-  const visiblePadTop = await page.evaluate(() => {
-    const doc = document.querySelector(".pair-doc");
-    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
+  // Calm idle status clearance collapses when active-only or hidden
+  await overlay(page, '.tec[data-idle="true"][data-phase="open"]').waitFor({
+    state: "visible",
   });
-  assert.ok(
-    visiblePadTop >= 54,
-    `Expected top clearance >= 54px, got ${visiblePadTop}`,
-  );
-
-  await fetch(`${env.hubUrl}/api/config`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      overlay: {
-        compact: {
-          dockSlot: "bc",
-          statusSlot: "tc",
-          statusVisibility: "active",
-        },
+  const waitPadTop = (expectedLabel: ">=54" | "===14") =>
+    page.waitForFunction(
+      (check) => {
+        const doc = document.querySelector(".pair-doc");
+        if (!doc) return false;
+        const px = Math.round(parseFloat(getComputedStyle(doc).paddingTop));
+        return check === ">=54" ? px >= 54 : px === 14;
       },
-    }),
-  });
-  await page
-    .locator("#__pair_overlay_host__ .tec")
-    .waitFor({ state: "detached" });
-  await page.waitForFunction(() => {
-    const doc = document.querySelector(".pair-doc");
-    return doc
-      ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) === 14
-      : false;
-  });
-  const activeIdlePadTop = await page.evaluate(() => {
-    const doc = document.querySelector(".pair-doc");
-    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
-  });
-  assert.equal(
-    activeIdlePadTop,
-    14,
-    "When active mode must collapse idle top padding to 14px",
-  );
+      expectedLabel,
+      { timeout: 6_000 },
+    );
+  await waitPadTop(">=54");
 
-  await fetch(`${env.hubUrl}/api/config`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      overlay: {
-        compact: {
-          dockSlot: "bc",
-          statusSlot: "tc",
-          statusVisibility: "hidden",
+  for (const statusVisibility of ["active", "hidden"] as const) {
+    await fetch(`${env.hubUrl}/api/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        overlay: {
+          compact: { dockSlot: "bc", statusSlot: "tc", statusVisibility },
         },
-      },
-    }),
-  });
-  await page.waitForFunction(() => {
-    const doc = document.querySelector(".pair-doc");
-    return doc
-      ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) === 14
-      : false;
-  });
-  const hiddenPadTop = await page.evaluate(() => {
-    const doc = document.querySelector(".pair-doc");
-    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
-  });
-  assert.equal(
-    hiddenPadTop,
-    14,
-    "Hiding mobile top Working status must collapse top padding to 14px",
-  );
-
+      }),
+    });
+    if (statusVisibility === "active") {
+      await overlay(page, ".tec").waitFor({ state: "detached" });
+    }
+    await waitPadTop("===14");
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -664,29 +462,21 @@ async function waitForSseCount(
 }
 
 void test("pair session tab holds one shared SSE stream, pauses when hidden, and keeps multi-tab fetches responsive", async (t) => {
-  const env = await setupFullPairHub();
-  t.after(async () => {
-    await env.close();
-  });
-
-  const browser = await chromium.launch({ headless: true });
-  t.after(async () => {
-    await browser.close();
-  });
+  const env = await setupFullPairHub(t);
+  const browser = await launchBrowserOrSkip(t, chromium);
+  if (!browser) return;
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
   });
 
+  const pageUrl = `${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`;
   const tabs: Page[] = [];
   const first = await context.newPage();
   tabs.push(first);
-  await first.goto(`${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`, {
-    waitUntil: "load",
-  });
+  await first.goto(pageUrl, { waitUntil: "load" });
   await first.waitForSelector("#__pair_overlay_host__", { state: "attached" });
   await waitForSseCount(env.sseClientCount, 1);
 
-  // Shared overlay SSE forwards collection:updated (pages:seen) to the shell without a second EventSource
   env.broadcastCollectionUpdated();
   await first.waitForFunction(
     () =>
@@ -695,32 +485,25 @@ void test("pair session tab holds one shared SSE stream, pauses when hidden, and
   );
   assert.equal(env.sseClientCount(), 1);
 
-  // Opening 6 tabs in one browser context where 5 background tabs become hidden frees their SSE sockets
   for (let i = 0; i < 5; i += 1) {
     const prev = tabs.at(-1);
     if (prev) await setPageVisibility(prev, "hidden");
     const next = await context.newPage();
     tabs.push(next);
-    await next.goto(
-      `${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`,
-      {
-        waitUntil: "load",
-      },
-    );
+    await next.goto(pageUrl, { waitUntil: "load" });
     await next.waitForSelector("#__pair_overlay_host__", { state: "attached" });
   }
   await waitForSseCount(env.sseClientCount, 1, 6000);
 
-  // Active 6th tab fetches immediately without hitting the HTTP/1.1 6-connection cap
   const activeTab = tabs.at(-1);
   assert.ok(activeTab);
-  const healthOk = await activeTab.evaluate(async () => {
-    const res = await fetch("/health", { cache: "no-store" });
-    return res.ok;
-  });
-  assert.equal(healthOk, true);
+  assert.equal(
+    await activeTab.evaluate(
+      async () => (await fetch("/health", { cache: "no-store" })).ok,
+    ),
+    true,
+  );
 
-  // Returning to a paused background tab reconnects cleanly
   await setPageVisibility(activeTab, "hidden");
   await setPageVisibility(first, "visible");
   await waitForSseCount(env.sseClientCount, 1, 6000);

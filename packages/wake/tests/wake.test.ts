@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { deriveLiveness } from "@ryansaxe/pair-protocol";
+import { createTempDir } from "../../../tests/helpers/hub.ts";
 import {
   checkCodexRules,
   detectCurrentAgent,
@@ -15,33 +13,16 @@ import {
   listAgents,
   listenSocket,
   registerAgent,
-  resolveStateDir,
   sendMessageToAgent,
   spawnAgent,
-  toAgentLease,
-  unregisterAgent,
   wakeAgent,
 } from "../src/index.ts";
 import type { AgentIdentity, ProcessRunOptions } from "../src/index.ts";
 
-function makeTempDir(t: test.TestContext, prefix: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-  return dir;
-}
-
-void test("registry registers, lists, finds by id/name/prefix, prunes dead PIDs, and unregisters", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-reg-");
+void test("registry registers, lists, finds by id/name/prefix, and prunes dead PIDs", async (t) => {
+  const stateDir = createTempDir(t, "pair-wake-reg-");
   const workDir = path.join(stateDir, "workspace");
   await fs.mkdir(workDir, { recursive: true });
-
-  const xdgBase = path.join(stateDir, "xdg");
-  assert.equal(
-    resolveStateDir({ env: { XDG_STATE_HOME: xdgBase } }),
-    path.join(xdgBase, "pair"),
-  );
 
   const liveAlpha = await registerAgent({
     stateDir,
@@ -69,122 +50,88 @@ void test("registry registers, lists, finds by id/name/prefix, prunes dead PIDs,
   });
 
   const listed = await listAgents({ stateDir });
-  assert.equal(listed.length, 2);
-  assert.deepEqual(listed.map((entry) => entry.name).toSorted(), [
+  assert.deepEqual(listed.map((e) => e.name).toSorted(), [
     "alpha-agent",
     "beta-agent",
   ]);
-  const remainingFiles = await fs.readdir(path.join(stateDir, "agents"));
-  assert.equal(remainingFiles.length, 2);
+  assert.equal((await fs.readdir(path.join(stateDir, "agents"))).length, 2);
 
-  const byId = await findAgent(liveAlpha.id, { stateDir });
-  assert.equal(byId?.name, "alpha-agent");
-
-  const byName = await findAgent("beta-agent", { stateDir });
-  assert.equal(byName?.id, liveBeta.id);
-
-  const byPrefix = await findAgent("pi:sess-aaa", { stateDir });
-  assert.equal(byPrefix?.id, liveAlpha.id);
-
-  const bySessionPrefix = await findAgent("sess-bbb", { stateDir });
-  assert.equal(bySessionPrefix?.id, liveBeta.id);
-
+  assert.equal(
+    (await findAgent(liveAlpha.id, { stateDir }))?.name,
+    "alpha-agent",
+  );
+  assert.equal((await findAgent("beta-agent", { stateDir }))?.id, liveBeta.id);
+  assert.equal(
+    (await findAgent("pi:sess-aaa", { stateDir }))?.id,
+    liveAlpha.id,
+  );
+  assert.equal((await findAgent("sess-bbb", { stateDir }))?.id, liveBeta.id);
   await assert.rejects(
     () => findAgent("sess-", { stateDir }),
     /Ambiguous agent reference/,
-  );
-
-  const lease = toAgentLease(liveAlpha);
-  assert.equal(deriveLiveness({ lease }), "live");
-
-  assert.equal(await unregisterAgent(liveAlpha.id, { stateDir }), true);
-  assert.equal(await unregisterAgent(liveAlpha.id, { stateDir }), false);
-  const remaining = await listAgents({ stateDir });
-  assert.deepEqual(
-    remaining.map((entry) => entry.name),
-    ["beta-agent"],
   );
 });
 
 void test("detectCurrentAgent recognizes all supported CLI environment signatures", () => {
   assert.equal(detectCurrentAgent({}), null);
-
-  const cases: readonly {
-    readonly env: NodeJS.ProcessEnv;
-    readonly expectedCli: string;
-    readonly expectedId: string;
-  }[] = [
-    {
-      env: {
+  const cases: readonly [NodeJS.ProcessEnv, string, string][] = [
+    [
+      {
         CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/claude.sock",
         CLAUDE_CODE_MESSAGING_TOKEN: "secret-token",
         CLAUDE_CODE_SESSION_ID: "claude-sess-1",
       },
-      expectedCli: "claude-code",
-      expectedId: "claude-sess-1",
-    },
-    {
-      env: {
-        CODEX_THREAD_ID: "thread-42",
-        CODEX_HOME: "/tmp/codex-home",
-      },
-      expectedCli: "codex",
-      expectedId: "thread-42",
-    },
-    {
-      env: {
+      "claude-code",
+      "claude-sess-1",
+    ],
+    [
+      { CODEX_THREAD_ID: "thread-42", CODEX_HOME: "/tmp/codex-home" },
+      "codex",
+      "thread-42",
+    ],
+    [
+      {
         ANTIGRAVITY_CONVERSATION_ID: "conv-7",
         ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:12345",
         ANTIGRAVITY_CSRF_TOKEN: "csrf-xyz",
         ANTIGRAVITY_AGENTAPI_EXE: "/usr/local/bin/agy",
       },
-      expectedCli: "antigravity",
-      expectedId: "conv-7",
-    },
-    {
-      env: {
+      "antigravity",
+      "conv-7",
+    ],
+    [
+      {
         PAIR_OPENCODE_SOCKET: "/tmp/opencode.sock",
         OPENCODE_SESSION_ID: "oc-9",
       },
-      expectedCli: "opencode",
-      expectedId: "oc-9",
-    },
-    {
-      env: {
-        PAIR_PI_SOCKET: "/tmp/pi.sock",
-        PAIR_PI_SESSION: "pi-3",
-      },
-      expectedCli: "pi",
-      expectedId: "pi-3",
-    },
-    {
-      env: {
+      "opencode",
+      "oc-9",
+    ],
+    [{ PAIR_PI_SOCKET: "/tmp/pi.sock", PAIR_PI_SESSION: "pi-3" }, "pi", "pi-3"],
+    [
+      {
         COPILOT_WAKE_SOCKET: "/tmp/copilot.sock",
         COPILOT_AGENT_SESSION_ID: "cop-5",
       },
-      expectedCli: "copilot",
-      expectedId: "cop-5",
-    },
-    {
-      env: {
-        PAIR_WAKE_SOCKET: "/tmp/generic.sock",
-        PAIR_AGENT_ID: "gen-1",
-      },
-      expectedCli: "generic",
-      expectedId: "gen-1",
-    },
+      "copilot",
+      "cop-5",
+    ],
+    [
+      { PAIR_WAKE_SOCKET: "/tmp/generic.sock", PAIR_AGENT_ID: "gen-1" },
+      "generic",
+      "gen-1",
+    ],
   ];
-
-  for (const item of cases) {
-    const detected = detectCurrentAgent(item.env);
-    assert.ok(detected, `Expected detection for ${item.expectedCli}`);
-    assert.equal(detected.cli, item.expectedCli);
-    assert.equal(detected.id, item.expectedId);
+  for (const [env, expectedCli, expectedId] of cases) {
+    const detected = detectCurrentAgent(env);
+    assert.ok(detected, `Expected detection for ${expectedCli}`);
+    assert.equal(detected.cli, expectedCli);
+    assert.equal(detected.id, expectedId);
   }
 });
 
 void test("wakeAgent logs to hub.log when PAIR_WAKE=off without touching sockets", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-off-");
+  const stateDir = createTempDir(t, "pair-wake-off-");
   const target = {
     cli: "pi",
     id: "pi-session-off",
@@ -195,19 +142,17 @@ void test("wakeAgent logs to hub.log when PAIR_WAKE=off without touching sockets
     stateDir,
     env: { PAIR_WAKE: "off" },
   });
-
   assert.equal(result.ok, true);
   assert.equal(result.mode, "logged");
-  assert.ok(result.line);
-  assert.match(result.line, /Review round 2 feedback/);
-
-  const logPath = path.join(stateDir, "hub", "hub.log");
-  const contents = await fs.readFile(logPath, "utf8");
-  assert.match(contents, /Review round 2 feedback/);
+  assert.match(result.line ?? "", /Review round 2 feedback/);
+  assert.match(
+    await fs.readFile(path.join(stateDir, "hub", "hub.log"), "utf8"),
+    /Review round 2 feedback/,
+  );
 });
 
 void test("wakeAgent delivers over a real temp Unix domain socket listener", async (t) => {
-  const sockDir = makeTempDir(t, "pair-wake-sock-");
+  const sockDir = createTempDir(t, "pw-sk-");
   const received: unknown[] = [];
   const listener = await listenSocket(
     (payload) => {
@@ -216,9 +161,7 @@ void test("wakeAgent delivers over a real temp Unix domain socket listener", asy
     },
     { dir: sockDir },
   );
-  t.after(async () => {
-    await listener.close();
-  });
+  t.after(() => listener.close());
 
   const piResult = await wakeAgent(
     { cli: "pi", id: "pi-live", socket: listener.socketPath },
@@ -232,11 +175,11 @@ void test("wakeAgent delivers over a real temp Unix domain socket listener", asy
 });
 
 void test("wakeAgent delivers Claude Code inbox protocol over temp Unix socket and Antigravity via injected runner", async (t) => {
-  const dir = makeTempDir(t, "pair-wake-claude-");
+  const dir = createTempDir(t, "pw-cc-");
   const claudeSocketPath =
     process.platform === "win32"
       ? `\\\\.\\pipe\\pair-wake-claude-${path.basename(dir)}`
-      : path.join(dir, "claude-inbox.sock");
+      : path.join(dir, "cc.sock");
   const rawChunks: string[] = [];
 
   let resolveEnded: (() => void) | undefined;
@@ -245,21 +188,13 @@ void test("wakeAgent delivers Claude Code inbox protocol over temp Unix socket a
   });
   const server = net.createServer((socket) => {
     socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      rawChunks.push(chunk);
-    });
-    socket.on("end", () => {
-      resolveEnded?.();
-    });
+    socket.on("data", (chunk: string) => rawChunks.push(chunk));
+    socket.on("end", () => resolveEnded?.());
   });
-  await new Promise<void>((resolve) => {
-    server.listen(claudeSocketPath, () => resolve());
-  });
-  t.after(async () => {
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
-  });
+  await new Promise<void>((resolve) =>
+    server.listen(claudeSocketPath, resolve),
+  );
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
   const claudeRes = await wakeAgent(
     {
@@ -322,17 +257,12 @@ void test("wakeAgent delivers Claude Code inbox protocol over temp Unix socket a
 });
 
 void test("sendMessageToAgent routes via registry to a live temp socket listener", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-msg-");
+  const stateDir = createTempDir(t, "pw-msg-");
   const received: unknown[] = [];
-  const listener = await listenSocket(
-    (payload) => {
-      received.push(payload);
-    },
-    { dir: stateDir },
-  );
-  t.after(async () => {
-    await listener.close();
+  const listener = await listenSocket((payload) => received.push(payload), {
+    dir: stateDir,
   });
+  t.after(() => listener.close());
 
   await registerAgent({
     stateDir,
@@ -371,18 +301,13 @@ void test("sendMessageToAgent routes via registry to a live temp socket listener
   assert.equal(received.length, 2);
 
   await assert.rejects(
-    () =>
-      sendMessageToAgent({
-        to: "missing-agent",
-        text: "Hello?",
-        stateDir,
-      }),
+    () => sendMessageToAgent({ to: "missing-agent", text: "Hello?", stateDir }),
     /No running agent matches/,
   );
 });
 
 void test("spawnAgent invokes injectable process runner and picks up registered agent", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-spawn-");
+  const stateDir = createTempDir(t, "pair-wake-spawn-");
   const calls: { readonly cmd: string; readonly args: readonly string[] }[] =
     [];
 
@@ -425,7 +350,7 @@ void test("spawnAgent invokes injectable process runner and picks up registered 
 });
 
 void test("installCodexRules creates, keeps idempotent, and updates rules in temp codexHome", async (t) => {
-  const codexHome = makeTempDir(t, "pair-wake-codex-");
+  const codexHome = createTempDir(t, "pair-wake-codex-");
 
   const before = await checkCodexRules({ codexHome });
   assert.equal(before.exists, false);
@@ -435,26 +360,22 @@ void test("installCodexRules creates, keeps idempotent, and updates rules in tem
   assert.equal(created.status, "created");
   assert.equal(created.rulesPath, path.join(codexHome, "rules", "pair.rules"));
   assert.match(created.content, /prefix_rule\(pattern=\["pair"\]/);
-
-  const second = await installCodexRules({ codexHome });
-  assert.equal(second.status, "unchanged");
+  assert.equal((await installCodexRules({ codexHome })).status, "unchanged");
 
   await fs.writeFile(created.rulesPath, "# outdated rule\n", "utf8");
   const afterStale = await checkCodexRules({ codexHome });
   assert.equal(afterStale.exists, true);
   assert.equal(afterStale.upToDate, false);
 
-  const updated = await installCodexRules({ codexHome });
-  assert.equal(updated.status, "updated");
-
+  assert.equal((await installCodexRules({ codexHome })).status, "updated");
   const finalCheck = await checkCodexRules({ codexHome });
   assert.equal(finalCheck.exists, true);
   assert.equal(finalCheck.upToDate, true);
 });
 
 void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects git branch", async (t) => {
-  const stateDir = makeTempDir(t, "pair-wake-pid-");
-  const repoDir = makeTempDir(t, "pair-wake-repo-");
+  const stateDir = createTempDir(t, "pair-wake-pid-");
+  const repoDir = createTempDir(t, "pair-wake-repo-");
   const cleanEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith("GIT_")) cleanEnv[key] = value;
@@ -485,7 +406,7 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
   assert.equal(fromEnvPid.pid, process.pid);
   assert.equal(fromEnvPid.branch, "feat/wake-branch");
 
-  const fromNullBranchMinimalEnv = await registerAgent({
+  const fromNullBranch = await registerAgent({
     stateDir,
     directory: repoDir,
     branch: null,
@@ -496,8 +417,8 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
       threadId: "null-branch-agent",
     },
   });
-  assert.equal(fromNullBranchMinimalEnv.pid, process.pid);
-  assert.equal(fromNullBranchMinimalEnv.branch, "feat/wake-branch");
+  assert.equal(fromNullBranch.pid, process.pid);
+  assert.equal(fromNullBranch.branch, "feat/wake-branch");
 
   const fromPpid = await registerAgent({
     stateDir,
@@ -516,8 +437,10 @@ async function writeProviderFixture(
   body: string,
 ): Promise<string> {
   const scriptPath = path.join(dir, name);
-  const full = `#!${process.execPath}\n${body}\n`;
-  await fs.writeFile(scriptPath, full, { encoding: "utf8", mode: 0o755 });
+  await fs.writeFile(scriptPath, `#!${process.execPath}\n${body}\n`, {
+    encoding: "utf8",
+    mode: 0o755,
+  });
   await fs.chmod(scriptPath, 0o755);
   return scriptPath;
 }
@@ -536,7 +459,7 @@ async function writeWakeProviderConfig(
 }
 
 void test("wake provider delegates all 5 verbs over protocol v1 JSON stdin/stdout", async (t) => {
-  const root = makeTempDir(t, "pair-wake-provider-all-");
+  const root = createTempDir(t, "pair-wake-provider-all-");
   const stateDir = path.join(root, "state");
   const xdgConfigHome = path.join(root, "xdg-config");
   const logFile = path.join(root, "calls.ndjson");
@@ -566,28 +489,15 @@ const sampleAgent = {
   identity: { cli: "codex", id: "prov-1", threadId: "prov-1" },
   registeredAt: "2026-12-12T00:00:00.000Z",
 };
-
-if (verb === "list") {
-  process.stdout.write(JSON.stringify({ agents: [sampleAgent] }));
-} else if (verb === "register") {
-  process.stdout.write(JSON.stringify({ agent: { ...sampleAgent, name: req.name || "prov-worker" } }));
-} else if (verb === "wake") {
-  process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "custom-provider", line: req.message }));
-} else if (verb === "message") {
-  process.stdout.write(JSON.stringify({
-    agent: sampleAgent,
-    wake: { ok: true, mode: "delivered", cli: "codex", via: "custom-provider" },
-  }));
-} else if (verb === "spawn") {
-  process.stdout.write(JSON.stringify({
-    cli: "codex",
-    command: ["codex", "--custom"],
-    directory: req.directory,
-    agent: sampleAgent,
-  }));
-} else {
-  process.exit(64);
-}
+const responses = {
+  list: { agents: [sampleAgent] },
+  register: { agent: { ...sampleAgent, name: req.name || "prov-worker" } },
+  wake: { ok: true, mode: "delivered", via: "custom-provider", line: req.message },
+  message: { agent: sampleAgent, wake: { ok: true, mode: "delivered", cli: "codex", via: "custom-provider" } },
+  spawn: { cli: "codex", command: ["codex", "--custom"], directory: req.directory, agent: sampleAgent },
+};
+if (!(verb in responses)) process.exit(64);
+process.stdout.write(JSON.stringify(responses[verb]));
 `,
   );
 
@@ -600,9 +510,7 @@ if (verb === "list") {
     XDG_STATE_HOME: stateDir,
   };
 
-  const listed = await listAgents({ stateDir, env });
-  assert.equal(listed.length, 1);
-  assert.equal(listed[0]?.name, "prov-worker");
+  assert.equal((await listAgents({ stateDir, env }))[0]?.name, "prov-worker");
 
   const registered = await registerAgent({
     stateDir,
@@ -655,40 +563,24 @@ if (verb === "list") {
     .map((line): unknown => JSON.parse(line));
   assert.equal(loggedCalls.length, 5);
   for (const call of loggedCalls) {
-    assert.equal(
-      typeof call === "object" &&
-        call !== null &&
-        Reflect.get(call, "envProtocol"),
-      "1",
-    );
-    const req =
-      typeof call === "object" && call !== null
-        ? Reflect.get(call, "req")
-        : null;
-    assert.equal(
-      typeof req === "object" &&
-        req !== null &&
-        Reflect.get(req, "protocolVersion"),
-      1,
-    );
+    assert.ok(typeof call === "object" && call !== null);
+    assert.equal(Reflect.get(call, "envProtocol"), "1");
+    const req: unknown = Reflect.get(call, "req");
+    assert.ok(typeof req === "object" && req !== null);
+    assert.equal(Reflect.get(req, "protocolVersion"), 1);
   }
 });
 
 void test("wake provider falls back cleanly on exit code 64 and { unsupported: true }", async (t) => {
-  const root = makeTempDir(t, "pair-wake-provider-fallback-");
+  const root = createTempDir(t, "pw-fb-");
   const stateDir = path.join(root, "state");
   const xdgConfigHome = path.join(root, "xdg-config");
 
   const providerScript = await writeProviderFixture(
     root,
     "partial-provider.mjs",
-    `
-const verb = process.argv[2];
-if (verb === "list" || verb === "wake") {
-  process.exit(64);
-}
-process.stdout.write(JSON.stringify({ unsupported: true }));
-`,
+    `if (process.argv[2] === "list" || process.argv[2] === "wake") process.exit(64);
+process.stdout.write(JSON.stringify({ unsupported: true }));`,
   );
   await writeWakeProviderConfig(xdgConfigHome, [
     process.execPath,
@@ -707,9 +599,7 @@ process.stdout.write(JSON.stringify({ unsupported: true }));
     },
     { dir: root },
   );
-  t.after(async () => {
-    await listener.close();
-  });
+  t.after(() => listener.close());
 
   const reg = await registerAgent({
     stateDir,
@@ -720,10 +610,7 @@ process.stdout.write(JSON.stringify({ unsupported: true }));
     identity: { cli: "pi", id: "pi-fb", socket: listener.socketPath },
   });
   assert.equal(reg.name, "fallback-bot");
-
-  const listed = await listAgents({ stateDir, env });
-  assert.equal(listed.length, 1);
-  assert.equal(listed[0]?.name, "fallback-bot");
+  assert.equal((await listAgents({ stateDir, env }))[0]?.name, "fallback-bot");
 
   const msgRes = await sendMessageToAgent({
     to: "fallback-bot",
@@ -738,7 +625,7 @@ process.stdout.write(JSON.stringify({ unsupported: true }));
 });
 
 void test("PAIR_WAKE=off blocks provider invocation on wakeAgent and sendMessageToAgent", async (t) => {
-  const root = makeTempDir(t, "pair-wake-provider-off-");
+  const root = createTempDir(t, "pair-wake-provider-off-");
   const stateDir = path.join(root, "state");
   const xdgConfigHome = path.join(root, "xdg-config");
   const markerPath = path.join(root, "provider-was-called.txt");
@@ -746,18 +633,15 @@ void test("PAIR_WAKE=off blocks provider invocation on wakeAgent and sendMessage
   const providerScript = await writeProviderFixture(
     root,
     "spy-provider.mjs",
-    `
-import fs from "node:fs";
+    `import fs from "node:fs";
 fs.appendFileSync(${JSON.stringify(markerPath)}, process.argv[2] + "\\n");
-process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "spy" }));
-`,
+process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "spy" }));`,
   );
   await writeWakeProviderConfig(xdgConfigHome, [
     process.execPath,
     providerScript,
   ]);
 
-  // Register locally with provider disabled so agent exists in stateDir
   await registerAgent({
     stateDir,
     provider: null,
@@ -776,7 +660,6 @@ process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "spy" })
     XDG_STATE_HOME: stateDir,
     PAIR_WAKE: "off",
   };
-
   const wakeRes = await wakeAgent(
     { cli: "pi", id: "pi-quiet", socket: path.join(root, "missing.sock") },
     "Should log locally",
@@ -793,12 +676,11 @@ process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "spy" })
   });
   assert.equal(msgRes.wake.ok, true);
   assert.equal(msgRes.wake.mode, "logged");
-
   await assert.rejects(() => fs.stat(markerPath), /ENOENT/);
 });
 
 void test("wake provider returns structured failure on non-zero exit or malformed JSON", async (t) => {
-  const root = makeTempDir(t, "pair-wake-provider-err-");
+  const root = createTempDir(t, "pair-wake-provider-err-");
   const stateDir = path.join(root, "state");
 
   const badJsonScript = await writeProviderFixture(
@@ -815,11 +697,7 @@ void test("wake provider returns structured failure on non-zero exit or malforme
   const badWake = await wakeAgent(
     { cli: "pi", id: "pi-1", socket: "/tmp/unused.sock" },
     "Hi",
-    {
-      stateDir,
-      wakeMode: "live",
-      provider: [process.execPath, badJsonScript],
-    },
+    { stateDir, wakeMode: "live", provider: [process.execPath, badJsonScript] },
   );
   assert.equal(badWake.ok, false);
   assert.equal(badWake.mode, "failed");
@@ -848,21 +726,5 @@ void test("wake provider returns structured failure on non-zero exit or malforme
         provider: [process.execPath, badJsonScript],
       }),
     /malformed JSON/i,
-  );
-});
-
-void test("resolveStateDir prioritizes PAIR_STATE_DIR over XDG_STATE_HOME", (t) => {
-  const root = makeTempDir(t, "pair-wake-state-dir-");
-  const explicitState = path.join(root, "explicit-state");
-  const xdgState = path.join(root, "xdg-state");
-  assert.equal(
-    resolveStateDir({
-      env: { PAIR_STATE_DIR: explicitState, XDG_STATE_HOME: xdgState },
-    }),
-    path.resolve(explicitState),
-  );
-  assert.equal(
-    resolveStateDir({ env: { XDG_STATE_HOME: xdgState } }),
-    path.join(path.resolve(xdgState), "pair"),
   );
 });

@@ -1,78 +1,35 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { fileURLToPath } from "node:url";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AttachmentSchema } from "@ryansaxe/pair-protocol";
-import { buildFeedbackState, createPairServer } from "@ryansaxe/pair-server";
+import { buildFeedbackState } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
+  makeLiveLease,
+  startHub,
+  startUpstreamServer,
+} from "../../../tests/helpers/hub.ts";
+import { connectMcpClient } from "../../../tests/helpers/mcp.ts";
+import {
   COMPONENTS_RESOURCE_URI,
-  createPairMcpServer,
   createToolHandlers,
   startPairMcpCli,
 } from "../src/index.ts";
 
-interface TestHubEnv {
-  readonly rootDir: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly hub: PairServerHandle;
-  readonly url: string;
-}
+const MCP_HUB_OPTS = {
+  prefix: "pair-mcp-test-",
+  env: { ...process.env, PAIR_WAKE: "off" },
+  upstreamTimeoutMs: 500,
+  overlayBundle: "window.__pairMcpTestOverlay = true;",
+} as const;
 
-const UploadResponseSchema = z.object({
-  id: z.string(),
-  url: z.string(),
-});
-
-async function startTestHub(t: TestContext): Promise<TestHubEnv> {
-  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-test-"));
-  const stateDir = path.join(rootDir, "state");
-  const configDir = path.join(rootDir, "config");
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-    env: { ...process.env, PAIR_WAKE: "off" },
-    upstreamTimeoutMs: 500,
-    overlayBundle: "window.__pairMcpTestOverlay = true;",
-  });
-  const bound = await hub.listen();
-  t.after(async () => {
-    await hub.close();
-    rmSync(rootDir, { recursive: true, force: true });
-  });
-  return { rootDir, stateDir, configDir, hub, url: bound.url };
-}
-
-async function startUpstreamServer(t: TestContext): Promise<{ url: string }> {
-  const upstream = http.createServer((_req, res) => {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end("<!doctype html><html><body><h1>Live App</h1></body></html>");
-  });
-  await new Promise<void>((resolve) => {
-    upstream.listen(0, "127.0.0.1", resolve);
-  });
-  const addr = upstream.address();
-  assert.ok(addr && typeof addr === "object");
-  t.after(
-    () =>
-      new Promise<void>((resolve) => {
-        upstream.close(() => resolve());
-      }),
-  );
-  return { url: `http://127.0.0.1:${addr.port}` };
-}
+const UploadResponseSchema = z.object({ id: z.string(), url: z.string() });
 
 async function uploadFixture(options: {
   hub: PairServerHandle;
@@ -86,10 +43,7 @@ async function uploadFixture(options: {
     `${options.baseUrl}/__pair/api/artifacts/${options.targetId}/assets?filename=${encodeURIComponent(options.filename)}`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": options.mimeType,
-        Origin: options.baseUrl,
-      },
+      headers: { "Content-Type": options.mimeType, Origin: options.baseUrl },
       body: new Uint8Array(options.bytes),
     },
   );
@@ -101,7 +55,7 @@ async function uploadFixture(options: {
 }
 
 void test("create_artifact, update_artifact with revision data, and reject update_artifact on attach_url proxy", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const upstream = await startUpstreamServer(t);
   const handlers = createToolHandlers({
     hub: env.hub,
@@ -150,6 +104,7 @@ void test("create_artifact, update_artifact with revision data, and reject updat
     tiers: ["free", "pro", "enterprise"],
     currency: "USD",
   });
+
   const rev1Read = await handlers.read_artifact({
     artifactId: "pricing-card",
     revision: 1,
@@ -194,7 +149,7 @@ void test("create_artifact, update_artifact with revision data, and reject updat
 });
 
 void test("read_feedback returns native MCP image block for uploaded PNG and local disk path metadata for uploaded PDF", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub: env.hub });
   await handlers.create_artifact({
     id: "design-mock",
@@ -211,7 +166,6 @@ void test("read_feedback returns native MCP image block for uploaded PNG and loc
     "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
     "utf8",
   );
-
   const pngAtt = await uploadFixture({
     hub: env.hub,
     baseUrl: env.url,
@@ -245,12 +199,9 @@ void test("read_feedback returns native MCP image block for uploaded PNG and loc
 
   const feedback = await handlers.read_feedback({ targetId: "design-mock" });
   assert.equal(feedback.pendingCount, 1);
-  assert.equal(feedback.imageBlocks.length, 1);
-  assert.deepEqual(feedback.imageBlocks[0], {
-    type: "image",
-    data: pngBytes.toString("base64"),
-    mimeType: "image/png",
-  });
+  assert.deepEqual(feedback.imageBlocks, [
+    { type: "image", data: pngBytes.toString("base64"), mimeType: "image/png" },
+  ]);
 
   const pdfMeta = feedback.attachments.find((att) => att.name === "spec.pdf");
   assert.ok(pdfMeta);
@@ -259,14 +210,13 @@ void test("read_feedback returns native MCP image block for uploaded PNG and loc
   assert.equal(path.isAbsolute(pdfMeta.path), true);
   assert.equal(existsSync(pdfMeta.path), true);
   assert.deepEqual(readFileSync(pdfMeta.path), pdfBytes);
-
   assert.equal(feedback.content.length, 2);
   assert.equal(feedback.content[0]?.type, "text");
   assert.equal(feedback.content[1]?.type, "image");
 });
 
 void test("reply_feedback(outcome: updated) enforces chronological revision timestamp after batch.createdAt", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub: env.hub });
   await handlers.create_artifact({
     id: "roadmap",
@@ -280,7 +230,6 @@ void test("reply_feedback(outcome: updated) enforces chronological revision time
     summary: "Needs milestone dates",
     items: [],
   });
-
   await assert.rejects(
     () =>
       handlers.reply_feedback({
@@ -308,7 +257,6 @@ void test("reply_feedback(outcome: updated) enforces chronological revision time
     id: "roadmap",
     content: "<p>v2 with milestone dates</p>",
   });
-
   const updatedReply = await handlers.reply_feedback({
     targetId: "roadmap",
     batchId: batch1.id,
@@ -335,7 +283,7 @@ void test("reply_feedback(outcome: updated) enforces chronological revision time
 });
 
 void test("read_thread and reply_thread support ack: true and arbitrary HTML replies", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub: env.hub });
   await handlers.create_artifact({
     id: "arch-doc",
@@ -344,22 +292,21 @@ void test("read_thread and reply_thread support ack: true and arbitrary HTML rep
     content: "<p>Cache layer uses Redis.</p>",
   });
 
-  const createdThread = env.hub.store.createThread("arch-doc", {
+  const thread = env.hub.store.createThread("arch-doc", {
     revision: 1,
     anchor: { type: "text", quote: "Cache layer uses Redis." },
     author: "reviewer",
     text: "Could we use SQLite instead?",
   });
-
-  const initial = await handlers.read_thread({
-    targetId: "arch-doc",
-    threadId: createdThread.id,
-  });
-  assert.equal(initial.thread?.state, "waiting");
+  assert.equal(
+    (await handlers.read_thread({ targetId: "arch-doc", threadId: thread.id }))
+      .thread?.state,
+    "waiting",
+  );
 
   const acked = await handlers.reply_thread({
     targetId: "arch-doc",
-    threadId: createdThread.id,
+    threadId: thread.id,
     ack: true,
   });
   assert.equal(acked.thread.state, "waiting");
@@ -370,7 +317,7 @@ void test("read_thread and reply_thread support ack: true and arbitrary HTML rep
     "<div class='tradeoff'><strong>SQLite WAL</strong> avoids a daemon.</div>";
   const replied = await handlers.reply_thread({
     targetId: "arch-doc",
-    threadId: createdThread.id,
+    threadId: thread.id,
     html: richHtml,
   });
   assert.equal(replied.thread.state, "unread");
@@ -379,9 +326,8 @@ void test("read_thread and reply_thread support ack: true and arbitrary HTML rep
 });
 
 void test("list_artifacts groups by derived liveness and search_all scopes by namespace", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub: env.hub });
-  const futureExpiry = new Date(Date.now() + 60_000).toISOString();
 
   await handlers.create_artifact({
     id: "alpha-live",
@@ -389,12 +335,7 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
     kind: "html",
     content: "<p>Delta compression strategy for alpha.</p>",
     namespace: "alpha",
-    lease: {
-      holderId: "agent-1",
-      cli: "codex",
-      startedAt: new Date().toISOString(),
-      expiresAt: futureExpiry,
-    },
+    lease: makeLiveLease("codex", { holderId: "agent-1", ttlMs: 60_000 }),
   });
   await handlers.create_artifact({
     id: "beta-offline",
@@ -417,55 +358,44 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
   const listed = await handlers.list_artifacts();
   assert.equal(listed.total, 3);
   assert.deepEqual(
-    listed.live.map((item) => item.id),
+    listed.live.map((i) => i.id),
     ["alpha-live"],
   );
   assert.deepEqual(
-    listed.offline.map((item) => item.id),
+    listed.offline.map((i) => i.id),
     ["beta-offline"],
   );
   assert.deepEqual(
-    listed.archived.map((item) => item.id),
+    listed.archived.map((i) => i.id),
     ["alpha-archived"],
   );
 
-  const alphaHits = await handlers.search_all({
-    text: "delta",
-    namespace: "alpha",
-  });
   assert.deepEqual(
-    alphaHits.hits.map((hit) => hit.document.targetId),
+    (await handlers.search_all({ text: "delta", namespace: "alpha" })).hits.map(
+      (h) => h.document.targetId,
+    ),
     ["alpha-live"],
   );
-
-  const alphaWithExcluded = await handlers.search_all({
-    text: "delta",
-    namespace: "alpha",
-    includeExcluded: true,
-  });
   assert.deepEqual(
-    alphaWithExcluded.hits.map((hit) => hit.document.targetId),
+    (
+      await handlers.search_all({
+        text: "delta",
+        namespace: "alpha",
+        includeExcluded: true,
+      })
+    ).hits.map((h) => h.document.targetId),
     ["alpha-live", "alpha-archived"],
   );
 });
 
-void test("createPairMcpServer registers core tools and reference resources cleanly with @modelcontextprotocol/sdk", async (t) => {
-  const env = await startTestHub(t);
-  const mcpServer = createPairMcpServer({ hub: env.hub });
-  const client = new Client({ name: "mcp-test-client", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-
-  await mcpServer.connect(serverTransport);
-  await client.connect(clientTransport);
-  t.after(async () => {
-    await client.close();
-    await mcpServer.close();
+void test("createPairMcpServer registers core tools, reference resources, eager TSX validation, and native image blocks over MCP transport", async (t) => {
+  const mcp = await connectMcpClient(t, {
+    hubOptions: MCP_HUB_OPTS,
+    clientName: "mcp-test-client",
   });
 
-  const toolsList = await client.listTools();
-  const toolNames = toolsList.tools.map((tool) => tool.name).toSorted();
-  assert.deepEqual(toolNames, [
+  const { tools } = await mcp.client.listTools();
+  assert.deepEqual(tools.map((tool) => tool.name).toSorted(), [
     "ask_user",
     "attach_url",
     "create_artifact",
@@ -483,45 +413,47 @@ void test("createPairMcpServer registers core tools and reference resources clea
     "update_artifact",
     "update_collection",
   ]);
-  const instructions = client.getInstructions() ?? "";
-  assert.match(instructions, /set_status/);
-  assert.match(instructions, /read_artifact/);
-  assert.match(instructions, /create_collection/);
-  assert.match(instructions, /update_collection/);
-  assert.match(instructions, /visual|diagram|chart|report|diff|mockup/i);
+  const instructions = mcp.client.getInstructions() ?? "";
+  for (const pat of [
+    /set_status/,
+    /read_artifact/,
+    /create_collection/,
+    /update_collection/,
+    /visual|diagram|chart|report|diff|mockup/i,
+    /@\/ui/,
+    /components\.md/,
+  ]) {
+    assert.match(instructions, pat);
+  }
   assert.doesNotMatch(
     instructions,
     /em dashes|prose semicolons|filler openings/i,
   );
-  assert.match(instructions, /@\/ui/);
-  assert.match(instructions, /components\.md/);
-  const createToolDesc =
-    toolsList.tools.find((tool) => tool.name === "create_artifact")
-      ?.description ?? "";
-  assert.match(createToolDesc, /@\/ui/);
-  assert.match(createToolDesc, /components\.md/);
-  assert.doesNotMatch(createToolDesc, /em dashes|prose semicolons/i);
+  const createDesc =
+    tools.find((tool) => tool.name === "create_artifact")?.description ?? "";
+  assert.match(createDesc, /@\/ui/);
+  assert.match(createDesc, /components\.md/);
+  assert.doesNotMatch(createDesc, /em dashes|prose semicolons/i);
 
-  const resourcesList = await client.listResources();
-  const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
-  assert.deepEqual(resourceUris, [COMPONENTS_RESOURCE_URI]);
-
-  const componentsRead = await client.readResource({
-    uri: COMPONENTS_RESOURCE_URI,
-  });
-  const firstCompBlock = componentsRead.contents[0];
-  assert.ok(firstCompBlock && "text" in firstCompBlock);
-  const proseWithoutFences = firstCompBlock.text.replace(/```[\s\S]*?```/g, "");
-  assert.doesNotMatch(proseWithoutFences, /—/);
-  assert.doesNotMatch(proseWithoutFences, /;/);
-  assert.match(firstCompBlock.text, /--accent/);
+  const { resources } = await mcp.client.listResources();
+  assert.deepEqual(
+    resources.map((res) => res.uri),
+    [COMPONENTS_RESOURCE_URI],
+  );
+  const firstComp = (
+    await mcp.client.readResource({ uri: COMPONENTS_RESOURCE_URI })
+  ).contents[0];
+  assert.ok(firstComp && "text" in firstComp);
+  const prose = firstComp.text.replace(/```[\s\S]*?```/g, "");
+  assert.doesNotMatch(prose, /[—;]/);
+  assert.match(firstComp.text, /--accent/);
   assert.doesNotMatch(
-    firstCompBlock.text,
+    firstComp.text,
     /AgreedCard|DecisionCard|ComparisonCard|ScopeChecklistCard|QuestionCard|ProposalCard|WorkCard|LiveProgressCard|renderUiHtml|get_plan/,
   );
 
   // Broken TSX is rejected eagerly with isError: true and not saved
-  const brokenTsxCall = await client.callTool({
+  const brokenTsx = await mcp.client.callTool({
     name: "create_artifact",
     arguments: {
       id: "mcp-broken-tsx",
@@ -530,98 +462,75 @@ void test("createPairMcpServer registers core tools and reference resources clea
       content: "export default function Bad() { return <div>; }",
     },
   });
-  assert.equal(brokenTsxCall.isError, true);
-  assert.equal(env.hub.store.getArtifact("mcp-broken-tsx"), null);
+  assert.equal(brokenTsx.isError, true);
+  assert.equal(mcp.hub.store.getArtifact("mcp-broken-tsx"), null);
 
-  const validTsxCall = await client.callTool({
-    name: "create_artifact",
-    arguments: {
-      id: "mcp-valid-tsx",
-      title: "Valid TSX",
-      kind: "tsx",
-      content: `import { Page } from "@/ui"; export default function Ok() { return <Page title="Ok"><p>Hi</p></Page>; }`,
-    },
+  await mcp.callToolJson("create_artifact", {
+    id: "mcp-valid-tsx",
+    title: "Valid TSX",
+    kind: "tsx",
+    content: `import { Page } from "@/ui"; export default function Ok() { return <Page title="Ok"><p>Hi</p></Page>; }`,
   });
-  assert.equal(validTsxCall.isError, undefined);
-
-  const readTsxCall = await client.callTool({
-    name: "read_artifact",
-    arguments: { artifactId: "mcp-valid-tsx" },
+  const readTsx = await mcp.callToolJson("read_artifact", {
+    artifactId: "mcp-valid-tsx",
   });
-  assert.equal(readTsxCall.isError, undefined);
-  assert.ok(Array.isArray(readTsxCall.content));
-  const readTsxFirst = readTsxCall.content[0];
-  assert.ok(readTsxFirst && readTsxFirst.type === "text");
-  assert.match(readTsxFirst.text, /from \\"@\/ui\\"/);
+  assert.match(String(readTsx.content), /from "@\/ui"/);
 
-  const brokenUpdateCall = await client.callTool({
+  const brokenUpdate = await mcp.client.callTool({
     name: "update_artifact",
     arguments: {
       id: "mcp-valid-tsx",
       content: "export default function StillBad() { return <Page>; }",
     },
   });
-  assert.equal(brokenUpdateCall.isError, true);
-  assert.equal(env.hub.store.getArtifact("mcp-valid-tsx")?.currentRevision, 1);
+  assert.equal(brokenUpdate.isError, true);
+  assert.equal(mcp.hub.store.getArtifact("mcp-valid-tsx")?.currentRevision, 1);
 
-  const createCall = await client.callTool({
-    name: "create_artifact",
-    arguments: {
-      id: "mcp-e2e",
-      title: "MCP E2E Page",
-      kind: "html",
-      content: "<h1>Hello over MCP</h1>",
-    },
+  const createdE2e = await mcp.callToolJson("create_artifact", {
+    id: "mcp-e2e",
+    title: "MCP E2E Page",
+    kind: "html",
+    content: "<h1>Hello over MCP</h1>",
   });
-  assert.equal(createCall.isError, undefined);
-  assert.ok(Array.isArray(createCall.content));
-  const firstContent = createCall.content[0];
-  assert.ok(firstContent && firstContent.type === "text");
-  assert.match(firstContent.text, /"id": "mcp-e2e"/);
+  assert.equal(createdE2e.id, "mcp-e2e");
 
   const pngBytes = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   ]);
   const pngAtt = await uploadFixture({
-    hub: env.hub,
-    baseUrl: env.url,
+    hub: mcp.hub,
+    baseUrl: mcp.url,
     targetId: "mcp-e2e",
     filename: "shot.png",
     mimeType: "image/png",
     bytes: pngBytes,
   });
-  env.hub.store.createFeedback("mcp-e2e", {
+  mcp.hub.store.createFeedback("mcp-e2e", {
     revision: 1,
     summary: "Check screenshot over MCP",
     items: [],
     attachments: [pngAtt],
   });
 
-  const feedbackCall = await client.callTool({
+  const feedbackCall = await mcp.client.callTool({
     name: "read_feedback",
     arguments: { targetId: "mcp-e2e" },
   });
   assert.equal(feedbackCall.isError, undefined);
   assert.ok(Array.isArray(feedbackCall.content));
-  const imageContent = feedbackCall.content.find(
-    (block) => block.type === "image",
+  assert.deepEqual(
+    feedbackCall.content.find((block) => block.type === "image"),
+    { type: "image", data: pngBytes.toString("base64"), mimeType: "image/png" },
   );
-  assert.deepEqual(imageContent, {
-    type: "image",
-    data: pngBytes.toString("base64"),
-    mimeType: "image/png",
-  });
 });
 
 void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_collections, pendingCount, reply text, and cli --help", async (t) => {
-  const { spawnSync } = await import("node:child_process");
-  const env = await startTestHub(t);
-
-  // Loopback PAIR_HOST must NOT be returned as phoneUrl
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({
     hub: env.hub,
     env: { PAIR_HOST: "127.0.0.1" },
   });
+
   const liveCreated = await handlers.create_artifact({
     id: "auto-leased",
     title: "Auto Leased",
@@ -630,11 +539,9 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   });
   assert.equal(liveCreated.liveness, "live");
   assert.equal(liveCreated.phoneUrl, undefined);
-
   handlers.releaseLeases();
   assert.equal(env.hub.store.getTargetLiveness("auto-leased"), "offline");
 
-  // read_feedback(includeReplied: true) computes pendingCount ONLY over unreplied batches
   const b1 = env.hub.store.createFeedback("auto-leased", {
     revision: 1,
     summary: "Batch 1",
@@ -660,7 +567,6 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   assert.equal(withReplied.batches.length, 2);
   assert.equal(withReplied.pendingCount, 1);
 
-  // list_collections discovers generic collections with metadata and filters by namespace
   const alphaArt = env.hub.store.createArtifact({
     id: "col-page-1",
     title: "Page 1",
@@ -691,8 +597,7 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
     pages: [],
   });
 
-  const listedAll = await handlers.list_collections();
-  assert.equal(listedAll.total, 2);
+  assert.equal((await handlers.list_collections()).total, 2);
   const listedAlpha = await handlers.list_collections({ namespace: "alpha" });
   assert.deepEqual(
     listedAlpha.collections.map((c) => c.id),
@@ -700,7 +605,6 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   );
   assert.deepEqual(listedAlpha.collections[0]?.metadata, { customKey: "v1" });
 
-  // CLI --help prints usage and exits 0 without starting stdio server
   const cliPath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "../src/cli.ts",
@@ -713,7 +617,6 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   assert.match(helpRun.stdout, /Usage: pair-mcp/);
   assert.match(helpRun.stdout, /PAIR_HUB_URL/);
 
-  // startPairMcpCli respects PAIR_HUB_URL fallback and lets PAIR_HUB_PORT override it
   const baseCliEnv = {
     PAIR_STATE_DIR: env.stateDir,
     PAIR_CONFIG_DIR: env.configDir,
@@ -736,93 +639,60 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   }
 });
 
-void test("set_status MCP tool updates concurrent runs and clears cleanly over MCP transport", async (t) => {
-  const env = await startTestHub(t);
-  const mcpServer = createPairMcpServer({ hub: env.hub });
-  const client = new Client({ name: "mcp-status-client", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+void test("set_status MCP tool updates concurrent runs, clears cleanly, and validates schema over MCP transport", async (t) => {
+  const mcp = await connectMcpClient(t, {
+    hubOptions: MCP_HUB_OPTS,
+    clientName: "mcp-status-client",
+  });
+  const getStatus = () =>
+    buildFeedbackState(mcp.hub.store, "status-art").status;
 
-  await mcpServer.connect(serverTransport);
-  await client.connect(clientTransport);
-  t.after(async () => {
-    await client.close();
-    await mcpServer.close();
+  await mcp.callToolJson("create_artifact", {
+    id: "status-art",
+    title: "Status Artifact",
+    kind: "html",
+    content: "<p>Initial</p>",
   });
 
-  await client.callTool({
-    name: "create_artifact",
-    arguments: {
-      id: "status-art",
-      title: "Status Artifact",
-      kind: "html",
-      content: "<p>Initial</p>",
-    },
+  await mcp.callToolJson("set_status", {
+    targetId: "status-art",
+    runId: "builder",
+    label: "Builder",
+    text: "Compiling charts",
   });
+  assert.equal(getStatus()?.state, "running");
+  assert.equal(getStatus()?.text, "Compiling charts");
 
-  const step1 = await client.callTool({
-    name: "set_status",
-    arguments: {
-      targetId: "status-art",
-      runId: "builder",
-      label: "Builder",
-      text: "Compiling charts",
-    },
+  await mcp.callToolJson("set_status", {
+    targetId: "status-art",
+    runId: "builder",
+    text: "Charts ready",
+    state: "done",
   });
-  assert.equal(step1.isError, undefined);
-  const after1 = buildFeedbackState(env.hub.store, "status-art");
-  assert.ok(after1.status);
-  assert.equal(after1.status.state, "running");
-  assert.equal(after1.status.text, "Compiling charts");
+  assert.equal(getStatus()?.state, "done");
 
-  const done = await client.callTool({
-    name: "set_status",
-    arguments: {
-      targetId: "status-art",
-      runId: "builder",
-      text: "Charts ready",
-      state: "done",
-    },
-  });
-  assert.equal(done.isError, undefined);
-  const afterDone = buildFeedbackState(env.hub.store, "status-art");
-  assert.ok(afterDone.status);
-  assert.equal(afterDone.status.state, "done");
+  await mcp.callToolJson("set_status", { targetId: "status-art", text: null });
+  assert.equal(getStatus(), undefined);
 
-  const cleared = await client.callTool({
-    name: "set_status",
-    arguments: { targetId: "status-art", text: null },
-  });
-  assert.equal(cleared.isError, undefined);
-  assert.equal(
-    buildFeedbackState(env.hub.store, "status-art").status,
-    undefined,
-  );
-
-  const unknownField = await client.callTool({
-    name: "set_status",
-    arguments: {
+  for (const badArgs of [
+    {
       targetId: "status-art",
       runId: "builder",
       state: "running",
       detail: "Wrong parameter name",
     },
-  });
-  assert.equal(unknownField.isError, true);
-
-  const runningWithoutText = await client.callTool({
-    name: "set_status",
-    arguments: {
-      targetId: "status-art",
-      runId: "builder",
-      state: "running",
-    },
-  });
-  assert.equal(runningWithoutText.isError, true);
+    { targetId: "status-art", runId: "builder", state: "running" },
+  ]) {
+    const res = await mcp.client.callTool({
+      name: "set_status",
+      arguments: badArgs,
+    });
+    assert.equal(res.isError, true);
+  }
 });
 
 void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedback, reply_thread, and never reopen spinner when pendingCount is 0", async (t) => {
-  const env = await startTestHub(t);
+  const env = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub: env.hub });
   await handlers.create_artifact({
     id: "milestone-art",
@@ -830,16 +700,23 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     kind: "html",
     content: "<p>v1</p>",
   });
+  const assertStatus = (state: string | undefined, text?: string): void => {
+    const st = buildFeedbackState(env.hub.store, "milestone-art").status;
+    if (state === undefined) {
+      assert.equal(st, undefined);
+      return;
+    }
+    assert.ok(st);
+    assert.equal(st.state, state);
+    if (text !== undefined) assert.equal(st.text, text);
+  };
 
-  // Reading feedback when pendingCount === 0 must not start a spinner
-  const emptyRead = await handlers.read_feedback({ targetId: "milestone-art" });
-  assert.equal(emptyRead.pendingCount, 0);
   assert.equal(
-    buildFeedbackState(env.hub.store, "milestone-art").status,
-    undefined,
+    (await handlers.read_feedback({ targetId: "milestone-art" })).pendingCount,
+    0,
   );
+  assertStatus(undefined);
 
-  // Pending feedback triggers "Read feedback" running status and Next: hint
   const batch = env.hub.store.createFeedback("milestone-art", {
     revision: 1,
     summary: "Polish heading",
@@ -852,20 +729,11 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
   const firstBlock = pendingRead.content[0];
   assert.ok(firstBlock && firstBlock.type === "text");
   assert.match(firstBlock.text, /Next:.*set_status/);
-  const afterRead = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.ok(afterRead.status);
-  assert.equal(afterRead.status.state, "running");
-  assert.equal(afterRead.status.text, "Read feedback");
+  assertStatus("running", "Read feedback");
 
   await delay(10);
-  await handlers.update_artifact({
-    id: "milestone-art",
-    content: "<p>v2</p>",
-  });
-  const afterUpdate = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.ok(afterUpdate.status);
-  assert.equal(afterUpdate.status.state, "done");
-  assert.equal(afterUpdate.status.text, "Updated artifact");
+  await handlers.update_artifact({ id: "milestone-art", content: "<p>v2</p>" });
+  assertStatus("done", "Updated artifact");
 
   await handlers.reply_feedback({
     targetId: "milestone-art",
@@ -873,22 +741,15 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     outcome: "updated",
     summary: "Updated heading",
   });
-  const afterReply = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.ok(afterReply.status);
-  assert.equal(afterReply.status.state, "done");
-  assert.equal(afterReply.status.text, "Replied to feedback");
+  assertStatus("done", "Replied to feedback");
 
-  // CRITICAL: post-reply verification read with pendingCount === 0 must NOT re-open spinner!
-  const verifyRead = await handlers.read_feedback({
-    targetId: "milestone-art",
-  });
-  assert.equal(verifyRead.pendingCount, 0);
-  const afterVerify = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.ok(afterVerify.status);
-  assert.equal(afterVerify.status.state, "done");
-  assert.equal(afterVerify.status.text, "Replied to feedback");
+  // Post-reply read with pendingCount === 0 must NOT re-open spinner
+  assert.equal(
+    (await handlers.read_feedback({ targetId: "milestone-art" })).pendingCount,
+    0,
+  );
+  assertStatus("done", "Replied to feedback");
 
-  // Pure ack: true completes thread run quietly; substantive text reply marks done and forces unread over waiting
   const thread = env.hub.store.createThread("milestone-art", {
     revision: 2,
     anchor: { type: "page" },
@@ -900,9 +761,8 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     threadId: thread.id,
     ack: true,
   });
-  const afterAck = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.equal(afterAck.status?.state, "done");
-  assert.equal(afterAck.status?.text, "Acknowledged");
+  assertStatus("done", "Acknowledged");
+
   const repliedWithWaiting = await handlers.reply_thread({
     targetId: "milestone-art",
     threadId: thread.id,
@@ -910,10 +770,8 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     state: "waiting",
   });
   assert.equal(repliedWithWaiting.thread.state, "unread");
-  const afterThreadReply = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.ok(afterThreadReply.status);
-  assert.equal(afterThreadReply.status.state, "done");
-  assert.equal(afterThreadReply.status.text, "Replied to thread");
+  assertStatus("done", "Replied to thread");
+
   const closedReply = await handlers.reply_thread({
     targetId: "milestone-art",
     threadId: thread.id,
@@ -924,7 +782,7 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
 });
 
 void test("Send snapshots quiet reactions on included messages for read_feedback", async (t) => {
-  const { hub, url } = await startTestHub(t);
+  const { hub, url } = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub });
   const targetId = "reactions";
   await handlers.create_artifact({
@@ -945,14 +803,15 @@ void test("Send snapshots quiet reactions on included messages for read_feedback
     author: "agent",
     text: "Yes",
   });
-  const base = url + "/__pair/api/artifacts/" + targetId;
+  const base = `${url}/__pair/api/artifacts/${targetId}`;
   const headers = { Origin: url, "Content-Type": "application/json" };
-  const react = async (messageId: string, emoji: string) =>
-    fetch(base + "/threads/" + thread.id, {
+  const react = (messageId: string, emoji: string) =>
+    fetch(`${base}/threads/${thread.id}`, {
       method: "PATCH",
       headers,
       body: JSON.stringify({ toggleReaction: { messageId, emoji } }),
     });
+
   assert.equal((await react("missing", "👍")).status, 404);
   assert.equal((await react("reply", "invalid")).status, 400);
   assert.equal((await react(first.id, "🎉")).status, 200);
@@ -966,19 +825,24 @@ void test("Send snapshots quiet reactions on included messages for read_feedback
   assert.equal(stored.unread, false);
   assert.deepEqual(stored.messages[1]?.reactions, ["👍", "👀"]);
   assert.equal(hub.store.listFeedback(targetId).length, 0);
-  const sent = await fetch(base + "/submissions", {
-    method: "POST",
-    headers,
-    body: "{}",
-  });
-  assert.equal(sent.status, 201);
+
+  assert.equal(
+    (
+      await fetch(`${base}/submissions`, {
+        method: "POST",
+        headers,
+        body: "{}",
+      })
+    ).status,
+    201,
+  );
   assert.equal((await react("reply", "👍")).status, 200);
   assert.deepEqual(
     hub.store.getThread(targetId, thread.id)?.messages[1]?.reactions,
     ["👀"],
   );
-  const feedback = await handlers.read_feedback({ targetId });
-  const snapshot = feedback.batches[0]?.threads?.[0];
+  const snapshot = (await handlers.read_feedback({ targetId })).batches[0]
+    ?.threads?.[0];
   assert.equal(snapshot?.id, thread.id);
   assert.deepEqual(
     snapshot.messages.map((m) => [m.id, m.reactions]),

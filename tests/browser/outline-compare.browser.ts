@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
-import { startTestHub } from "./test-hub.ts";
+import { launchBrowserOrSkip, overlay, startTestHub } from "./test-hub.ts";
 
 interface TestFixture {
-  readonly dir: string;
   readonly hubUrl: string;
   readonly collectionId: string;
   readonly soloMultiRevId: string;
   readonly soloSingleRevId: string;
   readonly pairSessionId: string;
   readonly addSoloRevision: () => Promise<void>;
-  readonly close: () => Promise<void>;
 }
 
 const OVERVIEW_V1 = `<article>
@@ -34,24 +33,19 @@ const BENCHMARKS_V1 = `<article>
   <p data-b="bp">One edge node checks 48,000 requests per second at 0.4ms median.</p>
 </article>`;
 
-async function createTestFixture(): Promise<TestFixture> {
-  const { dir, hub, close } = await startTestHub({
+async function createTestFixture(t: TestContext): Promise<TestFixture> {
+  const { hub } = await startTestHub({
     prefix: "pair-v1-outline-compare-",
     withPairPlugin: true,
+    t,
   });
-
   const tools = createToolHandlers({ hub });
 
   await tools.create_collection({
     id: "rfc-col",
     title: "Rate Limiter Design",
     pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        kind: "html",
-        content: OVERVIEW_V1,
-      },
+      { id: "overview", title: "Overview", kind: "html", content: OVERVIEW_V1 },
       {
         id: "benchmarks",
         title: "Benchmarks",
@@ -60,8 +54,9 @@ async function createTestFixture(): Promise<TestFixture> {
       },
     ],
   });
-  const col = hub.store.getCollection("rfc-col");
-  const overviewArtId = col?.pages.find((p) => p.id === "overview")?.artifactId;
+  const overviewArtId = hub.store
+    .getCollection("rfc-col")
+    ?.pages.find((p) => p.id === "overview")?.artifactId;
   assert.ok(overviewArtId, "overview backing artifact must exist");
   await tools.update_artifact({
     id: overviewArtId,
@@ -82,7 +77,6 @@ async function createTestFixture(): Promise<TestFixture> {
     content: "<main><h1>API Spec</h1><p>Finalized v2 endpoints.</p></main>",
     summary: "Finalize endpoints",
   });
-
   await tools.create_artifact({
     id: "solo-single",
     title: "Single Rev Note",
@@ -113,7 +107,6 @@ async function createTestFixture(): Promise<TestFixture> {
   });
 
   return {
-    dir,
     hubUrl: hub.url,
     collectionId: "rfc-col",
     soloMultiRevId: "solo-multi",
@@ -127,48 +120,34 @@ async function createTestFixture(): Promise<TestFixture> {
         summary: "Second draft",
       });
     },
-    close,
   };
 }
 
-async function waitForOverlayDock(page: Page): Promise<void> {
-  await page.locator("#__pair_overlay_host__ .dock").waitFor({
-    state: "visible",
-    timeout: 15_000,
-  });
+async function gotoDock(page: Page, url: string): Promise<void> {
+  await page.goto(url, { waitUntil: "networkidle" });
+  await overlay(page, ".dock").waitFor({ state: "visible", timeout: 15_000 });
 }
 
 async function verifyCollectionOutline(
   page: Page,
   fx: TestFixture,
 ): Promise<void> {
-  await page.goto(`${fx.hubUrl}/s/${fx.collectionId}`, {
-    waitUntil: "networkidle",
-  });
+  await gotoDock(page, `${fx.hubUrl}/s/${fx.collectionId}`);
   assert.equal(
     new URL(page.url()).pathname,
     `/s/${fx.collectionId}/p/overview`,
     "/s/:id must redirect directly to its first page",
   );
-  await waitForOverlayDock(page);
 
-  const outlineBtn = page.locator(
-    '#__pair_overlay_host__ button[data-act="outline"]',
-  );
+  const outlineBtn = overlay(page, 'button[data-act="outline"]');
   await outlineBtn.waitFor({ state: "visible" });
-  const btnText = (await outlineBtn.innerText()).trim();
-  assert.equal(
-    btnText,
-    "1",
-    "Outline dock trigger shows unviewed new page badge count",
-  );
+  assert.equal((await outlineBtn.innerText()).trim(), "1");
   assert.equal(await outlineBtn.locator("svg").count(), 1);
 
   await page.keyboard.press("o");
-  const popover = page.locator("#__pair_overlay_host__ .outline-popover");
+  const popover = overlay(page, ".outline-popover");
   await popover.waitFor({ state: "visible" });
 
-  // Overview (v2) has version toggle button & expanded timeline; Benchmarks (v1-only) has NO version badge or chevron
   const overviewItem = popover
     .locator(".outline-page-item")
     .filter({ hasText: "Overview" });
@@ -181,19 +160,13 @@ async function verifyCollectionOutline(
     await overviewItem.locator(".outline-row-ver").innerText(),
     /v2/,
   );
-  assert.equal(
-    await benchmarksItem.locator(".outline-row-ver").count(),
-    0,
-    "v1-only page must render NO v1 tag and NO chevron",
-  );
+  assert.equal(await benchmarksItem.locator(".outline-row-ver").count(), 0);
   assert.equal(await benchmarksItem.locator("svg").count(), 0);
   assert.match(
     (await benchmarksItem.innerText()).trim(),
     /^Benchmarks(\s+new)?$/,
-    "v1-only unviewed page renders title and optional new pill only",
   );
 
-  // Expanded Overview timeline shows v2 (newest first, summary, quiet timestamp, no redundant Current/latest badge) and v1
   const verItems = overviewItem.locator(".outline-ver-item");
   assert.equal(await verItems.count(), 2);
   const firstVerText = await verItems.nth(0).innerText();
@@ -204,7 +177,6 @@ async function verifyCollectionOutline(
   assert.match(await verItems.nth(1).innerText(), /v1/);
   assert.equal(await verItems.nth(1).locator(".outline-cmp-btn").count(), 0);
 
-  // Clicking v1 in the outline timeline navigates to the past revision
   await verItems.nth(1).locator(".outline-ver-link").click();
   await page.waitForURL(
     (u) =>
@@ -217,22 +189,16 @@ async function verifyPastRevisionPillAndNav(
   page: Page,
   fx: TestFixture,
 ): Promise<void> {
-  await page.goto(`${fx.hubUrl}/s/${fx.collectionId}/p/overview?rev=1`, {
-    waitUntil: "networkidle",
-  });
-  await waitForOverlayDock(page);
-
-  const consoleEl = page.locator("#__pair_overlay_host__ .tec");
+  await gotoDock(page, `${fx.hubUrl}/s/${fx.collectionId}/p/overview?rev=1`);
+  const consoleEl = overlay(page, ".tec");
   await consoleEl.waitFor({ state: "visible" });
   assert.match(await consoleEl.innerText(), /v1 of 2[\s\S]*Read only/);
   assert.equal(
     await consoleEl.getByRole("button", { name: "Compare" }).count(),
     0,
-    "Past-revision console must not render a Compare button",
   );
 
   const latestBtn = consoleEl.getByRole("button", { name: "Open latest v2" });
-  await latestBtn.waitFor({ state: "visible" });
   await latestBtn.click();
   await page.waitForURL(
     (u) =>
@@ -245,48 +211,27 @@ async function verifySoloArtifactsAndPhoneSheet(
   page: Page,
   fx: TestFixture,
 ): Promise<void> {
-  // Single-revision standalone artifact mounts Outline in a fixed slot from rev 1 and never shifts slots on rev 2
-  await page.goto(`${fx.hubUrl}/a/${fx.soloSingleRevId}`, {
-    waitUntil: "networkidle",
-  });
-  await waitForOverlayDock(page);
-  const readDockSlots = (): Promise<string[]> =>
-    page.evaluate(() => {
-      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-      return Array.from(
-        sr?.querySelectorAll(".dock button[data-act]") ?? [],
-      ).map((btn) => btn.getAttribute("data-act") ?? "");
-    });
+  await gotoDock(page, `${fx.hubUrl}/a/${fx.soloSingleRevId}`);
+  const readDockSlots = () =>
+    overlay(page, ".dock button[data-act]").evaluateAll((btns) =>
+      btns.map((b) => b.getAttribute("data-act") ?? ""),
+    );
   const slotsBefore = await readDockSlots();
-  assert.ok(
-    slotsBefore.includes("outline"),
-    `Expected outline in fixed dock slot on rev 1: ${slotsBefore.join(",")}`,
-  );
+  assert.ok(slotsBefore.includes("outline"));
+
   await fx.addSoloRevision();
-  await page
-    .locator('#__pair_overlay_host__ button[data-act="outline"]')
-    .click();
-  await page
-    .locator("#__pair_overlay_host__ .outline-popover .outline-ver-item")
+  await overlay(page, 'button[data-act="outline"]').click();
+  await overlay(page, ".outline-popover .outline-ver-item")
     .nth(1)
     .waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
-  await page
-    .locator("#__pair_overlay_host__ .outline-popover")
-    .waitFor({ state: "detached" });
-  const slotsAfter = await readDockSlots();
-  assert.deepEqual(slotsAfter, slotsBefore);
+  await overlay(page, ".outline-popover").waitFor({ state: "detached" });
+  assert.deepEqual(await readDockSlots(), slotsBefore);
 
-  // Multi-revision standalone artifact shows Outline trigger + revision list
-  await page.goto(`${fx.hubUrl}/a/${fx.soloMultiRevId}`, {
-    waitUntil: "networkidle",
-  });
-  await waitForOverlayDock(page);
-  const outlineBtn = page.locator(
-    '#__pair_overlay_host__ button[data-act="outline"]',
-  );
+  await gotoDock(page, `${fx.hubUrl}/a/${fx.soloMultiRevId}`);
+  const outlineBtn = overlay(page, 'button[data-act="outline"]');
   await outlineBtn.click();
-  const popover = page.locator("#__pair_overlay_host__ .outline-popover");
+  const popover = overlay(page, ".outline-popover");
   await popover.waitFor({ state: "visible" });
   assert.match(
     await popover.locator(".outline-title-text").innerText(),
@@ -297,13 +242,10 @@ async function verifySoloArtifactsAndPhoneSheet(
 
   // Phone viewport (390px): bottom sheet + scrim + >= 44px tap targets
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${fx.hubUrl}/s/${fx.collectionId}/p/overview`, {
-    waitUntil: "networkidle",
-  });
-  await waitForOverlayDock(page);
+  await gotoDock(page, `${fx.hubUrl}/s/${fx.collectionId}/p/overview`);
   await outlineBtn.click();
   await popover.waitFor({ state: "visible" });
-  const scrim = page.locator("#__pair_overlay_host__ .outline-scrim");
+  const scrim = overlay(page, ".outline-scrim");
   await scrim.waitFor({ state: "visible" });
   const tapHeight = await popover
     .locator(".outline-row-title")
@@ -322,11 +264,7 @@ async function verifyHostOwnsNavigation(
   page: Page,
   fx: TestFixture,
 ): Promise<void> {
-  await page.goto(`${fx.hubUrl}/s/${fx.pairSessionId}/p/plan`, {
-    waitUntil: "networkidle",
-  });
-  await waitForOverlayDock(page);
-
+  await gotoDock(page, `${fx.hubUrl}/s/${fx.pairSessionId}/p/plan`);
   const hasHostOwnsFlag = await page.evaluate(() => {
     const raw = document.getElementById("__pair_config__")?.textContent ?? "{}";
     const parsed: unknown = JSON.parse(raw);
@@ -337,27 +275,17 @@ async function verifyHostOwnsNavigation(
     );
   });
   assert.equal(hasHostOwnsFlag, true);
-
+  assert.equal(await overlay(page, 'button[data-act="outline"]').count(), 0);
   assert.equal(
-    await page
-      .locator('#__pair_overlay_host__ button[data-act="outline"]')
-      .count(),
-    0,
-    "hostOwnsNavigation: true must hide the Outline button",
-  );
-  assert.equal(
-    await page
-      .locator('#__pair_overlay_host__ button[data-act="action:pair-sidebar"]')
-      .count(),
+    await overlay(page, 'button[data-act="action:pair-sidebar"]').count(),
     1,
-    "Host sidebar dock action must still render",
   );
 
-  // Settings modal height stays locked (0px jump) across Appearance, Notifications, and Session tabs
+  // Settings modal height stays locked (0px jump) across tabs
   await page.keyboard.press(",");
-  const modal = page.locator("#__pair_overlay_host__ .settings-modal");
+  const modal = overlay(page, ".settings-modal");
   await modal.waitFor({ state: "visible" });
-  const measureHeight = (): Promise<number> =>
+  const measureHeight = () =>
     modal.evaluate((el) => (el instanceof HTMLElement ? el.offsetHeight : 0));
   const tabs = modal.locator(".settings-tab");
   const tabCount = await tabs.count();
@@ -365,29 +293,19 @@ async function verifyHostOwnsNavigation(
   const appearanceHeight = await measureHeight();
   for (let i = 1; i < tabCount; i += 1) {
     await tabs.nth(i).click();
-    const tabHeight = await measureHeight();
-    assert.equal(
-      tabHeight,
-      appearanceHeight,
-      `Settings modal height must stay fixed on tab ${i} (got ${tabHeight}px vs ${appearanceHeight}px)`,
-    );
+    assert.equal(await measureHeight(), appearanceHeight);
   }
   await page.keyboard.press("Escape");
   await modal.waitFor({ state: "hidden" });
 }
 
 void test("Chrome for Testing: Outline popover, direct-page redirect, past-revision pill, hostOwnsNavigation, and fixed-height Settings modal", async (t) => {
-  const fx = await createTestFixture();
-  const browser = await chromium.launch({ headless: true });
-  t.after(async () => {
-    await browser.close();
-    await fx.close();
-  });
-
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-  });
-  const page = await context.newPage();
+  const fx = await createTestFixture(t);
+  const browser = await launchBrowserOrSkip(t, chromium);
+  if (!browser) return;
+  const page = await (
+    await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  ).newPage();
 
   await verifyCollectionOutline(page, fx);
   await verifyPastRevisionPillAndNav(page, fx);
