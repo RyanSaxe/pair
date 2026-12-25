@@ -659,9 +659,6 @@ const RETRY_TOOLS = new Set([
   "update_artifact",
   "create_collection",
   "update_collection",
-  "shell",
-  "Bash",
-  "run_command",
 ]);
 
 export function countCompileRetries(turns) {
