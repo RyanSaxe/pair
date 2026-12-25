@@ -9,7 +9,7 @@ import { OVERLAY_HOST_ID } from "../lib/dom.ts";
 import { scrollAnchorIfOffscreen } from "../store/reviewHelpers.ts";
 import {
   isCoarsePointer,
-  readVisualBox,
+  readVisualViewport,
   subscribeVisualViewport,
 } from "../viewport.ts";
 import { applyDomSearchHighlights } from "../workbench/domHighlight.ts";
@@ -113,33 +113,19 @@ export function useThreadSearchHighlight(
   }, [scrollRef, highlightQuery, messageCount]);
 }
 
-export function useCommentsDrawerLifecycle(opts: {
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
-  readonly onEscape: () => boolean;
-}): void {
-  const { inputRef, escapeHandlerRef, onEscape } = opts;
-
+export function useFinePointerFocus(
+  inputRef: RefObject<HTMLInputElement | null>,
+): void {
   useEffect(() => {
     if (!isCoarsePointer()) inputRef.current?.focus({ preventScroll: true });
   }, [inputRef]);
-
-  useEffect(() => {
-    if (!escapeHandlerRef) return undefined;
-    escapeHandlerRef.current = onEscape;
-    return (): void => {
-      if (escapeHandlerRef.current === onEscape) {
-        escapeHandlerRef.current = null;
-      }
-    };
-  }, [escapeHandlerRef, onEscape]);
 }
 
 function positionPickerDialog(
   panel: HTMLDialogElement,
   anchor: HTMLButtonElement,
 ): void {
-  const box = readVisualBox();
+  const box = readVisualViewport();
   const rect = anchor.getBoundingClientRect();
   const maxH = Math.min(296, Math.max(160, box.height - 16));
   panel.style.maxHeight = `${maxH}px`;

@@ -7,8 +7,8 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
-  useRef,
   useState,
   type RefObject,
 } from "react";
@@ -25,7 +25,10 @@ import type {
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { HttpTransportError } from "../transport.ts";
-import { useBoxMorph, usePresencePhase } from "./surfaceMotion.ts";
+import { useBoxMorph } from "./motion/boxMorph.ts";
+import { usePresencePhase } from "./motion/presence.ts";
+import { useSingleTimer } from "./scheduling.ts";
+import { useDismissOnOutsideOrEscape } from "./useDismiss.ts";
 
 const PING_CONFIRM_MS = 2500;
 const PING_ERROR_MS = 4500;
@@ -119,36 +122,26 @@ export function useSyncStatusClearanceVars(opts: {
   );
 }
 
-function dispatchConsoleShortcut(opts: {
-  readonly kind: ConsoleShortcutKind;
-  readonly visible: boolean;
-  readonly model: ConsoleViewModel;
-  readonly store: ConsoleStore;
-  readonly captureRect: () => void;
-}): void {
-  const { kind, visible, model, store, captureRect } = opts;
-  if (!visible) return;
+function runConsoleShortcut(
+  kind: ConsoleShortcutKind,
+  ctx: {
+    readonly model: ConsoleViewModel;
+    readonly store: ConsoleStore;
+    readonly captureRect: () => void;
+  },
+): void {
+  const { attentionKey, hasDrawer, tucked, canRetract } = ctx.model;
+  const morphTo = (action: Parameters<ConsoleStore["dispatch"]>[0]): void => {
+    ctx.captureRect();
+    ctx.store.dispatch(action);
+  };
   if (kind === "toggle_tuck") {
-    if (model.tucked) {
-      captureRect();
-      store.dispatch({ type: "expand", attentionKey: model.attentionKey });
-    } else if (model.canRetract) {
-      captureRect();
-      store.dispatch({ type: "tuck", attentionKey: model.attentionKey });
-    }
+    if (tucked) morphTo({ type: "expand", attentionKey });
+    else if (canRetract) morphTo({ type: "tuck", attentionKey });
     return;
   }
-  if (model.tucked) {
-    captureRect();
-    store.dispatch({
-      type: "untuck_and_open",
-      attentionKey: model.attentionKey,
-      hasDrawer: model.hasDrawer,
-    });
-  } else if (model.hasDrawer) {
-    captureRect();
-    store.dispatch({ type: "toggle_drawer", hasDrawer: true });
-  }
+  if (tucked) morphTo({ type: "untuck_and_open", attentionKey, hasDrawer });
+  else if (hasDrawer) morphTo({ type: "toggle_drawer", hasDrawer: true });
 }
 
 export function useConsoleLifecycle(opts: {
@@ -168,9 +161,8 @@ export function useConsoleLifecycle(opts: {
     requireOpenPhase: true,
   });
 
-  const latestRef = useRef({ visible, model, store, captureRect });
-  useLayoutEffect(() => {
-    latestRef.current = { visible, model, store, captureRect };
+  const onShortcut = useEffectEvent((kind: ConsoleShortcutKind): void => {
+    if (visible) runConsoleShortcut(kind, { model, store, captureRect });
   });
 
   useEffect(() => {
@@ -180,47 +172,26 @@ export function useConsoleLifecycle(opts: {
   }, [drawerOpen, model.hasDrawer, store]);
 
   useEffect(() => {
-    store.bindShortcutHandler((kind) => {
-      dispatchConsoleShortcut({ kind, ...latestRef.current });
-    });
-    return (): void => {
-      store.bindShortcutHandler(null);
-    };
+    store.bindShortcutHandler((kind) => onShortcut(kind));
+    return (): void => store.bindShortcutHandler(null);
   }, [store]);
 
-  const dismissActive =
-    visible &&
-    !model.tucked &&
-    (model.showDrawer || model.copyFallbackText !== null);
-
-  useEffect(() => {
-    if (!dismissActive) return undefined;
-    const collapse = (): void => {
-      latestRef.current.captureRect();
-      latestRef.current.store.dispatch({ type: "collapse" });
-    };
-    const onPointerDown = (ev: PointerEvent): void => {
-      const node = consoleRef.current;
-      if (node && !ev.composedPath().includes(node)) collapse();
-    };
-    const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      collapse();
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return (): void => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [dismissActive, consoleRef]);
+  useDismissOnOutsideOrEscape({
+    active:
+      visible &&
+      !model.tucked &&
+      (model.showDrawer || model.copyFallbackText !== null),
+    container: consoleRef,
+    onDismiss: () => {
+      captureRect();
+      store.dispatch({ type: "collapse" });
+    },
+  });
 
   return { captureRect };
 }
 
-export interface TrackedShelfSlot {
+interface TrackedShelfSlot {
   readonly key: string;
   readonly animateOnMount: boolean;
 }
@@ -229,16 +200,13 @@ function mergeTrackedShelfSlots(
   prev: readonly TrackedShelfSlot[],
   shelves: readonly StatusShelfItem[],
 ): readonly TrackedShelfSlot[] | null {
-  const existing = new Set(prev.map((slot) => slot.key));
-  const additions: TrackedShelfSlot[] = [];
-  for (const item of shelves) {
-    const key = shelfItemKey(item);
-    if (!existing.has(key)) {
-      existing.add(key);
-      additions.push({ key, animateOnMount: true });
-    }
-  }
-  return additions.length === 0 ? null : [...prev, ...additions];
+  const known = new Set(prev.map((slot) => slot.key));
+  const added = new Set(
+    shelves.map(shelfItemKey).filter((key) => !known.has(key)),
+  );
+  return added.size === 0
+    ? null
+    : [...prev, ...Array.from(added, (key) => ({ key, animateOnMount: true }))];
 }
 
 export function useTrackedShelfSlots(shelves: readonly StatusShelfItem[]): {
@@ -285,35 +253,22 @@ export function usePingRun(
     "idle",
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const timerRef = useRef<number | null>(null);
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
+  const timer = useSingleTimer();
   const trigger = (event: { stopPropagation: () => void }): void => {
     event.stopPropagation();
     if (!onPingRun || phase === "sending") return;
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+    timer.clear();
     setPhase("sending");
     setErrorMessage(null);
     void Promise.resolve(onPingRun(runId)).then(
       () => {
         setPhase("pinged");
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          setPhase("idle");
-        }, PING_CONFIRM_MS);
+        timer.start(() => setPhase("idle"), PING_CONFIRM_MS);
       },
       (err: unknown) => {
         setPhase("error");
         setErrorMessage(resolvePingErrorMessage(err));
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
+        timer.start(() => {
           setPhase("idle");
           setErrorMessage(null);
         }, PING_ERROR_MS);

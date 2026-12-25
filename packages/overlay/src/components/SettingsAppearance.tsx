@@ -4,7 +4,6 @@
  * quick reaction slots.
  */
 import type { ReactElement } from "react";
-import { useRef, useState } from "react";
 import { Clock, Monitor, Moon, Plus, Smartphone, Sun, X } from "lucide-react";
 import {
   THEME_PRESETS,
@@ -12,22 +11,13 @@ import {
   type ThemeMode,
   type ThemePresetId,
 } from "@ryansaxe/pair-protocol";
-import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
-import type {
-  useOverlayPrefsSnapshot,
-  useThemeConfigSync,
-} from "../hooks/useSurfaceLifecycle.ts";
+import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
+import { usePopupMenu } from "../hooks/useDismiss.ts";
+import type { ThemeConfigSync } from "../hooks/useThemeConfigSync.ts";
+import { useOverlayContext } from "../OverlayContext.tsx";
 import {
-  DOCK_SLOT_META,
-  isStatusSlot,
-  type DockSlot,
-  type StatusSlot,
-} from "../dock/dockGeometry.ts";
-import {
+  resolveLayoutBucket,
   setActivityBarMode,
-  setAttachToFrame,
-  setBarPlacementSlot,
   setDefaultCommentMode,
   setQuickReactions,
   setStaleRunMinutes,
@@ -35,11 +25,12 @@ import {
   type ActivityBarMode,
   type DefaultCommentMode,
   type LayoutBucket,
-  type PlacementTarget,
   type StatusVisibility,
 } from "../state/overlayPrefs.ts";
+import { useVisualViewport } from "../viewport.ts";
 import { EmojiPickerPopover } from "./MessageReactions.tsx";
-import { OverlaySwitch } from "./OverlayControls.tsx";
+import { DockPlacementGroup } from "./SettingsDockPlacement.tsx";
+import { PaneHeader, SegmentedFieldset } from "./SettingsTabs.tsx";
 
 const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   catppuccin: "Catppuccin",
@@ -48,11 +39,6 @@ const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   "tokyo-night": "Tokyo Night",
   "rose-pine": "Rosé Pine",
 };
-
-const TOP_SLOTS: readonly DockSlot[] = ["tl", "tc", "tr"];
-const LEFT_DOCK_SLOTS: readonly DockSlot[] = ["lt", "lm", "lb"];
-const RIGHT_DOCK_SLOTS: readonly DockSlot[] = ["rt", "rm", "rb"];
-const BOTTOM_DOCK_SLOTS: readonly DockSlot[] = ["bl", "bc", "br"];
 
 const ACTIVITY_BAR_OPTIONS: ReadonlyArray<{
   id: ActivityBarMode;
@@ -90,45 +76,6 @@ const STALE_OPTIONS: ReadonlyArray<{ id: number; label: string }> = [
   { id: 30, label: "30m" },
 ];
 
-function SegmentedFieldset<T extends string | number>(props: {
-  readonly ariaLabel: string;
-  readonly value: T;
-  readonly options: ReadonlyArray<{
-    readonly id: T;
-    readonly label: string;
-    readonly icon?: ReactElement;
-  }>;
-  readonly dataAttrName?: string;
-  readonly extraDataAttrs?: Readonly<Record<string, string>>;
-  readonly saving?: boolean;
-  readonly onSelect: (id: T) => void;
-}): ReactElement {
-  return (
-    <fieldset
-      className="settings-seg"
-      aria-label={props.ariaLabel}
-      data-saving={props.saving ? "true" : undefined}
-    >
-      {props.options.map((opt) => (
-        <button
-          key={String(opt.id)}
-          type="button"
-          className="settings-seg-btn"
-          {...props.extraDataAttrs}
-          {...(props.dataAttrName
-            ? { [props.dataAttrName]: String(opt.id) }
-            : {})}
-          aria-pressed={props.value === opt.id}
-          onClick={() => props.onSelect(opt.id)}
-        >
-          {opt.icon}
-          <span>{opt.label}</span>
-        </button>
-      ))}
-    </fieldset>
-  );
-}
-
 function updateQuickSlot(
   current: readonly string[],
   slotIndex: 0 | 1,
@@ -152,18 +99,7 @@ function QuickReactionSlotControl(props: {
   readonly allSelected: readonly string[];
   readonly onChange: (emoji: string | null) => void;
 }): ReactElement {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const close = (restore: boolean): void => {
-    setOpen((wasOpen) => {
-      if (wasOpen && restore) {
-        triggerRef.current?.focus({ preventScroll: true });
-      }
-      return false;
-    });
-  };
-  useMenuDismiss(open, rootRef, close);
+  const { open, rootRef, triggerRef, close, toggle } = usePopupMenu();
   const label = `Quick reaction ${props.slotIndex + 1}`;
   return (
     <div className="settings-qr-slot" ref={rootRef}>
@@ -176,7 +112,7 @@ function QuickReactionSlotControl(props: {
           props.emoji ? `${label}: ${props.emoji} (change)` : `${label}: none`
         }
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggle}
       >
         {props.emoji ? (
           <span className="settings-qr-emoji">{props.emoji}</span>
@@ -214,160 +150,52 @@ function QuickReactionSlotControl(props: {
   );
 }
 
-function isSlotAllowed(
-  slotId: DockSlot,
-  target: PlacementTarget,
-  bucket: LayoutBucket,
-): boolean {
-  if (bucket === "compact") return slotId === "tc" || slotId === "bc";
-  return target === "status" ? isStatusSlot(slotId) : true;
-}
-
-function slotButtonClass(orientation: string, isTop: boolean): string {
-  if (orientation === "vertical") return "settings-slot-btn is-vert";
-  return isTop
-    ? "settings-slot-btn is-horiz is-top"
-    : "settings-slot-btn is-horiz";
-}
-
-function DockSlotPicker(props: {
-  dockSlot: DockSlot;
-  statusSlot: StatusSlot;
-  bucket: LayoutBucket;
-  hasFrameSeam?: boolean;
-  attachToFrame: boolean;
-  onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
-  onToggleAttachToFrame: (enabled: boolean) => void;
+function VisibilityRow(props: {
+  readonly icon: ReactElement;
+  readonly label: string;
+  readonly title?: string;
+  readonly children: ReactElement;
 }): ReactElement {
-  const [target, setTarget] = useState<PlacementTarget>("dock");
-  const activeSlot: DockSlot =
-    target === "dock" ? props.dockSlot : props.statusSlot;
-  const otherSlot: DockSlot =
-    target === "dock" ? props.statusSlot : props.dockSlot;
-  const targetLabel = target === "dock" ? "Dock" : "Status bar";
-  const otherLabel = target === "dock" ? "Status bar" : "Dock";
-
-  const renderSlotBtn = (slotId: DockSlot, isTop = false): ReactElement => {
-    const meta = DOCK_SLOT_META[slotId];
-    const isOther = otherSlot === slotId;
-    return (
-      <button
-        key={slotId}
-        type="button"
-        className={slotButtonClass(meta.orientation, isTop)}
-        data-dock-slot={target === "dock" ? slotId : undefined}
-        data-status-slot={target === "status" ? slotId : undefined}
-        data-other-bar={isOther ? "true" : undefined}
-        title={
-          isOther
-            ? `${otherLabel} is here · Click to swap`
-            : `${targetLabel} at ${meta.shortLabel}`
-        }
-        aria-label={`${targetLabel} at ${meta.shortLabel}${isOther ? ` (currently ${otherLabel})` : ""}`}
-        aria-pressed={activeSlot === slotId}
-        disabled={!isSlotAllowed(slotId, target, props.bucket)}
-        onClick={() => props.onSelectSlot(target, slotId)}
-      />
-    );
-  };
-
   return (
-    <div className="settings-group">
-      <span className="settings-group-label">Bar placement</span>
-      <div className="settings-slot-stage">
-        <fieldset
-          className="settings-slot-frame"
-          aria-label={`${targetLabel} position on viewport edge`}
-        >
-          <span className="settings-slot-preview-lines" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          <div className="settings-slot-top">
-            {TOP_SLOTS.map((id) => renderSlotBtn(id, true))}
-          </div>
-          <div className="settings-slot-rail is-left">
-            {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-          </div>
-          <div className="settings-slot-rail is-right">
-            {RIGHT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-          </div>
-          <div className="settings-slot-bottom">
-            {BOTTOM_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-          </div>
-        </fieldset>
-        <div className="settings-slot-side">
-          <SegmentedFieldset
-            ariaLabel="Bar to position"
-            value={target}
-            options={[
-              { id: "dock", label: "Dock" },
-              { id: "status", label: "Status bar" },
-            ]}
-            onSelect={setTarget}
-          />
-          <div className="settings-slot-meta">
-            <div
-              className="settings-slot-meta-row"
-              data-active={target === "dock" ? "true" : undefined}
-            >
-              <span>Dock</span>
-              <span className="settings-slot-meta-v">
-                {DOCK_SLOT_META[props.dockSlot].shortLabel}
-              </span>
-            </div>
-            <div
-              className="settings-slot-meta-row"
-              data-active={target === "status" ? "true" : undefined}
-            >
-              <span>Status bar</span>
-              <span className="settings-slot-meta-v">
-                {DOCK_SLOT_META[props.statusSlot].shortLabel}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-      {props.hasFrameSeam && props.bucket === "desktop" && (
-        <div className="settings-row">
-          <div className="settings-row-copy">
-            <span className="settings-row-label">
-              Attach dock to page frame
-            </span>
-            <span className="settings-row-desc">
-              Fuse onto the page edge when outer space allows.
-            </span>
-          </div>
-          <OverlaySwitch
-            label="Attach dock to page frame"
-            checked={props.attachToFrame}
-            dataAttr={{ "data-attach-frame-toggle": "true" }}
-            onChange={props.onToggleAttachToFrame}
-          />
-        </div>
-      )}
+    <div className="settings-vis-row">
+      <span className="settings-vis-label" title={props.title}>
+        {props.icon}
+        <span>{props.label}</span>
+      </span>
+      {props.children}
     </div>
   );
 }
 
-export function AppearanceTab(props: {
-  readonly themeSync: ReturnType<typeof useThemeConfigSync>;
-  readonly prefs: ReturnType<typeof useOverlayPrefsSnapshot>;
+function BucketVisibility(props: {
   readonly bucket: LayoutBucket;
-  readonly resolvedTheme: PageTheme;
-  readonly hasFrameSeam?: boolean;
+  readonly label: string;
 }): ReactElement {
-  const { themeSync, prefs, bucket } = props;
-  const activeSlot = bucket === "compact" ? prefs.compact : prefs.desktop;
-  const previewPaletteKey: "light" | "dark" =
-    themeSync.mode === "system" ? props.resolvedTheme : themeSync.mode;
+  const prefs = useOverlayPrefsLive();
+  return (
+    <SegmentedFieldset
+      ariaLabel={`${props.label} working status visibility`}
+      value={prefs[props.bucket].statusVisibility}
+      options={VISIBILITY_OPTIONS}
+      dataAttrName="data-status-vis-opt"
+      extraDataAttrs={{ "data-status-vis-bucket": props.bucket }}
+      onSelect={(v) => setStatusVisibility(props.bucket, v)}
+    />
+  );
+}
+
+export function AppearanceTab(props: {
+  readonly themeSync: ThemeConfigSync;
+}): ReactElement {
+  const { themeSync } = props;
+  const { theme } = useOverlayContext().state;
+  const prefs = useOverlayPrefsLive();
+  const { width, height } = useVisualViewport();
+  const palette = themeSync.mode === "system" ? theme : themeSync.mode;
 
   return (
     <>
-      <div className="settings-pane-hd">
-        <div className="settings-pane-title">Appearance</div>
-      </div>
+      <PaneHeader title="Appearance" />
       {themeSync.error && (
         <div className="settings-error" role="alert">
           {themeSync.error}
@@ -391,89 +219,52 @@ export function AppearanceTab(props: {
       <div className="settings-group">
         <span className="settings-group-label">Theme preset</span>
         <fieldset className="settings-presets" aria-label="Theme preset">
-          {THEME_PRESET_IDS.map((id) => {
-            const palette = THEME_PRESETS[id][previewPaletteKey];
-            return (
-              <button
-                key={id}
-                type="button"
-                className="settings-preset-card"
-                data-preset={id}
-                aria-pressed={themeSync.preset === id}
-                onClick={() => themeSync.patchTheme({ preset: id })}
-              >
-                <span className="settings-preset-name">
-                  {PRESET_DISPLAY_LABELS[id]}
-                </span>
-                <span className="settings-swatches" aria-hidden="true">
+          {THEME_PRESET_IDS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="settings-preset-card"
+              data-preset={id}
+              aria-pressed={themeSync.preset === id}
+              onClick={() => themeSync.patchTheme({ preset: id })}
+            >
+              <span className="settings-preset-name">
+                {PRESET_DISPLAY_LABELS[id]}
+              </span>
+              <span className="settings-swatches" aria-hidden="true">
+                {(["page", "fg", "accent"] as const).map((token) => (
                   <span
+                    key={token}
                     className="settings-swatch"
-                    style={{ background: palette.page }}
+                    style={{ background: THEME_PRESETS[id][palette][token] }}
                   />
-                  <span
-                    className="settings-swatch"
-                    style={{ background: palette.fg }}
-                  />
-                  <span
-                    className="settings-swatch"
-                    style={{ background: palette.accent }}
-                  />
-                </span>
-              </button>
-            );
-          })}
+                ))}
+              </span>
+            </button>
+          ))}
         </fieldset>
       </div>
-      <DockSlotPicker
-        dockSlot={activeSlot.dockSlot}
-        statusSlot={activeSlot.statusSlot}
-        bucket={bucket}
-        hasFrameSeam={props.hasFrameSeam}
-        attachToFrame={prefs.desktop.attachToFrame}
-        onSelectSlot={(target, slot) =>
-          setBarPlacementSlot({ bucket, target, slot })
-        }
-        onToggleAttachToFrame={setAttachToFrame}
-      />
+      <DockPlacementGroup bucket={resolveLayoutBucket(width, height)} />
       <div className="settings-group">
         <span className="settings-group-label">Working status</span>
         <div className="settings-vis-rows">
-          <div className="settings-vis-row">
-            <span className="settings-vis-label">
-              <Monitor size={13} aria-hidden="true" />
-              <span>Desktop</span>
-            </span>
-            <SegmentedFieldset
-              ariaLabel="Desktop working status visibility"
-              value={prefs.desktop.statusVisibility}
-              options={VISIBILITY_OPTIONS}
-              dataAttrName="data-status-vis-opt"
-              extraDataAttrs={{ "data-status-vis-bucket": "desktop" }}
-              onSelect={(v) => setStatusVisibility("desktop", v)}
-            />
-          </div>
-          <div className="settings-vis-row">
-            <span className="settings-vis-label">
-              <Smartphone size={13} aria-hidden="true" />
-              <span>Mobile</span>
-            </span>
-            <SegmentedFieldset
-              ariaLabel="Mobile working status visibility"
-              value={prefs.compact.statusVisibility}
-              options={VISIBILITY_OPTIONS}
-              dataAttrName="data-status-vis-opt"
-              extraDataAttrs={{ "data-status-vis-bucket": "compact" }}
-              onSelect={(v) => setStatusVisibility("compact", v)}
-            />
-          </div>
-          <div className="settings-vis-row">
-            <span
-              className="settings-vis-label"
-              title="Flag quiet running agents and show Ping after this duration"
-            >
-              <Clock size={13} aria-hidden="true" />
-              <span>Stale</span>
-            </span>
+          <VisibilityRow
+            icon={<Monitor size={13} aria-hidden="true" />}
+            label="Desktop"
+          >
+            <BucketVisibility bucket="desktop" label="Desktop" />
+          </VisibilityRow>
+          <VisibilityRow
+            icon={<Smartphone size={13} aria-hidden="true" />}
+            label="Mobile"
+          >
+            <BucketVisibility bucket="compact" label="Mobile" />
+          </VisibilityRow>
+          <VisibilityRow
+            icon={<Clock size={13} aria-hidden="true" />}
+            label="Stale"
+            title="Flag quiet running agents and show Ping after this duration"
+          >
             <SegmentedFieldset
               ariaLabel="Stale run alert threshold"
               value={prefs.staleRunMinutes}
@@ -481,7 +272,7 @@ export function AppearanceTab(props: {
               dataAttrName="data-stale-minutes-opt"
               onSelect={setStaleRunMinutes}
             />
-          </div>
+          </VisibilityRow>
         </div>
       </div>
       <div className="settings-group">

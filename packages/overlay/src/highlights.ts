@@ -1,13 +1,12 @@
 /**
  * CSS Custom Highlight API light/dark style injection, range painting,
- * pointer hit-testing for anchored text notes/threads, and find-query pulse.
+ * and pointer hit-testing for anchored text notes and threads.
  */
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
-import { subscribeHostMutations } from "./lib/hostObserver.ts";
+import { setHighlight } from "./highlightRegistry.ts";
 import { anchorMatchesRoute } from "./route.ts";
-import { extractSearchTerms } from "./workbench/domHighlight.ts";
 
 export interface PaintedRange {
   itemType: "note" | "thread";
@@ -15,22 +14,16 @@ export interface PaintedRange {
   range: Range;
 }
 
-type HighlightName =
-  | "ov-note"
-  | "ov-ask"
-  | "ov-active-note"
-  | "ov-active-ask"
-  | "ov-done"
-  | "ov-draft";
-
-const HIGHLIGHT_NAMES: readonly HighlightName[] = [
+const HIGHLIGHT_NAMES = [
   "ov-note",
   "ov-ask",
   "ov-active-note",
   "ov-active-ask",
   "ov-done",
   "ov-draft",
-];
+] as const;
+
+type HighlightName = (typeof HIGHLIGHT_NAMES)[number];
 
 const DEFAULT_HL = {
   lightNote: "#8839ef",
@@ -53,27 +46,32 @@ function buildThemedHighlightRules(
 ): string {
   const sel = (name: string): string =>
     prefix ? `${prefix} ::highlight(${name})` : `::highlight(${name})`;
-  const sel2 = (a: string, b: string): string =>
-    prefix
-      ? `${prefix} ::highlight(${a}), ${prefix} ::highlight(${b})`
-      : `::highlight(${a}), ::highlight(${b})`;
+  const tint = (name: string, color: string, pct: number): string =>
+    `${sel(name)} { background-color: color-mix(in srgb, ${color} ${pct}%, transparent); text-decoration-color: ${color}; }`;
   const [n1, a1, n2, a2] = spec.pcts;
   return [
-    `${sel("ov-note")} { background-color: color-mix(in srgb, ${spec.note} ${n1}%, transparent); text-decoration-color: ${spec.note}; }`,
-    `${sel("ov-ask")} { background-color: color-mix(in srgb, ${spec.ask} ${a1}%, transparent); text-decoration-color: ${spec.ask}; }`,
-    `${sel("ov-active-note")} { background-color: color-mix(in srgb, ${spec.note} ${n2}%, transparent); text-decoration-color: ${spec.note}; }`,
-    `${sel("ov-active-ask")} { background-color: color-mix(in srgb, ${spec.ask} ${a2}%, transparent); text-decoration-color: ${spec.ask}; }`,
-    `${sel2("ov-done", "ov-draft")} { text-decoration-color: ${spec.muted}; }`,
+    tint("ov-note", spec.note, n1),
+    tint("ov-ask", spec.ask, a1),
+    tint("ov-active-note", spec.note, n2),
+    tint("ov-active-ask", spec.ask, a2),
+    `${sel("ov-done")}, ${sel("ov-draft")} { text-decoration-color: ${spec.muted}; }`,
     spec.findCss ? `${sel("ov-find")} { ${spec.findCss} }` : "",
   ]
     .filter(Boolean)
     .join("\n");
 }
 
+const resolveColors = (colors: HighlightColorTokens = {}) => ({
+  lightNote: colors.lightNote ?? DEFAULT_HL.lightNote,
+  darkNote: colors.darkNote ?? DEFAULT_HL.darkNote,
+  lightAccent: colors.lightAccent ?? DEFAULT_HL.lightAccent,
+  darkAccent: colors.darkAccent ?? DEFAULT_HL.darkAccent,
+});
+
 export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   const existing = document.getElementById("__pair_hl_styles__");
   if (existing && !colors) return;
-  const p = { ...DEFAULT_HL, ...colors };
+  const p = resolveColors(colors);
   const light: HighlightThemeSpec = {
     note: `var(--note, ${p.lightNote})`,
     ask: `var(--accent, ${p.lightAccent})`,
@@ -163,21 +161,6 @@ function threadHighlightBucket(
   return thread.resolved ? "ov-done" : "ov-ask";
 }
 
-function applyHighlightBuckets(buckets: Record<HighlightName, Range[]>): void {
-  if (
-    typeof CSS === "undefined" ||
-    !("highlights" in CSS) ||
-    typeof Highlight === "undefined"
-  ) {
-    return;
-  }
-  for (const name of HIGHLIGHT_NAMES) {
-    const ranges = buckets[name];
-    if (ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
-    else CSS.highlights.delete(name);
-  }
-}
-
 export function paintHighlights(options: {
   notes: readonly Note[];
   threads: readonly Thread[];
@@ -186,61 +169,35 @@ export function paintHighlights(options: {
   currentRoute?: string;
   artifactId?: string;
 }): PaintedRange[] {
-  const buckets: Record<HighlightName, Range[]> = {
-    "ov-note": [],
-    "ov-ask": [],
-    "ov-active-note": [],
-    "ov-active-ask": [],
-    "ov-done": [],
-    "ov-draft": [],
-  };
+  const buckets = new Map<HighlightName, Range[]>();
   const painted: PaintedRange[] = [];
+  const paint = (
+    itemType: PaintedRange["itemType"],
+    item: Note | Thread,
+    bucket: HighlightName,
+  ): void => {
+    const ranges = resolveItemRanges(
+      item.anchor,
+      options.currentRoute,
+      options.artifactId,
+    );
+    for (const range of ranges) {
+      painted.push({ itemType, itemId: item.id, range });
+    }
+    buckets.set(bucket, [...(buckets.get(bucket) ?? []), ...ranges]);
+  };
   const isEmph = (id: string): boolean =>
     id === options.activeId || id === options.hoveredId;
 
-  const pushItem = (entry: {
-    itemType: "note" | "thread";
-    itemId: string;
-    ranges: readonly Range[];
-    bucket: HighlightName;
-  }): void => {
-    for (const range of entry.ranges) {
-      painted.push({ itemType: entry.itemType, itemId: entry.itemId, range });
-    }
-    buckets[entry.bucket].push(...entry.ranges);
-  };
-
   for (const note of options.notes) {
-    const ranges = resolveItemRanges(
-      note.anchor,
-      options.currentRoute,
-      options.artifactId,
-    );
-    if (ranges.length > 0) {
-      pushItem({
-        itemType: "note",
-        itemId: note.id,
-        ranges,
-        bucket: noteHighlightBucket(note, isEmph(note.id)),
-      });
-    }
+    paint("note", note, noteHighlightBucket(note, isEmph(note.id)));
   }
   for (const thread of options.threads) {
-    const ranges = resolveItemRanges(
-      thread.anchor,
-      options.currentRoute,
-      options.artifactId,
-    );
-    if (ranges.length > 0) {
-      pushItem({
-        itemType: "thread",
-        itemId: thread.id,
-        ranges,
-        bucket: threadHighlightBucket(thread, isEmph(thread.id)),
-      });
-    }
+    paint("thread", thread, threadHighlightBucket(thread, isEmph(thread.id)));
   }
-  applyHighlightBuckets(buckets);
+  for (const name of HIGHLIGHT_NAMES) {
+    setHighlight(name, buckets.get(name) ?? []);
+  }
   return painted;
 }
 
@@ -264,146 +221,4 @@ export function hitTestPaintedRange(
     }
   }
   return null;
-}
-
-const FIND_HIGHLIGHT_NAME = "ov-find";
-const FIND_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
-let activeFindCleanup: (() => void) | null = null;
-
-function isSkippedFindNode(
-  node: Node,
-  hostElement: HTMLElement | null,
-): boolean {
-  if (hostElement?.contains(node)) return true;
-  for (let el = node.parentElement; el; el = el.parentElement) {
-    if (
-      FIND_SKIP_TAGS.has(el.tagName) ||
-      el.hidden ||
-      el.getAttribute("aria-hidden") === "true"
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function findTextRangeForNeedle(
-  needle: string,
-  hostElement: HTMLElement | null,
-): Range | null {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (isSkippedFindNode(node, hostElement)) continue;
-    const idx = (node.nodeValue ?? "").toLowerCase().indexOf(needle);
-    const rect = idx >= 0 ? node.parentElement?.getBoundingClientRect() : null;
-    if (rect && rect.width > 0 && rect.height > 0) {
-      const range = document.createRange();
-      range.setStart(node, idx);
-      range.setEnd(node, idx + needle.length);
-      return range;
-    }
-  }
-  return null;
-}
-
-function findMatchingDocumentRange(
-  query: string,
-  hostElement: HTMLElement | null,
-): Range | null {
-  if (typeof document === "undefined" || !document.body) return null;
-  const trimmed = query.trim().toLowerCase();
-  if (!trimmed) return null;
-  const needles = [trimmed];
-  for (const term of extractSearchTerms(trimmed)) {
-    const lower = term.toLowerCase();
-    if (lower.length >= 2 && !needles.includes(lower)) needles.push(lower);
-  }
-  for (const needle of needles) {
-    const found = findTextRangeForNeedle(needle, hostElement);
-    if (found) return found;
-  }
-  return null;
-}
-
-function clearFindPulse(): void {
-  const reg = typeof CSS === "undefined" ? undefined : CSS.highlights;
-  if (reg && typeof reg.delete === "function") reg.delete(FIND_HIGHLIGHT_NAME);
-}
-
-function pulseFindRange(range: Range): number | null {
-  ensureHighlightStyles();
-  const targetEl =
-    range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement;
-  targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-  const reg = typeof CSS === "undefined" ? undefined : CSS.highlights;
-  if (
-    reg &&
-    typeof reg.set === "function" &&
-    typeof Highlight !== "undefined"
-  ) {
-    reg.set(FIND_HIGHLIGHT_NAME, new Highlight(range));
-    return window.setTimeout(clearFindPulse, 2800);
-  }
-  return null;
-}
-
-export function scrollAndPulseFindQuery(
-  query: string,
-  hostElement: HTMLElement | null,
-): void {
-  if (typeof window === "undefined") return;
-  activeFindCleanup?.();
-  activeFindCleanup = null;
-
-  let done = false;
-  let unsubMutations: (() => void) | null = null;
-  let waitTimer: number | null = null;
-  let pulseTimer: number | null = null;
-  let rafId: number | null = null;
-
-  const stopWaiting = (): void => {
-    unsubMutations?.();
-    unsubMutations = null;
-    if (waitTimer !== null) window.clearTimeout(waitTimer);
-    if (rafId !== null) window.cancelAnimationFrame(rafId);
-    waitTimer = null;
-    rafId = null;
-  };
-
-  activeFindCleanup = (): void => {
-    done = true;
-    stopWaiting();
-    if (pulseTimer !== null) window.clearTimeout(pulseTimer);
-    pulseTimer = null;
-    clearFindPulse();
-  };
-
-  const attempt = (): void => {
-    if (done) return;
-    const range = findMatchingDocumentRange(query, hostElement);
-    if (!range) return;
-    done = true;
-    stopWaiting();
-    pulseTimer = pulseFindRange(range);
-  };
-
-  attempt();
-  if (done) return;
-  unsubMutations = subscribeHostMutations(
-    () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        attempt();
-      });
-    },
-    { scope: "body", types: ["childList"] },
-  );
-  waitTimer = window.setTimeout(() => {
-    waitTimer = null;
-    attempt();
-    stopWaiting();
-  }, 2400);
 }

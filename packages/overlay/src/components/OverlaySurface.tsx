@@ -1,6 +1,6 @@
 /**
- * Shared visualViewport-bounded stage, dialog shell, 8-edge desktop resize
- * handles, and `SurfaceChromeContext` for all overlay surfaces.
+ * Shared visualViewport-bounded stage, dialog shell, exit presence, and 8-edge
+ * desktop resize handles for all overlay surfaces.
  */
 import {
   createContext,
@@ -17,13 +17,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { X } from "lucide-react";
 import {
   composeSurfaceTranslate,
-  type DragHandleProps,
   type ResizeEdge,
   type ResizeHandleControl,
-  type SheetHeaderHandle,
   type SurfaceInteraction,
 } from "../hooks/surfaceInteraction.ts";
 import { useBlurOnClose, usePresencePhase } from "../hooks/surfaceMotion.ts";
@@ -32,15 +29,21 @@ import {
   type ModalFocusOptions,
 } from "../hooks/useModalFocus.ts";
 import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStore.ts";
-import { useVisualViewportSelect } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  useSurfaceMode,
+  type SurfaceMode,
+} from "../viewport.ts";
+import { SurfaceChromeContext, type SurfaceChrome } from "./SurfaceHeader.tsx";
 
-export interface SurfacePresence {
+export { SurfaceHeader } from "./SurfaceHeader.tsx";
+
+interface SurfacePresence {
   readonly closing: boolean;
   readonly onExited: () => void;
 }
 const OPEN_PRESENCE: SurfacePresence = { closing: false, onExited: () => {} };
-export const SurfacePresenceContext =
-  createContext<SurfacePresence>(OPEN_PRESENCE);
+const SurfacePresenceContext = createContext<SurfacePresence>(OPEN_PRESENCE);
 
 type SurfaceKind = OverlaySurfaceState["kind"];
 const EXIT_ANIMATED_SURFACES = new Set<SurfaceKind>([
@@ -102,6 +105,18 @@ const NO_MODAL_FOCUS: ModalFocusOptions = {
   autoFocus: false,
   lockScroll: false,
 };
+
+/** Focus policy shared by the panels that open beside a dock button. */
+export const dockPanelFocus = (
+  dockAct: string,
+  surfaceMode: SurfaceMode,
+): ModalFocusOptions => ({
+  autoFocus: !isCoarsePointer(),
+  focusContainer: !isCoarsePointer(),
+  restoreSelector: `[data-act="${dockAct}"]`,
+  lockScroll: surfaceMode === "sheet",
+});
+
 const RESIZE_EDGES: readonly ResizeEdge[] = [
   "n",
   "s",
@@ -113,35 +128,17 @@ const RESIZE_EDGES: readonly ResizeEdge[] = [
   "sw",
 ];
 
-export interface SurfaceChrome {
-  readonly surfaceMode: "floating" | "sheet";
-  readonly dragHandleProps: DragHandleProps;
-  readonly sheetHandle?: SheetHeaderHandle;
-}
-
-const DEFAULT_SURFACE_CHROME: SurfaceChrome = {
-  surfaceMode: "floating",
-  dragHandleProps: {},
-};
-
-const SurfaceChromeContext = createContext<SurfaceChrome>(
-  DEFAULT_SURFACE_CHROME,
-);
-
-export function useSurfaceChrome(): SurfaceChrome {
-  return useContext(SurfaceChromeContext);
-}
-
-export type OverlaySurfacePlacement =
+type OverlaySurfacePlacement =
   | "center"
   | "spotlight"
   | "sheet-bottom"
   | "sheet-top"
   | "doc";
 
-export type OverlaySurfaceScrim = "always" | "sheet" | "none";
+/** `stage-class` dims through the stage's own CSS class, not the shared scrim. */
+type OverlaySurfaceScrim = "always" | "sheet" | "stage-class" | "none";
 
-export interface OverlaySurfaceProps {
+interface OverlaySurfaceProps {
   readonly dialogRef?: RefObject<HTMLDialogElement | null>;
   readonly className: string;
   readonly stageClassName?: string;
@@ -163,10 +160,6 @@ export interface OverlaySurfaceProps {
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLDialogElement>) => void;
   readonly children: ReactNode;
 }
-
-const selectSurfaceMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => snap.surfaceMode;
 
 function ResizeHandles(props: {
   readonly control: ResizeHandleControl;
@@ -274,7 +267,7 @@ function shouldBypassStage(
 
 function buildDialogAttrs(opts: {
   readonly surface: OverlaySurfaceProps;
-  readonly surfaceMode: "floating" | "sheet";
+  readonly surfaceMode: SurfaceMode;
   readonly isFloating: boolean;
   readonly closing: boolean;
 }): Record<string, string | undefined> {
@@ -293,7 +286,7 @@ function buildDialogAttrs(opts: {
 function SurfaceDialog(opts: {
   readonly surface: OverlaySurfaceProps;
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
-  readonly surfaceMode: "floating" | "sheet";
+  readonly surfaceMode: SurfaceMode;
   readonly isFloating: boolean;
   readonly closing: boolean;
 }): ReactElement {
@@ -338,7 +331,7 @@ function resolveStageProps(
       ? `ov-stage ${props.stageClassName}`
       : "ov-stage",
     placement: props.placement === "doc" ? "sheet-top" : props.placement,
-    interactive: showScrim && !closing,
+    interactive: (showScrim || props.scrim === "stage-class") && !closing,
     closingAttrs: closing
       ? { "data-closing": "true", "aria-hidden": "true" as const, inert: true }
       : {},
@@ -348,7 +341,7 @@ function resolveStageProps(
 export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const fallbackRef = useRef<HTMLDialogElement | null>(null);
   const dialogRef = props.dialogRef ?? fallbackRef;
-  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
+  const surfaceMode = useSurfaceMode();
   const isFloating = surfaceMode === "floating";
   const stageRef = useRef<HTMLDivElement | null>(null);
   const { closing, onExited } = useContext(SurfacePresenceContext);
@@ -407,87 +400,5 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
     >
       {dialog}
     </div>
-  );
-}
-
-// ── Shared Surface Header ──
-
-export interface SurfaceHeaderProps {
-  readonly className?: string;
-  readonly title?: ReactNode;
-  readonly actions?: ReactNode;
-  readonly actionsClassName?: string;
-  readonly onClose?: () => void;
-  readonly closeLabel?: string;
-  readonly closeClassName?: string;
-  readonly closeTip?: string;
-  readonly dragHandleProps?: DragHandleProps;
-  readonly sheetHandle?: SheetHeaderHandle;
-  readonly children?: ReactNode;
-}
-
-const joinClass = (base: string, extra?: string): string =>
-  extra ? `${base} ${extra}` : base;
-
-function resolveHeaderHandleProps(
-  isSheet: boolean,
-  sheetHandle: SheetHeaderHandle | undefined,
-  dragHandleProps: DragHandleProps | undefined,
-): Record<string, unknown> {
-  if (!isSheet) return dragHandleProps ? { ...dragHandleProps } : {};
-  if (!sheetHandle?.enabled) return {};
-  return {
-    "data-sheet-handle": "true",
-    "data-sheet-dragging": sheetHandle.dragging ? "true" : undefined,
-    "data-detent": sheetHandle.detent,
-    onPointerDown: sheetHandle.onPointerDown,
-    onPointerMove: sheetHandle.onPointerMove,
-    onPointerUp: sheetHandle.onPointerUp,
-    onPointerCancel: sheetHandle.onPointerCancel,
-    onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => {
-      if (event.target !== event.currentTarget) return;
-      sheetHandle.onPointerCancel(event);
-    },
-    onClick: sheetHandle.onClick,
-  };
-}
-
-export function SurfaceHeader(props: SurfaceHeaderProps): ReactElement {
-  const chrome = useSurfaceChrome();
-  const isSheet = chrome.surfaceMode === "sheet";
-  const dragHandleProps = props.dragHandleProps ?? chrome.dragHandleProps;
-  const sheetHandle = props.sheetHandle ?? chrome.sheetHandle;
-  const pointerProps = resolveHeaderHandleProps(
-    isSheet,
-    sheetHandle,
-    dragHandleProps,
-  );
-  const closeButton = props.onClose ? (
-    <button
-      type="button"
-      className={joinClass("icon-btn ov-close", props.closeClassName)}
-      aria-label={props.closeLabel ?? "Close"}
-      data-tip={props.closeTip}
-      onClick={props.onClose}
-    >
-      <X size={15} />
-    </button>
-  ) : null;
-
-  return (
-    <header className={joinClass("ov-hd", props.className)} {...pointerProps}>
-      {isSheet && sheetHandle?.enabled && (
-        <span className="ov-hd-pill" aria-hidden="true" />
-      )}
-      {props.children ?? <div className="ov-hd-title">{props.title}</div>}
-      {props.actions ? (
-        <span className={joinClass("ov-hd-actions", props.actionsClassName)}>
-          {props.actions}
-          {closeButton}
-        </span>
-      ) : (
-        closeButton
-      )}
-    </header>
   );
 }

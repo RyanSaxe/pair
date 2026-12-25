@@ -5,268 +5,116 @@
  * one shared reference-counted listener set.
  */
 import { useSyncExternalStore } from "react";
+import { createFrameTask, createSingleTimer } from "./hooks/scheduling.ts";
+import { probeSafeInsets, type SafeInsets, ZERO_INSETS } from "./safeInsets.ts";
+import {
+  isEditableElementFocused,
+  measureVisualViewport,
+  NARROW_VIEWPORT_MAX_PX,
+  SSR_SNAPSHOT,
+  type SurfaceMode,
+  type VisualViewportSnapshot,
+} from "./viewportMeasure.ts";
+
+export {
+  COMPACT_HEIGHT_MAX_PX,
+  COMPACT_WIDTH_MAX_PX,
+  isCoarsePointer,
+  MEDIUM_WIDTH_MAX_PX,
+  NARROW_VIEWPORT_MAX_PX,
+  SHORT_VIEWPORT_MAX_PX,
+  type SurfaceMode,
+  type VisualViewportSnapshot,
+  XS_VIEWPORT_MAX_PX,
+} from "./viewportMeasure.ts";
+export { type SafeInsets, ZERO_INSETS } from "./safeInsets.ts";
+
+// lib/dom.ts imports this module, so its copy of the id cannot be used here.
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
-
-export const XS_VIEWPORT_MAX_PX = 380;
-export const NARROW_VIEWPORT_MAX_PX = 640;
-export const COMPACT_WIDTH_MAX_PX = 768;
-export const MEDIUM_WIDTH_MAX_PX = 840;
-export const SHORT_VIEWPORT_MAX_PX = 460;
-export const COMPACT_HEIGHT_MAX_PX = 620;
-export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
-const KEYBOARD_OPEN_DELTA_PX = 100;
+const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const FOCUS_BLUR_GRACE_MS = 280;
-
-export type SurfaceMode = "floating" | "sheet";
-
-export interface VisualBox {
-  readonly top: number;
-  readonly left: number;
-  readonly width: number;
-  readonly height: number;
-  readonly keyboardOpen: boolean;
-}
-
-export interface VisualViewportSnapshot extends VisualBox {
-  readonly layoutWidth: number;
-  readonly layoutHeight: number;
-  readonly kb: number;
-  readonly coarse: boolean;
-  readonly narrow: boolean;
-  readonly short: boolean;
-  readonly surfaceMode: SurfaceMode;
-}
-
-const SSR_SNAPSHOT: VisualViewportSnapshot = {
-  top: 0,
-  left: 0,
-  width: 1280,
-  height: 800,
-  layoutWidth: 1280,
-  layoutHeight: 800,
-  kb: 0,
-  keyboardOpen: false,
-  coarse: false,
-  narrow: false,
-  short: false,
-  surfaceMode: "floating",
-};
-
-export function isCoarsePointer(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches
-  );
-}
-
-const NON_TEXT_INPUT_TYPES = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "file",
-  "hidden",
-  "image",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-]);
-
-function deepActiveElement(): Element | null {
-  if (typeof document === "undefined") return null;
-  let active: Element | null = document.activeElement;
-  while (active?.shadowRoot?.activeElement) {
-    active = active.shadowRoot.activeElement;
-  }
-  return active;
-}
-
-function isEditableElementFocused(): boolean {
-  const active = deepActiveElement();
-  if (!active) return false;
-  if (active.tagName === "TEXTAREA") return true;
-  if (active.tagName === "INPUT") {
-    const type = (active.getAttribute("type") ?? "text").toLowerCase();
-    return !NON_TEXT_INPUT_TYPES.has(type);
-  }
-  return active instanceof HTMLElement && active.isContentEditable;
-}
-
-function isKeyboardViewportOpen(raw: {
-  readonly layoutHeight: number;
-  readonly height: number;
-  readonly rawTop: number;
-  readonly editableFocused: boolean;
-  readonly coarse: boolean;
-}): boolean {
-  const delta = raw.layoutHeight - raw.height;
-  if (delta > KEYBOARD_OPEN_DELTA_PX) return true;
-  if (!raw.editableFocused || !raw.coarse) return false;
-  return raw.rawTop > 0 || delta > 40;
-}
-
-function normalizeVisualViewportOffsets(raw: {
-  readonly layoutWidth: number;
-  readonly layoutHeight: number;
-  readonly width: number;
-  readonly height: number;
-  readonly offsetTop: number;
-  readonly offsetLeft: number;
-  readonly scale?: number;
-  readonly editableFocused?: boolean;
-  readonly coarse?: boolean;
-}): {
-  readonly top: number;
-  readonly left: number;
-  readonly keyboardOpen: boolean;
-} {
-  const zoomed = (raw.scale ?? 1) > 1.01;
-  const rawTop = Math.max(0, Math.round(raw.offsetTop));
-  const rawLeft = Math.max(0, Math.round(raw.offsetLeft));
-  const editableFocused = raw.editableFocused ?? false;
-  // iOS Chrome (WKWebView) often shrinks `window.innerHeight` alongside
-  // `visualViewport.height` while shifting `visualViewport.offsetTop` down to
-  // keep the focused textarea above the keyboard. Never zero out `offsetTop`
-  // while an editable input is focused or a keyboard delta is active.
-  const keyboardOpen = isKeyboardViewportOpen({
-    layoutHeight: raw.layoutHeight,
-    height: raw.height,
-    rawTop,
-    editableFocused,
-    coarse: raw.coarse ?? false,
-  });
-  if (!zoomed && !keyboardOpen && !editableFocused) {
-    return { top: 0, left: 0, keyboardOpen: false };
-  }
-  return { top: rawTop, left: rawLeft, keyboardOpen };
-}
-
-function readLayoutDimensions(coarse: boolean): {
-  readonly layoutWidth: number;
-  readonly layoutHeight: number;
-} {
-  const rawW = Math.max(1, Math.round(window.innerWidth));
-  const rawH = Math.max(1, Math.round(window.innerHeight));
-  if (coarse || typeof document === "undefined") {
-    return { layoutWidth: rawW, layoutHeight: rawH };
-  }
-  const clientW = document.documentElement?.clientWidth ?? 0;
-  const clientH = document.documentElement?.clientHeight ?? 0;
-  return {
-    layoutWidth: clientW > 0 ? Math.min(rawW, clientW) : rawW,
-    layoutHeight: clientH > 0 ? Math.min(rawH, clientH) : rawH,
-  };
-}
-
-function readRawVisualMetrics(coarse: boolean): {
-  layoutWidth: number;
-  layoutHeight: number;
-  top: number;
-  left: number;
-  width: number;
-  height: number;
-  keyboardOpen: boolean;
-} {
-  const { layoutWidth, layoutHeight } = readLayoutDimensions(coarse);
-  const vv = window.visualViewport;
-  if (!vv) {
-    return {
-      layoutWidth,
-      layoutHeight,
-      top: 0,
-      left: 0,
-      width: layoutWidth,
-      height: layoutHeight,
-      keyboardOpen: false,
-    };
-  }
-  const zoomed = (vv.scale ?? 1) > 1.01;
-  const vvW = Math.max(1, Math.round(vv.width));
-  const vvH = Math.max(1, Math.round(vv.height));
-  const width = !coarse && !zoomed ? Math.min(vvW, layoutWidth) : vvW;
-  const height = vvH;
-  const { top, left, keyboardOpen } = normalizeVisualViewportOffsets({
-    layoutWidth,
-    layoutHeight,
-    width,
-    height,
-    offsetTop: vv.offsetTop,
-    offsetLeft: vv.offsetLeft,
-    scale: vv.scale,
-    editableFocused: isEditableFocusActive(),
-    coarse,
-  });
-  return {
-    layoutWidth,
-    layoutHeight,
-    top,
-    left,
-    width,
-    height,
-    keyboardOpen,
-  };
-}
-
-function measureRawVisualViewport(): VisualViewportSnapshot {
-  if (typeof window === "undefined") return SSR_SNAPSHOT;
-  const coarse = isCoarsePointer();
-  const raw = readRawVisualMetrics(coarse);
-  const kb = Math.max(0, Math.round(raw.layoutHeight - (raw.top + raw.height)));
-  const narrow = raw.width <= NARROW_VIEWPORT_MAX_PX;
-  // Base short-viewport density on layout height so opening a portrait soft
-  // keyboard never collapses header/composer padding mid-interaction.
-  const short = raw.layoutHeight <= SHORT_VIEWPORT_MAX_PX;
-  const surfaceMode: SurfaceMode = !coarse && !narrow ? "floating" : "sheet";
-  return {
-    ...raw,
-    kb,
-    coarse,
-    narrow,
-    short,
-    surfaceMode,
-  };
-}
-
-function measureVisualViewport(): VisualViewportSnapshot {
-  const next = measureRawVisualViewport();
-  if (lockedTapGeometry !== null && Date.now() < tapGeometryLockUntilMs) {
-    return {
-      ...next,
-      top: lockedTapGeometry.top,
-      height: lockedTapGeometry.height,
-      kb: lockedTapGeometry.kb,
-      keyboardOpen: lockedTapGeometry.keyboardOpen,
-    };
-  }
-  return next;
-}
-
-function snapshotKey(snap: VisualViewportSnapshot): string {
-  return `${snap.top}:${snap.left}:${snap.width}:${snap.height}:${snap.layoutWidth}:${snap.layoutHeight}:${snap.kb}:${snap.keyboardOpen ? 1 : 0}:${snap.coarse ? 1 : 0}`;
-}
 
 type ViewportListener = (snapshot: VisualViewportSnapshot) => void;
 
-interface LockedTapGeometry {
-  readonly top: number;
-  readonly height: number;
-  readonly kb: number;
-  readonly keyboardOpen: boolean;
-}
+type TapGeometry = Pick<
+  VisualViewportSnapshot,
+  "top" | "height" | "kb" | "keyboardOpen"
+>;
 
 const listeners = new Set<ViewportListener>();
 let currentSnapshot: VisualViewportSnapshot | null = null;
-let currentSnapshotKey = "";
 let detachGlobal: (() => void) | null = null;
-let rafId: number | null = null;
-let settleEarlyTimerId: number | null = null;
-let settleTimerId: number | null = null;
 let blurGraceUntilMs = 0;
 let tapGeometryLockUntilMs = 0;
-let lockedTapGeometry: LockedTapGeometry | null = null;
-let tapUnlockRafId: number | null = null;
-let tapLockTimerId: number | null = null;
+let lockedTapGeometry: TapGeometry | null = null;
+
+const isEditableFocusActive = (): boolean =>
+  Date.now() < blurGraceUntilMs || isEditableElementFocused();
+
+const measureWindow = (editableFocused: boolean): VisualViewportSnapshot =>
+  measureVisualViewport(
+    {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      visual: window.visualViewport,
+    },
+    editableFocused,
+  );
+
+function measure(): VisualViewportSnapshot {
+  if (typeof window === "undefined") return SSR_SNAPSHOT;
+  const next = measureWindow(isEditableFocusActive());
+  return lockedTapGeometry !== null && Date.now() < tapGeometryLockUntilMs
+    ? { ...next, ...lockedTapGeometry }
+    : next;
+}
+
+const SNAPSHOT_FIELDS = [
+  "top",
+  "left",
+  "width",
+  "height",
+  "layoutWidth",
+  "layoutHeight",
+  "kb",
+  "keyboardOpen",
+  "coarse",
+] as const;
+
+export function readVisualViewport(): VisualViewportSnapshot {
+  const prev = currentSnapshot;
+  const next = measure();
+  if (prev && SNAPSHOT_FIELDS.every((field) => prev[field] === next[field])) {
+    return prev;
+  }
+  currentSnapshot = next;
+  return next;
+}
+
+function notifyIfChanged(): void {
+  const prev = currentSnapshot;
+  const next = readVisualViewport();
+  if (next === prev) return;
+  for (const listener of listeners) listener(next);
+}
+
+const syncFrame = createFrameTask(notifyIfChanged);
+const settleEarlyTimer = createSingleTimer();
+const settleTimer = createSingleTimer();
+const tapUnlockFrame = createFrameTask(releaseTapGeometryLock);
+const tapLockTimer = createSingleTimer();
+
+function clearTapGeometryLock(): void {
+  tapUnlockFrame.cancel();
+  tapLockTimer.clear();
+  tapGeometryLockUntilMs = 0;
+  lockedTapGeometry = null;
+}
+
+function releaseTapGeometryLock(): void {
+  clearTapGeometryLock();
+  notifyIfChanged();
+}
 
 function isOverlayButtonPointerDown(event: PointerEvent): boolean {
   let hitButton = false;
@@ -280,96 +128,25 @@ function isOverlayButtonPointerDown(event: PointerEvent): boolean {
   return false;
 }
 
-function clearTapGeometryTimers(): void {
-  if (typeof window === "undefined") return;
-  if (tapUnlockRafId !== null) {
-    window.cancelAnimationFrame(tapUnlockRafId);
-    tapUnlockRafId = null;
-  }
-  if (tapLockTimerId !== null) {
-    window.clearTimeout(tapLockTimerId);
-    tapLockTimerId = null;
-  }
-}
-
-function releaseTapGeometryLock(): void {
-  clearTapGeometryTimers();
-  tapGeometryLockUntilMs = 0;
-  lockedTapGeometry = null;
-  notifyIfChanged();
-}
-
 function handleTapPointerDown(event: PointerEvent): void {
   if (!isEditableFocusActive() || !isOverlayButtonPointerDown(event)) return;
-  const stable = currentSnapshot ?? measureRawVisualViewport();
-  clearTapGeometryTimers();
-  lockedTapGeometry = {
-    top: stable.top,
-    height: stable.height,
-    kb: stable.kb,
-    keyboardOpen: stable.keyboardOpen,
-  };
+  const { top, height, kb, keyboardOpen } =
+    currentSnapshot ?? measureWindow(true);
+  tapUnlockFrame.cancel();
+  lockedTapGeometry = { top, height, kb, keyboardOpen };
   tapGeometryLockUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
-  if (typeof window !== "undefined") {
-    tapLockTimerId = window.setTimeout(
-      releaseTapGeometryLock,
-      FOCUS_BLUR_GRACE_MS + 16,
-    );
-  }
+  tapLockTimer.start(releaseTapGeometryLock, FOCUS_BLUR_GRACE_MS + 16);
 }
 
 function handleTapPointerEnd(): void {
-  if (lockedTapGeometry === null || typeof window === "undefined") return;
-  if (tapUnlockRafId !== null) return;
-  tapUnlockRafId = window.requestAnimationFrame(() => {
-    tapUnlockRafId = null;
-    releaseTapGeometryLock();
-  });
-}
-
-function isEditableFocusActive(): boolean {
-  if (isEditableElementFocused()) return true;
-  return Date.now() < blurGraceUntilMs;
-}
-
-function notifyIfChanged(): void {
-  const next = measureVisualViewport();
-  const key = snapshotKey(next);
-  if (currentSnapshot && key === currentSnapshotKey) return;
-  currentSnapshot = next;
-  currentSnapshotKey = key;
-  for (const listener of listeners) {
-    listener(next);
-  }
-}
-
-function scheduleSync(): void {
-  if (typeof window === "undefined") return;
-  if (rafId !== null) return;
-  rafId = window.requestAnimationFrame(() => {
-    rafId = null;
-    notifyIfChanged();
-  });
-}
-
-function scheduleKeyboardSettle(): void {
-  scheduleSync();
-  if (typeof window === "undefined") return;
-  if (settleEarlyTimerId !== null) window.clearTimeout(settleEarlyTimerId);
-  if (settleTimerId !== null) window.clearTimeout(settleTimerId);
-  settleEarlyTimerId = window.setTimeout(() => {
-    settleEarlyTimerId = null;
-    notifyIfChanged();
-  }, 120);
-  settleTimerId = window.setTimeout(() => {
-    settleTimerId = null;
-    notifyIfChanged();
-  }, 360);
+  if (lockedTapGeometry !== null) tapUnlockFrame.schedule();
 }
 
 function handleFocusIn(): void {
   blurGraceUntilMs = 0;
-  scheduleKeyboardSettle();
+  syncFrame.schedule();
+  settleEarlyTimer.start(notifyIfChanged, 120);
+  settleTimer.start(notifyIfChanged, 360);
 }
 
 function handleFocusOut(): void {
@@ -377,98 +154,42 @@ function handleFocusOut(): void {
   // blur -> click on mobile so tapping a row or tab while a search/composer
   // input is focused does not teleport the sheet out from under the tap.
   blurGraceUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
-  if (typeof window === "undefined") return;
-  if (settleEarlyTimerId !== null) window.clearTimeout(settleEarlyTimerId);
-  if (settleTimerId !== null) window.clearTimeout(settleTimerId);
-  settleTimerId = window.setTimeout(() => {
-    settleTimerId = null;
+  settleEarlyTimer.clear();
+  settleTimer.start(() => {
     blurGraceUntilMs = 0;
     notifyIfChanged();
   }, FOCUS_BLUR_GRACE_MS + 40);
 }
 
-function attachDocumentSync(): () => void {
-  if (typeof document === "undefined") return () => undefined;
-  document.addEventListener("visibilitychange", scheduleSync, {
-    passive: true,
-  });
-  return (): void => {
-    document.removeEventListener("visibilitychange", scheduleSync);
-  };
-}
-
 function attachGlobalListeners(): () => void {
+  const abort = new AbortController();
+  const passive = { passive: true, signal: abort.signal };
+  const capture = { passive: true, capture: true, signal: abort.signal };
   const vv = window.visualViewport;
-  const coarseMql =
-    typeof window.matchMedia === "function"
-      ? window.matchMedia("(pointer: coarse)")
-      : null;
-  const detachDoc = attachDocumentSync();
-
-  window.addEventListener("resize", notifyIfChanged, { passive: true });
-  window.addEventListener("scroll", scheduleSync, { passive: true });
-  window.addEventListener("orientationchange", scheduleSync, { passive: true });
-  window.addEventListener("focus", scheduleSync, { passive: true });
-  window.addEventListener("focusin", handleFocusIn, true);
-  window.addEventListener("focusout", handleFocusOut, true);
-  window.addEventListener("pointerdown", handleTapPointerDown, {
-    passive: true,
-    capture: true,
-  });
-  window.addEventListener("pointerup", handleTapPointerEnd, {
-    passive: true,
-    capture: true,
-  });
-  window.addEventListener("pointercancel", handleTapPointerEnd, {
-    passive: true,
-    capture: true,
-  });
-  vv?.addEventListener("resize", notifyIfChanged, { passive: true });
-  vv?.addEventListener("scroll", notifyIfChanged, { passive: true });
-  coarseMql?.addEventListener("change", notifyIfChanged);
+  document.addEventListener("visibilitychange", syncFrame.schedule, passive);
+  window.addEventListener("resize", notifyIfChanged, passive);
+  for (const type of ["scroll", "orientationchange", "focus"]) {
+    window.addEventListener(type, syncFrame.schedule, passive);
+  }
+  window.addEventListener("focusin", handleFocusIn, capture);
+  window.addEventListener("focusout", handleFocusOut, capture);
+  window.addEventListener("pointerdown", handleTapPointerDown, capture);
+  window.addEventListener("pointerup", handleTapPointerEnd, capture);
+  window.addEventListener("pointercancel", handleTapPointerEnd, capture);
+  vv?.addEventListener("resize", notifyIfChanged, passive);
+  vv?.addEventListener("scroll", notifyIfChanged, passive);
+  window
+    .matchMedia("(pointer: coarse)")
+    .addEventListener("change", notifyIfChanged, passive);
 
   return (): void => {
+    abort.abort();
     blurGraceUntilMs = 0;
-    clearTapGeometryTimers();
-    tapGeometryLockUntilMs = 0;
-    lockedTapGeometry = null;
-    detachDoc();
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    if (settleEarlyTimerId !== null) {
-      window.clearTimeout(settleEarlyTimerId);
-      settleEarlyTimerId = null;
-    }
-    if (settleTimerId !== null) {
-      window.clearTimeout(settleTimerId);
-      settleTimerId = null;
-    }
-    window.removeEventListener("resize", notifyIfChanged);
-    window.removeEventListener("scroll", scheduleSync);
-    window.removeEventListener("orientationchange", scheduleSync);
-    window.removeEventListener("focus", scheduleSync);
-    window.removeEventListener("focusin", handleFocusIn, true);
-    window.removeEventListener("focusout", handleFocusOut, true);
-    window.removeEventListener("pointerdown", handleTapPointerDown, true);
-    window.removeEventListener("pointerup", handleTapPointerEnd, true);
-    window.removeEventListener("pointercancel", handleTapPointerEnd, true);
-    vv?.removeEventListener("resize", notifyIfChanged);
-    vv?.removeEventListener("scroll", notifyIfChanged);
-    coarseMql?.removeEventListener("change", notifyIfChanged);
+    clearTapGeometryLock();
+    syncFrame.cancel();
+    settleEarlyTimer.clear();
+    settleTimer.clear();
   };
-}
-
-export function readVisualViewport(): VisualViewportSnapshot {
-  const next = measureVisualViewport();
-  const key = snapshotKey(next);
-  if (currentSnapshot && key === currentSnapshotKey) {
-    return currentSnapshot;
-  }
-  currentSnapshot = next;
-  currentSnapshotKey = key;
-  return next;
 }
 
 export function subscribeVisualViewport(
@@ -477,14 +198,13 @@ export function subscribeVisualViewport(
   if (typeof window === "undefined") return () => {};
   listeners.add(listener);
   if (detachGlobal === null) {
-    currentSnapshot = measureVisualViewport();
-    currentSnapshotKey = snapshotKey(currentSnapshot);
+    readVisualViewport();
     detachGlobal = attachGlobalListeners();
   }
   return (): void => {
     listeners.delete(listener);
-    if (listeners.size === 0 && detachGlobal !== null) {
-      detachGlobal();
+    if (listeners.size === 0) {
+      detachGlobal?.();
       detachGlobal = null;
     }
   };
@@ -508,9 +228,17 @@ export function useVisualViewportSelect<T>(
   );
 }
 
-export function readVisualBox(): VisualBox {
-  return readVisualViewport();
-}
+/** Narrowest viewport where two revisions fit side by side. */
+export const COMPARE_MIN_VIEWPORT_WIDTH = 900;
+
+export const selectViewportWidth = (snap: VisualViewportSnapshot): number =>
+  snap.width;
+
+const selectSurfaceMode = (snap: VisualViewportSnapshot): SurfaceMode =>
+  snap.surfaceMode;
+
+export const useSurfaceMode = (): SurfaceMode =>
+  useVisualViewportSelect(selectSurfaceMode);
 
 export function readViewportSize(): {
   readonly width: number;
@@ -542,77 +270,17 @@ export function isShortLandscapeTouchViewport(
   return height <= LANDSCAPE_MOBILE_MAX_HEIGHT_PX && vp.coarse;
 }
 
-export interface SafeInsets {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-  /** Host-page fixed/sticky bottom bar height (excludes hardware safe-area inset). */
-  domBottom?: number;
-}
-
-export const ZERO_INSETS: SafeInsets = {
-  top: 0,
-  right: 0,
-  bottom: 0,
-  left: 0,
-  domBottom: 0,
-};
-
-let cachedSafeInsets: SafeInsets | null = null;
-let cachedSafeInsetsKey = "";
-
-export function readSafeInsets(): SafeInsets {
-  if (typeof document === "undefined" || !document.body) return ZERO_INSETS;
-  const vpKey = `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`;
-  if (cachedSafeInsets && cachedSafeInsetsKey === vpKey) {
-    return cachedSafeInsets;
-  }
-  const probe = document.createElement("div");
-  probe.setAttribute("data-pair-safe-probe", "true");
-  probe.style.cssText =
-    "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
-    "padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) " +
-    "env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
-  document.body.append(probe);
-  const cs = window.getComputedStyle(probe);
-  const insets: SafeInsets = {
-    top: Number.parseFloat(cs.paddingTop) || 0,
-    right: Number.parseFloat(cs.paddingRight) || 0,
-    bottom: Number.parseFloat(cs.paddingBottom) || 0,
-    left: Number.parseFloat(cs.paddingLeft) || 0,
-  };
-  probe.remove();
-  cachedSafeInsets = insets;
-  cachedSafeInsetsKey = vpKey;
-  return insets;
-}
-
-export function capturePointer(el: Element | null, pointerId: number): boolean {
-  if (!el) return false;
-  try {
-    el.setPointerCapture(pointerId);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function releasePointer(el: Element | null, pointerId: number): void {
-  if (!el) return;
-  try {
-    if (el.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    // Capture may already have been released by the browser
-  }
-}
-
 export function isCompactViewport(
   breakpoint = NARROW_VIEWPORT_MAX_PX,
 ): boolean {
   if (typeof window === "undefined") return false;
   const vp = readVisualViewport();
   return vp.width <= breakpoint || vp.coarse;
+}
+
+export function readSafeInsets(): SafeInsets {
+  if (typeof document === "undefined" || !document.body) return ZERO_INSETS;
+  return probeSafeInsets(
+    `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`,
+  );
 }

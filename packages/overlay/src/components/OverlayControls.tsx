@@ -1,15 +1,15 @@
 /**
- * Shared accessible form controls (Switch, Checkbox, CopyActionButton,
- * HighlightedText) and tablist keyboard navigation helper.
+ * Shared accessible controls: switch, checkbox, icon and copy buttons, animated
+ * fold, inline error, highlighted text, and tablist keyboard navigation.
  */
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import { Check, Copy } from "lucide-react";
 import { useCopyFeedback } from "../hooks/useSurfaceLifecycle.ts";
 import { parseSnippetHighlights } from "../workbench/domHighlight.ts";
 
 export { useCopyFeedback };
 
-export interface CopyActionButtonProps {
+interface CopyActionButtonProps {
   readonly text: string;
   readonly label: string;
   readonly copiedLabel?: string;
@@ -96,7 +96,7 @@ export function resolveTablistNextIndex(
   return -1;
 }
 
-export interface OverlaySwitchProps {
+interface OverlaySwitchProps {
   readonly label: string;
   readonly checked: boolean;
   readonly disabled?: boolean;
@@ -122,7 +122,7 @@ export function OverlaySwitch(props: OverlaySwitchProps): ReactElement {
   );
 }
 
-export interface OverlayCheckboxProps {
+interface OverlayCheckboxProps {
   readonly label: string;
   readonly checked: boolean;
   readonly variant?: "composer" | "host-modal";
@@ -160,5 +160,68 @@ export function OverlayCheckbox(props: OverlayCheckboxProps): ReactElement {
       </i>
       <span>{props.label}</span>
     </label>
+  );
+}
+
+/** Animated disclosure: `className` is the grid track, `-inner` its content. */
+export function Fold(props: {
+  readonly className: string;
+  readonly innerClassName: string;
+  readonly open: boolean;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <div
+      className={props.className}
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open || undefined}
+      inert={!props.open || undefined}
+    >
+      <div className={props.innerClassName}>{props.children}</div>
+    </div>
+  );
+}
+
+export function IconButton(props: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly tip?: boolean;
+  readonly className?: string;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={props.className ?? "icon-btn"}
+      data-tip={props.tip ? props.label : undefined}
+      aria-label={props.label}
+      disabled={props.disabled}
+      onClick={props.onClick}
+    >
+      {props.icon}
+    </button>
+  );
+}
+
+export function InlineError(props: {
+  readonly message: string;
+  readonly actionLabel: string;
+  readonly actionDisabled?: boolean;
+  readonly onAction: () => void;
+  readonly elRef?: RefObject<HTMLDivElement | null>;
+}): ReactElement {
+  return (
+    <div ref={props.elRef} className="inline-error" role="alert">
+      <span>{props.message}</span>
+      <button
+        type="button"
+        className="inline-warn-btn"
+        disabled={props.actionDisabled}
+        onClick={props.onAction}
+      >
+        {props.actionLabel}
+      </button>
+    </div>
   );
 }

@@ -1,11 +1,9 @@
 /**
- * Generic host-extensible form modal rendered through the unified
- * `OverlaySurface` dialog/sheet shell (desktop header drag + 8-edge resize +
- * double-click reset, mobile bottom-sheet slide-up + swipe dismiss, native
- * file upload, and native `DrawingStage` sketching).
+ * Form modal a host page describes with a `HostModalSpec`: text, composer, and
+ * radio-card fields with uploads and sketches, plus its own footer actions.
  */
 import { useRef, useState, type FormEvent, type ReactElement } from "react";
-import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { launchBlankStage } from "../drawing/stageSession.ts";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import {
   useFocusOnOpen,
@@ -17,39 +15,14 @@ import type {
   HostModalField,
   HostModalRadioCardsField,
   HostModalSpec,
-  HostModalState,
   HostModalTextField,
-} from "../hostBridge.ts";
-import type { HostModalEdit } from "../store/overlayStore.ts";
-import { attachmentUrl } from "../transport.ts";
-import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+} from "../hostModalSpec.ts";
+import { useOverlayContext } from "../OverlayContext.tsx";
+import type { HostModalSurface } from "../store/overlayStore.ts";
+import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
 import { OverlayCheckbox } from "./OverlayControls.tsx";
 import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
-
-export interface HostModalProps {
-  readonly spec: HostModalSpec;
-  readonly values: Readonly<Record<string, string | boolean>>;
-  readonly attachments: readonly Attachment[];
-  readonly apiBase: string;
-  readonly onEdit: (edit: HostModalEdit) => void;
-  readonly onUploadFiles: (files: readonly File[]) => Promise<void>;
-  readonly onOpenDraw: () => void;
-  readonly onPreviewAttachment: (att: Attachment, editable: boolean) => void;
-  readonly onClose: () => void;
-}
-
-const selectSurfaceMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => snap.surfaceMode;
-
-const readStringValue = (
-  values: Readonly<Record<string, string | boolean>>,
-  id: string,
-): string => {
-  const raw = values[id];
-  return typeof raw === "string" ? raw : "";
-};
 
 function TextFieldRow(props: {
   readonly modalId: string;
@@ -83,71 +56,85 @@ function TextFieldRow(props: {
   );
 }
 
-function shouldShowCounter(
-  field: HostModalComposerField,
-  len: number,
-): boolean {
-  if (field.maxLength === undefined) return false;
-  return len >= (field.counterThreshold ?? Math.floor(field.maxLength * 0.75));
+function CharacterCounter(props: {
+  readonly field: HostModalComposerField;
+  readonly length: number;
+}): ReactElement | null {
+  const { maxLength, counterThreshold } = props.field;
+  if (maxLength === undefined) return null;
+  if (props.length < (counterThreshold ?? Math.floor(maxLength * 0.75))) {
+    return null;
+  }
+  return (
+    <span className="hm-counter" data-hm-counter="true">
+      {props.length.toLocaleString()} / {maxLength.toLocaleString()}
+    </span>
+  );
 }
 
 function ComposerFieldRow(props: {
-  readonly modalId: string;
+  readonly surface: HostModalSurface;
   readonly field: HostModalComposerField;
   readonly value: string;
-  readonly attachments: readonly Attachment[];
-  readonly apiBase: string;
   readonly uploading: boolean;
   readonly submitting: boolean;
   readonly onChange: (value: string) => void;
   readonly onUploadFiles: (files: readonly File[]) => void;
-  readonly onOpenDraw: () => void;
-  readonly onPreviewAttachment: (att: Attachment, editable: boolean) => void;
-  readonly onRemoveAttachment: (id: string) => void;
-  readonly onSubmitShortcut: () => void;
+  readonly onSubmit: () => void;
 }): ReactElement {
-  const inputId = `ov-hm-${props.modalId}-${props.field.id}`;
-  const maxLen = props.field.maxLength;
-  const showCounter = shouldShowCounter(props.field, props.value.length);
+  const { surface, field, value } = props;
+  const { actions, config, store } = useOverlayContext();
+  const { attachments } = surface;
+  const inputId = `ov-hm-${surface.spec.id}-${field.id}`;
   const atAttachCap =
-    props.field.maxAttachments !== undefined &&
-    props.attachments.length >= props.field.maxAttachments;
+    attachments.length >= (field.maxAttachments ?? Number.POSITIVE_INFINITY);
   return (
     <div className="hm-field">
       <div className="hm-label-row">
         <label className="hm-label" htmlFor={inputId}>
-          {props.field.label}
+          {field.label}
         </label>
-        {showCounter && maxLen !== undefined && (
-          <span className="hm-counter" data-hm-counter="true">
-            {props.value.length.toLocaleString()} / {maxLen.toLocaleString()}
-          </span>
-        )}
+        <CharacterCounter field={field} length={value.length} />
       </div>
       <Composer
         variant="embedded"
         inputId={inputId}
-        fieldId={props.field.id}
+        fieldId={field.id}
         rows={3}
-        value={props.value}
-        maxLength={maxLen}
-        accept={props.field.accept ?? "image/*"}
-        placeholder={props.field.placeholder ?? ""}
-        attachments={props.attachments}
-        apiBase={props.apiBase}
+        value={value}
+        maxLength={field.maxLength}
+        accept={field.accept ?? "image/*"}
+        placeholder={field.placeholder ?? ""}
+        attachments={attachments}
+        apiBase={config.apiBase}
         uploading={props.uploading}
         attachDisabled={props.uploading || props.submitting || atAttachCap}
         submitOnCtrlEnterOnly
         onChange={props.onChange}
-        onSubmit={props.onSubmitShortcut}
-        onUploadFiles={
-          props.field.allowAttach ? props.onUploadFiles : undefined
+        onSubmit={props.onSubmit}
+        onUploadFiles={field.allowAttach ? props.onUploadFiles : undefined}
+        onOpenDraw={
+          field.allowDraw
+            ? (): void =>
+                launchBlankStage(
+                  { kind: "host-modal", modal: surface },
+                  actions.stageEnv().dispatch,
+                )
+            : undefined
         }
-        onOpenDraw={props.field.allowDraw ? props.onOpenDraw : undefined}
         onPreviewAttachment={(att) =>
-          props.onPreviewAttachment(att, att.kind === "drawing")
+          actions.openLightbox(att, {
+            kind: "host-modal",
+            modal: surface,
+            editable: att.kind === "drawing",
+          })
         }
-        onRemoveAttachment={props.onRemoveAttachment}
+        onRemoveAttachment={(id) =>
+          store.dispatch({
+            type: "host_modal_edit",
+            edit: { kind: "remove_attachment", id },
+          })
+        }
       />
     </div>
   );
@@ -235,88 +222,94 @@ function HostModalFooter(props: {
   );
 }
 
-export function HostModal(props: HostModalProps): ReactElement {
+export function HostModal(props: {
+  readonly surface: HostModalSurface;
+}): ReactElement {
+  const { surface } = props;
+  const { spec, values } = surface;
+  const { actions, config, store } = useOverlayContext();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
+  const surfaceMode = useSurfaceMode();
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
+  const close = (): void => {
+    spec.onClose?.();
+    actions.closeSurface();
+  };
   const interaction = useSurfaceInteraction({
     key: "host-modal",
     surfaceRef: dialogRef,
     tall: true,
-    onCollapse: props.onClose,
+    onCollapse: close,
   });
+  const readState = useHostModalDraftSync(surface, config.apiBase);
 
-  useHostModalDraftSync({
-    values: props.values,
-    attachments: props.attachments,
-    apiBase: props.apiBase,
-    onDraftChange: props.spec.onDraftChange,
-  });
-
-  const runAction = (action: HostModalAction): void => {
-    if (submitting || uploading) return;
+  const busy = submitting || uploading;
+  const runAction = async (
+    action: HostModalAction | undefined,
+  ): Promise<void> => {
+    if (!action || busy) return;
     setError(null);
-    if (!props.spec.onSubmit) {
-      props.onClose();
-      return;
-    }
-    const state: HostModalState = {
-      values: props.values,
-      attachments: props.attachments.map((att) => ({
-        ...att,
-        url: attachmentUrl(att, props.apiBase),
-      })),
-    };
     setSubmitting(true);
-    void Promise.resolve(props.spec.onSubmit(action.id, state))
-      .then((res) => {
-        if (res?.error) {
-          setError(res.error);
-          return;
-        }
-        if (res?.close !== false) props.onClose();
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "Could not complete.");
-      })
-      .finally(() => setSubmitting(false));
+    try {
+      const res = await spec.onSubmit?.(action.id, readState());
+      if (res?.error) setError(res.error);
+      else if (res?.close !== false) close();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not complete.");
+    } finally {
+      setSubmitting(false);
+    }
   };
-
   const primaryAction =
-    props.spec.actions.find((a) => a.submit) ??
-    props.spec.actions.find((a) => a.primary) ??
-    props.spec.actions.at(-1);
+    spec.actions.find((a) => a.submit) ??
+    spec.actions.find((a) => a.primary) ??
+    spec.actions.at(-1);
 
-  const handleUpload = (files: readonly File[]): void => {
+  const uploadFiles = async (files: readonly File[]): Promise<void> => {
     if (uploading) return;
     setError(null);
     setUploading(true);
-    void props
-      .onUploadFiles(files)
-      .catch(() => setError("Could not upload image. Check connection."))
-      .finally(() => setUploading(false));
+    try {
+      for (const file of files) {
+        const attachment = await actions.uploadFile(file);
+        if (!attachment) continue;
+        store.dispatch({
+          type: "host_modal_edit",
+          edit: { kind: "add_attachment", attachment },
+        });
+      }
+    } catch {
+      setError("Could not upload image. Check connection.");
+    } finally {
+      setUploading(false);
+    }
   };
+  const setValue = (fieldId: string, value: string | boolean): void =>
+    store.dispatch({
+      type: "host_modal_edit",
+      edit: { kind: "set_value", fieldId, value },
+    });
 
-  const firstTextFieldId = props.spec.fields.find((f) => f.kind === "text")?.id;
-
+  const firstTextFieldId = spec.fields.find((f) => f.kind === "text")?.id;
   const renderField = (field: HostModalField): ReactElement => {
-    const value = readStringValue(props.values, field.id);
-    const onChange = (next: string): void => {
-      if (error) setError(null);
-      props.onEdit({ kind: "set_value", fieldId: field.id, value: next });
+    const raw = values[field.id];
+    const common = {
+      value: typeof raw === "string" ? raw : "",
+      onChange: (next: string): void => {
+        setError(null);
+        setValue(field.id, next);
+      },
     };
     if (field.kind === "text") {
       return (
         <TextFieldRow
           key={field.id}
-          modalId={props.spec.id}
+          {...common}
+          modalId={spec.id}
           field={field}
-          value={value}
           focusOnOpen={!isCoarsePointer() && field.id === firstTextFieldId}
-          onChange={onChange}
         />
       );
     }
@@ -324,33 +317,22 @@ export function HostModal(props: HostModalProps): ReactElement {
       return (
         <ComposerFieldRow
           key={field.id}
-          modalId={props.spec.id}
+          {...common}
+          surface={surface}
           field={field}
-          value={value}
-          attachments={props.attachments}
-          apiBase={props.apiBase}
           uploading={uploading}
           submitting={submitting}
-          onChange={onChange}
-          onUploadFiles={handleUpload}
-          onOpenDraw={props.onOpenDraw}
-          onPreviewAttachment={props.onPreviewAttachment}
-          onRemoveAttachment={(id) =>
-            props.onEdit({ kind: "remove_attachment", id })
-          }
-          onSubmitShortcut={() => {
-            if (primaryAction) runAction(primaryAction);
-          }}
+          onUploadFiles={(files) => void uploadFiles(files)}
+          onSubmit={() => void runAction(primaryAction)}
         />
       );
     }
     return (
       <RadioCardsFieldRow
         key={field.id}
-        modalId={props.spec.id}
+        {...common}
+        modalId={spec.id}
         field={field}
-        value={value}
-        onChange={onChange}
       />
     );
   };
@@ -363,10 +345,10 @@ export function HostModal(props: HostModalProps): ReactElement {
       stageZIndex="var(--z-settings, 2147483032)"
       placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
       scrim="always"
-      ariaLabel={props.spec.title}
+      ariaLabel={spec.title}
       ariaModal
       dialogAttrs={{
-        "data-host-modal": props.spec.id,
+        "data-host-modal": spec.id,
         "data-tray-tall": "true",
       }}
       floatingStyle={{ ...interaction.size, outline: "none" }}
@@ -374,25 +356,25 @@ export function HostModal(props: HostModalProps): ReactElement {
       modalFocus={{
         autoFocus: !isCoarsePointer() && !firstTextFieldId,
         focusContainer: true,
-        restoreSelector: props.spec.restoreSelector,
+        restoreSelector: spec.restoreSelector,
       }}
-      onDismiss={props.onClose}
+      onDismiss={close}
     >
       <SurfaceHeader
-        title={<span className="hm-title">{props.spec.title}</span>}
-        closeLabel={`Close ${props.spec.title}`}
-        onClose={props.onClose}
+        title={<span className="hm-title">{spec.title}</span>}
+        closeLabel={`Close ${spec.title}`}
+        onClose={close}
       />
       <form
         className="hm-form"
         noValidate
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
-          if (primaryAction) runAction(primaryAction);
+          void runAction(primaryAction);
         }}
       >
         <div className="hm-body">
-          {props.spec.fields.map(renderField)}
+          {spec.fields.map(renderField)}
           {error && (
             <p className="hm-error" role="alert">
               {error}
@@ -400,14 +382,12 @@ export function HostModal(props: HostModalProps): ReactElement {
           )}
         </div>
         <HostModalFooter
-          spec={props.spec}
-          values={props.values}
+          spec={spec}
+          values={values}
           submitting={submitting}
           uploading={uploading}
-          onToggle={(id, checked) =>
-            props.onEdit({ kind: "set_value", fieldId: id, value: checked })
-          }
-          onAction={runAction}
+          onToggle={setValue}
+          onAction={(action) => void runAction(action)}
         />
       </form>
     </OverlaySurface>

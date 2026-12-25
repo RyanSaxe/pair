@@ -5,6 +5,8 @@
  * primary match, scrolls straight to it, and notifies the parent preview cache.
  */
 import { readFiniteNumber, readRawString, toRecord } from "./lib/decode.ts";
+import { setHighlight, supportsHighlights } from "./highlightRegistry.ts";
+import { createSingleTimer } from "./hooks/scheduling.ts";
 import { subscribeHostMutations } from "./lib/hostObserver.ts";
 import { matchStepDeltaForKey } from "./workbench/domHighlight.ts";
 
@@ -24,24 +26,19 @@ export interface PreviewStepMessage {
   readonly type: typeof PREVIEW_STEP_MSG;
   readonly delta: -1 | 1;
 }
-export interface PreviewReadyMessage {
+interface PreviewReadyMessage {
   readonly type: typeof PREVIEW_READY_MSG;
   readonly requestId?: number;
   readonly href: string;
   readonly matchCount: number;
   readonly activeIndex: number;
 }
-export interface PreviewKeyMessage {
+interface PreviewKeyMessage {
   readonly type: typeof PREVIEW_KEY_MSG;
   readonly action: "step-match" | "move-list";
   readonly delta: -1 | 1;
 }
 
-interface HighlightRegistryLike {
-  set(name: string, highlight: unknown): void;
-  delete(name: string): boolean;
-}
-type HighlightCtor = new (...ranges: Range[]) => unknown;
 interface MatchCandidate {
   readonly range: Range;
   readonly block: Element;
@@ -66,33 +63,6 @@ const PREVIEW_STYLE_CSS = `
   :root[data-theme="light"] ::highlight(pair-search-primary),:root.light ::highlight(pair-search-primary){background-color:#ff9632;color:#1a1105;text-decoration:underline;text-decoration-color:#d97706;text-decoration-thickness:2px;text-underline-offset:2px}
   [${FOCUS_ATTR}="true"]{outline:2px solid #f59e0b;outline-offset:2px;border-radius:4px}
 `;
-
-function isHighlightRegistry(v: unknown): v is HighlightRegistryLike {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    typeof Reflect.get(v, "set") === "function" &&
-    typeof Reflect.get(v, "delete") === "function"
-  );
-}
-
-function isHighlightCtor(fn: unknown): fn is HighlightCtor {
-  return typeof fn === "function";
-}
-
-function readHighlightApi(): {
-  registry: HighlightRegistryLike;
-  Ctor: HighlightCtor;
-} | null {
-  const cssVal: unknown = Reflect.get(globalThis, "CSS");
-  const reg: unknown =
-    typeof cssVal === "object" && cssVal !== null
-      ? Reflect.get(cssVal, "highlights")
-      : undefined;
-  const ctor: unknown = Reflect.get(globalThis, "Highlight");
-  if (!isHighlightRegistry(reg) || !isHighlightCtor(ctor)) return null;
-  return { registry: reg, Ctor: ctor };
-}
 
 function extractTerms(query: string): string[] {
   const cleaned = query
@@ -193,13 +163,12 @@ function focusCandidate(
   for (let cur: Element | null = primary.block; cur; cur = cur.parentElement) {
     if (cur instanceof HTMLDetailsElement && !cur.open) cur.open = true;
   }
-  const api = readHighlightApi();
-  if (api) {
-    const others = candidates.filter((c) => c !== primary).map((c) => c.range);
-    if (others.length > 0) {
-      api.registry.set("pair-search-hit", new api.Ctor(...others));
-    } else api.registry.delete("pair-search-hit");
-    api.registry.set("pair-search-primary", new api.Ctor(primary.range));
+  if (supportsHighlights()) {
+    setHighlight(
+      "pair-search-hit",
+      candidates.filter((c) => c !== primary).map((c) => c.range),
+    );
+    setHighlight("pair-search-primary", [primary.range]);
   } else {
     primary.block.setAttribute(FOCUS_ATTR, "true");
   }
@@ -215,11 +184,10 @@ function clearPreviewHighlights(): void {
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = PREVIEW_STYLE_CSS;
-    (document.head ?? document.documentElement).append(style);
+    document.head.append(style);
   }
-  const api = readHighlightApi();
-  api?.registry.delete("pair-search-hit");
-  api?.registry.delete("pair-search-primary");
+  setHighlight("pair-search-hit", []);
+  setHighlight("pair-search-primary", []);
   for (const el of document.querySelectorAll(`[${FOCUS_ATTR}="true"]`)) {
     el.removeAttribute(FOCUS_ATTR);
   }
@@ -240,18 +208,11 @@ function applyHighlightsAndScroll(
     document.body ??
     document.documentElement;
   const candidates = findTermRanges(collectTextNodes(root), terms, snippet);
-  let bestIdx = -1;
-  let bestScore = -1;
-  candidates.forEach((c, i) => {
-    if (bestIdx === -1 || c.score > bestScore) {
-      bestIdx = i;
-      bestScore = c.score;
-    }
-  });
-  if (bestIdx < 0) return { candidates: [], activeIndex: -1 };
+  const bestScore = Math.max(...candidates.map((c) => c.score));
+  const best = candidates.findIndex((c) => c.score === bestScore);
   return {
     candidates,
-    activeIndex: focusCandidate(candidates, bestIdx, "instant"),
+    activeIndex: focusCandidate(candidates, best, "instant"),
   };
 }
 
@@ -294,7 +255,7 @@ export function installPreviewMatchBridge(): void {
   let activeCandidates: MatchCandidate[] = [];
   let activeIndex = -1;
   let unsubHydration: (() => void) | null = null;
-  let hydrationTimer: number | null = null;
+  const hydrationTimer = createSingleTimer();
 
   const postReady = (matchCount: number): void =>
     postParent({
@@ -308,10 +269,7 @@ export function installPreviewMatchBridge(): void {
   const stopHydration = (): void => {
     unsubHydration?.();
     unsubHydration = null;
-    if (hydrationTimer !== null) {
-      window.clearTimeout(hydrationTimer);
-      hydrationTimer = null;
-    }
+    hydrationTimer.clear();
   };
 
   const commitPass = (): number => {
@@ -338,7 +296,7 @@ export function installPreviewMatchBridge(): void {
       },
       { types: ["childList"] },
     );
-    hydrationTimer = window.setTimeout(() => {
+    hydrationTimer.start(() => {
       stopHydration();
       postReady(commitPass());
     }, 1400);
