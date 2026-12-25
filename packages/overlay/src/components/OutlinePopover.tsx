@@ -346,7 +346,6 @@ export function OutlinePopover(props: {
       defaultWidth: 340,
       openBottomClearPx: 64,
       clampTag: Array.from(openIds).toSorted().join(","),
-      onClose: actions.closeSurface,
     });
   const isSolo = outline.kind === "artifact" || outline.pages.length <= 1;
   const soloPage = isSolo ? activePage : undefined;
@@ -358,7 +357,7 @@ export function OutlinePopover(props: {
       className="outline-popover"
       stageClassName="outline-scrim"
       stageZIndex="var(--z-panel, 2147483024)"
-      placement="sheet-bottom"
+      placement="sheet-top"
       scrim="sheet"
       stageBottomClear={bottomClear}
       floatingStyle={floatingStyle}

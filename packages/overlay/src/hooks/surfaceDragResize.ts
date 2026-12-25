@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -37,8 +36,6 @@ export type SurfaceKey =
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
-export type SheetDetent = "fit" | "expanded";
-
 export interface SurfaceSize {
   readonly width?: number;
   readonly height?: number;
@@ -70,28 +67,14 @@ export interface ResizeHandleControl {
   readonly onReset: () => void;
 }
 
-export interface SheetHeaderHandle {
-  readonly enabled: boolean;
-  readonly dragging: boolean;
-  readonly detent: SheetDetent;
-  readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerCancel: (event?: ReactPointerEvent<HTMLElement>) => void;
-  readonly onClick: (event: ReactMouseEvent<HTMLElement>) => void;
-}
-
 export interface SurfaceInteraction {
   readonly size: SurfaceSize | undefined;
   readonly shift: SurfaceOffset;
   readonly dragOffset: SurfaceOffset;
   readonly resizing: boolean;
   readonly draggingAttr: "true" | undefined;
-  readonly hasExplicitHeight: boolean;
   readonly dragHandleProps: DragHandleProps;
   readonly resizeHandles: ResizeHandleControl;
-  readonly sheetStyle: CSSProperties | undefined;
-  readonly sheetHandle: SheetHeaderHandle;
 }
 
 export interface SurfaceInteractionOptions {
@@ -99,9 +82,6 @@ export interface SurfaceInteractionOptions {
   readonly surfaceRef: RefObject<HTMLElement | null>;
   readonly resetKey?: string;
   readonly clampTag?: string;
-  readonly tall?: boolean;
-  readonly bottomPad?: number;
-  readonly onCollapse?: () => void;
 }
 
 export const NO_OFFSET: SurfaceOffset = { x: 0, y: 0 };

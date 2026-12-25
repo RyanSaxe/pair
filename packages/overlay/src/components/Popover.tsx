@@ -570,8 +570,6 @@ function usePopoverPlacement(props: PopoverProps, p: PopoverModel) {
     key: p.thread ? "thread" : "popover",
     surfaceRef: dialogRef,
     resetKey: idKey,
-    bottomPad: bottomClear + dockSafe.bottom + 12,
-    onCollapse: p.close,
   });
   const layoutInput = {
     target,
@@ -624,8 +622,7 @@ export function Popover(props: PopoverProps): ReactElement {
   });
 
   const isDocAnchored = style.position === "absolute";
-  const hasUserHeight =
-    interaction.size?.height !== undefined || interaction.hasExplicitHeight;
+  const hasUserHeight = interaction.size?.height !== undefined;
   return (
     <>
       {!anchorHidden && <NewTargetBoxes p={p} />}

@@ -314,6 +314,7 @@ function notifyIfChanged(): void {
 const syncFrame = createFrameTask(notifyIfChanged);
 const settleEarlyTimer = createSingleTimer();
 const settleTimer = createSingleTimer();
+const settleLateTimer = createSingleTimer();
 const tapUnlockFrame = createFrameTask(releaseTapGeometryLock);
 const tapLockTimer = createSingleTimer();
 
@@ -327,6 +328,16 @@ function clearTapGeometryLock(): void {
 function releaseTapGeometryLock(): void {
   clearTapGeometryLock();
   notifyIfChanged();
+}
+
+export function lockTapGeometry(): void {
+  if (typeof window === "undefined") return;
+  const { top, height, kb, keyboardOpen } =
+    currentSnapshot ?? measureWindow(true);
+  tapUnlockFrame.cancel();
+  lockedTapGeometry = { top, height, kb, keyboardOpen };
+  tapGeometryLockUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
+  tapLockTimer.start(releaseTapGeometryLock, FOCUS_BLUR_GRACE_MS + 16);
 }
 
 function isOverlayButtonPointerDown(event: PointerEvent): boolean {
@@ -343,23 +354,23 @@ function isOverlayButtonPointerDown(event: PointerEvent): boolean {
 
 function handleTapPointerDown(event: PointerEvent): void {
   if (!isEditableFocusActive() || !isOverlayButtonPointerDown(event)) return;
-  const { top, height, kb, keyboardOpen } =
-    currentSnapshot ?? measureWindow(true);
-  tapUnlockFrame.cancel();
-  lockedTapGeometry = { top, height, kb, keyboardOpen };
-  tapGeometryLockUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
-  tapLockTimer.start(releaseTapGeometryLock, FOCUS_BLUR_GRACE_MS + 16);
+  lockTapGeometry();
 }
 
 function handleTapPointerEnd(): void {
   if (lockedTapGeometry !== null) tapUnlockFrame.schedule();
 }
 
-function handleFocusIn(): void {
-  blurGraceUntilMs = 0;
+function scheduleSettledSync(): void {
   syncFrame.schedule();
   settleEarlyTimer.start(notifyIfChanged, 120);
-  settleTimer.start(notifyIfChanged, 360);
+  settleTimer.start(notifyIfChanged, 350);
+}
+
+function handleFocusIn(): void {
+  blurGraceUntilMs = 0;
+  settleLateTimer.clear();
+  scheduleSettledSync();
 }
 
 function handleFocusOut(): void {
@@ -367,11 +378,17 @@ function handleFocusOut(): void {
   // blur -> click on mobile so tapping a row or tab while a search/composer
   // input is focused does not teleport the sheet out from under the tap.
   blurGraceUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
-  settleEarlyTimer.clear();
+  settleEarlyTimer.start(notifyIfChanged, 120);
   settleTimer.start(() => {
     blurGraceUntilMs = 0;
     notifyIfChanged();
-  }, FOCUS_BLUR_GRACE_MS + 40);
+  }, 350);
+  // iOS Chrome WKWebView sometimes settles visualViewport late without
+  // firing a trailing resize event after dismissing the soft keyboard.
+  settleLateTimer.start(() => {
+    blurGraceUntilMs = 0;
+    notifyIfChanged();
+  }, 650);
 }
 
 function attachGlobalListeners(): () => void {
@@ -379,7 +396,8 @@ function attachGlobalListeners(): () => void {
   const passive = { passive: true, signal: abort.signal };
   const capture = { passive: true, capture: true, signal: abort.signal };
   const vv = window.visualViewport;
-  document.addEventListener("visibilitychange", syncFrame.schedule, passive);
+  document.addEventListener("visibilitychange", scheduleSettledSync, passive);
+  window.addEventListener("pageshow", scheduleSettledSync, passive);
   window.addEventListener("resize", notifyIfChanged, passive);
   for (const type of ["scroll", "orientationchange", "focus"]) {
     window.addEventListener(type, syncFrame.schedule, passive);
@@ -402,6 +420,7 @@ function attachGlobalListeners(): () => void {
     syncFrame.cancel();
     settleEarlyTimer.clear();
     settleTimer.clear();
+    settleLateTimer.clear();
   };
 }
 

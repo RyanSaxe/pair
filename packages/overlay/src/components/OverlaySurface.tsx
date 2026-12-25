@@ -16,7 +16,6 @@ import {
 import { X } from "lucide-react";
 import {
   type DragHandleProps,
-  type SheetHeaderHandle,
   composeSurfaceTranslate,
   type ResizeEdge,
   type ResizeHandleControl,
@@ -37,7 +36,6 @@ import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStor
 interface SurfaceChrome {
   readonly surfaceMode: SurfaceMode;
   readonly dragHandleProps: DragHandleProps;
-  readonly sheetHandle?: SheetHeaderHandle;
 }
 
 const SurfaceChromeContext = createContext<SurfaceChrome>({
@@ -47,26 +45,6 @@ const SurfaceChromeContext = createContext<SurfaceChrome>({
 
 const joinClass = (base: string, extra?: string): string =>
   extra ? `${base} ${extra}` : base;
-
-function resolveHandleProps(chrome: SurfaceChrome): Record<string, unknown> {
-  const { sheetHandle } = chrome;
-  if (chrome.surfaceMode !== "sheet") return { ...chrome.dragHandleProps };
-  if (!sheetHandle?.enabled) return {};
-  return {
-    "data-sheet-handle": "true",
-    "data-sheet-dragging": sheetHandle.dragging ? "true" : undefined,
-    "data-detent": sheetHandle.detent,
-    onPointerDown: sheetHandle.onPointerDown,
-    onPointerMove: sheetHandle.onPointerMove,
-    onPointerUp: sheetHandle.onPointerUp,
-    onPointerCancel: sheetHandle.onPointerCancel,
-    onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => {
-      if (event.target !== event.currentTarget) return;
-      sheetHandle.onPointerCancel(event);
-    },
-    onClick: sheetHandle.onClick,
-  };
-}
 
 export function SurfaceHeader(props: {
   readonly className?: string;
@@ -80,8 +58,6 @@ export function SurfaceHeader(props: {
   readonly children?: ReactNode;
 }): ReactElement {
   const chrome = useContext(SurfaceChromeContext);
-  const showPill =
-    chrome.surfaceMode === "sheet" && Boolean(chrome.sheetHandle?.enabled);
   const closeButton = props.onClose ? (
     <button
       type="button"
@@ -96,9 +72,8 @@ export function SurfaceHeader(props: {
   return (
     <header
       className={joinClass("ov-hd ov-split ov-min0 ov-gap-8", props.className)}
-      {...resolveHandleProps(chrome)}
+      {...(chrome.surfaceMode === "floating" ? chrome.dragHandleProps : {})}
     >
-      {showPill && <span className="ov-hd-pill" aria-hidden="true" />}
       {props.children ?? (
         <div className="ov-hd-title ov-inline ov-fill ov-fg">{props.title}</div>
       )}
@@ -222,12 +197,7 @@ const RESIZE_EDGES: readonly ResizeEdge[] = [
   "sw",
 ];
 
-type OverlaySurfacePlacement =
-  | "center"
-  | "spotlight"
-  | "sheet-bottom"
-  | "sheet-top"
-  | "doc";
+type OverlaySurfacePlacement = "center" | "spotlight" | "sheet-top" | "doc";
 
 /** `stage-class` dims through the stage's own CSS class, not the shared scrim. */
 type OverlaySurfaceScrim = "always" | "sheet" | "stage-class" | "none";
@@ -303,12 +273,7 @@ function resolveDialogStyle(
   isFloating: boolean,
   props: OverlaySurfaceProps,
 ): CSSProperties {
-  if (!isFloating) {
-    if (props.sheetStyle) return props.sheetStyle;
-    return props.placement === "sheet-bottom"
-      ? (props.interaction?.sheetStyle ?? {})
-      : {};
-  }
+  if (!isFloating) return props.sheetStyle ?? {};
   const translate = composeSurfaceTranslate({
     base: props.floatingBaseTranslate,
     resize: props.interaction?.shift,
@@ -325,10 +290,7 @@ function setSheetRestOffset(
   stage: HTMLDivElement | null,
 ): void {
   if (!dialog || !stage) return;
-  const rest =
-    stage.dataset.placement === "sheet-top"
-      ? -(dialog.offsetTop + dialog.offsetHeight)
-      : stage.clientHeight - dialog.offsetTop;
+  const rest = -(dialog.offsetTop + dialog.offsetHeight);
   const value = `${Math.round(rest)}px`;
   if (dialog.style.getPropertyValue("--ov-sheet-rest") === value) return;
   const resting = dialog.dataset.phase !== "open";
@@ -353,10 +315,7 @@ function shouldBypassStage(
   showScrim: boolean,
 ): boolean {
   if (!isFloating) return false;
-  return (
-    placement === "doc" ||
-    ((placement === "sheet-bottom" || placement === "sheet-top") && !showScrim)
-  );
+  return placement === "doc" || (placement === "sheet-top" && !showScrim);
 }
 
 function buildDialogAttrs(opts: {
@@ -390,9 +349,8 @@ function SurfaceDialog(opts: {
     () => ({
       surfaceMode,
       dragHandleProps: isFloating ? (ix?.dragHandleProps ?? {}) : {},
-      sheetHandle: ix?.sheetHandle,
     }),
-    [surfaceMode, isFloating, ix?.dragHandleProps, ix?.sheetHandle],
+    [surfaceMode, isFloating, ix?.dragHandleProps],
   );
   return (
     <dialog

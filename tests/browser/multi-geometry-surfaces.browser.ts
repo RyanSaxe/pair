@@ -475,6 +475,33 @@ async function verifyDrawerCanvasAndHeight(
   await waitOverlaySettled(page);
 }
 
+async function assertNarrowTopSheet(opts: {
+  readonly page: Page;
+  readonly geo: GeometrySpec;
+  readonly surface: SurfaceSpec;
+  readonly res: SurfaceCheckResult;
+}): Promise<void> {
+  const { page, geo, surface, res } = opts;
+  if (geo.width > 640 || !res.rect) return;
+  const label = `${geo.id}/${surface.name}`;
+  assert.ok(
+    Math.abs(res.rect.top - res.vv.top) <= 2,
+    `${label}: top-anchored sheet top ${res.rect.top} !== vv.top ${res.vv.top}`,
+  );
+  assert.equal(
+    await overlay(page, "[data-sheet-handle]").count(),
+    0,
+    `${label}: mobile sheet drag handle must not exist`,
+  );
+  if (surface.name === "CommandSheet" || surface.name === "SettingsModal") {
+    const vvBottom = res.vv.top + res.vv.height;
+    assert.ok(
+      Math.abs(res.rect.bottom - vvBottom) <= 2,
+      `${label}: full-body sheet bottom ${res.rect.bottom} !== vvBottom ${vvBottom}`,
+    );
+  }
+}
+
 async function verifyGeometry(
   browser: Browser,
   geo: GeometrySpec,
@@ -519,6 +546,7 @@ async function verifyGeometry(
       }
       const res = await measureSurface(page, s.surfaceSel, s.primarySel);
       assertInsideVisualViewport(`${geo.id}/${s.name}`, res);
+      await assertNarrowTopSheet({ page, geo, surface: s, res });
       if (geo.kbHeight !== null) await setSimulatedVV(page, null);
       await page.keyboard.press("Escape");
       await overlay(page, s.surfaceSel).waitFor({ state: "detached" });

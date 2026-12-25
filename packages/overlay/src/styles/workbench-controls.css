@@ -16,7 +16,7 @@
   --cw-match-btn-w: 32px;
   --cw-match-btn-h: 28px;
   --cw-match-btn-r: 7px;
-  --cw-open-solid-h: 34px;
+  --cw-ver-btn-h: 34px;
 }
 .ov-root[data-vv-compact-h="true"] {
   --cw-filters-pad: 6px 10px 6px 12px;
@@ -28,7 +28,7 @@
   --cw-filters-pad: 4px 10px 4px 12px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"] {
-  --cw-open-solid-h: 28px;
+  --cw-ver-btn-h: 28px;
 }
 .ov-root[data-vv-narrow="true"] {
   --cw-tabs-pad: 0 12px;
@@ -229,52 +229,25 @@
 .cw-rev-slash {
   display: var(--cw-rev-slash-display, none);
 }
-.cw-open .cw-open-solid {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: var(--cw-open-solid-h, 28px);
-  padding: 0 10px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font: 600 12.5px/1 var(--sans);
-  white-space: nowrap;
-  flex: none;
-}
-.cw-split-open {
+.cw-ver-picker {
   position: relative;
   display: inline-flex;
-  align-items: stretch;
-  height: var(--cw-open-solid-h, 28px);
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
+  align-items: center;
 }
-.cw-split-main {
-  height: 100%;
-  padding: 0 9px 0 10px;
-  border-radius: 8px 0 0 8px;
-  font: 600 12.5px/1 var(--sans);
-}
-.cw-split-div {
-  width: 1px;
-  align-self: stretch;
-  margin: 5px 0;
-  background: color-mix(in srgb, var(--on-accent) 28%, transparent);
-}
-.cw-split-rev {
-  height: 100%;
+.cw-ver-btn {
+  height: var(--cw-ver-btn-h, 28px);
   gap: 3px;
   padding: 0 7px 0 8px;
-  border-radius: 0 8px 8px 0;
+  border-radius: 7px;
+  border: 1px solid var(--cw-line);
+  background: var(--page);
   font: 500 12px/1 var(--sans);
-  color: color-mix(in srgb, var(--on-accent) 92%, transparent);
+  transition: var(--ov-tint-120);
 }
 .cw-split-chev {
   transition: transform 140ms var(--ease);
 }
-.cw-split-rev[aria-expanded="true"] .cw-split-chev {
+.cw-ver-btn[aria-expanded="true"] .cw-split-chev {
   transform: rotate(180deg);
 }
 .cw-split-menu {
@@ -327,16 +300,10 @@
     background: var(--wash-2);
     color: var(--fg);
   }
-  .cw-fbtn:not(.is-set):hover {
+  .cw-fbtn:not(.is-set):hover,
+  .cw-ver-btn:hover {
     color: var(--fg);
     border-color: var(--line-2);
-  }
-  .cw-open .cw-open-solid:hover {
-    filter: brightness(1.06);
-  }
-  .cw-split-main:hover,
-  .cw-split-rev:hover {
-    background: color-mix(in srgb, var(--on-accent) 12%, transparent);
   }
 }
 .ov-root[data-vv-narrow="true"] .cw-tabs-list {

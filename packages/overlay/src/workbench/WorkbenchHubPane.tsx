@@ -37,11 +37,12 @@ import {
 import { useWorkbenchContext } from "./useCommandSheet.ts";
 import {
   ListRow,
+  PaneActionSep,
   PaneBackButton,
   PaneCloseButton,
+  PaneOpenTitle,
   RowList,
   UndoToast,
-  SolidOpenButton,
 } from "./WorkbenchPaneHeader.tsx";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { navigateHostOrAssign } from "../route.ts";
@@ -412,21 +413,29 @@ function HubBar({ item }: HubProps): ReactElement {
   const isArchived = resolveHubLiveness(item) === "archived";
   const label = isArchived ? "Restore" : "Archive";
   const ActionIcon = isArchived ? RotateCcw : Archive;
+  const showArchiveAction = !isCurrent || isArchived;
   return (
-    <div className="cw-pane-bar ov-split ov-fixed ov-min0">
+    <div className="cw-pane-bar ov-row ov-fixed ov-min0">
       <PaneBackButton />
       <HubStatus item={item} isCurrent={isCurrent} />
-      <p className="cw-meta ov-truncate ov-fill ov-fg-3">
-        {[
-          formatHubKind(item),
-          formatHubContext(item),
-          formatRelativeAge(item.updatedAt),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
+      {isCurrent ? (
+        <p className="cw-meta ov-truncate ov-fill ov-fg-3">
+          {[
+            formatHubKind(item),
+            formatHubContext(item),
+            formatRelativeAge(item.updatedAt),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : (
+        <PaneOpenTitle
+          title={item.title}
+          onOpen={() => handlers.openHub(item)}
+        />
+      )}
       <div className="cw-open ov-inline ov-fixed ov-gap-4">
-        {(!isCurrent || isArchived) && (
+        {showArchiveAction && (
           <>
             <button
               type="button"
@@ -438,9 +447,7 @@ function HubBar({ item }: HubProps): ReactElement {
             >
               <ActionIcon size={14} aria-hidden="true" />
             </button>
-            {!isCurrent && (
-              <SolidOpenButton onOpen={() => handlers.openHub(item)} />
-            )}
+            <PaneActionSep />
           </>
         )}
         <PaneCloseButton />

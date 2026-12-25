@@ -8,7 +8,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_ANCESTOR_DEPTH = 8;
 const PS_TIMEOUT_MS = 1000;
-const WIN_PS_TIMEOUT_MS = 4000;
+const WIN_PS_TIMEOUT_MS = 8000;
 
 export function readErrorProp(err: unknown, key: string): unknown {
   if (typeof err === "object" && err !== null && key in err) {

@@ -324,13 +324,11 @@
 .ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"]) .cw-grip {
   display: none;
 }
+.ov-root[data-vv-narrow="true"] .sheet.cw {
+  background: var(--ink);
+}
 .ov-root[data-vv-narrow="true"] .cw-hd-search {
   padding-left: 14px;
-}
-.ov-root[data-vv-narrow="true"][data-surface-mode="sheet"]
-  .cw-hd[data-sheet-handle="true"] {
-  padding-inline: 0;
-  padding-bottom: 0;
 }
 .ov-root[data-vv-narrow="true"] .cw-list-stage {
   grid-area: 1 / 1;
@@ -339,23 +337,21 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--ov-surface-recess, var(--card));
+  background: var(--ink);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transform: translateX(0);
-  opacity: 1;
   visibility: visible;
   transition:
     transform 200ms var(--ease),
-    opacity 200ms ease,
     visibility 0s linear 0s;
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="detail"] .cw-list-stage {
   transform: translateX(-28%);
-  opacity: 0;
   pointer-events: none;
   visibility: hidden;
   transition:
     transform 200ms var(--ease),
-    opacity 200ms ease,
     visibility 0s linear 200ms;
 }
 .ov-root[data-vv-narrow="true"] .cw-list {

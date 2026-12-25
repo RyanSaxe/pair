@@ -198,12 +198,11 @@ function formatVersionLabel(entry: PageVersionEntry): string {
   return detail ? `v${entry.revision} · ${detail}` : `v${entry.revision}`;
 }
 
-function SplitOpenButton(props: {
+function PageVersionPicker(props: {
   readonly versions: readonly PageVersionEntry[];
   readonly activeVersion: PageVersionEntry;
   readonly onSelect: (version: PageVersionEntry) => void;
   readonly onReturnFocus: () => void;
-  readonly onOpen: () => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -219,19 +218,10 @@ function SplitOpenButton(props: {
 
   const total = Math.max(versions.length, versions[0]?.revision ?? 1);
   return (
-    <div ref={wrapRef} className="cw-split-open ov-fixed">
+    <div ref={wrapRef} className="cw-ver-picker ov-fixed">
       <button
         type="button"
-        className="cw-split-main ov-inline ov-nowrap ov-gap-4"
-        onClick={props.onOpen}
-      >
-        <span>Open</span>
-        <ArrowUpRight size={13} aria-hidden="true" />
-      </button>
-      <span className="cw-split-div ov-fixed" aria-hidden="true" />
-      <button
-        type="button"
-        className="cw-split-rev ov-inline ov-num ov-nowrap"
+        className="cw-ver-btn ov-inline ov-num ov-nowrap ov-fg-2"
         aria-label={`Choose version (v${activeVersion.revision} of ${total})`}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -290,52 +280,30 @@ function SplitOpenButton(props: {
   );
 }
 
-export function SolidOpenButton(props: {
+export function PaneOpenTitle(props: {
+  readonly title: string;
   readonly onOpen: () => void;
 }): ReactElement {
   return (
-    <button type="button" className="cw-open-solid" onClick={props.onOpen}>
-      <span>Open</span>
-      <ArrowUpRight size={13} aria-hidden="true" />
+    <button
+      type="button"
+      className="cw-pane-open"
+      aria-label={`Open ${props.title}`}
+      title={props.title}
+      onClick={props.onOpen}
+    >
+      <span className="cw-pane-open-text">{props.title}</span>
+      <ArrowUpRight size={13} className="cw-pane-open-ic" aria-hidden="true" />
     </button>
   );
 }
 
-interface ItemProps<T extends WorkbenchItem = WorkbenchItem> {
-  readonly item: T;
+export function PaneActionSep(): ReactElement {
+  return <span className="cw-pane-sep" aria-hidden="true" />;
 }
 
-function PageOpenControl({ item }: ItemProps<WorkbenchPageItem>): ReactElement {
-  const { props: sheet, model, handlers } = useWorkbenchContext();
-  const versions = usePageVersions({
-    item,
-    targetBase: item.isCurrent
-      ? sheet.apiBase
-      : resolveTargetApiBase(sheet.apiBase, item.targetId),
-    latestRev: Math.max(item.isCurrent ? sheet.revision : 1, item.revision),
-    hasPrevious: sheet.hasPrevious,
-    proxy: item.hubHit?.document.tags.includes("proxy") ?? false,
-  });
-  const chosen = model.active.pageVersion?.revision;
-  const activeVersion =
-    versions.find((v) => v.revision === chosen) ?? versions[0];
-  if (versions.length <= 1 || !activeVersion) {
-    return <SolidOpenButton onOpen={() => handlers.openItem(item)} />;
-  }
-  return (
-    <SplitOpenButton
-      versions={versions}
-      activeVersion={activeVersion}
-      onSelect={(version) => {
-        sheet.workbenchStore.patch({
-          selectedPageVersion: { itemKey: item.key, version },
-        });
-        handlers.focusSearchHome();
-      }}
-      onReturnFocus={handlers.focusSearchHome}
-      onOpen={() => handlers.openItem({ ...item, href: activeVersion.href })}
-    />
-  );
+interface ItemProps<T extends WorkbenchItem = WorkbenchItem> {
+  readonly item: T;
 }
 
 function IconAction(props: {
@@ -402,17 +370,47 @@ function ItemActions({ item }: ItemProps): ReactElement {
   );
 }
 
-function ItemOpenControl({ item }: ItemProps): ReactElement | null {
-  const { handlers } = useWorkbenchContext();
-  if (item.kind === "page") {
-    return <PageOpenControl key={item.key} item={item} />;
-  }
-  const isAnswerOnly =
-    item.kind === "thread" &&
-    item.sourceHref === null &&
-    (item.isExternal || !item.isOnCurrentRoute);
-  return isAnswerOnly ? null : (
-    <SolidOpenButton onOpen={() => handlers.openItem(item)} />
+function PagePaneHeader({ item }: ItemProps<WorkbenchPageItem>): ReactElement {
+  const { props: sheet, model, handlers } = useWorkbenchContext();
+  const versions = usePageVersions({
+    item,
+    targetBase: item.isCurrent
+      ? sheet.apiBase
+      : resolveTargetApiBase(sheet.apiBase, item.targetId),
+    latestRev: Math.max(item.isCurrent ? sheet.revision : 1, item.revision),
+    hasPrevious: sheet.hasPrevious,
+    proxy: item.hubHit?.document.tags.includes("proxy") ?? false,
+  });
+  const chosen = model.active.pageVersion?.revision;
+  const activeVersion =
+    versions.find((v) => v.revision === chosen) ?? versions[0];
+  const openPage = (): void =>
+    handlers.openItem(
+      activeVersion ? { ...item, href: activeVersion.href } : item,
+    );
+  return (
+    <div className="cw-pane-bar ov-row ov-fixed ov-min0">
+      <PaneBackButton />
+      <PaneOpenTitle title={item.title} onOpen={openPage} />
+      <div className="cw-open ov-inline ov-fixed ov-gap-4">
+        {versions.length > 1 && activeVersion && (
+          <PageVersionPicker
+            versions={versions}
+            activeVersion={activeVersion}
+            onSelect={(version) => {
+              sheet.workbenchStore.patch({
+                selectedPageVersion: { itemKey: item.key, version },
+              });
+              handlers.focusSearchHome();
+            }}
+            onReturnFocus={handlers.focusSearchHome}
+          />
+        )}
+        <ItemActions item={item} />
+        <PaneActionSep />
+        <PaneCloseButton />
+      </div>
+    </div>
   );
 }
 
@@ -475,12 +473,29 @@ function PaneMeta(props: {
   );
 }
 
-export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
-  const { data, active } = useWorkbenchContext().model;
-  const { activeNamespace } = data.parsedQuery;
-  const meta = formatItemMeta(item, activeNamespace, active.pageVersion);
+function isAnswerOnlyItem(item: WorkbenchItem): boolean {
   return (
-    <div className="cw-pane-bar ov-split ov-fixed ov-min0">
+    item.kind === "thread" &&
+    item.sourceHref === null &&
+    (item.isExternal || !item.isOnCurrentRoute)
+  );
+}
+
+function resolveOpenTitle(item: WorkbenchItem, meta: string): string {
+  return item.kind === "thread"
+    ? meta || item.targetTitle || item.title
+    : item.title;
+}
+
+export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
+  const { model, handlers } = useWorkbenchContext();
+  if (item.kind === "page") {
+    return <PagePaneHeader key={item.key} item={item} />;
+  }
+  const { activeNamespace } = model.data.parsedQuery;
+  const meta = formatItemMeta(item, activeNamespace, model.active.pageVersion);
+  return (
+    <div className="cw-pane-bar ov-row ov-fixed ov-min0">
       <PaneBackButton />
       {item.kind === "thread" && item.resolved && (
         <span className="cw-resolved">
@@ -488,10 +503,17 @@ export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
           Resolved
         </span>
       )}
-      <PaneMeta item={item} meta={meta} />
+      {isAnswerOnlyItem(item) ? (
+        <PaneMeta item={item} meta={meta} />
+      ) : (
+        <PaneOpenTitle
+          title={resolveOpenTitle(item, meta)}
+          onOpen={() => handlers.openItem(item)}
+        />
+      )}
       <div className="cw-open ov-inline ov-fixed ov-gap-4">
         <ItemActions item={item} />
-        <ItemOpenControl item={item} />
+        <PaneActionSep />
         <PaneCloseButton />
       </div>
     </div>

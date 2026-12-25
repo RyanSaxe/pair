@@ -245,8 +245,6 @@ export function HostModal(props: {
   const interaction = useSurfaceInteraction({
     key: "host-modal",
     surfaceRef: dialogRef,
-    tall: true,
-    onCollapse: close,
   });
   const readState = useHostModalDraftSync(surface, config.apiBase);
 
@@ -348,7 +346,7 @@ export function HostModal(props: {
       className="hm-modal"
       stageClassName="hm-scrim"
       stageZIndex="var(--z-settings, 2147483032)"
-      placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
+      placement={surfaceMode === "sheet" ? "sheet-top" : "center"}
       scrim="always"
       ariaLabel={spec.title}
       ariaModal

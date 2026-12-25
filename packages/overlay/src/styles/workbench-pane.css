@@ -14,9 +14,9 @@
   --cw-pane-bar-min-h: 49px;
 }
 .ov-root[data-vv-narrow="true"] {
-  --cw-pane-bg: var(--card);
+  --cw-pane-bg: var(--ink);
   --cw-pane-bar-min-h: 44px;
-  --cw-pane-bar-pad: 4px 10px;
+  --cw-pane-bar-pad: max(4px, env(safe-area-inset-top, 0px)) 10px 4px;
   --cw-pane-bar-gap: 6px;
   --cw-scroll-pad: 14px var(--ov-pane-px) 20px;
 }
@@ -70,6 +70,34 @@
 }
 .cw-pane-status.is-working {
   color: var(--accent);
+}
+.cw-pane-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 6px 4px 4px;
+  margin-left: -4px;
+  border-radius: 7px;
+  color: var(--accent);
+  font: 500 12.5px/18px var(--sans);
+  text-align: left;
+  transition: var(--ov-tint-120);
+}
+.cw-pane-open-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-pane-open-ic {
+  flex: none;
+  opacity: 0.85;
+}
+.cw-pane-sep {
+  display: none;
 }
 .cw-open {
   position: relative;
@@ -231,17 +259,19 @@
   }
 }
 @media (hover: hover) {
+  .cw-pane-open:hover {
+    background: var(--accent-soft);
+  }
+  .cw-pane-open:hover .cw-pane-open-text {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .cw-meta a:hover {
     color: var(--fg);
   }
   .cw-toast button:hover {
     background: var(--wash-2);
     color: var(--fg);
-  }
-}
-@media (pointer: coarse), (hover: none) {
-  .cw-open .btn {
-    min-height: 36px;
   }
 }
 .ov-root[data-vv-compact-h="true"] .cw-reply {
@@ -256,32 +286,45 @@
 .ov-root[data-vv-short="true"] .cw-reply textarea {
   max-height: 68px;
 }
+.ov-root[data-vv-coarse="true"] .cw-pane-open {
+  min-height: 36px;
+}
 .ov-root[data-vv-coarse="true"] .cw-open .icon-btn {
   width: 36px;
   height: 36px;
   min-width: 36px;
   min-height: 36px;
 }
+.ov-root[data-vv-narrow="true"] .cw-pane-bar .cw-pane-sep {
+  display: block;
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+  flex: none;
+}
+.ov-root[data-vv-narrow="true"] .cw-open > .cw-pane-sep:first-child {
+  display: none;
+}
 .ov-root[data-vv-narrow="true"] .cw-pane {
   grid-area: 1 / 1;
   z-index: 2;
   border: 0;
+  background: var(--ink);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transform: translateX(0);
-  opacity: 1;
   visibility: visible;
   transition:
     transform 200ms var(--ease),
-    opacity 200ms ease,
     visibility 0s linear 0s;
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="list"] .cw-pane {
   transform: translateX(100%);
-  opacity: 0;
   pointer-events: none;
   visibility: hidden;
   transition:
     transform 200ms var(--ease),
-    opacity 200ms ease,
     visibility 0s linear 200ms;
 }
 .ov-root[data-vv-narrow="true"] .cw-reply {
@@ -300,14 +343,13 @@
   max-height: min(96px, max(36px, calc(var(--vv-h, 100dvh) - 216px)));
   padding-block: 6px;
 }
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-pane-open {
+  min-height: 28px;
+}
 .ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-open .icon-btn {
   width: 28px;
   height: 28px;
   min-width: 28px;
-  min-height: 28px;
-}
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-open .btn {
-  height: 28px;
   min-height: 28px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply {

@@ -240,7 +240,7 @@ async function verifySoloArtifactsAndPhoneSheet(
   assert.equal(await popover.locator(".outline-ver-item").count(), 2);
   await page.keyboard.press("Escape");
 
-  // Phone viewport (390px): bottom sheet + scrim + >= 44px tap targets
+  // Phone viewport (390px): top sheet + scrim + >= 44px tap targets
   await page.setViewportSize({ width: 390, height: 844 });
   await gotoDock(page, `${fx.hubUrl}/s/${fx.collectionId}/p/overview`);
   await outlineBtn.click();
@@ -255,7 +255,7 @@ async function verifySoloArtifactsAndPhoneSheet(
     tapHeight >= 44,
     `Phone Outline tap target must be >= 44px, got ${tapHeight}`,
   );
-  await scrim.click({ position: { x: 20, y: 20 } });
+  await scrim.click({ position: { x: 20, y: 780 } });
   await popover.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1280, height: 800 });
 }

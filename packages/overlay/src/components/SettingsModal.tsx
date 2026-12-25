@@ -544,8 +544,6 @@ export function SettingsModal(props: {
   const interaction = useSurfaceInteraction({
     key: "settings",
     surfaceRef: dialogRef,
-    tall: true,
-    onCollapse: actions.closeSurface,
   });
 
   const themeSync = useThemeConfigSync({ hubBase, hostElement });
@@ -584,7 +582,7 @@ export function SettingsModal(props: {
       className="settings-modal"
       stageClassName="settings-scrim"
       stageZIndex="var(--z-settings, 2147483032)"
-      placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
+      placement={surfaceMode === "sheet" ? "sheet-top" : "center"}
       scrim="always"
       ariaLabel="Settings"
       ariaModal

@@ -34,7 +34,6 @@ import {
   redoSceneHistory,
   undoSceneHistory,
 } from "../src/drawing/scene.ts";
-import { shouldCollapseSheet } from "../src/hooks/surfaceInteraction.ts";
 import {
   createPointerStore,
   IDLE_POINTER_PHASE,
@@ -821,40 +820,4 @@ void test("SceneHistory undoes and redoes moves, renames, and clears, and clears
   // New mutation clears redo stack
   const afterNew = pushSceneHistory(r1.history, r1.scene);
   assert.equal(afterNew.redo.length, 0);
-});
-
-void test("shouldCollapseSheet ignores 15px accidental drag on 174px landscape sheet and collapses on deliberate drag or fast flick", () => {
-  assert.equal(
-    shouldCollapseSheet({
-      detent: "fit",
-      startHeight: 174,
-      finalHeight: 159,
-      travel: 15,
-      velocity: 0.1,
-      tall: false,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldCollapseSheet({
-      detent: "fit",
-      startHeight: 174,
-      finalHeight: 109,
-      travel: 65,
-      velocity: 0.15,
-      tall: false,
-    }),
-    true,
-  );
-  assert.equal(
-    shouldCollapseSheet({
-      detent: "fit",
-      startHeight: 174,
-      finalHeight: 144,
-      travel: 30,
-      velocity: 0.85,
-      tall: false,
-    }),
-    true,
-  );
 });

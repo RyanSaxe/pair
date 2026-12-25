@@ -162,7 +162,33 @@ function assertGlides(
 const openInbox = (page: Page): Promise<void> =>
   overlay(page, '.dock button[aria-label^="Inbox"]').click();
 
-void test("a phone sheet slides up and back down at one size and unmounts only after it has left", async (t) => {
+function assertTopSheetFrames(
+  label: string,
+  frames: readonly MotionFrame[],
+  direction: 1 | -1,
+): void {
+  assertSteadySize(label, frames);
+  assertGlides(
+    label,
+    frames.map((f) => f.top),
+    direction,
+  );
+  const edgeFrame = direction === 1 ? frames[0] : frames.at(-1);
+  assert.ok(edgeFrame, `${label}: missing boundary frame`);
+  assert.ok(
+    edgeFrame.top + edgeFrame.height <= 1,
+    `${label}: expected sheet off top edge (top=${edgeFrame.top}, height=${edgeFrame.height})`,
+  );
+  if (direction === 1) {
+    const settled = frames.at(-1);
+    assert.ok(
+      settled && Math.abs(settled.top) <= 2,
+      `${label}: sheet settles flush at the top of the viewport`,
+    );
+  }
+}
+
+void test("a phone sheet slides down from the top and back up at one size and unmounts only after it has left", async (t) => {
   const { pageUrl } = await setupHub(t);
   const opened = await openOverlayPage(t, {
     engine: webkit,
@@ -179,13 +205,7 @@ void test("a phone sheet slides up and back down at one size and unmounts only a
   const { [SHEET]: opening = [] } = await recordMotion(page, [SHEET], () =>
     openInbox(page),
   );
-  assertSteadySize("sheet open", opening);
-  assertGlides(
-    "sheet open",
-    opening.map((f) => f.top),
-    -1,
-  );
-  assert.ok((opening[0]?.top ?? 0) >= 844, "sheet starts below the screen");
+  assertTopSheetFrames("sheet open", opening, 1);
 
   await page.waitForFunction(
     (sel) => {
@@ -203,13 +223,7 @@ void test("a phone sheet slides up and back down at one size and unmounts only a
   const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
     page.keyboard.press("Escape"),
   );
-  assertSteadySize("sheet close", closing);
-  assertGlides(
-    "sheet close",
-    closing.map((f) => f.top),
-    1,
-  );
-  assert.ok((closing.at(-1)?.top ?? 0) >= 843, "sheet leaves the screen");
+  assertTopSheetFrames("sheet close", closing, -1);
   assert.equal(await overlay(page, SHEET).count(), 0);
 });
 

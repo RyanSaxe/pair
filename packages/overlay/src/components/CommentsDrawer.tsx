@@ -339,7 +339,6 @@ export function CommentsDrawer(props: {
     maxHeightCap: 440,
     openBottomClearPx: 68,
     clampTag: String(baseEntries.length),
-    onClose: actions.closeSurface,
   });
 
   const changeQuery = (next: string): void => {
@@ -406,14 +405,17 @@ export function CommentsDrawer(props: {
       className="comments-drawer"
       stageClassName="cd-scrim"
       stageZIndex="var(--z-panel, 2147483024)"
-      placement="sheet-bottom"
+      placement="sheet-top"
       scrim="sheet"
       stageBottomClear={panel.bottomClear}
       floatingStyle={applyLockedHeight(panel.floatingStyle, lockedHeight)}
       floatingBaseTranslate={panel.floatingBaseTranslate}
-      sheetStyle={applyLockedHeight(panel.interaction.sheetStyle, lockedHeight)}
+      sheetStyle={applyLockedHeight(undefined, lockedHeight)}
       interaction={panel.interaction}
-      dialogAttrs={query ? { "data-filtering": "true" } : undefined}
+      dialogAttrs={{
+        "data-tray-tall": "true",
+        ...(query ? { "data-filtering": "true" } : {}),
+      }}
       ariaLabel={headingText}
       modalFocus={{
         ...dockPanelFocus("comments", surfaceMode),

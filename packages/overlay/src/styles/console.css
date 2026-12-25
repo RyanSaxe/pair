@@ -1,10 +1,5 @@
 /* Top-edge console shell, tucked pill, status row, and chips. */
 
-.ov-root[data-vv-kb="true"] {
-  --tec-stage-t: var(--vv-top, 0px);
-  --tec-stage-b: auto;
-  --tec-stage-h: var(--vv-h, 100dvh);
-}
 .ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"]) {
   --tec-tuck-btn-h: 28px;
   --tec-tuck-btn-pad: 0 14px 0 12px;
@@ -22,10 +17,15 @@
   z-index: var(--z-status, 2147483002);
 }
 .tec-stage[data-edge="bottom"] {
-  top: var(--tec-stage-t, auto);
-  bottom: var(--tec-stage-b, 0);
-  height: var(--tec-stage-h, auto);
+  top: auto;
+  bottom: 0;
+  height: auto;
   align-items: flex-end;
+}
+.ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"])[data-vv-kb="true"]
+  .tec-stage[data-edge="bottom"] {
+  opacity: 0;
+  pointer-events: none;
 }
 .tec-stage:is([data-align="left"], [data-align="right"]) {
   padding: 0 14px;

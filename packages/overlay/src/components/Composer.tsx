@@ -20,7 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useTextareaAutosize } from "../hooks/useDomPrimitives.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, lockTapGeometry } from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { OverlayCheckbox } from "./OverlayControls.tsx";
 
@@ -352,6 +352,10 @@ function ComposerSubmitButton(props: {
       data-ready={canSubmit ? "true" : undefined}
       data-tip={label}
       aria-label={label}
+      onPointerDown={(event) => {
+        if (event.pointerType === "touch") lockTapGeometry();
+        if (event.pointerType === "mouse") event.preventDefault();
+      }}
       onMouseDown={(event) => event.preventDefault()}
       onClick={p.onSubmit}
     >

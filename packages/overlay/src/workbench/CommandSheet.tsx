@@ -479,8 +479,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const interaction = useSurfaceInteraction({
     key: "sheet",
     surfaceRef: dialogRef,
-    tall: true,
-    onCollapse: props.onClose,
   });
   const handlers = useSheetHandlers(props, model, {
     searchRef,
@@ -523,7 +521,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         className="sheet cw"
         stageClassName="sheet-scrim"
         stageZIndex="var(--z-sheet, 2147483030)"
-        placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
+        placement={surfaceMode === "sheet" ? "sheet-top" : "center"}
         scrim="always"
         ariaLabel="Inbox, hubs and search"
         ariaModal

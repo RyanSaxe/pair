@@ -407,8 +407,6 @@ export function SendPopover(props: {
   const interaction = useSurfaceInteraction({
     key: "send",
     surfaceRef: dialogRef,
-    bottomPad: bottomClear + dockSafe.bottom + 12,
-    onCollapse: actions.closeSurface,
   });
   const [selectedIntent, setSelectedIntent] = useState(() =>
     resolveDefaultIntent(route.sendIntents),
@@ -434,7 +432,7 @@ export function SendPopover(props: {
       dialogRef={dialogRef}
       className="send-popover"
       stageZIndex="var(--z-panel, 2147483024)"
-      placement="sheet-bottom"
+      placement="sheet-top"
       scrim="sheet"
       stageBottomClear={bottomClear}
       floatingStyle={sendPopoverStyle({
