@@ -241,52 +241,46 @@ function SendComposeSection(props: {
     sendUploads.uploadError,
     state.sheetError,
   ].some(Boolean);
+  if (!hasContent) return null;
   return (
-    <Fold
-      className="send-compose-fold"
-      innerClassName="send-compose-fold-inner"
-      open={hasContent}
-      exitMs={220}
-    >
-      <div className="send-compose ov-col">
-        {notice && (
-          <output
-            className="send-offline-note ov-row ov-fg-2"
-            data-send-disabled-notice={
-              notice === sendDisabledReason ? "1" : undefined
-            }
-            aria-live="polite"
-          >
-            <span className="status-dot" aria-hidden="true" />
-            <span>{notice}</span>
-          </output>
-        )}
-        {intents.length > 0 && (
-          <SendIntentsFieldset
-            intents={intents}
-            selectedIntent={view.effectiveIntent}
-            onSelect={props.onSelectIntent}
-          />
-        )}
-        <AttachmentStrip
-          variant="editable"
-          attachments={props.attachments}
-          apiBase={config.apiBase}
-          className="atts ov-row ov-gap-6 send-att-chips"
-          ariaLabel="Attached files"
-          showBytes
-          onEditDrawing={(att) =>
-            launchEditStage(att, { kind: "send" }, actions.stageEnv())
+    <div className="send-compose ov-col">
+      {notice && (
+        <output
+          className="send-offline-note ov-row ov-fg-2"
+          data-send-disabled-notice={
+            notice === sendDisabledReason ? "1" : undefined
           }
-          onRemoveAttachment={sendUploads.removeAttachment}
+          aria-live="polite"
+        >
+          <span className="status-dot" aria-hidden="true" />
+          <span>{notice}</span>
+        </output>
+      )}
+      {intents.length > 0 && (
+        <SendIntentsFieldset
+          intents={intents}
+          selectedIntent={view.effectiveIntent}
+          onSelect={props.onSelectIntent}
         />
-        <ComposeBanners
-          view={view}
-          wakeFailure={wakeFailure}
-          onSubmit={props.onSubmit}
-        />
-      </div>
-    </Fold>
+      )}
+      <AttachmentStrip
+        variant="editable"
+        attachments={props.attachments}
+        apiBase={config.apiBase}
+        className="atts ov-row ov-gap-6 send-att-chips"
+        ariaLabel="Attached files"
+        showBytes
+        onEditDrawing={(att) =>
+          launchEditStage(att, { kind: "send" }, actions.stageEnv())
+        }
+        onRemoveAttachment={sendUploads.removeAttachment}
+      />
+      <ComposeBanners
+        view={view}
+        wakeFailure={wakeFailure}
+        onSubmit={props.onSubmit}
+      />
+    </div>
   );
 }
 
@@ -484,16 +478,11 @@ export function SendPopover(props: {
         onClose={actions.closeSurface}
       />
       <div className="send-scroll ov-col ov-scroll">
-        <Fold
-          className="send-body-fold"
-          innerClassName="send-body-fold-inner"
-          open={view.showQueueBody}
-          exitMs={220}
-        >
+        {view.showQueueBody && (
           <div className="send-body ov-col">
             <SendQueueSections view={view} />
           </div>
-        </Fold>
+        )}
         <SendComposeSection
           view={view}
           attachments={props.attachments}

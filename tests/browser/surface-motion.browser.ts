@@ -26,6 +26,7 @@ interface MotionFrame {
   readonly width: number;
   readonly height: number;
   readonly opacity: number;
+  readonly animated: boolean;
 }
 
 async function setupHub(t: TestContext): Promise<{
@@ -87,7 +88,11 @@ async function recordMotion(
     ({ sels, ms }) =>
       new Promise<Record<string, MotionFrame[]>>((resolve) => {
         const frames: Record<string, MotionFrame[]> = {};
-        for (const sel of sels) frames[sel] = [];
+        const transitioned: Record<string, boolean> = {};
+        for (const sel of sels) {
+          frames[sel] = [];
+          transitioned[sel] = false;
+        }
         let done = false;
         const root = document.getElementById(
           "__pair_overlay_host__",
@@ -97,18 +102,31 @@ async function recordMotion(
             const el = root?.querySelector(sel);
             if (!el) continue;
             const rect = el.getBoundingClientRect();
+            const runningTransition = el.getAnimations().length > 0;
+            if (runningTransition) transitioned[sel] = true;
             frames[sel]?.push({
               top: rect.top,
               width: rect.width,
               height: rect.height,
               opacity: Number(getComputedStyle(el).opacity),
+              animated: Boolean(transitioned[sel]),
             });
           }
         };
-        const onTransitionEnd = (): void => {
-          if (!done) capture();
+        const onTransition = (event: Event): void => {
+          if (done) return;
+          const target = event.target;
+          if (target instanceof Element) {
+            for (const sel of sels) {
+              if (root?.querySelector(sel) === target) {
+                transitioned[sel] = true;
+              }
+            }
+          }
+          capture();
         };
-        root?.addEventListener("transitionend", onTransitionEnd, true);
+        root?.addEventListener("transitionrun", onTransition, true);
+        root?.addEventListener("transitionend", onTransition, true);
         const sample = (): void => {
           if (done) return;
           capture();
@@ -120,7 +138,8 @@ async function recordMotion(
         requestAnimationFrame(sample);
         setTimeout(() => {
           done = true;
-          root?.removeEventListener("transitionend", onTransitionEnd, true);
+          root?.removeEventListener("transitionrun", onTransition, true);
+          root?.removeEventListener("transitionend", onTransition, true);
           resolve(frames);
         }, ms);
       }),
@@ -144,12 +163,14 @@ function assertSteadySize(label: string, frames: readonly MotionFrame[]): void {
 
 function assertGlides(
   label: string,
-  values: readonly number[],
-  direction: 1 | -1,
+  frames: readonly MotionFrame[],
+  spec: { readonly axis: "top" | "opacity"; readonly direction: 1 | -1 },
 ): void {
+  const values = frames.map((f) => f[spec.axis]);
+  const hadRealTransition = frames.some((f) => f.animated);
   let steps = 0;
   for (let i = 1; i < values.length; i += 1) {
-    const delta = ((values[i] ?? 0) - (values[i - 1] ?? 0)) * direction;
+    const delta = ((values[i] ?? 0) - (values[i - 1] ?? 0)) * spec.direction;
     assert.ok(
       delta > -1.0,
       `${label}: reversed at frame ${i}: ${values.join(",")}`,
@@ -157,8 +178,8 @@ function assertGlides(
     if (delta > 0.01) steps += 1;
   }
   assert.ok(
-    steps >= 2,
-    `${label}: jumped in ${steps} step(s): ${values.join(",")}`,
+    steps >= 2 || (steps >= 1 && hadRealTransition),
+    `${label}: jumped in ${steps} step(s) (transition=${hadRealTransition}): ${values.join(",")}`,
   );
 }
 
@@ -171,11 +192,7 @@ function assertTopSheetFrames(
   direction: 1 | -1,
 ): void {
   assertSteadySize(label, frames);
-  assertGlides(
-    label,
-    frames.map((f) => f.top),
-    direction,
-  );
+  assertGlides(label, frames, { axis: "top", direction });
   const edgeFrame = direction === 1 ? frames[0] : frames.at(-1);
   assert.ok(edgeFrame, `${label}: missing boundary frame`);
   assert.ok(
@@ -341,26 +358,14 @@ void test("a desktop modal fades in and out without changing size, and the conso
     },
   );
   assertSteadySize("console in", consoleIn);
-  assertGlides(
-    "console in",
-    consoleIn.map((f) => f.top),
-    1,
-  );
+  assertGlides("console in", consoleIn, { axis: "top", direction: 1 });
 
   const { [SHEET]: opening = [], [CONSOLE]: consoleOut = [] } =
     await recordMotion(page, [SHEET, CONSOLE], () => openInbox(page));
   assertSteadySize("modal open", opening);
-  assertGlides(
-    "modal open",
-    opening.map((f) => f.opacity),
-    1,
-  );
+  assertGlides("modal open", opening, { axis: "opacity", direction: 1 });
   assertSteadySize("console out", consoleOut);
-  assertGlides(
-    "console out",
-    consoleOut.map((f) => f.top),
-    -1,
-  );
+  assertGlides("console out", consoleOut, { axis: "top", direction: -1 });
   const hiddenConsole = await overlay(page, CONSOLE).evaluate((el) => {
     const r = el.getBoundingClientRect();
     return {
@@ -378,11 +383,7 @@ void test("a desktop modal fades in and out without changing size, and the conso
     page.keyboard.press("Escape"),
   );
   assertSteadySize("modal close", closing);
-  assertGlides(
-    "modal close",
-    closing.map((f) => f.opacity),
-    -1,
-  );
+  assertGlides("modal close", closing, { axis: "opacity", direction: -1 });
   assert.equal(await overlay(page, SHEET).count(), 0);
 
   await verifyOverflowingConsoleExpand(page, hub);

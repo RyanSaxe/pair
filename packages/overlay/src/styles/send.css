@@ -39,11 +39,10 @@
 .send-compose > :not(.send-banner-fold) + :not(.send-banner-fold) {
   margin-top: 8px;
 }
-.send-compose:first-child,
-.send-compose-fold:first-child .send-compose {
+.send-compose:first-child {
   border-top: 0;
 }
-:is(.send-body-fold, .send-compose-fold, .send-sec-wrap-fold, .send-msg-fold) {
+:is(.send-sec-wrap-fold, .send-msg-fold) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
@@ -55,22 +54,12 @@
     grid-template-rows 190ms var(--ease),
     opacity 150ms ease;
 }
-:is(
-  .send-body-fold[data-open="true"],
-  .send-compose-fold[data-open="true"],
-  .send-sec-wrap-fold[data-open="true"],
-  .send-msg-fold[data-open="true"]
-) {
+:is(.send-sec-wrap-fold[data-open="true"], .send-msg-fold[data-open="true"]) {
   grid-template-rows: 1fr;
   opacity: 1;
   pointer-events: auto;
 }
-:is(
-  .send-body-fold-inner,
-  .send-compose-fold-inner,
-  .send-sec-wrap-fold-inner,
-  .send-msg-fold-inner
-) {
+:is(.send-sec-wrap-fold-inner, .send-msg-fold-inner) {
   overflow: hidden;
   min-height: 0;
 }
