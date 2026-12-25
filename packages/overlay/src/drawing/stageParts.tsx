@@ -4,7 +4,7 @@
  */
 import type { KeyboardEvent, PointerEvent, ReactElement } from "react";
 import type { StageMode } from "../store/overlayStore.ts";
-import { capturePointer } from "../viewport.ts";
+import { capturePointer } from "../hooks/pointer/pointerCapture.ts";
 import type { ExcalidrawScene, SceneElement } from "./scene.ts";
 import {
   RESIZE_HANDLES,

@@ -20,7 +20,7 @@ export interface DropdownMenuOption {
   readonly onSelect: () => void;
 }
 
-interface DropdownMenuProps {
+export interface DropdownMenuProps {
   readonly label: string;
   readonly isSet: boolean;
   readonly open: boolean;

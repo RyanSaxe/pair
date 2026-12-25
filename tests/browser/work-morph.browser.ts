@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createToolHandlers } from "@ryansaxe/pair-mcp";
 import { chromium } from "playwright-core";
-import {
-  openOverlayPage,
-  startTestHub,
-} from "../../../tests/browser/test-hub.ts";
-import { makeLiveLease } from "./helpers.ts";
+import { openOverlayPage, startTestHub } from "./test-hub.ts";
+import { makeLiveLease } from "../helpers/hub.ts";
 
 const WAIT = { timeout: 15_000 };
 
