@@ -13,7 +13,11 @@ import type {
 import type { z } from "zod";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
-import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
+import {
+  filterZombieRunningRuns,
+  readOverlaySidecar,
+  writeOverlaySidecar,
+} from "./target-state.ts";
 
 const MAX_LIVE_RUN_STEPS = 20;
 const MAX_COMPLETED_NON_MAIN_RUNS = 6;
@@ -400,9 +404,19 @@ export function readTargetLiveStatus(
   targetId: string,
 ): TargetStatusUpdateResult {
   const sidecar = readOverlaySidecar(store, targetId);
+  const runs = filterZombieRunningRuns({
+    store,
+    targetId,
+    runs: sidecar.runs,
+  });
+  const hasRunning = Object.values(runs).some((r) => r.state === "running");
+  const status =
+    sidecar.status?.state === "running" && !hasRunning
+      ? undefined
+      : sidecar.status;
   return {
-    ...(sidecar.status ? { status: sidecar.status } : {}),
-    runs: sidecar.runs ?? {},
+    ...(status ? { status } : {}),
+    runs,
   };
 }
 
@@ -532,7 +546,13 @@ export function updateTargetStatus(
     input: parsedInput,
     trimmedText: rawTrimmedText,
   });
-  const currentRuns = sidecar.runs ?? {};
+  const nowMs = Date.parse(now);
+  const currentRuns = filterZombieRunningRuns({
+    store: deps.store,
+    targetId,
+    runs: sidecar.runs,
+    nowMs,
+  });
   const nextRun = buildUpdatedLiveRun({
     store: deps.store,
     targetId,
@@ -551,7 +571,7 @@ export function updateTargetStatus(
     {
       keepRunId: runId,
       pruneAllNonMain: startingNewMainRound,
-      nowMs: Date.parse(now),
+      nowMs,
     },
   );
   const status = computeTopLevelStatus({

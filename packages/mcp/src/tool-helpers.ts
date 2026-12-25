@@ -105,6 +105,38 @@ export function buildArtifactUrls(
   return buildTargetUrls(options, `/a/${artifactId}`);
 }
 
+function wrapPageValidationError(
+  error: unknown,
+  pageId: string | undefined,
+  kind: "tsx" | "html",
+): never {
+  if (!pageId) throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  const label = kind === "tsx" ? "TSX" : "HTML";
+  throw new Error(`Invalid ${label} for page "${pageId}": ${message}`, {
+    cause: error,
+  });
+}
+
+function assertNonEmptyPublishedContent(options: {
+  readonly kind: Artifact["kind"];
+  readonly content: string;
+  readonly status?: "pending" | "started" | "published";
+  readonly pageId?: string;
+}): boolean {
+  if (options.content.trim().length > 0) return false;
+  if ((options.status ?? "published") !== "published") return true;
+  if (options.pageId) {
+    throw new Error(
+      `Page "${options.pageId}" has status "published" with empty content. Provide page content or set status to "pending" or "started".`,
+    );
+  }
+  if (options.kind === "html") validateHtmlContent(options.content);
+  throw new Error(
+    'Published content must not be empty. Provide page content or set status to "pending" or "started".',
+  );
+}
+
 export async function validateArtifactContent(options: {
   readonly hub: PairServerHandle;
   readonly kind: Artifact["kind"];
@@ -112,26 +144,24 @@ export async function validateArtifactContent(options: {
   readonly status?: "pending" | "started" | "published";
   readonly pageId?: string;
 }): Promise<string[]> {
-  const { hub, kind, content, status, pageId } = options;
-  const effectiveStatus = status ?? "published";
-  if (content.trim().length === 0) {
-    if (effectiveStatus !== "published") return [];
-    if (pageId) {
-      throw new Error(
-        `Page "${pageId}" has status "published" with empty content. Provide page content or set status to "pending" or "started".`,
-      );
-    }
-    if (kind === "html") validateHtmlContent(content);
-    throw new Error(
-      'Published content must not be empty. Provide page content or set status to "pending" or "started".',
-    );
-  }
+  const { hub, kind, content, pageId } = options;
+  if (assertNonEmptyPublishedContent(options)) return [];
   if (kind === "tsx") {
-    const compiled = await hub.tsxCompiler.compile(content);
-    const warnings = compiled.warnings ?? [];
-    return pageId ? warnings.map((w) => `[page:${pageId}] ${w}`) : warnings;
+    try {
+      const compiled = await hub.tsxCompiler.compile(content);
+      const warnings = compiled.warnings ?? [];
+      return pageId ? warnings.map((w) => `[page:${pageId}] ${w}`) : warnings;
+    } catch (error) {
+      wrapPageValidationError(error, pageId, "tsx");
+    }
   }
-  if (kind === "html") validateHtmlContent(content);
+  if (kind === "html") {
+    try {
+      validateHtmlContent(content);
+    } catch (error) {
+      wrapPageValidationError(error, pageId, "html");
+    }
+  }
   return [];
 }
 
@@ -247,6 +277,8 @@ export function buildReadFeedbackNextHint(options: {
   return undefined;
 }
 
+const PROPOSAL_WORK_INTENTS = new Set(["start-proposal", "decline-proposal"]);
+
 export function assertUpdatedRevisionAfterBatch(
   hub: PairServerHandle,
   targetId: string,
@@ -267,7 +299,9 @@ export function assertUpdatedRevisionAfterBatch(
     return;
   }
   const collection = hub.store.getCollection(targetId);
-  if (collection) {
+  const exemptUnfinished =
+    batch.intent !== undefined && PROPOSAL_WORK_INTENTS.has(batch.intent);
+  if (collection && !exemptUnfinished) {
     const unfinished = collection.pages.filter(
       (page) => page.status === "pending" || page.status === "started",
     );

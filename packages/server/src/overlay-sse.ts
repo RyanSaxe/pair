@@ -1,9 +1,15 @@
-import { LiveRunSchema, StatusLineSchema } from "@ryansaxe/pair-protocol";
+import {
+  LiveRunSchema,
+  LivenessStateSchema,
+  StatusLineSchema,
+  type LivenessState,
+} from "@ryansaxe/pair-protocol";
 import type {
   OverlayOutlineConfig,
   ServerEvent,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
+import { parsePositiveInt } from "./http-utils.ts";
 import {
   buildArtifactSnapshot,
   buildFeedbackState,
@@ -22,6 +28,30 @@ const LiveRunsMapSchema = z.record(LiveRunSchema);
 function extractRecordField(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null) return undefined;
   return Reflect.get(value, key);
+}
+
+function extractStringField(value: unknown, key: string): string | undefined {
+  const raw = extractRecordField(value, key);
+  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+}
+
+function extractLiveness(payload: unknown): LivenessState | undefined {
+  const parsed = LivenessStateSchema.safeParse(
+    extractRecordField(payload, "liveness"),
+  );
+  return parsed.success ? parsed.data : undefined;
+}
+
+function resolveViewedRevision(ctx: ServerRouteContext): number | undefined {
+  const direct = parsePositiveInt(ctx.url.searchParams.get("rev"));
+  if (direct !== undefined) return direct;
+  const referer = ctx.req.headers.referer;
+  if (typeof referer !== "string" || !referer) return undefined;
+  try {
+    return parsePositiveInt(new URL(referer).searchParams.get("rev"));
+  } catch {
+    return undefined;
+  }
 }
 
 function forwardThreadUpdatedEvent(options: {
@@ -142,11 +172,13 @@ function resolveCollectionPageForArtifact(
   return null;
 }
 
-function buildUpdatedOutline(
-  ctx: ServerRouteContext,
-  targetId: string,
-  pageId?: string,
-): OverlayOutlineConfig | undefined {
+function buildUpdatedOutline(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly pageId?: string;
+  readonly viewedRevision?: number;
+}): OverlayOutlineConfig | undefined {
+  const { ctx, targetId, pageId, viewedRevision } = options;
   const collection = ctx.store.getCollection(targetId);
   if (collection) {
     const activePage =
@@ -162,7 +194,11 @@ function buildUpdatedOutline(
   }
   const artifact = ctx.store.getArtifact(targetId);
   if (!artifact) return undefined;
-  return buildArtifactOutlineConfig(artifact, artifact.currentRevision);
+  const activeRevision =
+    viewedRevision !== undefined && viewedRevision <= artifact.currentRevision
+      ? viewedRevision
+      : artifact.currentRevision;
+  return buildArtifactOutlineConfig(artifact, activeRevision);
 }
 
 function isBackingArtifactOfTarget(
@@ -178,13 +214,41 @@ function isBackingArtifactOfTarget(
   );
 }
 
+function emitUpdatedWithLiveness(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly payload: unknown;
+  readonly revision: number;
+  readonly hasPrevious: boolean;
+  readonly pageId?: string;
+  readonly outline?: OverlayOutlineConfig;
+  readonly writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, payload, revision, hasPrevious, writeEvent } = options;
+  const explicitLiveness = extractLiveness(payload);
+  const liveness =
+    explicitLiveness ?? ctx.store.getTargetLiveness(targetId) ?? undefined;
+  writeEvent({
+    type: "updated",
+    revision,
+    hasPrevious,
+    ...(options.pageId ? { pageId: options.pageId } : {}),
+    ...(options.outline ? { outline: options.outline } : {}),
+    ...(liveness ? { liveness } : {}),
+  });
+  if (explicitLiveness) {
+    writeEvent({ type: "liveness", liveness: explicitLiveness });
+  }
+}
+
 function forwardArtifactUpdatedEvent(options: {
   ctx: ServerRouteContext;
   targetId: string;
   payload: unknown;
+  viewedRevision?: number;
   writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, payload, writeEvent } = options;
+  const { ctx, targetId, payload, viewedRevision, writeEvent } = options;
   const artifact = extractRecordField(payload, "artifact");
   const artifactId = extractRecordField(artifact, "id");
   if (typeof artifactId !== "string") return;
@@ -206,14 +270,16 @@ function forwardArtifactUpdatedEvent(options: {
   const rev = extractRecordField(artifact, "currentRevision");
   const revisions = extractRecordField(artifact, "revisions");
   const pageRev = typeof rev === "number" ? rev : 1;
-  const outline = buildUpdatedOutline(ctx, targetId, pageId);
-  writeEvent({
-    type: "updated",
+  emitUpdatedWithLiveness({
+    ctx,
+    targetId,
+    payload,
     revision: pageRev,
     hasPrevious:
       pageRev > 1 || (Array.isArray(revisions) && revisions.length > 1),
-    ...(pageId ? { pageId } : {}),
-    ...(outline ? { outline } : {}),
+    pageId,
+    outline: buildUpdatedOutline({ ctx, targetId, pageId, viewedRevision }),
+    writeEvent,
   });
 }
 
@@ -277,22 +343,30 @@ function forwardCollectionUpdatedEvent(options: {
   writeEvent: (ev: ServerEvent) => void;
 }): void {
   const { ctx, targetId, payload, writeEvent } = options;
-  const update = extractCollectionUpdate(payload, ctx);
-  if (update && update.id === targetId) {
-    const outline = buildUpdatedOutline(ctx, targetId);
+  if (extractRecordField(payload, "kind") === "pages:seen") {
+    const seenTargetId =
+      extractCollectionTargetId(payload) ??
+      extractStringField(payload, "targetId");
     writeEvent({
-      type: "updated",
-      revision: update.revision,
-      hasPrevious: update.hasPrevious,
-      ...(outline ? { outline } : {}),
+      type: "hubs_changed",
+      ...(seenTargetId ? { targetId: seenTargetId } : {}),
     });
     return;
   }
-  const otherId =
-    update?.id ??
-    (typeof extractRecordField(payload, "targetId") === "string"
-      ? String(extractRecordField(payload, "targetId"))
-      : undefined);
+  const update = extractCollectionUpdate(payload, ctx);
+  if (update && update.id === targetId) {
+    emitUpdatedWithLiveness({
+      ctx,
+      targetId,
+      payload,
+      revision: update.revision,
+      hasPrevious: update.hasPrevious,
+      outline: buildUpdatedOutline({ ctx, targetId }),
+      writeEvent,
+    });
+    return;
+  }
+  const otherId = update?.id ?? extractStringField(payload, "targetId");
   if (otherId && otherId !== targetId) {
     writeEvent({ type: "hubs_changed", targetId: otherId });
   }
@@ -319,15 +393,30 @@ function forwardHubEventToOverlay(options: {
   targetId: string;
   eventName: SseEventName;
   payload: unknown;
+  viewedRevision?: number;
   writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, eventName, payload, writeEvent } = options;
+  const { ctx, targetId, eventName, payload, viewedRevision, writeEvent } =
+    options;
   if (eventName === "artifact:updated") {
-    forwardArtifactUpdatedEvent({ ctx, targetId, payload, writeEvent });
+    forwardArtifactUpdatedEvent({
+      ctx,
+      targetId,
+      payload,
+      viewedRevision,
+      writeEvent,
+    });
     return;
   }
   if (eventName === "collection:updated") {
     forwardCollectionUpdatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
+  }
+  if (eventName === "liveness:updated") {
+    if (extractRecordField(payload, "targetId") === targetId) {
+      const liveness = extractLiveness(payload);
+      if (liveness) writeEvent({ type: "liveness", liveness });
+    }
     return;
   }
   if (
@@ -398,6 +487,7 @@ export function sendOverlaySse(
     if (res.writableEnded || res.destroyed) return;
     res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
   };
+  const viewedRevision = resolveViewedRevision(ctx);
   writeEvent({
     type: "snapshot",
     snapshot: buildArtifactSnapshot(ctx.store, targetId),
@@ -410,6 +500,7 @@ export function sendOverlaySse(
       targetId,
       eventName,
       payload,
+      viewedRevision,
       writeEvent,
     });
   });

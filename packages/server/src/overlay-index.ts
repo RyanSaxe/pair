@@ -160,7 +160,10 @@ function buildCollectionIndexEntry(
     lease: collection.lease,
   });
   const meta = countTargetActivity(store, collection.id, liveness);
-  const pages: ArtifactIndexPageSummary[] = collection.pages.map((page) => {
+  const publishedPages = collection.pages.filter(
+    (page) => page.status === "published",
+  );
+  const pages: ArtifactIndexPageSummary[] = publishedPages.map((page) => {
     const backing = store.getArtifact(page.artifactId);
     const summary: ArtifactIndexPageSummary = {
       id: page.id,
@@ -171,6 +174,7 @@ function buildCollectionIndexEntry(
       summary.latestRevision = backing.currentRevision;
       if (backing.updatedAt) summary.updatedAt = backing.updatedAt;
     }
+    if (page.unseen !== undefined) summary.unseen = page.unseen;
     return summary;
   });
   const entry: ArtifactIndexEntry = {
@@ -181,7 +185,7 @@ function buildCollectionIndexEntry(
     updatedAt: collection.updatedAt,
     revision: collection.round,
     round: collection.round,
-    pageCount: collection.pages.length,
+    pageCount: publishedPages.length,
     unreadCount: meta.unreadCount,
     draftCount: meta.draftCount,
     openThreadCount: meta.openThreadCount,
@@ -275,6 +279,7 @@ function resolveOverlayThreadActiveStatus(
     threadId: thread.id,
     artifactId: thread.targetId,
     lastAuthor: last?.author,
+    lastMessageAt: last?.createdAt,
     lastDeliveryState,
     status: sidecar.status,
     runs: sidecar.runs,

@@ -815,9 +815,10 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
   const proxiedHtml = await (
     await fetch(`${env.url}/a/proxy-shim-check`)
   ).text();
-  assert.match(proxiedHtml, /\/api\/config/);
-  assert.match(proxiedHtml, /\/api\/notifications/);
-  assert.match(proxiedHtml, /\/api\/targets\//);
+  assert.match(proxiedHtml, /\/__pair\//);
+  assert.doesNotMatch(proxiedHtml, /"\/api\/config"/);
+  assert.doesNotMatch(proxiedHtml, /"\/api\/notifications"/);
+  assert.doesNotMatch(proxiedHtml, /"\/api\/targets\//);
   assert.match(proxiedHtml, /window\.EventSource/);
 });
 

@@ -5,7 +5,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { getErrorCode, isProcessAlive } from "./process.ts";
+import { z } from "zod";
+import { getAncestorPids, getErrorCode, isProcessAlive } from "./process.ts";
 import {
   ProviderListResponseSchema,
   ProviderRegisterResponseSchema,
@@ -122,13 +123,73 @@ async function readAgentFiles(dir: string): Promise<string[]> {
   }
 }
 
+const LegacyAgentTargetSchema = z.object({
+  harness: z.string().min(1).optional(),
+  socket: z.string().optional(),
+  token: z.string().optional(),
+  session: z.string().optional(),
+  sessionId: z.string().optional(),
+  id: z.string().optional(),
+  threadId: z.string().optional(),
+  conversationId: z.string().optional(),
+  url: z.string().optional(),
+  address: z.string().optional(),
+  agentapi: z.string().optional(),
+  port: z.number().int().positive().optional(),
+  sdk: z.string().optional(),
+  subagent: z.string().optional(),
+});
+
+const LegacyRegisteredAgentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  cli: z.string().min(1).optional(),
+  directory: z.string().min(1),
+  branch: z.string().nullable().optional(),
+  pid: z.number().int().positive(),
+  target: LegacyAgentTargetSchema,
+  registeredAt: z.string().datetime(),
+});
+
+function parseLegacyAgentRecord(raw: unknown): RegisteredAgent | null {
+  const legacy = LegacyRegisteredAgentSchema.safeParse(raw);
+  if (!legacy.success) return null;
+  const { target, ...rest } = legacy.data;
+  const cli = rest.cli ?? target.harness;
+  if (!cli) return null;
+  const { harness: _h, session, ...fields } = target;
+  const bareId = rest.id.startsWith(`${cli}:`)
+    ? rest.id.slice(cli.length + 1)
+    : rest.id;
+  const sessionId = fields.sessionId ?? session;
+  const id =
+    [fields.id, sessionId, fields.threadId, fields.conversationId, bareId].find(
+      Boolean,
+    ) ?? rest.id;
+  const normalized = RegisteredAgentSchema.safeParse({
+    ...rest,
+    cli,
+    branch: rest.branch ?? null,
+    identity: {
+      ...fields,
+      cli,
+      id,
+      sessionId,
+      pid: rest.pid,
+      cwd: rest.directory,
+    },
+  });
+  return normalized.success ? normalized.data : null;
+}
+
 async function parseAgentFile(
   filePath: string,
 ): Promise<RegisteredAgent | null> {
   try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const parsed = RegisteredAgentSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : null;
+    const raw: unknown = JSON.parse(await fs.readFile(filePath, "utf8"));
+    const parsed = RegisteredAgentSchema.safeParse(raw);
+    if (parsed.success) return parsed.data;
+    return parseLegacyAgentRecord(raw);
   } catch {
     return null;
   }
@@ -203,6 +264,18 @@ export async function findAgent(
 ): Promise<RegisteredAgent | null> {
   const running = await listAgents(options);
   return matchAgent(running, query);
+}
+
+export async function findAgentInDefaultDirReadOnly(
+  query: string,
+  options?: RegistryOptions,
+): Promise<RegisteredAgent | null> {
+  const primaryDir = resolveAgentsDir(options);
+  const defaultDir = resolveDefaultAgentsDir(options?.env);
+  if (path.resolve(defaultDir) === path.resolve(primaryDir)) return null;
+  const checkPid = options?.isPidAlive ?? isProcessAlive;
+  const entries = await scanAgentsDirReadOnly(defaultDir, checkPid);
+  return matchAgent(entries, query);
 }
 
 export async function findAgentByAncestorPids(
@@ -303,17 +376,36 @@ async function detectGitBranch(
   }
 }
 
+export function extractLiveSocketPid(
+  socketPath: string | undefined,
+  checkPid: (pid: number) => boolean = isProcessAlive,
+): number | undefined {
+  if (!socketPath) return undefined;
+  const match = /(?:^|[\\/])(\d+)\.sock$/i.exec(socketPath.trim());
+  if (!match?.[1]) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed > 0 && checkPid(parsed)
+    ? parsed
+    : undefined;
+}
+
+function parseEnvAgentPid(env: NodeJS.ProcessEnv): number | undefined {
+  const raw = env.PAIR_AGENT_PID?.trim();
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
-  if (options.pid !== undefined) return options.pid;
-  if (options.identity.pid !== undefined) return options.identity.pid;
-  const env = options.env ?? process.env;
-  const rawEnvPid = env.PAIR_AGENT_PID?.trim();
-  if (rawEnvPid) {
-    const parsed = Number(rawEnvPid);
-    if (Number.isInteger(parsed) && parsed > 0) return parsed;
-  }
-  if (process.ppid > 0) return process.ppid;
-  return process.pid;
+  const checkPid = options.isPidAlive ?? isProcessAlive;
+  const explicit =
+    options.pid ??
+    options.identity.pid ??
+    extractLiveSocketPid(options.identity.socket, checkPid) ??
+    parseEnvAgentPid(options.env ?? process.env);
+  if (explicit !== undefined) return explicit;
+  if (process.ppid > 0 && checkPid(process.ppid)) return process.ppid;
+  return getAncestorPids(process.pid).find((p) => checkPid(p)) ?? process.pid;
 }
 
 export async function registerAgent(

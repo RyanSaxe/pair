@@ -9,6 +9,7 @@ import type {
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
+  completePublishedPageRuns,
   createBackingPagesForGenericCollection,
   getCollectionPlugin,
   resolveRequiredPlugin,
@@ -30,10 +31,12 @@ import type {
   CreateCollectionResult,
   CreateToolHandlersOptions,
   PairToolHandlers,
+  PublishedCollectionPageSummary,
   UpdateCollectionResult,
 } from "./tool-schemas.ts";
 
 export {
+  completePublishedPageRuns,
   createCollectionPageArtifact,
   findCollectionForArtifact,
   upsertCollectionPage,
@@ -92,6 +95,7 @@ interface PublishedCollectionBase {
   readonly phoneUrl?: string;
   readonly liveness: ReturnType<typeof deriveLiveness>;
   readonly pageCount: number;
+  readonly pages: readonly PublishedCollectionPageSummary[];
   readonly metadata?: Record<string, unknown>;
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
@@ -137,6 +141,16 @@ function publishCollectionMutation(options: {
     collection.baseHref ??
     `/s/${encodeURIComponent(collection.id)}`;
   const urls = buildTargetUrls(handlerOptions, href);
+  const baseUrl = resolveBaseUrl(handlerOptions);
+  const pages: PublishedCollectionPageSummary[] = collection.pages.map(
+    (page) => ({
+      id: page.id,
+      artifactId: page.artifactId,
+      href: page.href,
+      url: `${baseUrl}${page.href}`,
+    }),
+  );
+  completePublishedPageRuns(hub, collection);
   const extras = expandPluginExtras(handlerOptions, pluginResult?.extra);
   return {
     collection,
@@ -152,6 +166,7 @@ function publishCollectionMutation(options: {
       url: urls.url,
       ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
       pageCount: collection.pages.length,
+      pages,
       ...(collection.metadata === undefined
         ? {}
         : { metadata: collection.metadata }),
@@ -173,10 +188,11 @@ async function createCollectionViaPluginOrStore(options: {
   readonly pluginResult?: PluginCollectionMutationResult;
 }> {
   const { hub, plugin, input, lease } = options;
+  const collectionId = input.id ?? `col-${randomUUID().slice(0, 12)}`;
   let pluginResult: PluginCollectionMutationResult | undefined;
   if (plugin?.onCreateCollection) {
     const rawResult = await plugin.onCreateCollection({
-      id: input.id,
+      id: collectionId,
       title: input.title,
       providerId: input.providerId,
       namespace: input.namespace,
@@ -187,12 +203,10 @@ async function createCollectionViaPluginOrStore(options: {
     });
     pluginResult = rawResult ?? undefined;
     const synced =
-      pluginResult?.collection ??
-      (input.id ? hub.store.getCollection(input.id) : null);
+      pluginResult?.collection ?? hub.store.getCollection(collectionId);
     if (synced) return { collection: synced, pluginResult };
   }
 
-  const collectionId = input.id ?? `col-${randomUUID().slice(0, 12)}`;
   const pages = createBackingPagesForGenericCollection({
     hub,
     collectionId,
@@ -308,6 +322,9 @@ async function updateCollectionViaPluginOrStore(options: {
       title: input.title,
       round: input.round,
       pages: input.pages,
+      ...(input.replacePages === undefined
+        ? {}
+        : { replacePages: input.replacePages }),
       metadata: input.metadata,
       archived: input.archived,
     });

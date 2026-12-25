@@ -71,6 +71,7 @@ function buildCreateArtifactHandler(
         kind: input.kind,
         content: input.content,
         status: input.collectionId ? input.status : "published",
+        ...(input.collectionId ? { pageId: input.pageId ?? input.id } : {}),
       });
       if (input.collectionId) {
         return createCollectionPageArtifact({
@@ -165,11 +166,13 @@ function writeArtifactRevisionAndBroadcast(options: {
     revision: added.revisions[added.revisions.length - 1],
     liveness,
   });
-  updateTargetStatus(hub, added.id, {
-    text: "Updated artifact",
-    state: "done",
-    runId: "main",
-  });
+  if (!collection) {
+    updateTargetStatus(hub, added.id, {
+      text: "Updated artifact",
+      state: "done",
+      runId: "main",
+    });
+  }
   return added;
 }
 
@@ -220,17 +223,18 @@ function buildUpdateArtifactHandler(
     run: async (input): Promise<UpdateArtifactResult> => {
       const existing = resolveUpdatableArtifact(hub, input);
       const nextKind = input.kind ?? existing.kind;
-      const warnings = await validateArtifactContent({
-        hub,
-        kind: nextKind,
-        content: input.content,
-        status: input.status,
-      });
       const linked = findCollectionForArtifact({
         hub,
         artifactId: existing.id,
         collectionId: input.collectionId,
         pageId: input.pageId,
+      });
+      const warnings = await validateArtifactContent({
+        hub,
+        kind: nextKind,
+        content: input.content,
+        status: input.status,
+        pageId: linked?.pageId ?? input.pageId,
       });
       if (linked && nextKind !== "url") {
         const synced = await upsertCollectionPage({

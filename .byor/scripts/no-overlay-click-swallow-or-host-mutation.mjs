@@ -34,8 +34,6 @@ const ALLOWED_DRAG_STYLE_PROPS = new Set([
 ]);
 
 const ALLOWED_POINTER_STOP_IMMEDIATE_FILES = new Set([
-  // Active region-capture / drawing shield (gated by guard.shieldActive)
-  "packages/overlay/src/windowGuard.ts",
   // Explicit Alt+click element pick on host page
   "packages/overlay/src/hooks/usePointerLifecycle.ts",
   // Swallows synthetic trailing click immediately after tapping an overlay pin

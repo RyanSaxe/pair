@@ -195,6 +195,7 @@ export const CollectionPageSchema = z.object({
   href: OriginRelativeHrefSchema,
   status: z.enum(["pending", "started", "published"]).default("published"),
   progressNote: z.string().optional(),
+  unseen: z.boolean().optional(),
 });
 export type CollectionPage = z.infer<typeof CollectionPageSchema>;
 

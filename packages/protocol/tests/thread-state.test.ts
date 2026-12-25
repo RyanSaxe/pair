@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ThreadSchema, transitionThread } from "@ryansaxe/pair-protocol";
 import type { Thread } from "@ryansaxe/pair-protocol";
+import { resolveThreadActiveStatus } from "../src/format.ts";
 
 const T0 = "2026-01-01T00:00:00.000Z";
 const T1 = "2026-01-01T00:01:00.000Z";
@@ -129,4 +130,61 @@ void test("transitionThread handles edit, delete guard, resolve/reopen, mark_rea
   });
   assert.equal(pinned.pinned, true);
   assert.equal(pinned.updatedAt, T2);
+});
+
+void test("resolveThreadActiveStatus surfaces thread error runs and ignores stale done runs after newer reviewer message", () => {
+  assert.equal(
+    resolveThreadActiveStatus({
+      threadId: "thr-err",
+      artifactId: "art-1",
+      lastAuthor: "reviewer",
+      runs: {
+        "thread:thr-err": {
+          label: "Err thread",
+          state: "error",
+          updatedAt: T1,
+          steps: [{ text: "Build failed" }],
+        },
+      },
+    }),
+    "Build failed",
+  );
+
+  assert.equal(
+    resolveThreadActiveStatus({
+      threadId: "thr-followup",
+      artifactId: "art-1",
+      lastAuthor: "reviewer",
+      lastMessageAt: T2,
+      lastDeliveryState: "delivered",
+      runs: {
+        "thread:thr-followup": {
+          label: "Follow-up",
+          state: "done",
+          updatedAt: T1,
+          steps: [{ text: "Replied to thread" }],
+        },
+      },
+    }),
+    "Sent to agent",
+  );
+
+  assert.equal(
+    resolveThreadActiveStatus({
+      threadId: "thr-done",
+      artifactId: "art-1",
+      lastAuthor: "reviewer",
+      lastMessageAt: T0,
+      lastDeliveryState: "delivered",
+      runs: {
+        "thread:thr-done": {
+          label: "Already done",
+          state: "done",
+          updatedAt: T1,
+          steps: [{ text: "Replied to thread" }],
+        },
+      },
+    }),
+    undefined,
+  );
 });

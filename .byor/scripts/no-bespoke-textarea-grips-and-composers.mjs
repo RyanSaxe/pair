@@ -20,7 +20,6 @@ const FROZEN_OVERLAY_COMPOSERS = new Set([
   "packages/overlay/src/components/Composer.tsx",
   "packages/overlay/src/components/HostModal.tsx",
   "packages/overlay/src/components/SendPopover.tsx",
-  "packages/overlay/src/components/WorkbenchReplyForm.tsx",
 ]);
 
 const RESIZE_GRIP_RE =

@@ -101,6 +101,7 @@ export interface ArtifactIndexPageSummary {
   href: string;
   latestRevision?: number;
   updatedAt?: string;
+  unseen?: boolean;
 }
 
 export interface ArtifactIndexThreadSummary {
@@ -148,6 +149,7 @@ export interface ArtifactSnapshot {
   feedback: FeedbackState;
   url: string;
   phoneUrl?: string;
+  liveness?: "live" | "offline" | "archived";
 }
 
 export type ServerEvent =
@@ -160,7 +162,9 @@ export type ServerEvent =
       hasPrevious: boolean;
       pageId?: string;
       outline?: OverlayOutlineConfig;
+      liveness?: "live" | "offline" | "archived";
     }
+  | { type: "liveness"; liveness: "live" | "offline" | "archived" }
   | { type: "thread_reply"; threadId: string; message: OverlayThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }
   | {

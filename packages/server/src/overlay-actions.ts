@@ -246,6 +246,31 @@ export async function handleWakeRetry(
   sendJson(ctx.res, 200, { receipt });
 }
 
+function formatPingRunMessage(
+  targetId: string,
+  runId: string,
+  threadId: string | undefined,
+): string {
+  const statusCall = threadId
+    ? `set_status({ targetId: ${JSON.stringify(targetId)}, threadId: ${JSON.stringify(threadId)}, text: "<current phase>" })`
+    : `set_status({ targetId: ${JSON.stringify(targetId)}, runId: ${JSON.stringify(runId)}, text: "<current phase>" })`;
+  return `Reviewer requested a brief progress update on run ${runId} for target ${targetId}. Do not post in any review thread; call ${statusCall}.`;
+}
+
+function resolvePingRunContext(
+  ctx: ServerRouteContext,
+  targetId: string,
+  runId: string,
+) {
+  const threadId = runId.startsWith("thread:")
+    ? runId.slice("thread:".length).trim() || undefined
+    : undefined;
+  const thread = threadId
+    ? (ctx.store.getThread(targetId, threadId) ?? undefined)
+    : undefined;
+  return { thread, message: formatPingRunMessage(targetId, runId, threadId) };
+}
+
 export async function handlePingRun(
   ctx: ServerRouteContext,
   targetId: string,
@@ -267,9 +292,10 @@ export async function handlePingRun(
     });
     return;
   }
-  const message = `Reviewer requested a brief set_status progress update on run ${body.runId} for target ${targetId}. Do not post in any review thread; just call set_status with your current phase.`;
+  const { thread, message } = resolvePingRunContext(ctx, targetId, body.runId);
   const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
     targetId,
+    thread,
     message,
   });
   const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
@@ -278,7 +304,7 @@ export async function handlePingRun(
       !hasLease || delivery.state === "wake_unavailable" ? 409 : 502;
     sendJson(ctx.res, statusCode, {
       ok: false,
-      error: delivery.reason ?? "Agent notifications are unavailable.",
+      error: delivery.reason ?? "Agent cannot be reached for wake.",
       delivery,
     });
     return;
@@ -299,6 +325,9 @@ export async function validateCollectionSubmission(options: {
   readonly targetId: string;
   readonly intent?: string;
   readonly summary?: string;
+  readonly noteCount?: number;
+  readonly inputs?: Record<string, unknown>;
+  readonly attachmentCount?: number;
 }): Promise<boolean> {
   const found = resolveCollectionPlugin(options.ctx, options.targetId);
   if (!found?.plugin.validateSubmission) return true;
@@ -306,6 +335,9 @@ export async function validateCollectionSubmission(options: {
     collection: found.collection,
     intent: options.intent,
     summary: options.summary,
+    noteCount: options.noteCount,
+    inputs: options.inputs,
+    attachmentCount: options.attachmentCount,
   });
   if (!verdict || verdict.allowed) return true;
   sendJson(options.ctx.res, verdict.statusCode ?? 409, {

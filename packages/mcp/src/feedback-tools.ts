@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolveNamespace } from "@ryansaxe/pair-protocol";
-import type { Anchor, FeedbackBatch } from "@ryansaxe/pair-protocol";
+import type { Anchor, FeedbackBatch, Thread } from "@ryansaxe/pair-protocol";
 import {
   buildThreadSearchDocument,
   formatThreadRunId,
@@ -12,7 +12,10 @@ import {
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
-import { findCollectionForArtifact } from "./collection-tools.ts";
+import {
+  completePublishedPageRuns,
+  findCollectionForArtifact,
+} from "./collection-tools.ts";
 import {
   assertUpdatedRevisionAfterBatch,
   buildImageContentBlocks,
@@ -160,6 +163,8 @@ export function buildReplyFeedbackHandler(
         state: "done",
         runId: "main",
       });
+      const collection = hub.store.getCollection(input.targetId);
+      if (collection) completePublishedPageRuns(hub, collection);
       hub.sse.broadcast("feedback:created", {
         targetId: input.targetId,
         feedback: updated,
@@ -184,17 +189,29 @@ export function buildReplyFeedbackHandler(
 function advanceRunningThreadReadMilestone(
   hub: PairServerHandle,
   targetId: string,
-  threadId: string,
+  thread: Thread,
 ): void {
-  const runId = formatThreadRunId(threadId);
+  if (
+    thread.state === "resolved" ||
+    thread.messages.at(-1)?.author !== "reviewer"
+  ) {
+    return;
+  }
+  const runId = formatThreadRunId(thread.id);
   const existing = readTargetLiveStatus(hub.store, targetId).runs[runId];
-  if (!existing || existing.state !== "running") return;
-  if (existing.steps.at(-1)?.text !== "Sent to agent") return;
+  const lastStep = existing?.steps.at(-1)?.text;
+  if (
+    existing?.state === "running" &&
+    lastStep !== "Sent to agent" &&
+    lastStep !== "Reading thread"
+  ) {
+    return;
+  }
   updateTargetStatus(hub, targetId, {
     text: "Reading thread",
     state: "running",
     runId,
-    threadId,
+    threadId: thread.id,
   });
 }
 
@@ -219,7 +236,7 @@ export function buildReadThreadHandler(
             `Thread "${input.threadId}" not found for target "${input.targetId}".`,
           );
         }
-        advanceRunningThreadReadMilestone(hub, input.targetId, input.threadId);
+        advanceRunningThreadReadMilestone(hub, input.targetId, thread);
         return { targetId: input.targetId, thread, threads: [thread] };
       }
       return {

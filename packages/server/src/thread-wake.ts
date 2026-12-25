@@ -1,13 +1,16 @@
-import type {
-  AgentLease,
-  FeedbackBatch,
-  Thread,
+import {
+  deriveLiveness,
+  type AgentLease,
+  type FeedbackBatch,
+  type Thread,
 } from "@ryansaxe/pair-protocol";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   AgentCliSchema,
   detectCurrentAgent,
   findAgent,
+  findAgentInDefaultDirReadOnly,
+  isWakeOff,
   wakeAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
@@ -62,15 +65,22 @@ export function markThreadNotificationsRead(
   }
 }
 
+function isLiveLease(
+  lease: AgentLease | null | undefined,
+): lease is AgentLease {
+  return Boolean(lease && deriveLiveness({ lease }) === "live");
+}
+
 export function resolveTargetWakeLease(
   store: PairStore,
   targetId: string,
   thread?: Thread,
 ): AgentLease | null {
-  if (thread?.lease) return thread.lease;
-  const artifactLease = store.getArtifact(targetId)?.lease;
-  if (artifactLease) return artifactLease;
-  return store.getCollection(targetId)?.lease ?? null;
+  if (isLiveLease(thread?.lease)) return thread.lease;
+  const artifact = store.getArtifact(targetId);
+  if (artifact?.lease) return artifact.lease;
+  const collection = store.getCollection(targetId);
+  return collection?.lease ?? thread?.lease ?? null;
 }
 
 export function resolveReplyText(options: {
@@ -185,6 +195,24 @@ function matchCurrentEnvIdentity(
   return null;
 }
 
+function isDefaultAgentsFallbackEnabled(env: NodeJS.ProcessEnv): boolean {
+  if (isWakeOff(env)) return false;
+  const disabled =
+    env.PAIR_DISABLE_DEFAULT_AGENTS_FALLBACK?.trim().toLowerCase();
+  return disabled !== "1" && disabled !== "true";
+}
+
+async function lookupAgentWithBareId(
+  lease: AgentLease,
+  lookup: (query: string) => ReturnType<typeof findAgent>,
+): ReturnType<typeof findAgent> {
+  const direct = await lookup(lease.holderId);
+  if (direct) return direct;
+  const prefix = `${lease.cli}:`;
+  if (!lease.holderId.startsWith(prefix)) return null;
+  return lookup(lease.holderId.slice(prefix.length));
+}
+
 async function resolveWakeTarget(
   lease: AgentLease,
   wakeOpts: {
@@ -194,15 +222,15 @@ async function resolveWakeTarget(
   },
 ): Promise<AgentIdentity | NonNullable<Awaited<ReturnType<typeof findAgent>>>> {
   try {
-    const direct = await findAgent(lease.holderId, wakeOpts);
-    if (direct) return direct;
-    const prefix = `${lease.cli}:`;
-    if (lease.holderId.startsWith(prefix)) {
-      const bare = await findAgent(
-        lease.holderId.slice(prefix.length),
-        wakeOpts,
+    const primary = await lookupAgentWithBareId(lease, (query) =>
+      findAgent(query, wakeOpts),
+    );
+    if (primary) return primary;
+    if (isDefaultAgentsFallbackEnabled(wakeOpts.env)) {
+      const fallback = await lookupAgentWithBareId(lease, (query) =>
+        findAgentInDefaultDirReadOnly(query, wakeOpts),
       );
-      if (bare) return bare;
+      if (fallback) return fallback;
     }
   } catch {
     // Fall through to env or bare lease fallback.

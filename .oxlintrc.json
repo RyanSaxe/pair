@@ -38,6 +38,29 @@
       "rules": {
         "max-nested-callbacks": "off"
       }
+    },
+    {
+      "files": [
+        "packages/protocol/src/**",
+        "packages/wake/src/**",
+        "packages/mcp/src/**",
+        "packages/server/src/**",
+        "packages/ui/src/**",
+        "packages/overlay/src/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ryansaxe/pair", "@ryansaxe/pair/*"],
+                "message": "Core packages must not import @ryansaxe/pair; expose a generic plugin hook instead."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

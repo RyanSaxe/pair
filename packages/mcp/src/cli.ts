@@ -23,12 +23,12 @@ import type { StartedPairMcpCli } from "./cli-boot.ts";
 import {
   checkHubDaemon,
   computeDaemonFingerprintContext,
-  ensureDaemonHub,
   getDaemonStatus,
   preflightDaemonEntrypoint,
   probePairHealth,
   requestHubShutdown,
   resolveRealPath,
+  restartDaemonHub,
   runHubDaemon,
   stopDaemonHub,
 } from "./daemon.ts";
@@ -344,8 +344,7 @@ async function restartRunningHubIfPresent(io: ResolvedCliIo): Promise<boolean> {
     entrypoint: target.entrypoint,
     defaultPluginFactories: io.defaultPluginFactories,
   });
-  await stopDaemonHub({ baseUrl: target.baseUrl, stateDir: target.stateDir });
-  await ensureDaemonHub({
+  await restartDaemonHub({
     baseUrl: target.baseUrl,
     expectedFingerprint: fp.expectedFingerprint,
     stateDir: target.stateDir,
@@ -432,8 +431,7 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
     entrypoint,
     env: io.configDir ? { ...io.env, PAIR_CONFIG_DIR: io.configDir } : io.env,
   });
-  await stopDaemonHub({ baseUrl, stateDir });
-  const ensured = await ensureDaemonHub({
+  const ensured = await restartDaemonHub({
     baseUrl,
     expectedFingerprint: fp.expectedFingerprint,
     stateDir,

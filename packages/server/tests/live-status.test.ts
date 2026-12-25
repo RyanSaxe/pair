@@ -287,11 +287,15 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
   assert.equal(liveState.status?.text, "Sent to agent");
   assert.equal(liveState.runs?.main?.state, "running");
 
+  const wakeOffRuns = await fetchFeedbackRuns(env.url, "live-owned");
   const threadId = await createOverlayThread(
     env.url,
     "live-owned",
     "Need info",
   );
+  const afterWakeOffThread = await fetchFeedbackRuns(env.url, "live-owned");
+  assert.equal(afterWakeOffThread[`thread:${threadId}`], undefined);
+  assert.equal(wakeOffRuns.main?.state, "running");
   await assertAgentThreadReplyTracksOwnRun({
     server: env.server,
     url: env.url,
@@ -376,7 +380,28 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
 void test("concurrent thread wakes use isolated thread:<id> runs and prune completed non-main runs on new feedback or accumulation", async (t) => {
   const env = await startHub(t, {
     prefix: "pair-live-multi-",
-    env: { PAIR_WAKE: "off" },
+    env: { ...process.env, PAIR_WAKE: "on" },
+  });
+  const mockWake = path.join(env.rootDir, "mock-wake.mjs");
+  writeFileSync(
+    mockWake,
+    `import { readFileSync } from "node:fs";
+const raw = readFileSync(0, "utf8").trim();
+const input = raw ? JSON.parse(raw) : {};
+if (input.verb === "list") {
+  process.stdout.write(JSON.stringify({ agents: [] }));
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", cli: "codex" }));
+}
+`,
+    "utf8",
+  );
+  await fetch(`${env.url}/api/config`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({
+      wake: { provider: [process.execPath, mockWake] },
+    }),
   });
   env.server.store.createArtifact({
     id: "multi-thread",

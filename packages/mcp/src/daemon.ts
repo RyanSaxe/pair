@@ -33,6 +33,7 @@ import {
   requestHubShutdown,
   resolveEnvWithHubUrl,
   resolveRealPath,
+  stopDaemonHub,
   waitForHubDown,
 } from "./daemon-health.ts";
 import type { HubHealthInfo, HubStateFile } from "./daemon-health.ts";
@@ -454,6 +455,41 @@ function requireEntrypoint(entrypoint: string | undefined): string {
   return resolveRealPath(raw);
 }
 
+async function ensureDaemonHubLocked(
+  options: EnsureDaemonHubOptions,
+): Promise<EnsureDaemonHubResult> {
+  const rechecked = await probePairHealth(options.baseUrl);
+  if (rechecked?.fingerprint === options.expectedFingerprint) {
+    return buildEnsureResult(options.baseUrl, false, rechecked.pid);
+  }
+
+  const entrypoint = requireEntrypoint(options.entrypoint);
+  const daemonArgs = options.daemonArgs ?? ["hub"];
+  const daemonEnv = buildDaemonEnv(options);
+  const hadStaleHub = rechecked !== null;
+  if (rechecked) {
+    if (daemonArgs.length === 1 && daemonArgs[0] === "hub") {
+      await preflightDaemonEntrypoint({ entrypoint, env: daemonEnv });
+    }
+    await stopStaleHubForRestart(options, rechecked);
+  }
+
+  const monitor = spawnDetachedHub({
+    entrypoint,
+    daemonArgs,
+    stateDir: options.stateDir,
+    env: daemonEnv,
+  });
+
+  return waitForDaemonReady({
+    baseUrl: options.baseUrl,
+    expectedFingerprint: options.expectedFingerprint,
+    hadStaleHub,
+    startTimeoutMs: options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS,
+    monitor,
+  });
+}
+
 export async function ensureDaemonHub(
   options: EnsureDaemonHubOptions,
 ): Promise<EnsureDaemonHubResult> {
@@ -464,36 +500,23 @@ export async function ensureDaemonHub(
 
   const releaseLock = await acquireHubLock(options.stateDir);
   try {
-    const rechecked = await probePairHealth(options.baseUrl);
-    if (rechecked?.fingerprint === options.expectedFingerprint) {
-      return buildEnsureResult(options.baseUrl, false, rechecked.pid);
-    }
+    return await ensureDaemonHubLocked(options);
+  } finally {
+    releaseLock();
+  }
+}
 
-    const entrypoint = requireEntrypoint(options.entrypoint);
-    const daemonArgs = options.daemonArgs ?? ["hub"];
-    const daemonEnv = buildDaemonEnv(options);
-    const hadStaleHub = rechecked !== null;
-    if (rechecked) {
-      if (daemonArgs.length === 1 && daemonArgs[0] === "hub") {
-        await preflightDaemonEntrypoint({ entrypoint, env: daemonEnv });
-      }
-      await stopStaleHubForRestart(options, rechecked);
-    }
-
-    const monitor = spawnDetachedHub({
-      entrypoint,
-      daemonArgs,
-      stateDir: options.stateDir,
-      env: daemonEnv,
-    });
-
-    return await waitForDaemonReady({
+export async function restartDaemonHub(
+  options: EnsureDaemonHubOptions,
+): Promise<EnsureDaemonHubResult> {
+  const releaseLock = await acquireHubLock(options.stateDir);
+  try {
+    await stopDaemonHub({
       baseUrl: options.baseUrl,
-      expectedFingerprint: options.expectedFingerprint,
-      hadStaleHub,
-      startTimeoutMs: options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS,
-      monitor,
+      stateDir: options.stateDir,
+      timeoutMs: options.shutdownTimeoutMs,
     });
+    return await ensureDaemonHubLocked(options);
   } finally {
     releaseLock();
   }

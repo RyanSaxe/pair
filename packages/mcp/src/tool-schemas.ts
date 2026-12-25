@@ -375,6 +375,13 @@ export interface UpdateArtifactResult {
   readonly [key: string]: unknown;
 }
 
+export interface PublishedCollectionPageSummary {
+  readonly id: string;
+  readonly artifactId: string;
+  readonly href: string;
+  readonly url: string;
+}
+
 export interface CreateCollectionResult {
   readonly id: string;
   readonly collectionId: string;
@@ -387,6 +394,7 @@ export interface CreateCollectionResult {
   readonly phoneUrl?: string;
   readonly liveness: LivenessState;
   readonly pageCount: number;
+  readonly pages: readonly PublishedCollectionPageSummary[];
   readonly metadata?: Record<string, unknown>;
   readonly openedBrowser: boolean;
   readonly wakeStatus: "ready" | "unconfigured";
@@ -409,6 +417,7 @@ export interface UpdateCollectionResult {
   readonly phoneUrl?: string;
   readonly liveness: LivenessState;
   readonly pageCount: number;
+  readonly pages: readonly PublishedCollectionPageSummary[];
   readonly metadata?: Record<string, unknown>;
   readonly archived: boolean;
   readonly wakeStatus: "ready" | "unconfigured";

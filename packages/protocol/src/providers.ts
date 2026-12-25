@@ -108,6 +108,7 @@ export interface PluginUpdateCollectionInput {
   readonly title?: string;
   readonly round?: number;
   readonly pages?: readonly PluginCollectionPageInput[];
+  readonly replacePages?: boolean;
   readonly metadata?: Record<string, unknown>;
   readonly archived?: boolean;
   readonly lease?: AgentLease | null;
@@ -181,6 +182,9 @@ export interface PluginValidateSubmissionInput {
   readonly collection: Collection;
   readonly intent?: string;
   readonly summary?: string;
+  readonly noteCount?: number;
+  readonly inputs?: Record<string, unknown>;
+  readonly attachmentCount?: number;
 }
 
 export interface PluginValidateSubmissionResult {

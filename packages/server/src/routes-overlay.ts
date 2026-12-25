@@ -131,6 +131,12 @@ function persistCreatedThreadExtra(options: {
   });
 }
 
+function wasWakeDelivered(
+  result: { readonly ok: boolean; readonly mode: string } | null,
+): boolean {
+  return result?.ok === true && result.mode === "delivered";
+}
+
 async function handleCreateOverlayThread(
   ctx: ServerRouteContext,
   targetId: string,
@@ -142,6 +148,7 @@ async function handleCreateOverlayThread(
   const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const thread = ctx.store.createThread(targetId, {
+    ...(normalizedAnchor.pageId ? { pageId: normalizedAnchor.pageId } : {}),
     revision:
       input.revision ??
       resolveRevisionNumber(ctx, targetId, normalizedAnchor.pageId),
@@ -165,7 +172,7 @@ async function handleCreateOverlayThread(
     delivery: wakeResultToDeliveryReceipt(wakeResult, hasLease),
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
-    woke: wakeResult?.ok === true,
+    woke: wasWakeDelivered(wakeResult),
     threadId: thread.id,
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
@@ -221,7 +228,7 @@ async function handleAddOverlayThreadMessage(options: {
   });
   markThreadActiveForReview(ctx.store, targetId, updated);
   recordWakeMilestoneIfLive(ctx, targetId, {
-    woke: wakeResult?.ok === true,
+    woke: wasWakeDelivered(wakeResult),
     threadId,
   });
   const feedback = buildFeedbackState(ctx.store, targetId);

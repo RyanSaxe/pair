@@ -35,8 +35,8 @@ export { formatHostForUrl };
 
 export const POLL_INTERVAL_MS = 50;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
-const LOCK_STALE_MS = 15_000;
-const LOCK_WAIT_MS = 16_000;
+const LOCK_STALE_MS = 35_000;
+const LOCK_WAIT_MS = 36_000;
 
 export const HealthResponseSchema = z.object({
   ok: z.literal(true),

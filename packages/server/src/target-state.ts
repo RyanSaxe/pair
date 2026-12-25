@@ -8,6 +8,7 @@ import {
   type DeliveryReceipt,
   type FeedbackBatch,
   type FeedbackState,
+  type LiveRun,
   type OverlayAnchor,
   type OverlayAttachment,
   type OverlaySidecar,
@@ -19,6 +20,7 @@ import {
   type Thread as ProtocolThread,
   type ThreadExtra,
   type ThreadMessage as ProtocolThreadMessage,
+  deriveLiveness,
   isNewlyResolvedThread,
   overlayAnchorToProtocol as protocolizeOverlayAnchor,
   protocolAnchorToOverlay as overlayizeProtocolAnchor,
@@ -47,14 +49,36 @@ function sidecarPath(stateDir: string, targetId: string): string {
   );
 }
 
+const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/?#]+)/;
+
+export function extractCollectionRoutePageId(
+  route: string | undefined,
+): string | undefined {
+  if (!route) return undefined;
+  const match = COLLECTION_PAGE_ROUTE_RE.exec(route);
+  if (!match?.[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
 export function normalizeOverlayAnchor(anchor: OverlayAnchor): OverlayAnchor {
   const normalizedRoute = normalizeAnchorRoute(anchor.route);
-  if (normalizedRoute === anchor.route) return anchor;
+  const derivedPageId = anchor.pageId
+    ? undefined
+    : extractCollectionRoutePageId(normalizedRoute);
+  if (normalizedRoute === anchor.route && !derivedPageId) return anchor;
   if (normalizedRoute === undefined) {
     const { route: _dropped, ...rest } = anchor;
     return rest;
   }
-  return { ...anchor, route: normalizedRoute };
+  return {
+    ...anchor,
+    route: normalizedRoute,
+    ...(derivedPageId ? { pageId: derivedPageId } : {}),
+  };
 }
 
 function normalizeSidecarAnchors(sidecar: OverlaySidecar): OverlaySidecar {
@@ -495,6 +519,38 @@ function batchToSubmission(options: {
   };
 }
 
+const ZOMBIE_RUNNING_RUN_MS = 4 * 60 * 60_000;
+
+function isAncientRunningRun(run: LiveRun, nowMs: number): boolean {
+  if (run.state !== "running") return false;
+  const updatedMs = Date.parse(run.updatedAt);
+  return (
+    Number.isFinite(updatedMs) && nowMs - updatedMs > ZOMBIE_RUNNING_RUN_MS
+  );
+}
+
+export function filterZombieRunningRuns(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly runs: Readonly<Record<string, LiveRun>> | undefined;
+  readonly nowMs?: number;
+}): Record<string, LiveRun> {
+  const { store, targetId, runs, nowMs = Date.now() } = options;
+  if (!runs) return {};
+  const entries = Object.entries(runs);
+  if (!entries.some(([, run]) => isAncientRunningRun(run, nowMs))) {
+    return { ...runs };
+  }
+  if (store.getTargetLiveness(targetId, { nowMs }) === "live") {
+    return { ...runs };
+  }
+  const kept: Record<string, LiveRun> = {};
+  for (const [id, run] of entries) {
+    if (!isAncientRunningRun(run, nowMs)) kept[id] = run;
+  }
+  return kept;
+}
+
 export function buildFeedbackState(
   store: PairStore,
   targetId: string,
@@ -522,6 +578,16 @@ export function buildFeedbackState(
     if (extra) lastInputs = extra.inputs;
     return sub;
   });
+  const liveRuns = filterZombieRunningRuns({
+    store,
+    targetId,
+    runs: sidecar.runs,
+  });
+  const hasRunning = Object.values(liveRuns).some((r) => r.state === "running");
+  const status =
+    sidecar.status?.state === "running" && !hasRunning
+      ? undefined
+      : sidecar.status;
   return {
     artifactId: targetId,
     lastEventId: sidecar.lastEventId,
@@ -533,10 +599,8 @@ export function buildFeedbackState(
     ...(Object.keys(sidecar.inputMeta).length > 0
       ? { inputMeta: sidecar.inputMeta }
       : {}),
-    ...(sidecar.status ? { status: sidecar.status } : {}),
-    ...(sidecar.runs && Object.keys(sidecar.runs).length > 0
-      ? { runs: sidecar.runs }
-      : {}),
+    ...(status ? { status } : {}),
+    ...(Object.keys(liveRuns).length > 0 ? { runs: liveRuns } : {}),
   };
 }
 
@@ -604,11 +668,25 @@ export function buildArtifactSnapshot(
       meta: artifactToMeta(artifact),
       feedback,
       url: `/a/${encodeURIComponent(artifact.id)}`,
+      liveness: deriveLiveness({
+        archived: artifact.archived,
+        lease: artifact.lease,
+      }),
     };
   }
-  const resolved = collectionOrFallbackMeta(
-    targetId,
-    store.getCollection(targetId),
-  );
-  return { meta: resolved.meta, feedback, url: resolved.url };
+  const collection = store.getCollection(targetId);
+  const resolved = collectionOrFallbackMeta(targetId, collection);
+  return {
+    meta: resolved.meta,
+    feedback,
+    url: resolved.url,
+    ...(collection
+      ? {
+          liveness: deriveLiveness({
+            archived: collection.archived,
+            lease: collection.lease,
+          }),
+        }
+      : {}),
+  };
 }

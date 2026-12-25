@@ -393,7 +393,9 @@ function buildConfigPayload(config: ServerConfig): {
 
 async function handleConfigRoutes(ctx: ServerRouteContext): Promise<boolean> {
   const { method, pathname, res } = ctx;
-  if (pathname !== "/api/config") return false;
+  if (pathname !== "/api/config" && pathname !== "/__pair/api/config") {
+    return false;
+  }
   if (method === "OPTIONS") {
     if (!applyAllowedCorsHeaders(ctx)) {
       sendError(res, 403, "Cross-origin request rejected.");
@@ -427,7 +429,10 @@ export async function handleSystemRoutes(
     await handleRootRequest(ctx);
     return true;
   }
-  if (ctx.method === "GET" && ctx.pathname === "/api/events") {
+  if (
+    ctx.method === "GET" &&
+    (ctx.pathname === "/api/events" || ctx.pathname === "/__pair/api/events")
+  ) {
     ctx.sse.connect(ctx.req, ctx.res);
     return true;
   }
@@ -524,22 +529,22 @@ const DISCOVERY_ROUTES: readonly RouteRule[] = [
   },
   {
     methods: ["GET"],
-    pattern: /^\/api\/notifications$/,
+    pattern: /^(?:\/__pair)?\/api\/notifications$/,
     handle: (ctx) => handleListNotifications(ctx),
   },
   {
     methods: ["POST"],
-    pattern: /^\/api\/notifications\/([^/]+)\/read$/,
+    pattern: /^(?:\/__pair)?\/api\/notifications\/([^/]+)\/read$/,
     handle: (ctx, m) => handleMarkNotificationRead(ctx, m[1] ?? ""),
   },
   {
     methods: ["GET"],
-    pattern: /^\/api\/search$/,
+    pattern: /^(?:\/__pair)?\/api\/search$/,
     handle: (ctx) => handleSearchQuery(ctx),
   },
   {
     methods: ["POST"],
-    pattern: /^\/api\/search\/([^/]+)\/curation$/,
+    pattern: /^(?:\/__pair)?\/api\/search\/([^/]+)\/curation$/,
     handle: (ctx, m) => handleSearchCuration(ctx, m[1] ?? ""),
   },
 ];
@@ -623,12 +628,12 @@ async function handleExportArtifact(
 const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET"],
-    pattern: /^\/api\/artifacts\/([^/]+)\/export$/,
+    pattern: /^(?:\/__pair)?\/api\/artifacts\/([^/]+)\/export$/,
     handle: (ctx, m) => handleExportArtifact(ctx, m[1] ?? ""),
   },
   {
     methods: ["GET"],
-    pattern: /^\/api\/uploads\/([^/]+)\/([^/]+)$/,
+    pattern: /^(?:\/__pair)?\/api\/uploads\/([^/]+)\/([^/]+)$/,
     handle: (ctx, m) => handleDownloadUpload(ctx, m[1] ?? "", m[2] ?? ""),
   },
 ];

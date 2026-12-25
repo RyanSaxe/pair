@@ -135,7 +135,7 @@ void test("createToolHandlers with stripped env discovers parent CLI via fallbac
   const lease = getLease(envCtx.hub, "artifact", "first-art");
   assert.equal(lease.holderId, "antigravity:conv-parent-first");
   assert.equal(lease.cli, "antigravity");
-  assert.equal(lease.pid, process.pid);
+  assert.equal(lease.pid, parentPid);
 
   const mirrored = await findAgent("antigravity:conv-parent-first", {
     stateDir: envCtx.stateDir,
@@ -218,7 +218,7 @@ void test("late PreInvocation hook registration upgrades earlier mcp-* targets w
   assert.equal(envCtx.hub.store.getTargetLiveness("stale-prior-art"), "live");
   assert.equal(
     getLease(envCtx.hub, "artifact", "stale-prior-art").pid,
-    process.pid,
+    parentPid,
   );
   assert.equal(
     getLease(envCtx.hub, "artifact", "live-sibling-art").pid,
@@ -241,7 +241,7 @@ void test("late PreInvocation hook registration upgrades earlier mcp-* targets w
   );
 
   handlers.releaseLeases();
-  assert.equal(envCtx.hub.store.getTargetLiveness("early-art"), "offline");
+  assert.equal(envCtx.hub.store.getTargetLiveness("early-art"), "live");
   assert.equal(envCtx.hub.store.getTargetLiveness("live-sibling-art"), "live");
   assert.equal(
     getLease(envCtx.hub, "artifact", "live-sibling-art").pid,

@@ -705,7 +705,11 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
   );
   assert.match(rawStream, /"type":"hubs_changed","targetId":"other-sess"/);
   assert.match(rawStream, /"type":"inbox_changed","targetId":"other-sess"/);
-  assert.match(rawStream, /"type":"updated","revision":2,"hasPrevious":true/);
+  assert.doesNotMatch(
+    rawStream,
+    /"type":"updated","revision":2,"hasPrevious":true/,
+  );
+  assert.match(rawStream, /"type":"hubs_changed","targetId":"sess-live"/);
   assert.match(rawStream, /"type":"updated","revision":3,"hasPrevious":true/);
   assert.match(rawStream, /event: collection:updated\ndata: .*"pages:seen"/);
   assert.match(rawStream, /event: progress:updated\ndata: .*"sess-live"/);

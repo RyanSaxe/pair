@@ -487,18 +487,22 @@ export async function handleCreateSubmission(
   targetId: string,
 ): Promise<void> {
   const input = CreateSubmissionBodySchema.parse(await readJsonBody(ctx.req));
-  const allowed = await validateCollectionSubmission({
-    ctx,
-    targetId,
-    intent: input.intent,
-    summary: input.summary,
-  });
-  if (!allowed) return;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const pendingNotes = sidecar.notes.filter((n) => !n.submittedIn);
   const chosenNotes = input.noteIds
     ? pendingNotes.filter((n) => input.noteIds?.includes(n.id))
     : pendingNotes;
+  const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
+  const allowed = await validateCollectionSubmission({
+    ctx,
+    targetId,
+    intent: input.intent,
+    summary: input.summary,
+    noteCount: chosenNotes.length,
+    inputs: { ...sidecar.inputs },
+    attachmentCount: attachments.length,
+  });
+  if (!allowed) return;
   const noteIds = chosenNotes.map((n) => n.id);
   const threads = ctx.store.listThreads(targetId);
   const { activeThreadIds, newlyResolvedIds, batchThreads } =
@@ -515,7 +519,6 @@ export async function handleCreateSubmission(
     inputMeta: sidecar.inputMeta,
     resolveAttachments: (atts) => toProtocolAttachments(ctx, targetId, atts),
   });
-  const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const batch = ctx.store.createFeedback(targetId, {
     revision: resolveRevisionNumber(ctx, targetId),
     ...(input.intent ? { intent: input.intent } : {}),

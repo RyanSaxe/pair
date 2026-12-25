@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export type SseEventName =
   | "artifact:updated"
   | "collection:updated"
+  | "liveness:updated"
   | "thread:updated"
   | "feedback:created"
   | "notification:created"

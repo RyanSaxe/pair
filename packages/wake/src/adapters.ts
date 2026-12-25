@@ -2,7 +2,11 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { wakeCodexDaemon } from "./codex-daemon.ts";
-import { defaultRunProcess, getErrorMessage } from "./process.ts";
+import {
+  defaultRunProcess,
+  getErrorMessage,
+  isProcessAlive,
+} from "./process.ts";
 import { sendSocketLines, sendSocketRequest } from "./socket.ts";
 import type { SocketSendResult } from "./socket.ts";
 import type {
@@ -69,6 +73,12 @@ function parsePositivePid(value: string | undefined): number | undefined {
   if (!value) return undefined;
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function extractSocketPid(socketPath: string | undefined): number | undefined {
+  if (!socketPath) return undefined;
+  const match = /(?:^|[\\/])(\d+)\.sock$/i.exec(socketPath.trim());
+  return parsePositivePid(match?.[1]);
 }
 
 function endOptions(args?: readonly string[]): readonly string[] {
@@ -337,6 +347,10 @@ export const claudeCodeAdapter = defineWakeAdapter({
     },
     requireAll: ["socket"],
     idFrom: ["sessionId", "socket"],
+    extra: (found) => {
+      const pid = extractSocketPid(found.socket);
+      return pid !== undefined && isProcessAlive(pid) ? { pid } : {};
+    },
   },
   launchArgs: ({ name, prompt, args }) => [
     "claude",
@@ -537,6 +551,10 @@ export const piAdapter = defineWakeAdapter({
     pidVar: "PAIR_PI_PID",
     requireAll: ["socket"],
     idFrom: ["sessionId", "socket"],
+    extra: (found) => {
+      const pid = extractSocketPid(found.socket);
+      return pid !== undefined && isProcessAlive(pid) ? { pid } : {};
+    },
   },
   launchArgs: ({ name, prompt, args }) => [
     "pi",
@@ -616,7 +634,7 @@ export const genericAdapter = defineWakeAdapter({
   wake(target, message, options) {
     if (!target.socket) {
       return Promise.resolve(
-        wakeUnavailable("generic", "No generic wake socket configured"),
+        wakeUnavailable("generic", "Agent cannot be reached for wake"),
       );
     }
     return wakeSocket("generic", "socket", {

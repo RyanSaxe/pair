@@ -64,6 +64,16 @@ export function buildTsxErrorHtml(
   });
 }
 
+const TSX_SHELL_LOADING_STYLE = `<style id="__pair_tsx_loading__">
+#__pair_tsx_root__[data-tsx-loading="1"]{min-height:48vh;display:grid;place-items:center}
+#__pair_tsx_root__[data-tsx-loading="1"]::after{content:"";width:22px;height:22px;border-radius:999px;border:2px solid color-mix(in srgb,var(--fg,currentColor) 16%,transparent);border-top-color:var(--accent,currentColor);opacity:0;animation:__pair_tsx_reveal 180ms ease-out 120ms forwards,__pair_tsx_spin 0.8s linear 120ms infinite}
+#__pair_tsx_root__[data-tsx-loaded="1"]{animation:__pair_tsx_in 160ms ease-out both}
+@keyframes __pair_tsx_reveal{from{opacity:0}to{opacity:1}}
+@keyframes __pair_tsx_spin{to{transform:rotate(360deg)}}
+@keyframes __pair_tsx_in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){#__pair_tsx_root__[data-tsx-loading="1"]::after,#__pair_tsx_root__[data-tsx-loaded="1"]{animation:none;opacity:1}}
+</style>`;
+
 export function buildTsxShellHtml(options: {
   meta: ArtifactMeta;
   data: Record<string, unknown>;
@@ -116,23 +126,30 @@ export function buildTsxShellHtml(options: {
     title: options.meta.title,
     head: [
       `<script>${SUBRESOURCE_RETRY_JS}</script>`,
-      `<link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}`,
+      `<link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}${TSX_SHELL_LOADING_STYLE}`,
       `<script type="importmap">${importMapJson}</script>`,
       revisionDataTag,
     ],
     body: [
-      `<div id="__pair_tsx_root__"></div>`,
+      `<div id="__pair_tsx_root__" data-tsx-loading="1"></div>`,
       `<script id="__pair_data__" type="application/json">${dataJson}</script>`,
       snapshotInputsTag,
       `<script type="module">
     import { mountTsxModule } from ${safeMountUrl};
+    const rootEl = document.getElementById("__pair_tsx_root__");
     const dataEl = document.getElementById("__pair_data__");
     const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
+    const markLoaded = () => {
+      if (!rootEl) return;
+      delete rootEl.dataset.tsxLoading;
+      rootEl.dataset.tsxLoaded = "1";
+    };
     await mountTsxModule({
-      rootEl: document.getElementById("__pair_tsx_root__"),
+      rootEl,
       moduleUrl: ${safeModuleUrl},
       data,
       wrapInMain: true,
+      onCommitted: markLoaded,
     });
   </script>`,
       options.overlayHtml,

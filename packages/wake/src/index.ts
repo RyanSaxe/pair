@@ -28,8 +28,10 @@ export type {
 } from "./types.ts";
 
 export {
+  extractLiveSocketPid,
   findAgent,
   findAgentByAncestorPids,
+  findAgentInDefaultDirReadOnly,
   listAgents,
   matchAgent,
   registerAgent,

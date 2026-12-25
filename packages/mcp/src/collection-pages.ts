@@ -9,6 +9,10 @@ import type {
   PluginCollectionPageInput,
   PluginCollectionPageResult,
 } from "@ryansaxe/pair-protocol";
+import {
+  readTargetLiveStatus,
+  updateTargetStatus,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
@@ -462,6 +466,40 @@ function claimIfEnabled(
   return leases.claimTarget(targetId).takenOverFrom;
 }
 
+export function completePublishedPageRuns(
+  hub: PairServerHandle,
+  collection: Collection,
+): void {
+  const runs = readTargetLiveStatus(hub.store, collection.id).runs;
+  for (const page of collection.pages) {
+    if (page.status === "published" && runs[page.id]?.state === "running") {
+      updateTargetStatus(hub, collection.id, {
+        text: "Published page",
+        state: "done",
+        runId: page.id,
+      });
+    }
+  }
+}
+
+function maybeCompletePublishedPageRun(options: {
+  readonly hub: PairServerHandle;
+  readonly collectionId: string;
+  readonly pageId: string;
+  readonly status?: CollectionPage["status"];
+}): void {
+  if ((options.status ?? "published") !== "published") return;
+  const run = readTargetLiveStatus(options.hub.store, options.collectionId)
+    .runs[options.pageId];
+  if (run?.state === "running") {
+    updateTargetStatus(options.hub, options.collectionId, {
+      text: "Published page",
+      state: "done",
+      runId: options.pageId,
+    });
+  }
+}
+
 export async function upsertCollectionPage(
   options: UpsertCollectionPageOptions,
 ): Promise<UpsertCollectionPageResult> {
@@ -497,6 +535,12 @@ export async function upsertCollectionPage(
     status: options.status,
     round: options.round,
     pluginRes,
+  });
+  maybeCompletePublishedPageRun({
+    hub,
+    collectionId: activeCollection.id,
+    pageId,
+    status: options.status,
   });
   claimIfEnabled(leases, autoClaim, activeCollection.id);
   return buildUpsertPageResult({
@@ -538,12 +582,6 @@ function formatCreateCollectionPageResult(options: {
 }): CreateArtifactResult {
   const { handlerOptions, leases, synced, warnings } = options;
   const meta = resolvePageResultMeta(synced);
-  if (synced.artifact) {
-    handlerOptions.hub.sse.broadcast("artifact:updated", {
-      artifact: synced.artifact,
-      liveness: meta.liveness,
-    });
-  }
   const urls = buildTargetUrls(handlerOptions, synced.href);
   return {
     ...synced.extra,
@@ -614,6 +652,16 @@ export async function createCollectionPageArtifact(options: {
           hub.store.buildArtifactSearchDocument(written),
         );
       }
+      hub.sse.broadcast("artifact:updated", {
+        artifact: written,
+        revision: written.revisions[written.revisions.length - 1],
+        liveness: deriveLiveness({
+          archived: written.archived,
+          lease: written.lease,
+        }),
+        collectionId: activeCollection.id,
+        pageId,
+      });
       return written;
     },
   });

@@ -429,6 +429,48 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
   });
   assert.equal(fromPpid.pid, process.ppid > 0 ? process.ppid : process.pid);
   assert.equal(fromPpid.branch, null);
+
+  const fromSocketPid = await registerAgent({
+    stateDir,
+    directory: stateDir,
+    env: cleanEnv,
+    isPidAlive: (pid) => pid === 424242,
+    identity: {
+      cli: "claude-code",
+      id: "sock-pid-agent",
+      socket: "/tmp/cc-socks/424242.sock",
+    },
+  });
+  assert.equal(fromSocketPid.pid, 424242);
+
+  const agentsDir = path.join(stateDir, "agents");
+  await fs.writeFile(
+    path.join(agentsDir, "claude-code-legacy-1.json"),
+    JSON.stringify({
+      id: "claude-code:legacy-1",
+      name: "legacy-claude",
+      cli: "claude-code",
+      directory: repoDir,
+      branch: null,
+      pid: process.pid,
+      target: {
+        harness: "claude-code",
+        socket: "/tmp/cc-socks/999.sock",
+        token: "legacy-tok",
+        session: "legacy-1",
+      },
+      registeredAt: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  const legacyFound = await findAgent("claude-code:legacy-1", {
+    stateDir,
+    isPidAlive: (pid) => pid === process.pid || pid === 424242,
+  });
+  assert.equal(legacyFound?.name, "legacy-claude");
+  assert.equal(legacyFound?.identity.socket, "/tmp/cc-socks/999.sock");
+  assert.equal(legacyFound?.identity.token, "legacy-tok");
+  assert.equal(legacyFound?.identity.sessionId, "legacy-1");
 });
 
 async function writeProviderFixture(

@@ -334,12 +334,12 @@ void test("read_thread advances a running Sent to agent run to Reading thread an
       `thread:${thread.id}`
     ]?.steps.at(-1)?.text;
 
-  // Reading an idle thread does not create a spurious running spinner
+  // Reading an open reviewer-last thread starts "Reading thread" even without a prior wake milestone
   await handlers.read_thread({
     targetId: "thread-ms-art",
     threadId: thread.id,
   });
-  assert.equal(lastStep(), undefined);
+  assert.equal(lastStep(), "Reading thread");
 
   await handlers.set_status({
     targetId: "thread-ms-art",
