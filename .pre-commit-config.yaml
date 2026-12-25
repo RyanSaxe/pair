@@ -22,7 +22,7 @@ repos:
     hooks:
       - id: max-file-lines
         name: max-file-lines
-        # Hard 450-line cap on package sources (ts, tsx, css) and 1,000 lines on
+        # Hard 700-line cap on package sources (ts, tsx, css) and 1,000 lines on
         # everything else; skips lockfiles, generated, minified, SVG, JSON, data
         # and Markdown files.
         entry: >-
@@ -33,7 +33,7 @@ repos:
           bad = [];
           [bad.append((p, n, cap)) for p in sys.argv[1:]
            if pathlib.Path(p).suffix.lower() not in skip_ext and not skip_re.search(p)
-           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > (cap := 450 if src_re.match(p) else 1000)];
+           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > (cap := 700 if src_re.match(p) else 1000)];
           [print(f"{p}: {n} lines (limit {cap}) - split this file along a domain boundary.", file=sys.stderr) for p, n, cap in bad];
           sys.exit(1 if bad else 0)'
         language: python

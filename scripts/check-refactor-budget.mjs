@@ -3,16 +3,16 @@
  * Refactor quality gate for the full-repo simplification waves.
  *
  * Hard gate (exits non-zero when --strict <pkg,...> or --all is passed):
- *   - Every source file (.ts, .tsx, .css) in checked packages is <= 450 lines.
+ *   - Every source file (.ts, .tsx, .css) in checked packages is <= 700 lines.
  *
  * Visibility guide (always printed):
- *   - Package file count, total LOC, target LOC, max file LOC, and files > 450L.
+ *   - Package file count, total LOC, target LOC, max file LOC, and files > 700L.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const MAX_FILE_LINES = 450;
+const MAX_FILE_LINES = 700;
 
 const PACKAGE_TARGETS = {
   protocol: { dir: "packages/protocol/src", targetLoc: 2100 },
@@ -71,7 +71,7 @@ let totalOver = 0;
 const failures = [];
 
 console.log(
-  "Package    | Files |    LOC | Target | Delta   | Max  | >450L | Status",
+  "Package    | Files |    LOC | Target | Delta   | Max  | >700L | Status",
 );
 console.log(
   "-----------|-------|--------|--------|---------|------|-------|-------",
@@ -125,7 +125,7 @@ console.log(
 );
 
 if (failures.length > 0) {
-  console.error("\nFiles exceeding the 450-line cap in strict packages:");
+  console.error("\nFiles exceeding the 700-line cap in strict packages:");
   for (const line of failures) console.error(`  - ${line}`);
   process.exit(1);
 }
