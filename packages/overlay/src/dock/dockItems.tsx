@@ -194,7 +194,6 @@ function buildCoreItems(
       id: "switcher",
       group: "nav",
       priority: DOCK_ICON_PRIORITIES.switcher,
-      neverOverflow: true,
       label: "Hubs",
       tip: updates > 0 ? `Hubs (${updates} updates) · J` : "Hubs · J",
       ariaLabel: updates > 0 ? `Hubs (${updates} updates)` : "Hubs",

@@ -383,11 +383,7 @@ void test("partitionByPriority always pins neverOverflow dock items outside over
       priority: DOCK_ICON_PRIORITIES.outline,
       neverOverflow: true,
     },
-    {
-      id: "switcher",
-      priority: DOCK_ICON_PRIORITIES.switcher,
-      neverOverflow: true,
-    },
+    { id: "switcher", priority: DOCK_ICON_PRIORITIES.switcher },
     { id: "comment", priority: DOCK_ICON_PRIORITIES.comment },
     { id: "comments", priority: DOCK_ICON_PRIORITIES.comments },
     { id: "capture", priority: DOCK_ICON_PRIORITIES.capture },
@@ -396,22 +392,22 @@ void test("partitionByPriority always pins neverOverflow dock items outside over
     { id: "settings", priority: DOCK_ICON_PRIORITIES.settings },
   ];
 
-  // Tight phone capacity (4 slots): all 3 pinned items + highest remaining tool (comments)
+  // Tight phone capacity (4 slots): 2 pinned items + highest remaining tools (general, switcher)
   const tight = partitionByPriority(items, 4);
   assert.deepEqual(
     tight.visible.map((it) => it.id),
-    ["outline", "switcher", "comments", "bell"],
+    ["outline", "switcher", "general", "bell"],
   );
   assert.deepEqual(
     tight.overflow.map((it) => it.id),
-    ["capture", "general", "comment", "settings"],
+    ["capture", "comments", "comment", "settings"],
   );
 
   // Extreme capacity smaller than pinned count still keeps every neverOverflow item visible
-  const extreme = partitionByPriority(items, 2);
+  const extreme = partitionByPriority(items, 1);
   assert.deepEqual(
     extreme.visible.map((it) => it.id),
-    ["outline", "switcher", "bell"],
+    ["outline", "bell"],
   );
   assert.ok(
     extreme.overflow.every((it) => !it.neverOverflow),
