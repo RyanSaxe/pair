@@ -1,9 +1,6 @@
 /**
- * Split Command Workbench shell (`.sheet.cw`): reads single-owner
- * `workbenchStore` and coalesced `HubDataClient`, provides `WorkbenchContext`,
- * wires `OverlaySurface` + `useSurfaceInteraction` + `useWorkbenchLifecycle`,
- * and renders header, filters, list, reading pane, and hubs split.
- * Pure UI — zero `useEffect`.
+ * Split Command Workbench shell (`.sheet.cw`): connects the model, handlers, and
+ * lifecycle hooks, and renders search, filters, list, reading pane, and hubs.
  */
 import type { ReactElement } from "react";
 import { useMemo, useRef } from "react";
@@ -12,32 +9,28 @@ import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import { useWorkbenchLifecycle } from "../hooks/useWorkbenchLifecycle.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
-  selectActiveDraftState,
   useCommandSheetModel,
-  useSheetHandlers,
   WorkbenchContext,
   type CommandSheetProps,
   type SheetLightboxRequest,
 } from "./useCommandSheet.ts";
+import { useSheetHandlers } from "./useSheetHandlers.ts";
 import { WorkbenchDetailPane } from "./WorkbenchDetailPane.tsx";
-import { WorkbenchFilterBar, WorkbenchSearchBar } from "./WorkbenchHeader.tsx";
-import { WorkbenchHubsSplit } from "./WorkbenchHubs.tsx";
-import { WorkbenchList } from "./WorkbenchList.tsx";
 import {
-  handleWorkbenchDialogKeyDown,
-  resolveWorkbenchPlacement,
-} from "./workbenchNav.ts";
+  WorkbenchFilterBar,
+  WorkbenchHubFilterBar,
+} from "./WorkbenchFilters.tsx";
+import { WorkbenchSearchBar } from "./WorkbenchHeader.tsx";
+import { WorkbenchHubList } from "./WorkbenchHubs.tsx";
+import { WorkbenchHubPane } from "./WorkbenchHubPane.tsx";
+import { WorkbenchList } from "./WorkbenchList.tsx";
+import { handleWorkbenchDialogKeyDown } from "./workbenchNav.ts";
 
 export type { CommandSheetProps, SheetLightboxRequest };
 
-const selectIsNarrow = (s: { readonly narrow: boolean }): boolean => s.narrow;
-const selectSurfaceMode = (s: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => s.surfaceMode;
-
 export function CommandSheet(props: CommandSheetProps): ReactElement {
-  const isNarrow = useVisualViewportSelect(selectIsNarrow);
-  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
+  const isNarrow = useVisualViewportSelect((s) => s.narrow);
+  const surfaceMode = useVisualViewportSelect((s) => s.surfaceMode);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
@@ -45,8 +38,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const { workbenchStore: store } = props;
 
   const model = useCommandSheetModel(props);
-  const { state, data, selected } = model;
-  const isHubsView = state.view === "hubs";
+  const { state, data, selected, isHubsView } = model;
   const paneVisible =
     (!isNarrow || state.mobileView === "detail") && !isHubsView;
 
@@ -57,7 +49,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     onCollapse: props.onClose,
   });
   const handlers = useSheetHandlers(props, model, {
-    dialogRef,
     searchRef,
     paneRef,
     composerRef,
@@ -77,22 +68,18 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     onRestoreSearchFocus: handlers.focusSearchHome,
   });
 
-  const active = selectActiveDraftState(state, selected);
-  const matchActive =
-    data.parsedQuery.searchText.trim().length > 0 &&
-    !isHubsView &&
-    model.visibleItems.length > 0 &&
-    selected !== null;
+  const canStepMatches =
+    data.parsedQuery.searchText !== "" && !isHubsView && selected !== null;
   const onStepMatch = useMemo(
     () =>
-      matchActive
+      canStepMatches
         ? (delta: -1 | 1): void => store.dispatch({ type: "step_match", delta })
         : undefined,
-    [matchActive, store],
+    [canStepMatches, store],
   );
   const ctxValue = useMemo(
-    () => ({ props, model, handlers, active, paneVisible, onStepMatch }),
-    [props, model, handlers, active, paneVisible, onStepMatch],
+    () => ({ props, model, handlers, paneVisible, onStepMatch }),
+    [props, model, handlers, paneVisible, onStepMatch],
   );
 
   return (
@@ -102,7 +89,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         className="sheet cw"
         stageClassName="sheet-scrim"
         stageZIndex="var(--z-sheet, 2147483030)"
-        placement={resolveWorkbenchPlacement(surfaceMode)}
+        placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
         scrim="always"
         ariaLabel="Inbox, hubs and search"
         ariaModal
@@ -118,37 +105,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           restoreSelector: '[data-act="bell"]',
         }}
         onDismiss={props.onClose}
-        onKeyDown={(ev) =>
-          handleWorkbenchDialogKeyDown(ev, {
-            selected,
-            draft: active.currentDraft,
-            hasActiveToast: isHubsView && state.hubArchiveToast !== null,
-            hasOpenFilterMenu: state.openFilterMenu !== null,
-            currentView: state.view,
-            isQueryEmpty: state.query.length === 0,
-            onChangeView: handlers.changeView,
-            onUndo: () => {
-              if (isHubsView) handlers.undoArchive();
-            },
-            onActivateSelected: handlers.activateActive,
-            onPickOption: (opt) => {
-              if (!isHubsView && selected?.kind === "thread") {
-                handlers.sendThreadReply(selected, opt.label, {
-                  selectedOption: opt,
-                });
-              }
-            },
-            onMoveList: handlers.moveActiveList,
-            onStepMatch,
-            onCycleUnread: handlers.cycleUnread,
-            onEnterPane: handlers.enterRightPane,
-            onFocusSearch: handlers.focusSearchNow,
-          })
-        }
+        onKeyDown={(ev) => handleWorkbenchDialogKeyDown(ev, ctxValue)}
       >
         <WorkbenchSearchBar inputRef={searchRef} />
         {isHubsView ? (
-          <WorkbenchHubsSplit paneRef={paneRef} />
+          <>
+            <WorkbenchHubFilterBar />
+            <WorkbenchHubList />
+            <WorkbenchHubPane paneRef={paneRef} />
+          </>
         ) : (
           <>
             <WorkbenchFilterBar />

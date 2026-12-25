@@ -211,16 +211,14 @@ void test("countUnifiedInboxItems deduplicates thread notifications against unif
         targetTitle: "Ask",
         href: "/?inbox=1&thread=th-ask-1",
         anchorType: "external",
-        revision: 1,
         options: [{ id: "a", label: "Yes" }],
         state: "unread",
-        createdAt: ts,
         updatedAt: ts,
         messages: [
           {
             id: "m1",
             author: "agent",
-            text: "Ship?",
+            markdown: "Ship?",
             attachments: [],
             createdAt: ts,
           },
@@ -233,10 +231,8 @@ void test("countUnifiedInboxItems deduplicates thread notifications against unif
         targetTitle: "Pair",
         href: "/s/pair-1/p/overview#thread=th-local-1",
         anchorType: "text",
-        revision: 1,
         options: [],
         state: "unread",
-        createdAt: ts,
         updatedAt: ts,
         messages: [],
       },
@@ -485,10 +481,8 @@ void test("reduceWorkbenchState owns tab, scope, sticky keys, drafts, replies, a
   state = reduceWorkbenchState(state, {
     type: "select_item",
     key: "thread:art-1:t-1",
-    focusZone: "pane",
   });
   assert.equal(state.selectedKey, "thread:art-1:t-1");
-  assert.equal(state.focusZone, "pane");
   assert.equal(state.stickyKeys.has("thread:art-1:t-1"), true);
 
   // Per-item draft and pending reply lifecycle.
@@ -543,7 +537,6 @@ function makeThreadItem(id: string): WorkbenchThreadItem {
     targetId: "art-1",
     isLocal: true,
     isExternal: false,
-    isAsk: false,
     isOnCurrentRoute: true,
     anchorRoute: "/",
     title: `Thread ${id}`,
@@ -552,14 +545,11 @@ function makeThreadItem(id: string): WorkbenchThreadItem {
     sourceLabel: null,
     sourceHref: null,
     anchorQuote: null,
-    canLocateOnPage: true,
     options: [],
     messages: [],
     unread: true,
     resolved: false,
     isPinned: false,
-    pinDocId: `thread:art-1:${id}`,
-    revision: 1,
     updatedAt: ts,
   };
 }
