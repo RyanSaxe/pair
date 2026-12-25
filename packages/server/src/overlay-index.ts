@@ -123,9 +123,9 @@ function summarizeDrafts(
 
 function countTargetActivity(
   store: PairStore,
-  targetId: string,
-  liveness: "live" | "offline" | "archived",
+  target: Pick<Artifact | Collection, "id" | "archived" | "scratch" | "lease">,
 ): {
+  readonly liveness: "live" | "offline" | "archived";
   readonly unreadCount: number;
   readonly openThreadCount: number;
   readonly draftCount: number;
@@ -134,11 +134,21 @@ function countTargetActivity(
   readonly recentThreads: ArtifactIndexThreadSummary[];
   readonly drafts: ArtifactIndexDraftSummary[];
 } {
-  const sidecar = readOverlaySidecar(store, targetId);
-  const threads = store.listThreads(targetId);
-  const activity = extractLiveRunActivity(sidecar, liveness);
+  const sidecar = readOverlaySidecar(store, target.id);
+  const threads = store.listThreads(target.id);
   const unsent = sidecar.notes.filter((n) => !n.submittedIn);
+  const hasActiveReviewerState =
+    unsent.length > 0 ||
+    threads.some((t) => t.state === "unread" || t.state === "replying");
+  const liveness = deriveLiveness({
+    archived: target.archived,
+    scratch: target.scratch,
+    hasActiveReviewerState,
+    lease: target.lease,
+  });
+  const activity = extractLiveRunActivity(sidecar, liveness);
   return {
+    liveness,
     unreadCount: threads.filter((t) => t.state === "unread").length,
     openThreadCount: threads.filter((t) => t.state !== "resolved").length,
     draftCount: unsent.length,
@@ -165,11 +175,7 @@ function buildCollectionIndexEntry(
   collection: Collection,
   resolveKindLabel?: (providerId: string) => string | undefined,
 ): ArtifactIndexEntry {
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
-  const meta = countTargetActivity(store, collection.id, liveness);
+  const meta = countTargetActivity(store, collection);
   const publishedPages = collection.pages.filter(
     (page) => page.status === "published",
   );
@@ -200,7 +206,11 @@ function buildCollectionIndexEntry(
     draftCount: meta.draftCount,
     openThreadCount: meta.openThreadCount,
     archived: collection.archived,
-    liveness,
+    ...(collection.scratch ? { scratch: true } : {}),
+    ...(collection.parentTargetId
+      ? { parentTargetId: collection.parentTargetId }
+      : {}),
+    liveness: meta.liveness,
     kindLabel: formatProviderKindLabel(collection.providerId, resolveKindLabel),
     targetKind: "collection",
   };
@@ -212,11 +222,7 @@ function buildArtifactIndexEntry(
   store: PairStore,
   artifact: Artifact,
 ): ArtifactIndexEntry {
-  const liveness = deriveLiveness({
-    archived: artifact.archived,
-    lease: artifact.lease,
-  });
-  const meta = countTargetActivity(store, artifact.id, liveness);
+  const meta = countTargetActivity(store, artifact);
   const latestSummary = collapseExcerpt(artifact.revisions.at(-1)?.summary);
   const entry: ArtifactIndexEntry = {
     artifactId: artifact.id,
@@ -229,7 +235,11 @@ function buildArtifactIndexEntry(
     draftCount: meta.draftCount,
     openThreadCount: meta.openThreadCount,
     archived: artifact.archived,
-    liveness,
+    ...(artifact.scratch ? { scratch: true } : {}),
+    ...(artifact.parentTargetId
+      ? { parentTargetId: artifact.parentTargetId }
+      : {}),
+    liveness: meta.liveness,
     kindLabel: formatArtifactKindLabel(artifact.kind),
     targetKind: "artifact",
   };

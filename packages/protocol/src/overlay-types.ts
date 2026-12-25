@@ -129,6 +129,8 @@ export interface ArtifactIndexEntry {
   unreadCount: number;
   draftCount: number;
   archived?: boolean;
+  scratch?: boolean;
+  parentTargetId?: string;
   kindLabel?: string;
   targetKind?: "artifact" | "collection";
   liveness?: "live" | "offline" | "archived";

@@ -3,6 +3,7 @@ import {
   ArtifactKindSchema,
   NamespaceSchema,
   NotificationCategorySchema,
+  NotificationMetaShape,
   OriginRelativeHrefSchema,
 } from "@ryansaxe/pair-protocol";
 import type { AgentLease, Collection } from "@ryansaxe/pair-protocol";
@@ -250,6 +251,8 @@ export const PairProposalSchema = z.object({
   savedDraft: z.boolean().default(false),
   images: z.array(PairProposalImageSchema).default([]),
   startedWords: z.string().optional(),
+  result: z.string().optional(),
+  threadId: z.string().min(1).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -266,6 +269,7 @@ export const PairProgressEntrySchema = z.object({
 export type PairProgressEntry = z.infer<typeof PairProgressEntrySchema>;
 
 export const PairSessionNotificationSchema = z.object({
+  ...NotificationMetaShape,
   id: z.string().min(1),
   title: z.string().min(1),
   summary: z.string().min(1),
@@ -308,6 +312,8 @@ export const PairSessionSchema = z.object({
   round: z.number().int().positive(),
   phase: SessionPhaseSchema.default("iterate"),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
   agreed: PairAgreedSchema,
   rounds: z.array(PairRoundSchema).min(1),
@@ -368,6 +374,8 @@ export const CreateSessionInputSchema = z.object({
   round: z.number().int().positive().default(1),
   phase: SessionPhaseSchema.default("iterate"),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
   agreed: CreateAgreedInputSchema.optional(),
   pages: z.array(UpsertPageInputSchema).default([]),
@@ -393,6 +401,8 @@ export const CreateProposalInputSchema = z.object({
   recommend: PairProposalRecommendSchema.default("here"),
   planItFirst: z.boolean().default(false),
   state: PairProposalStateSchema.default("open"),
+  result: z.string().optional(),
+  threadId: z.string().min(1).optional(),
 });
 export type CreateProposalInput = z.input<typeof CreateProposalInputSchema>;
 
@@ -404,6 +414,8 @@ export const UpsertProposalInputSchema = z.object({
   recommend: PairProposalRecommendSchema.optional(),
   planItFirst: z.boolean().optional(),
   state: PairProposalStateSchema.optional(),
+  result: z.string().optional(),
+  threadId: z.string().min(1).optional(),
 });
 export type UpsertProposalInput = z.input<typeof UpsertProposalInputSchema>;
 
@@ -479,6 +491,8 @@ export function composeSession(
     namespace: collection.namespace,
     round: collection.round,
     archived: collection.archived,
+    scratch: collection.scratch,
+    parentTargetId: collection.parentTargetId,
     lease: collection.lease,
     createdAt: collection.createdAt,
     updatedAt: collection.updatedAt,
@@ -492,6 +506,8 @@ export interface PairSessionSummary {
   readonly round: number;
   readonly phase: SessionPhase;
   readonly archived: boolean;
+  readonly scratch?: boolean;
+  readonly parentTargetId?: string;
   readonly lease: AgentLease | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -511,6 +527,10 @@ export function toSessionSummary(collection: Collection): PairSessionSummary {
     round: collection.round,
     phase: parsePhaseFromMetadata(collection.metadata),
     archived: collection.archived,
+    ...(collection.scratch ? { scratch: true } : {}),
+    ...(collection.parentTargetId
+      ? { parentTargetId: collection.parentTargetId }
+      : {}),
     lease: collection.lease,
     createdAt: collection.createdAt,
     updatedAt: collection.updatedAt,

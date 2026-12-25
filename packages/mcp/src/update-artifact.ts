@@ -1,6 +1,13 @@
-import { deriveLiveness } from "@ryansaxe/pair-protocol";
-import type { Artifact, Collection } from "@ryansaxe/pair-protocol";
-import { updateTargetStatus } from "@ryansaxe/pair-server";
+import type {
+  Artifact,
+  Collection,
+  LivenessState,
+} from "@ryansaxe/pair-protocol";
+import {
+  archiveTargetWithCascade,
+  deriveTargetLiveness,
+  updateTargetStatus,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
@@ -35,9 +42,12 @@ function resolveUpdatableArtifact(
     if (match) existing = hub.store.getArtifact(match.artifactId);
   }
   if (!existing) throw new Error(`Artifact "${input.id}" not found.`);
-  if (existing.kind === "url") {
+  if (
+    existing.kind === "url" &&
+    (input.content !== undefined || input.data !== undefined)
+  ) {
     throw new Error(
-      `Cannot update artifact "${existing.id}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
+      `Cannot update artifact "${existing.id}" content or data because it is a live URL proxy (kind: "url") created by attach_url. Pass archived to archive or restore it.`,
     );
   }
   return existing;
@@ -63,10 +73,7 @@ function writeArtifactRevisionAndBroadcast(options: {
   if (!hub.store.isPluginManagedPageArtifact(added.id)) {
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(added));
   }
-  const liveness = deriveLiveness({
-    archived: added.archived,
-    lease: added.lease,
-  });
+  const liveness = deriveTargetLiveness(hub.store, added);
   hub.sse.broadcast("artifact:updated", {
     artifact: added,
     revision: added.revisions[added.revisions.length - 1],
@@ -105,9 +112,18 @@ function formatUpdateArtifactResult(options: {
   readonly takenOverFrom?: string;
   readonly warnings: readonly string[];
   readonly dataOnly?: boolean;
+  readonly liveness?: LivenessState;
 }): UpdateArtifactResult {
-  const { handlerOptions, leases, updated, urls, linked, warnings, dataOnly } =
-    options;
+  const {
+    handlerOptions,
+    leases,
+    updated,
+    urls,
+    linked,
+    warnings,
+    dataOnly,
+    liveness,
+  } = options;
   const latest = updated.revisions[updated.revisions.length - 1];
   return {
     id: updated.id,
@@ -126,12 +142,41 @@ function formatUpdateArtifactResult(options: {
       : {}),
     createdAt: latest?.createdAt ?? updated.updatedAt,
     ...(dataOnly ? { updatedAt: updated.updatedAt, dataOnly: true } : {}),
+    archived: updated.archived,
+    ...(liveness ? { liveness } : {}),
     ...(linked
       ? { collectionId: linked.collectionId, pageId: linked.pageId }
       : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...formatWakeResultFields(leases, options.takenOverFrom),
   };
+}
+
+async function runArchiveOnlyArtifactUpdate(options: {
+  readonly handlerOptions: CreateToolHandlersOptions;
+  readonly leases: LeaseSessionManager;
+  readonly existing: Artifact;
+  readonly archived: boolean;
+  readonly title?: string;
+}): Promise<UpdateArtifactResult> {
+  const { handlerOptions, leases, existing, archived, title } = options;
+  const { hub } = handlerOptions;
+  if (title !== undefined) {
+    hub.store.updateArtifact(existing.id, { title });
+  }
+  await archiveTargetWithCascade(hub, existing.id, archived);
+  const claim = archived ? undefined : leases.claimTarget(existing.id);
+  const updated = hub.store.getArtifact(existing.id) ?? existing;
+  const liveness = deriveTargetLiveness(hub.store, updated);
+  return formatUpdateArtifactResult({
+    handlerOptions,
+    leases,
+    updated,
+    urls: buildArtifactUrls(handlerOptions, updated.id),
+    takenOverFrom: claim?.takenOverFrom,
+    warnings: [],
+    liveness,
+  });
 }
 
 function runDataOnlyArtifactUpdate(options: {
@@ -283,28 +328,49 @@ export function buildUpdateArtifactHandler(
         collectionId: input.collectionId,
         pageId: input.pageId,
       });
-      if (input.content === undefined) {
-        if (input.data === undefined) {
+      if (input.content === undefined && input.data === undefined) {
+        if (input.archived === undefined) {
           throw new Error(
-            'update_artifact requires at least one of "content" or "data".',
+            'update_artifact requires at least one of "content", "data", or "archived".',
           );
         }
-        return runDataOnlyArtifactUpdate({
+        return runArchiveOnlyArtifactUpdate({
           handlerOptions: options,
           leases,
           existing,
-          linked,
-          data: input.data,
+          archived: input.archived,
+          title: input.title,
         });
       }
-      return runContentArtifactUpdate({
-        handlerOptions: options,
-        leases,
-        existing,
-        linked,
-        content: input.content,
-        input,
-      });
+      const res =
+        input.content === undefined
+          ? runDataOnlyArtifactUpdate({
+              handlerOptions: options,
+              leases,
+              existing,
+              linked,
+              data: input.data,
+            })
+          : await runContentArtifactUpdate({
+              handlerOptions: options,
+              leases,
+              existing,
+              linked,
+              content: input.content,
+              input,
+            });
+      if (input.archived !== undefined) {
+        await archiveTargetWithCascade(hub, existing.id, input.archived);
+        const refreshed = hub.store.getArtifact(existing.id);
+        return {
+          ...res,
+          archived: refreshed?.archived ?? input.archived,
+          ...(refreshed
+            ? { liveness: deriveTargetLiveness(hub.store, refreshed) }
+            : {}),
+        };
+      }
+      return res;
     },
   });
 }

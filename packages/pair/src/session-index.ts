@@ -22,9 +22,11 @@ import type {
 function searchTier(session: PairSession): SearchTier {
   const liveness = deriveLiveness({
     archived: session.archived,
+    scratch: session.scratch,
     lease: session.lease,
   });
-  return liveness === "live" || liveness === "archived" ? liveness : "recent";
+  if (liveness === "live") return session.scratch ? "recent" : "live";
+  return liveness === "archived" ? "archived" : "recent";
 }
 
 function joinParts(parts: readonly (string | undefined)[]): string {
@@ -165,6 +167,16 @@ function indexPages(
   }
 }
 
+function indexNotificationIds(
+  indexDb: PairIndexDb,
+  session: PairSession,
+  ids: readonly string[] | undefined,
+): void {
+  for (const id of ids ?? []) {
+    indexNotification(indexDb, session, id);
+  }
+}
+
 export function indexSessionScope(options: {
   readonly indexDb: PairIndexDb;
   readonly pairStore: PairStore;
@@ -187,18 +199,21 @@ export function indexSessionScope(options: {
         session,
         pages.filter((page) => page.id === scope.pageId),
       );
+      indexNotificationIds(indexDb, session, scope.notificationIds);
       return;
     case "work":
       indexWork(indexDb, session);
-      indexNotification(indexDb, session, scope.notificationId);
+      indexNotificationIds(indexDb, session, scope.notificationIds);
       return;
     case "full":
       indexDb.upsertDocument(buildAgreedDoc(session));
       indexPages(indexDb, session, pages);
       indexWork(indexDb, session);
-      for (const { id } of session.notifications) {
-        indexNotification(indexDb, session, id);
-      }
+      indexNotificationIds(
+        indexDb,
+        session,
+        session.notifications.map((n) => n.id),
+      );
       return;
     default:
   }

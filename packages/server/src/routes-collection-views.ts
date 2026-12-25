@@ -1,10 +1,11 @@
-import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Collection, LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
   OverlayOutlinePage,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { deriveTargetLiveness } from "./archive-targets.ts";
 import { formatOverlayThemeCss, renderArtifactHtml } from "./html.ts";
 import {
   buildOverlayInjectionHtml,
@@ -127,10 +128,7 @@ async function renderEmptyCollectionHtml(
 <p>No pages published yet.</p>
 </main>`;
   const theme = ctx.getConfig().theme;
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
+  const liveness = deriveTargetLiveness(ctx.store, collection);
   const baseOverlayConfig: OverlayConfig = {
     artifactId: collection.id,
     title: collection.title,
@@ -194,10 +192,7 @@ function buildCollectionPageOverlayConfig(options: {
   >;
 }): Promise<OverlayConfig> {
   const { ctx, collection, pageId, read } = options;
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
+  const liveness = deriveTargetLiveness(ctx.store, collection);
   const outline = buildCollectionOutline({
     ctx,
     collection,

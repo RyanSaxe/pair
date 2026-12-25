@@ -36,6 +36,8 @@ export const CreateArtifactInputSchema = z.object({
   namespace: NamespaceSchema.optional(),
   upstreamUrl: z.string().url().optional(),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
 });
 export type CreateArtifactInput = z.input<typeof CreateArtifactInputSchema>;
@@ -56,6 +58,8 @@ export const UpdateArtifactInputSchema = z.object({
   namespace: NamespaceSchema.optional(),
   upstreamUrl: z.string().url().optional(),
   archived: z.boolean().optional(),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().optional(),
 });
 export type UpdateArtifactInput = z.input<typeof UpdateArtifactInputSchema>;
@@ -69,6 +73,8 @@ export const CreateCollectionInputSchema = z.object({
   round: z.number().int().positive().default(1),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
   pages: z.array(CollectionPageSchema).default([]),
 });
@@ -81,6 +87,8 @@ export const UpdateCollectionInputSchema = z.object({
   round: z.number().int().positive().optional(),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().optional(),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().optional(),
   pages: z.array(CollectionPageSchema).optional(),
   preserveContentUpdatedAt: z.boolean().optional(),
@@ -135,6 +143,7 @@ export const CreateFeedbackInputSchema = z
     id: z.string().min(1).optional(),
     revision: z.number().int().positive().default(1),
     intent: z.string().min(1).optional(),
+    groupKey: z.string().min(1).optional(),
     summary: z.string().optional(),
     everythingElseLooksGood: z.boolean().default(false),
     threads: FeedbackBatchSchema.shape.threads,
@@ -182,7 +191,9 @@ export function isLeaseOnlyArtifactPatch(
     patch.title === undefined &&
     patch.namespace === undefined &&
     patch.upstreamUrl === undefined &&
-    patch.archived === undefined
+    patch.archived === undefined &&
+    patch.scratch === undefined &&
+    patch.parentTargetId === undefined
   );
 }
 
@@ -197,6 +208,8 @@ export function isLeaseOnlyCollectionPatch(
     patch.round === undefined &&
     patch.metadata === undefined &&
     patch.archived === undefined &&
+    patch.scratch === undefined &&
+    patch.parentTargetId === undefined &&
     patch.pages === undefined
   );
 }
@@ -231,6 +244,8 @@ export function mergeCollectionUpdate(
     "round",
     "metadata",
     "archived",
+    "scratch",
+    "parentTargetId",
     "lease",
     "pages",
   ] as const) {

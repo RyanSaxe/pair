@@ -6,6 +6,8 @@ import type {
   PluginCollectionPageInput,
   PluginCollectionPageResult,
   PluginCreateCollectionInput,
+  PluginFeedbackReplyNotificationDecision,
+  PluginFeedbackReplyNotificationInput,
   PluginFeedbackSubmittedInput,
   PluginSnapshotQueryInput,
   PluginUpdateCollectionInput,
@@ -30,7 +32,7 @@ import type {
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
-  announceLatestProposal,
+  broadcastNotificationDiff,
   closeCompletedProposalRuns,
   dispatchRoutes,
   emitMutation,
@@ -127,6 +129,7 @@ export function createPairPlugin(
     tsxCompiler:
       options.tsxCompiler ?? new TsxCompiler({ configDir: options.configDir }),
     pairStore: options.store ?? null,
+    indexDb: options.indexDb ?? null,
     sse: options.sse ?? null,
     getTheme: () => options.getConfig?.().theme,
     getOverlayPrefs: () => options.getConfig?.().overlay,
@@ -147,6 +150,7 @@ export function createPairPlugin(
       indexDb: server.indexDb,
     });
     state.pairStore = server.store;
+    state.indexDb = server.indexDb;
     state.sse = server.sse;
     state.tsxCompiler = server.tsxCompiler;
     state.getTheme = () => server.getConfig().theme;
@@ -172,10 +176,12 @@ export function createPairPlugin(
   const collectionDeps = {
     sessions,
     getPairStore: () => state.pairStore,
-    onMutate: (kind: PairMutationKind, session: PairSession) => {
-      emitMutation(state, kind, session);
-      if (kind === "proposal:created") announceLatestProposal(state, session);
-    },
+    onMutate: (kind: PairMutationKind, session: PairSession) =>
+      emitMutation(state, kind, session),
+    syncNotifications: (
+      before: PairSession | null | undefined,
+      after: PairSession,
+    ) => broadcastNotificationDiff(state, before, after),
     closeProposalRuns: (
       sessionId: string,
       proposals: readonly PairProposal[],
@@ -218,6 +224,7 @@ export function createPairPlugin(
       handlePairValidateSubmission(collectionDeps, input),
     onFeedbackSubmitted: (input) =>
       handlePairFeedbackSubmitted(collectionDeps, input),
+    shouldNotifyFeedbackReply: resolvePairFeedbackReplyNotification,
     afterTool(event) {
       const session = sessions.getSession(event.targetId, {
         includeContent: false,
@@ -254,6 +261,10 @@ interface PairCollectionHookDeps {
   readonly sessions: PairSessionStore;
   readonly getPairStore: () => PairStore | null;
   readonly onMutate: (kind: PairMutationKind, session: PairSession) => void;
+  readonly syncNotifications: (
+    before: PairSession | null | undefined,
+    after: PairSession,
+  ) => void;
   readonly closeProposalRuns: (
     sessionId: string,
     proposals: readonly PairProposal[],
@@ -317,7 +328,8 @@ function upsertProposals(
   let latest = session;
   const completed: PairProposal[] = [];
   for (const proposal of proposals) {
-    const existed = latest.proposals.some((p) => p.id === proposal.id);
+    const before = latest;
+    const existed = before.proposals.some((p) => p.id === proposal.id);
     const result = deps.sessions.upsertProposal(session.id, proposal);
     latest = result.session;
     if (
@@ -327,6 +339,7 @@ function upsertProposals(
       completed.push(result.proposal);
     }
     deps.onMutate(existed ? "proposal:updated" : "proposal:created", latest);
+    deps.syncNotifications(before, latest);
   }
   if (completed.length > 0) deps.closeProposalRuns(session.id, completed);
   return latest;
@@ -380,6 +393,8 @@ function handlePairCreateCollection(
     namespace: input.namespace,
     round,
     phase,
+    scratch: input.scratch,
+    parentTargetId: input.parentTargetId,
     lease: input.lease,
     agreed: meta.agreed && {
       task: meta.agreed.task ?? undefined,
@@ -395,11 +410,29 @@ function handlePairCreateCollection(
 function applyMeta(
   deps: PairCollectionHookDeps,
   session: PairSession,
-  { title, archived, lease }: PluginUpdateCollectionInput,
+  {
+    title,
+    archived,
+    scratch,
+    parentTargetId,
+    lease,
+  }: PluginUpdateCollectionInput,
 ): PairSession {
-  return title === undefined && archived === undefined && lease === undefined
+  const unchanged =
+    title === undefined &&
+    archived === undefined &&
+    scratch === undefined &&
+    parentTargetId === undefined &&
+    lease === undefined;
+  return unchanged
     ? session
-    : deps.sessions.updateSessionMeta(session.id, { title, archived, lease });
+    : deps.sessions.updateSessionMeta(session.id, {
+        title,
+        archived,
+        scratch,
+        parentTargetId,
+        lease,
+      });
 }
 
 function applyPages(
@@ -413,6 +446,7 @@ function applyPages(
       pages: pages?.map((page) => toUpsertPageInput(page)),
     });
     deps.onMutate("round:created", next);
+    deps.syncNotifications(session, next);
     return next;
   }
   if (!pages) return session;
@@ -422,6 +456,7 @@ function applyPages(
       pages: pages.map((page) => toUpsertPageInput(page, round)),
     });
     deps.onMutate("page:upserted", latest);
+    deps.syncNotifications(session, latest);
     return latest;
   }
   let latest = session;
@@ -432,6 +467,7 @@ function applyPages(
     );
   }
   deps.onMutate("page:upserted", latest);
+  deps.syncNotifications(session, latest);
   return latest;
 }
 
@@ -480,6 +516,40 @@ const WORK_ONLY_SUBMISSION_INTENTS = new Set([
   "start-proposal",
   "decline-proposal",
 ]);
+
+function extractAnswerLead(rawText: string | undefined): string | undefined {
+  const firstLine = (rawText ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return undefined;
+  const sentence = /^(.+?[.!?])(?:\s|$)/.exec(firstLine)?.[1] ?? firstLine;
+  const collapsed = sentence.replace(/\s+/g, " ").trim();
+  return collapsed.length <= 60
+    ? collapsed
+    : `${collapsed.slice(0, 59).trimEnd()}…`;
+}
+
+/**
+ * Silences plumbing reply notifications for work decisions, acknowledgements,
+ * and round updates (which "Round N is ready" already announces).
+ */
+function resolvePairFeedbackReplyNotification(
+  input: PluginFeedbackReplyNotificationInput,
+): PluginFeedbackReplyNotificationDecision {
+  const intent = input.batch.intent;
+  if (intent && WORK_ONLY_SUBMISSION_INTENTS.has(intent)) {
+    return { notify: false };
+  }
+  if (input.outcome !== "answered") {
+    return { notify: false };
+  }
+  return {
+    notify: true,
+    title: extractAnswerLead(input.text ?? input.summary),
+    groupKey: input.batch.groupKey,
+  };
+}
 
 function handlePairValidateSubmission(
   deps: PairCollectionHookDeps,
@@ -559,6 +629,7 @@ function handlePairUpsertCollectionPage(
     artifactId: input.artifactId,
   });
   deps.onMutate("page:upserted", updated);
+  deps.syncNotifications(existing, updated);
   const page = updated.rounds
     .find((r) => r.number === (input.round ?? updated.round))
     ?.pages.find((p) => p.id === pageId);

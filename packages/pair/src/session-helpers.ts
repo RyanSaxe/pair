@@ -9,11 +9,14 @@ import type { PairStore } from "@ryansaxe/pair-server";
 import { renderAgreedCard } from "./cards/pair-cards.ts";
 import { scanOpenDecisions } from "./decision-scan.ts";
 import {
+  CreateAgreedInputSchema,
   PairPageSchema,
+  PairRoundSchema,
   PlanBundleSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
 import type {
+  CreateAgreedInput,
   PairAgreed,
   PairPage,
   PairPageStatus,
@@ -26,6 +29,137 @@ import type {
   SessionPhase,
   UpsertPageInput,
 } from "./session-types.ts";
+
+const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export function assertSafeSessionId(raw: string, label: string): string {
+  if (!SAFE_ID_RE.test(raw)) throw new Error(`Invalid ${label}: "${raw}".`);
+  return raw;
+}
+
+export function findLatestRound(session: PairSession): PairRound | null {
+  return (
+    session.rounds.find((r) => r.number === session.round) ??
+    session.rounds.at(-1) ??
+    null
+  );
+}
+
+export function findFallbackRoundForPage(
+  session: PairSession,
+  pageId: string,
+): PairRound | null {
+  const newestFirst = session.rounds.toSorted((a, b) => b.number - a.number);
+  return (
+    newestFirst.find((round) => round.pages.some((p) => p.id === pageId)) ??
+    null
+  );
+}
+
+export function findLatestRoundWithPage(
+  session: PairSession,
+  pageId: string,
+): PairRound | null {
+  const latest = findLatestRound(session);
+  if (latest?.pages.some((p) => p.id === pageId)) return latest;
+  return findFallbackRoundForPage(session, pageId) ?? latest;
+}
+
+export function createValidatedPage(
+  input: UpsertPageInput,
+  timestamp: string,
+  existing?: PairPage,
+): PairPage {
+  const safeId = assertSafeSessionId(input.id, "pageId");
+  return buildPageFromInput({ input, safeId, timestamp, existing });
+}
+
+export function createRoundRecord(options: {
+  readonly number: number;
+  readonly phase: SessionPhase;
+  readonly label?: string;
+  readonly pages: readonly PairPage[];
+  readonly agreed: PairAgreed;
+  readonly timestamp: string;
+}): PairRound {
+  const { timestamp, pages } = options;
+  return PairRoundSchema.parse({
+    number: options.number,
+    phase: options.phase,
+    label: options.label ?? "Latest",
+    pages,
+    agreed: structuredClone(options.agreed),
+    ...buildRoundTimestamps(pages, timestamp),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+}
+
+export function buildAgreedRecord(
+  input: CreateAgreedInput,
+  timestamp: string,
+): PairAgreed {
+  const parsed = CreateAgreedInputSchema.parse(input);
+  return {
+    ...(parsed.task ? { task: parsed.task } : {}),
+    items: parsed.items,
+    updatedAt: timestamp,
+  };
+}
+
+export function freezePreviousRound(
+  session: PairSession,
+  nextRoundNum: number,
+  snapshotInputs: Record<string, unknown> | undefined,
+): PairRound[] {
+  if (snapshotInputs === undefined || nextRoundNum <= session.round) {
+    return session.rounds;
+  }
+  const out: PairRound[] = [];
+  for (const round of session.rounds) {
+    out.push(
+      round.number === session.round && round.snapshotInputs === undefined
+        ? { ...round, snapshotInputs: { ...snapshotInputs } }
+        : round,
+    );
+  }
+  return out;
+}
+
+export function updateRoundWithPage(
+  round: PairRound,
+  input: UpsertPageInput,
+  timestamp: string,
+): PairRound {
+  const existing = round.pages.find((p) => p.id === input.id);
+  const page = createValidatedPage(input, timestamp, existing);
+  const pages = existing
+    ? round.pages.map((p) => (p.id === page.id ? page : p))
+    : [...round.pages, page];
+  return PairRoundSchema.parse({
+    ...round,
+    phase: input.phase ?? round.phase,
+    pages,
+    completedAt: undefined,
+    ...buildRoundTimestamps(pages, timestamp, round),
+    updatedAt: timestamp,
+  });
+}
+
+/** Updates the target round in place, or appends it when it does not exist. */
+export function upsertRoundInList(
+  rounds: readonly PairRound[],
+  number: number,
+  change: {
+    readonly update: (round: PairRound) => PairRound;
+    readonly create: () => PairRound;
+  },
+): PairRound[] {
+  const next = rounds.some((r) => r.number === number)
+    ? rounds.map((r) => (r.number === number ? change.update(r) : r))
+    : [...rounds, change.create()];
+  return normalizeLatestRoundLabels(next);
+}
 
 export function toIndexableKind(kind: ArtifactKind): "html" | "tsx" {
   return kind === "tsx" ? "tsx" : "html";

@@ -1,17 +1,10 @@
-import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  NotificationItemSchema,
-  deriveLiveness,
-  resolveNamespace,
-  resolveThemePalettes,
-} from "@ryansaxe/pair-protocol";
+import { deriveLiveness, resolveThemePalettes } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
+  Collection,
   LivenessState,
-  NotificationCategory,
   NotificationItem,
-  Thread,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import type { ShikiHighlightService } from "./compiler/highlight.ts";
@@ -44,7 +37,13 @@ import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
-import { listEnrichedThreads, resolveThreadMeta } from "./thread-meta.ts";
+import { listEnrichedThreads } from "./thread-meta.ts";
+
+export {
+  createTargetNotification,
+  type CreateTargetNotificationOptions,
+  type TargetNotificationHub,
+} from "./stopped-run-notifications.ts";
 
 export interface HubRpcRequest {
   readonly method: string;
@@ -134,109 +133,20 @@ export function decodeSegment(raw: string): string {
 export async function computeArtifactLiveness(
   artifact: Artifact,
   upstreamTimeoutMs?: number,
+  options?: { readonly hasActiveReviewerState?: boolean },
 ): Promise<LivenessState> {
   if (artifact.archived) return "archived";
-  if (artifact.kind === "url" && artifact.upstreamUrl) {
-    const upstreamReachable = await checkUpstreamReachable(
-      artifact.upstreamUrl,
-      upstreamTimeoutMs,
-    );
-    return deriveLiveness({
-      archived: artifact.archived,
-      lease: artifact.lease,
-      upstreamReachable,
-    });
-  }
+  const upstreamReachable =
+    artifact.kind === "url" && artifact.upstreamUrl
+      ? await checkUpstreamReachable(artifact.upstreamUrl, upstreamTimeoutMs)
+      : undefined;
   return deriveLiveness({
     archived: artifact.archived,
+    scratch: artifact.scratch,
+    hasActiveReviewerState: options?.hasActiveReviewerState,
     lease: artifact.lease,
+    upstreamReachable,
   });
-}
-
-export interface TargetNotificationHub {
-  readonly store: PairStore;
-  readonly indexDb: PairIndexDb;
-  readonly sse: SseBroker;
-}
-
-function resolveTargetNotificationMeta(
-  hub: TargetNotificationHub,
-  targetId: string,
-): { baseHref: string; providerId: string; namespace: string } {
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) {
-    return {
-      baseHref: `/a/${targetId}`,
-      providerId: artifact.providerId,
-      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
-    };
-  }
-  const collection = hub.store.getCollection(targetId);
-  if (collection) {
-    return {
-      baseHref: collection.baseHref ?? `/s/${targetId}`,
-      providerId: collection.providerId,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-    };
-  }
-  return {
-    baseHref: `/a/${targetId}`,
-    providerId: "artifact",
-    namespace: "artifact",
-  };
-}
-
-export function createTargetNotification(
-  hub: TargetNotificationHub,
-  options: {
-    targetId: string;
-    title: string;
-    summary: string;
-    category: NotificationCategory;
-    fragment?: string;
-    thread?: Thread;
-    href?: string;
-    fallbackHref?: string;
-    namespace?: string;
-    providerId?: string;
-  },
-): NotificationItem {
-  let defaultHref: string;
-  let defaultFallbackHref: string;
-  let defaultProviderId: string;
-  let defaultNamespace: string;
-  if (options.thread) {
-    const meta = resolveThreadMeta(hub.store, options.thread);
-    defaultHref = meta.href;
-    defaultFallbackHref = meta.fallbackHref;
-    defaultProviderId = meta.providerId;
-    defaultNamespace = meta.namespace;
-  } else {
-    const meta = resolveTargetNotificationMeta(hub, options.targetId);
-    defaultHref = options.fragment
-      ? `${meta.baseHref}#${options.fragment}`
-      : meta.baseHref;
-    defaultFallbackHref = meta.baseHref;
-    defaultProviderId = meta.providerId;
-    defaultNamespace = meta.namespace;
-  }
-  const item = NotificationItemSchema.parse({
-    id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: options.providerId ?? defaultProviderId,
-    namespace: options.namespace ?? defaultNamespace,
-    targetId: options.targetId,
-    title: options.title,
-    summary: options.summary.trim() || options.title,
-    category: options.category,
-    href: options.href ?? defaultHref,
-    fallbackHref: options.fallbackHref ?? defaultFallbackHref,
-    unread: true,
-    createdAt: new Date().toISOString(),
-  });
-  hub.store.saveNotification(item);
-  hub.indexDb.upsertNotification(item);
-  hub.sse.broadcast("notification:created", item);
-  return item;
 }
 
 const PLUGIN_SYNC_MAX_AGE_MS = 30_000;
@@ -297,13 +207,55 @@ function readCookie(
   return null;
 }
 
+function isExcludedRootArtifact(
+  artifact: Artifact,
+  backingIds: ReadonlySet<string>,
+  prefixes: readonly string[],
+): boolean {
+  return (
+    artifact.archived ||
+    Boolean(artifact.scratch) ||
+    Boolean(artifact.parentTargetId) ||
+    backingIds.has(artifact.id) ||
+    prefixes.some((prefix) => artifact.id.startsWith(prefix))
+  );
+}
+
+function collectBackingPageIndex(collections: readonly Collection[]): {
+  readonly backingIds: Set<string>;
+  readonly prefixes: string[];
+} {
+  const backingIds = new Set<string>();
+  const prefixes: string[] = [];
+  for (const col of collections) {
+    prefixes.push(`${col.id}--`);
+    for (const page of col.pages) {
+      backingIds.add(page.artifactId);
+      backingIds.add(`${col.id}--${page.id}`);
+    }
+  }
+  return { backingIds, prefixes };
+}
+
+function isExcludedRootCollection(collection: Collection): boolean {
+  return (
+    collection.archived ||
+    Boolean(collection.scratch) ||
+    Boolean(collection.parentTargetId)
+  );
+}
+
 async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
   const targets: RootTarget[] = [];
+  const collections = ctx.store.listCollections();
+  const { backingIds, prefixes } = collectBackingPageIndex(collections);
   for (const artifact of ctx.store.listArtifacts()) {
+    if (isExcludedRootArtifact(artifact, backingIds, prefixes)) continue;
     const liveness = await computeArtifactLiveness(
       artifact,
       ctx.upstreamTimeoutMs,
     );
+    if (liveness === "archived") continue;
     targets.push({
       id: artifact.id,
       href: `/a/${encodeURIComponent(artifact.id)}`,
@@ -311,11 +263,14 @@ async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
       updatedAt: artifact.updatedAt,
     });
   }
-  for (const collection of ctx.store.listCollections()) {
+  for (const collection of collections) {
+    if (isExcludedRootCollection(collection)) continue;
     const liveness = deriveLiveness({
       archived: collection.archived,
+      scratch: collection.scratch,
       lease: collection.lease,
     });
+    if (liveness === "archived") continue;
     targets.push({
       id: collection.id,
       href: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,

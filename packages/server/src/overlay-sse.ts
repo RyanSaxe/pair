@@ -94,6 +94,7 @@ function forwardFeedbackCreatedEvent(options: {
   const batch = extractRecordField(payload, "feedback");
   const batchId = extractRecordField(batch, "id");
   if (typeof batchId !== "string") return;
+  if (extractRecordField(payload, "silent") === true) return;
   const sub = feedback.submissions.find((s) => s.id === batchId);
   if (sub?.reply) {
     writeEvent({

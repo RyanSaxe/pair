@@ -19,20 +19,30 @@ export type AgentLease = z.infer<typeof AgentLeaseSchema>;
 
 export interface DeriveLivenessInput {
   readonly archived?: boolean;
+  /** A scratch target archives itself once unheld and no unread replies or drafts remain. */
+  readonly scratch?: boolean;
+  /** True when unread threads or unsent drafts keep a released scratch target visible. */
+  readonly hasActiveReviewerState?: boolean;
   readonly lease?: AgentLease | null;
   readonly upstreamReachable?: boolean;
   readonly nowMs?: number;
 }
 
+function isLeaseHeld(
+  lease: AgentLease | null | undefined,
+  nowMs: number,
+): boolean {
+  const expiresMs = Date.parse(lease?.expiresAt ?? "");
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
+}
+
 export function deriveLiveness(input: DeriveLivenessInput): LivenessState {
   if (input.archived) return "archived";
-  if (input.upstreamReachable === false) return "offline";
-  const lease = input.lease;
-  if (!lease) return "offline";
-  const now = input.nowMs ?? Date.now();
-  const expiresMs = Date.parse(lease.expiresAt);
-  if (Number.isNaN(expiresMs) || expiresMs <= now) return "offline";
-  return "live";
+  const held = isLeaseHeld(input.lease, input.nowMs ?? Date.now());
+  if (input.scratch && !held && !input.hasActiveReviewerState) {
+    return "archived";
+  }
+  return held && input.upstreamReachable !== false ? "live" : "offline";
 }
 
 export const AnchorRectSchema = z.object({
@@ -142,6 +152,8 @@ export const FeedbackBatchSchema = z.object({
   targetId: z.string().min(1),
   revision: z.number().int().positive(),
   intent: z.string().min(1).optional(),
+  /** Optional explicit coalescing key carried onto notifications for this batch. */
+  groupKey: z.string().min(1).optional(),
   summary: z.string().optional(),
   everythingElseLooksGood: z.boolean().default(false),
   threads: z
@@ -180,6 +192,8 @@ export const ArtifactSchema = z.object({
   namespace: NamespaceSchema.optional(),
   upstreamUrl: z.string().url().optional(),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
   currentRevision: z.number().int().positive(),
   revisions: z.array(RevisionSchema).min(1),
@@ -208,9 +222,29 @@ export const CollectionSchema = z.object({
   round: z.number().int().positive(),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().default(false),
+  scratch: z.boolean().optional(),
+  parentTargetId: z.string().min(1).optional(),
   lease: AgentLeaseSchema.nullable().default(null),
   pages: z.array(CollectionPageSchema),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
 export type Collection = z.infer<typeof CollectionSchema>;
+
+export const ArchiveBatchRequestSchema = z
+  .object({
+    targetIds: z.array(z.string().min(1)).min(1).max(200),
+    archived: z.boolean(),
+    skipActive: z.boolean().optional(),
+  })
+  .strict();
+export type ArchiveBatchRequest = z.infer<typeof ArchiveBatchRequestSchema>;
+
+export const ArchiveBatchResponseSchema = z.object({
+  ok: z.literal(true),
+  archived: z.boolean(),
+  updatedIds: z.array(z.string()),
+  skippedIds: z.array(z.string()),
+  cascadedIds: z.array(z.string()),
+});
+export type ArchiveBatchResponse = z.infer<typeof ArchiveBatchResponseSchema>;

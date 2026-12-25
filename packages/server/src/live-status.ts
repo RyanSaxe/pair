@@ -11,7 +11,9 @@ import type {
   StatusLine,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { z } from "zod";
+import type { PairIndexDb } from "./index-db.ts";
 import type { SseBroker } from "./sse.ts";
+import { syncStoppedRunNotifications } from "./stopped-run-notifications.ts";
 import type { PairStore } from "./storage.ts";
 import {
   filterZombieRunningRuns,
@@ -338,48 +340,46 @@ function buildUpdatedLiveRun(options: {
   };
 }
 
-function persistAndBroadcastStatus(options: {
-  readonly deps: { readonly store: PairStore; readonly sse: SseBroker };
+function writeStatusSidecar(options: {
+  readonly store: PairStore;
   readonly targetId: string;
   readonly sidecar: OverlaySidecar;
   readonly status?: StatusLine;
   readonly runs: Record<string, LiveRun>;
 }): TargetStatusUpdateResult {
-  const { deps, targetId, sidecar, status, runs } = options;
+  const { store, targetId, sidecar, status, runs } = options;
   const { status: _prevStatus, runs: _prevRuns, ...rest } = sidecar;
-  writeOverlaySidecar(deps.store, targetId, {
+  writeOverlaySidecar(store, targetId, {
     ...rest,
     lastEventId: sidecar.lastEventId + 1,
     ...(status ? { status } : {}),
     ...(Object.keys(runs).length > 0 ? { runs } : {}),
   });
-  deps.sse.broadcast("progress:updated", {
-    targetId,
-    ...(status ? { status } : {}),
-    runs,
-  });
   return status ? { status, runs } : { runs };
 }
 
-function isStatusClearInput(
-  input: z.output<typeof TargetStatusUpdateInputSchema>,
-  trimmedText: string,
-): boolean {
-  if (input.state !== undefined) return false;
-  if (input.text === null) return true;
-  return typeof input.text === "string" && trimmedText.length === 0;
+export function broadcastTargetStatus(
+  sse: SseBroker,
+  targetId: string,
+  result: TargetStatusUpdateResult,
+): void {
+  sse.broadcast("progress:updated", {
+    targetId,
+    ...(result.status ? { status: result.status } : {}),
+    runs: result.runs,
+  });
 }
 
 function clearTargetStatus(options: {
-  readonly deps: { readonly store: PairStore; readonly sse: SseBroker };
+  readonly store: PairStore;
   readonly targetId: string;
   readonly sidecar: OverlaySidecar;
   readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
   readonly now: string;
 }): TargetStatusUpdateResult {
-  const { deps, targetId, sidecar, input, now } = options;
+  const { store, targetId, sidecar, input, now } = options;
   if (!input.runId) {
-    return persistAndBroadcastStatus({ deps, targetId, sidecar, runs: {} });
+    return writeStatusSidecar({ store, targetId, sidecar, runs: {} });
   }
   const nextRuns: Record<string, LiveRun> = { ...sidecar.runs };
   delete nextRuns[input.runId];
@@ -390,8 +390,8 @@ function clearTargetStatus(options: {
     trimmedText: "",
     now,
   });
-  return persistAndBroadcastStatus({
-    deps,
+  return writeStatusSidecar({
+    store,
     targetId,
     sidecar,
     status,
@@ -517,20 +517,29 @@ function guardUnansweredThreadDone(options: {
   };
 }
 
-export function updateTargetStatus(
-  deps: { readonly store: PairStore; readonly sse: SseBroker },
+function isStatusClearInput(
+  input: z.output<typeof TargetStatusUpdateInputSchema>,
+  trimmedText: string,
+): boolean {
+  if (input.state !== undefined) return false;
+  if (input.text === null) return true;
+  return typeof input.text === "string" && trimmedText.length === 0;
+}
+
+export function persistTargetStatus(
+  store: PairStore,
   targetId: string,
   rawInput: TargetStatusUpdateInput,
 ): TargetStatusUpdateResult {
   const parsedInput = TargetStatusUpdateInputSchema.parse(rawInput);
-  const sidecar = readOverlaySidecar(deps.store, targetId);
+  const sidecar = readOverlaySidecar(store, targetId);
   const now = new Date().toISOString();
   const rawTrimmedText =
     typeof parsedInput.text === "string" ? parsedInput.text.trim() : "";
 
   if (isStatusClearInput(parsedInput, rawTrimmedText)) {
     return clearTargetStatus({
-      deps,
+      store,
       targetId,
       sidecar,
       input: parsedInput,
@@ -540,7 +549,7 @@ export function updateTargetStatus(
 
   const runId = resolveEffectiveRunId(parsedInput);
   const { input, trimmedText, warning } = guardUnansweredThreadDone({
-    store: deps.store,
+    store,
     targetId,
     runId,
     input: parsedInput,
@@ -548,13 +557,13 @@ export function updateTargetStatus(
   });
   const nowMs = Date.parse(now);
   const currentRuns = filterZombieRunningRuns({
-    store: deps.store,
+    store,
     targetId,
     runs: sidecar.runs,
     nowMs,
   });
   const nextRun = buildUpdatedLiveRun({
-    store: deps.store,
+    store,
     targetId,
     sidecar,
     existing: currentRuns[runId],
@@ -583,12 +592,36 @@ export function updateTargetStatus(
     trimmedText,
     now,
   });
-  const persisted = persistAndBroadcastStatus({
-    deps,
+  const persisted = writeStatusSidecar({
+    store,
     targetId,
     sidecar,
     status,
     runs: nextRuns,
   });
   return warning ? { ...persisted, warning } : persisted;
+}
+
+export function updateTargetStatus(
+  deps: {
+    readonly store: PairStore;
+    readonly sse: SseBroker;
+    readonly indexDb?: PairIndexDb;
+  },
+  targetId: string,
+  rawInput: TargetStatusUpdateInput,
+): TargetStatusUpdateResult {
+  const before = deps.indexDb
+    ? readTargetLiveStatus(deps.store, targetId).runs
+    : undefined;
+  const persisted = persistTargetStatus(deps.store, targetId, rawInput);
+  broadcastTargetStatus(deps.sse, targetId, persisted);
+  if (deps.indexDb && before) {
+    syncStoppedRunNotifications(
+      { store: deps.store, indexDb: deps.indexDb, sse: deps.sse },
+      targetId,
+      { before, after: persisted.runs },
+    );
+  }
+  return persisted;
 }

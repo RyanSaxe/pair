@@ -12,6 +12,7 @@ import {
   wakeTargetWithMessage,
 } from "@ryansaxe/pair-server";
 import type {
+  PairIndexDb,
   PairStore,
   PluginRouteContext,
   SseBroker,
@@ -23,15 +24,17 @@ import {
   resolvePairPageRevision,
   resolvePairSnapshotInputs,
 } from "./page-persistence.ts";
-import { ReviewerProposalError } from "./proposal-helpers.ts";
+import { ReviewerProposalError, proposalGroupKey } from "./proposal-helpers.ts";
 import { findFallbackRoundForPage, findLatestRound } from "./round-state.ts";
 import { PlanSnapshotError, RoundAdvanceError } from "./session-helpers.ts";
+import { toNotificationItem } from "./session-index.ts";
 import type { PairSessionStore } from "./session-store.ts";
 import type {
   PairPage,
   PairProposal,
   PairRound,
   PairSession,
+  PairSessionNotification,
 } from "./session-types.ts";
 import { roundRoute } from "./shared/routes.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
@@ -59,6 +62,7 @@ export interface PluginState {
   env?: NodeJS.ProcessEnv;
   tsxCompiler: TsxCompiler;
   pairStore: PairStore | null;
+  indexDb: PairIndexDb | null;
   sse: SseBroker | null;
   getTheme: () => Partial<ThemeConfig> | undefined;
   getOverlayPrefs: () => OverlayConfig["overlayPrefs"];
@@ -79,14 +83,40 @@ export function emitMutation(
   state.onMutate?.({ kind, session });
 }
 
-export function announceLatestProposal(
+function isNotificationLive(notif: PairSessionNotification): boolean {
+  return notif.attention === "review" || notif.unread;
+}
+
+function didReviewTextChange(
+  prev: PairSessionNotification,
+  next: PairSessionNotification,
+): boolean {
+  return (
+    !prev.unread &&
+    next.attention === "review" &&
+    (prev.title !== next.title || prev.summary !== next.summary)
+  );
+}
+
+/** Broadcasts any notifications created, refreshed, or settled by a transition. */
+export function broadcastNotificationDiff(
   state: PluginState,
-  session: PairSession,
+  before: PairSession | null | undefined,
+  after: PairSession,
 ): void {
-  const latest = state.sessions
-    .buildSessionNotifications(session)
-    .find((item) => item.category === "proposal" && item.unread);
-  if (latest) state.sse?.broadcast("notification:created", latest);
+  const { sse } = state;
+  if (!sse) return;
+  const prevById = new Map(
+    (before?.notifications ?? []).map((item) => [item.id, item]),
+  );
+  for (const next of after.notifications) {
+    const prev = prevById.get(next.id);
+    if (!prev || didReviewTextChange(prev, next)) {
+      sse.broadcast("notification:created", toNotificationItem(after, next));
+    } else if (isNotificationLive(prev) && !isNotificationLive(next)) {
+      sse.broadcast("notification:read", { id: next.id, targetId: after.id });
+    }
+  }
 }
 
 function statusForMessage(message: string): number {
@@ -373,20 +403,26 @@ function formatProposalDecisionSummary(
 
 function closeActiveProposalRunIds(options: {
   readonly pairStore: PairStore;
+  readonly indexDb: PairIndexDb | null;
   readonly sse: SseBroker;
   readonly sessionId: string;
   readonly proposal: PairProposal;
 }): void {
-  const { pairStore, sse, sessionId, proposal } = options;
+  const { pairStore, indexDb, sse, sessionId, proposal } = options;
   const runs = readOverlaySidecar(pairStore, sessionId).runs ?? {};
   const text = proposal.state === "declined" ? "Declined" : "Done";
   for (const runId of [`work:${proposal.id}`, proposal.id]) {
-    if (runs[runId]?.state === "running") {
-      updateTargetStatus({ store: pairStore, sse }, sessionId, {
-        runId,
-        state: "done",
-        text,
-      });
+    const runState = runs[runId]?.state;
+    if (runState === "running" || runState === "error") {
+      updateTargetStatus(
+        { store: pairStore, sse, ...(indexDb ? { indexDb } : {}) },
+        sessionId,
+        {
+          runId,
+          state: "done",
+          text,
+        },
+      );
     }
   }
 }
@@ -396,11 +432,17 @@ export function closeCompletedProposalRuns(
   sessionId: string,
   proposals: readonly PairProposal[],
 ): void {
-  const { pairStore, sse } = state;
+  const { pairStore, indexDb, sse } = state;
   if (!pairStore || !sse) return;
   for (const proposal of proposals) {
     if (proposal.state === "done" || proposal.state === "declined") {
-      closeActiveProposalRunIds({ pairStore, sse, sessionId, proposal });
+      closeActiveProposalRunIds({
+        pairStore,
+        indexDb,
+        sse,
+        sessionId,
+        proposal,
+      });
     }
   }
 }
@@ -466,6 +508,7 @@ export async function notifyAgentOfProposalDecision(
   const feedback = pairStore.createFeedback(session.id, {
     revision: session.round,
     intent: action === "decline" ? "decline-proposal" : "start-proposal",
+    groupKey: proposalGroupKey(proposal.id),
     summary,
     ...(attachments.length > 0 ? { attachments } : {}),
     items: [

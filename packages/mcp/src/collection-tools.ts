@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Collection,
+  LivenessState,
   PairPlugin,
   PluginCollectionMutationResult,
 } from "@ryansaxe/pair-protocol";
+import {
+  archiveTargetWithCascade,
+  buildArchivePatch,
+  deriveTargetLiveness,
+  findAttachedChildIds,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
@@ -93,7 +100,7 @@ interface PublishedCollectionBase {
   readonly href: string;
   readonly url: string;
   readonly phoneUrl?: string;
-  readonly liveness: ReturnType<typeof deriveLiveness>;
+  readonly liveness: LivenessState;
   readonly pageCount: number;
   readonly pages: readonly PublishedCollectionPageSummary[];
   readonly metadata?: Record<string, unknown>;
@@ -127,10 +134,7 @@ function publishCollectionMutation(options: {
   hub.indexDb.upsertDocument(
     hub.store.buildCollectionSearchDocument(collection),
   );
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
+  const liveness = deriveTargetLiveness(hub.store, collection);
   hub.sse.broadcast("collection:updated", {
     collectionId: collection.id,
     collection,
@@ -199,6 +203,8 @@ async function createCollectionViaPluginOrStore(options: {
       round: input.round,
       pages: input.pages,
       metadata: input.metadata,
+      scratch: input.scratch,
+      parentTargetId: input.parentTargetId,
       lease,
     });
     pluginResult = rawResult ?? undefined;
@@ -223,6 +229,8 @@ async function createCollectionViaPluginOrStore(options: {
     namespace: input.namespace,
     round: input.round,
     metadata: input.metadata,
+    scratch: input.scratch,
+    parentTargetId: input.parentTargetId,
     lease,
     pages,
   });
@@ -247,8 +255,18 @@ export function buildCreateCollectionHandler(
       const plugin = resolveRequiredPlugin(hub, input.providerId);
       const warnings = await validateCollectionPages(hub, input.pages);
       const lease = leases.resolveForCreate(input.lease);
-      const { collection: rawCollection, pluginResult } =
+      const { collection: created, pluginResult } =
         await createCollectionViaPluginOrStore({ hub, plugin, input, lease });
+      const attrPatch = {
+        ...(input.scratch ? { scratch: true } : {}),
+        ...(input.parentTargetId
+          ? { parentTargetId: input.parentTargetId }
+          : {}),
+      };
+      const rawCollection =
+        Object.keys(attrPatch).length > 0
+          ? (hub.store.updateCollection(created.id, attrPatch) ?? created)
+          : created;
       leases.trackOwned(rawCollection.id, lease);
       for (const page of rawCollection.pages) {
         if (hub.store.getArtifact(page.artifactId)) {
@@ -368,6 +386,15 @@ export function buildUpdateCollectionHandler(
           input,
         });
       const claim = leases.claimTarget(mutated.id);
+      if (input.archived !== undefined) {
+        const archivePatch = buildArchivePatch(existing, input.archived);
+        if (archivePatch.scratch === false) {
+          hub.store.updateCollection(mutated.id, archivePatch);
+        }
+        for (const childId of findAttachedChildIds(hub.store, mutated.id)) {
+          await archiveTargetWithCascade(hub, childId, input.archived);
+        }
+      }
       const rawCollection = hub.store.getCollection(mutated.id) ?? mutated;
       const published = publishCollectionMutation({
         handlerOptions: options,

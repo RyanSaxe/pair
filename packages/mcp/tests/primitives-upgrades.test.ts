@@ -41,10 +41,10 @@ void test("MCP update_artifact supports data-only updates in place, broadcasts S
   });
   assert.equal(created.revision, 1);
 
-  // Rejects when both content and data are omitted.
+  // Rejects when content, data, and archived are all omitted.
   await assert.rejects(
     () => handlers.update_artifact({ id: "live-dash" }),
-    /at least one of .*content.* or .*data/,
+    /at least one of .*content.*data.*archived/,
   );
 
   // Rejects data-only update on kind: "url" proxy artifact.

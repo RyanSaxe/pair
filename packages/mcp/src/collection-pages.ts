@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   Collection,
   CollectionPage,
+  LivenessState,
   PairPlugin,
   PluginCollectionPageResult,
 } from "@ryansaxe/pair-protocol";
 import {
+  deriveTargetLiveness,
   readTargetLiveStatus,
   updateTargetStatus,
 } from "@ryansaxe/pair-server";
@@ -268,10 +270,7 @@ function resolveOrWriteCollectionPageArtifact(options: {
       ? hub.store.getArtifact(pluginRes.artifactId)
       : null;
   if (!existing) return writeArtifact(activeCollection);
-  const liveness = deriveLiveness({
-    archived: existing.archived,
-    lease: existing.lease,
-  });
+  const liveness = deriveTargetLiveness(hub.store, existing);
   hub.sse.broadcast("artifact:updated", {
     artifact: existing,
     revision: existing.revisions[existing.revisions.length - 1],
@@ -388,11 +387,14 @@ export async function upsertCollectionPage(
   });
 }
 
-function resolvePageResultMeta(synced: UpsertCollectionPageResult): {
+function resolvePageResultMeta(
+  hub: PairServerHandle,
+  synced: UpsertCollectionPageResult,
+): {
   readonly id: string;
   readonly revision: number;
   readonly namespace: string;
-  readonly liveness: ReturnType<typeof deriveLiveness>;
+  readonly liveness: LivenessState;
 } {
   const { artifact, collection } = synced;
   const source = artifact ?? collection;
@@ -400,10 +402,7 @@ function resolvePageResultMeta(synced: UpsertCollectionPageResult): {
     id: artifact ? artifact.id : synced.artifactId,
     revision: artifact ? artifact.currentRevision : 0,
     namespace: resolveNamespace(source.namespace, source.providerId),
-    liveness: deriveLiveness({
-      archived: source.archived,
-      lease: source.lease,
-    }),
+    liveness: deriveTargetLiveness(hub.store, source),
   };
 }
 
@@ -414,7 +413,7 @@ function formatCreateCollectionPageResult(options: {
   readonly warnings?: readonly string[];
 }): CreateArtifactResult {
   const { handlerOptions, leases, synced, warnings } = options;
-  const meta = resolvePageResultMeta(synced);
+  const meta = resolvePageResultMeta(handlerOptions.hub, synced);
   const urls = buildTargetUrls(handlerOptions, synced.href);
   return {
     ...synced.extra,
@@ -488,10 +487,7 @@ export async function createCollectionPageArtifact(options: {
       hub.sse.broadcast("artifact:updated", {
         artifact: written,
         revision: written.revisions[written.revisions.length - 1],
-        liveness: deriveLiveness({
-          archived: written.archived,
-          lease: written.lease,
-        }),
+        liveness: deriveTargetLiveness(hub.store, written),
         collectionId: activeCollection.id,
         pageId,
       });

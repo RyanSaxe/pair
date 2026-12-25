@@ -200,11 +200,33 @@ export {
   readOverlaySidecar,
 } from "./target-state.ts";
 export {
+  broadcastTargetStatus,
   formatThreadRunId,
+  persistTargetStatus,
   readTargetLiveStatus,
   resolveThreadRunLabel,
   updateTargetStatus,
 } from "./live-status.ts";
+export {
+  archiveTargetWithCascade,
+  buildArchivePatch,
+  deriveTargetLiveness,
+  findAttachedChildIds,
+  hasTargetActiveReviewerState,
+} from "./archive-targets.ts";
+export type {
+  ArchiveCascadeResult,
+  ArchiveTargetHub,
+} from "./archive-targets.ts";
+export {
+  createTargetNotification,
+  formatRunGroupKey,
+  syncStoppedRunNotifications,
+} from "./stopped-run-notifications.ts";
+export type {
+  CreateTargetNotificationOptions,
+  TargetNotificationHub,
+} from "./stopped-run-notifications.ts";
 
 export {
   buildThreadSearchDocument,
@@ -233,15 +255,11 @@ export type {
   PairServerHandle,
   PairServerOptions,
 } from "./server.ts";
-export {
-  computeArtifactLiveness,
-  createTargetNotification,
-} from "./routes-system.ts";
+export { computeArtifactLiveness } from "./routes-system.ts";
 export type {
   HubRpcHandler,
   HubRpcRequest,
   HubRpcResponse,
-  TargetNotificationHub,
 } from "./routes-system.ts";
 
 export const PACKAGE_NAME = "@ryansaxe/pair-server";

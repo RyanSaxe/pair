@@ -2,24 +2,31 @@ import { randomUUID } from "node:crypto";
 import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Anchor, FeedbackBatch, Thread } from "@ryansaxe/pair-protocol";
 import {
+  broadcastTargetStatus,
   buildThreadSearchDocument,
   formatThreadRunId,
   notifyThreadCreated,
   notifyThreadReplied,
   notifyThreadResolved,
+  persistTargetStatus,
   readTargetLiveStatus,
   shouldIndexThread,
+  syncStoppedRunNotifications,
   toSafeNamespace,
   updateTargetStatus,
   validateHtmlContent,
 } from "@ryansaxe/pair-server";
-import type { PairServerHandle } from "@ryansaxe/pair-server";
+import type {
+  PairServerHandle,
+  TargetStatusUpdateResult,
+} from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
   completePublishedPageRuns,
   findCollectionForArtifact,
 } from "./collection-tools.ts";
 import {
+  announceFeedbackReply,
   assertUpdatedRevisionAfterBatch,
   buildImageContentBlocks,
   buildReadFeedbackNextHint,
@@ -168,16 +175,13 @@ export function buildReplyFeedbackHandler(
       });
       const collection = hub.store.getCollection(input.targetId);
       if (collection) completePublishedPageRuns(hub, collection);
-      hub.sse.broadcast("feedback:created", {
-        targetId: input.targetId,
-        feedback: updated,
-      });
-      saveAgentReplyNotification({
+      await announceFeedbackReply({
         hub,
         targetId: input.targetId,
-        title: "Feedback replied",
-        summary: replySummary ?? `Outcome: ${input.outcome}`,
-        fragment: updated.id,
+        batch: updated,
+        outcome: input.outcome,
+        text: input.text,
+        summary: replySummary,
       });
       return {
         feedback: updated,
@@ -250,35 +254,50 @@ export function buildReadThreadHandler(
   });
 }
 
-function recordThreadReplyStatus(options: {
+function persistThreadReplyRunStatus(options: {
   readonly hub: PairServerHandle;
   readonly input: z.output<typeof ReplyThreadToolInputSchema>;
-  readonly updated: ReturnType<PairServerHandle["store"]["addThreadMessage"]>;
+}): TargetStatusUpdateResult | null {
+  const { hub, input } = options;
+  const isSubstantive = Boolean(input.text || input.html || input.tsx);
+  if (!isSubstantive && !input.ack) return null;
+  return persistTargetStatus(hub.store, input.targetId, {
+    text: isSubstantive ? "Replied to thread" : "Acknowledged",
+    state: "done",
+    runId: formatThreadRunId(input.threadId),
+    threadId: input.threadId,
+  });
+}
+
+function broadcastThreadReplyTurn(options: {
+  readonly hub: PairServerHandle;
+  readonly input: z.output<typeof ReplyThreadToolInputSchema>;
+  readonly updated: Thread;
 }): void {
   const { hub, input, updated } = options;
-  if (!updated) return;
-  if (input.text || input.html || input.tsx) {
-    updateTargetStatus(hub, input.targetId, {
-      text: "Replied to thread",
-      state: "done",
-      runId: formatThreadRunId(input.threadId),
-      threadId: input.threadId,
+  const beforeRuns = readTargetLiveStatus(hub.store, input.targetId).runs;
+  const statusResult = persistThreadReplyRunStatus({ hub, input });
+  // Broadcast thread:updated before progress:updated so the overlay receives
+  // the new reply and finished run state in one atomic snapshot.
+  hub.sse.broadcast("thread:updated", {
+    targetId: input.targetId,
+    thread: updated,
+  });
+  if (statusResult) {
+    broadcastTargetStatus(hub.sse, input.targetId, statusResult);
+    syncStoppedRunNotifications(hub, input.targetId, {
+      before: beforeRuns,
+      after: statusResult.runs,
     });
+  }
+  if (input.text || input.html || input.tsx) {
     saveAgentReplyNotification({
       hub,
       targetId: input.targetId,
       title: "Agent replied",
       summary: input.text ?? "Agent responded on thread",
       thread: updated,
-    });
-    return;
-  }
-  if (input.ack) {
-    updateTargetStatus(hub, input.targetId, {
-      text: "Acknowledged",
-      state: "done",
-      runId: formatThreadRunId(input.threadId),
-      threadId: input.threadId,
+      threadId: updated.id,
     });
   }
 }
@@ -343,11 +362,7 @@ export function buildReplyThreadHandler(
           buildThreadSearchDocument(hub.store, updated),
         );
       }
-      recordThreadReplyStatus({ hub, input, updated });
-      hub.sse.broadcast("thread:updated", {
-        targetId: input.targetId,
-        thread: updated,
-      });
+      broadcastThreadReplyTurn({ hub, input, updated });
       await notifyThreadReplied(hub, {
         targetId: input.targetId,
         thread: updated,
@@ -566,6 +581,7 @@ export function buildAskUserHandler(
       targetId: target.targetId,
       title,
       summary: input.question,
+      threadId: thread.id,
       href,
       fallbackHref,
       namespace: target.namespace,

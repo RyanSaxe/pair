@@ -147,6 +147,10 @@ export class PairSessionStore {
         proposals: buildSyncedProposalsMetadata(session.proposals),
       },
       archived: session.archived,
+      ...(session.scratch === undefined ? {} : { scratch: session.scratch }),
+      ...(session.parentTargetId === undefined
+        ? {}
+        : { parentTargetId: session.parentTargetId }),
       lease: session.lease,
       pages: toCollectionPages(session),
     };
@@ -163,6 +167,27 @@ export class PairSessionStore {
     });
   }
 
+  private syncSeenPages(
+    session: PairSession,
+    notificationIds?: readonly string[],
+  ): void {
+    const existing = this.pairStore.getCollection(session.id);
+    const nextPages = existing
+      ? patchCollectionPagesUnseen(session, existing.pages)
+      : null;
+    if (nextPages) {
+      this.pairStore.updateCollection(session.id, {
+        pages: nextPages,
+        preserveContentUpdatedAt: true,
+      });
+    }
+    if (this.indexDb && notificationIds) {
+      for (const id of notificationIds) {
+        indexNotification(this.indexDb, session, id);
+      }
+    }
+  }
+
   private syncScope(
     session: PairSession,
     scope: PairSyncScope,
@@ -175,16 +200,7 @@ export class PairSessionStore {
       return;
     }
     if (scope.kind === "seen_pages") {
-      const existing = pairStore.getCollection(session.id);
-      const nextPages = existing
-        ? patchCollectionPagesUnseen(session, existing.pages)
-        : null;
-      if (nextPages) {
-        pairStore.updateCollection(session.id, {
-          pages: nextPages,
-          preserveContentUpdatedAt: true,
-        });
-      }
+      this.syncSeenPages(session, scope.notificationIds);
       return;
     }
     if (scope.kind === "notification") {
@@ -317,7 +333,13 @@ export class PairSessionStore {
 
   updateSessionMeta(
     sessionId: string,
-    patch: { title?: string; archived?: boolean; lease?: AgentLease | null },
+    patch: {
+      title?: string;
+      archived?: boolean;
+      scratch?: boolean;
+      parentTargetId?: string;
+      lease?: AgentLease | null;
+    },
   ): PairSession {
     return this.transition(this.requireSession(sessionId), {
       type: "update_meta",
@@ -473,6 +495,7 @@ export class PairSessionStore {
       type: "apply_proposal_action",
       proposalId,
       input,
+      notificationId: generateId("pnotif"),
       timestamp: nowIso(),
     });
   }

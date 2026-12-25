@@ -279,10 +279,15 @@ function resolveCardParts(input: ProposalCardInput): {
       ],
     };
   }
+  const resultText =
+    proposal.state === "done" && proposal.result?.trim()
+      ? `<p class="pair-card-sub pair-proposal-result" data-proposal-result="1">${escapeHtml(proposal.result.trim())}</p>`
+      : "";
   return {
     className: "pair-work-card",
     aside: renderStatusBadge(live.statusKind),
     body: [
+      resultText,
       delivers,
       renderLiveStrip(live),
       renderActivityLog(live.liveRun),

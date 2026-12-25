@@ -8,6 +8,7 @@ import {
   deriveReopenThreadState,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
+import { handleArchiveBatch } from "./archive-targets.ts";
 import {
   isExplicitPreviewRequest,
   readJsonBody,
@@ -622,6 +623,10 @@ async function handleGlobalOverlayRoute(
     return true;
   }
   if (ctx.method === "POST") {
+    if (ctx.pathname === "/__pair/api/targets/archive-batch") {
+      await handleArchiveBatch(ctx);
+      return true;
+    }
     const crossMatch = CROSS_TARGET_REPLY_RE.exec(ctx.pathname);
     if (crossMatch) {
       await handleAddOverlayThreadMessage({

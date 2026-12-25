@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { ArtifactSchema, deriveLiveness } from "@ryansaxe/pair-protocol";
+import { ArtifactSchema } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   Attachment,
@@ -14,6 +14,7 @@ import type {
   Thread,
   ThreadState,
 } from "@ryansaxe/pair-protocol";
+import { deriveTargetLiveness } from "./archive-targets.ts";
 import {
   JsonFileCache,
   assertSafeId,
@@ -175,6 +176,8 @@ export class PairStore {
       ...(input.namespace ? { namespace: input.namespace } : {}),
       ...(input.upstreamUrl ? { upstreamUrl: input.upstreamUrl } : {}),
       archived: input.archived,
+      ...(input.scratch ? { scratch: true } : {}),
+      ...(input.parentTargetId ? { parentTargetId: input.parentTargetId } : {}),
       lease: input.lease,
       currentRevision: 1,
       revisions: [
@@ -361,6 +364,10 @@ export class PairStore {
         ? {}
         : { upstreamUrl: patch.upstreamUrl }),
       ...(patch.archived === undefined ? {} : { archived: patch.archived }),
+      ...(patch.scratch === undefined ? {} : { scratch: patch.scratch }),
+      ...(patch.parentTargetId === undefined
+        ? {}
+        : { parentTargetId: patch.parentTargetId }),
       ...(patch.lease === undefined ? {} : { lease: patch.lease }),
       updatedAt: isLeaseOnlyArtifactPatch(patch)
         ? existing.updatedAt
@@ -472,10 +479,7 @@ export class PairStore {
       targetId,
       targetKind: updatedArtifact ? "artifact" : "collection",
       lease,
-      liveness: deriveLiveness({
-        archived: updated.archived,
-        lease: updated.lease,
-      }),
+      liveness: deriveTargetLiveness(this, updated),
     };
   }
 
@@ -485,12 +489,7 @@ export class PairStore {
   ): LivenessState | null {
     const target = this.getArtifact(targetId) ?? this.getCollection(targetId);
     if (!target) return null;
-    return deriveLiveness({
-      archived: target.archived,
-      lease: target.lease,
-      upstreamReachable: options?.upstreamReachable,
-      nowMs: options?.nowMs,
-    });
+    return deriveTargetLiveness(this, target, options);
   }
 
   listThreads(targetId: string): Thread[] {

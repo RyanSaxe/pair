@@ -16,7 +16,23 @@ import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 export const NotificationCategorySchema = z.string().min(1);
 export type NotificationCategory = z.infer<typeof NotificationCategorySchema>;
 
+/**
+ * `review` stays listed and counts on the Bell until settled by its provider or
+ * action. `quiet` never counts on the Bell. Omitted uses standard unread rules.
+ */
+export const NotificationAttentionSchema = z.enum(["review", "quiet"]);
+export type NotificationAttention = z.infer<typeof NotificationAttentionSchema>;
+
+/** Optional generic attention and explicit-link coalescing fields. */
+export const NotificationMetaShape = {
+  attention: NotificationAttentionSchema.optional(),
+  groupKey: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+  statusLabel: z.string().min(1).optional(),
+};
+
 export const NotificationItemSchema = z.object({
+  ...NotificationMetaShape,
   id: z.string().min(1),
   providerId: z.string().min(1),
   namespace: NamespaceSchema,
@@ -104,6 +120,8 @@ export interface PluginCreateCollectionInput {
   readonly round?: number;
   readonly pages?: readonly PluginCollectionPageInput[];
   readonly metadata?: Record<string, unknown>;
+  readonly scratch?: boolean;
+  readonly parentTargetId?: string;
   readonly lease?: AgentLease | null;
 }
 
@@ -115,6 +133,8 @@ export interface PluginUpdateCollectionInput {
   readonly replacePages?: boolean;
   readonly metadata?: Record<string, unknown>;
   readonly archived?: boolean;
+  readonly scratch?: boolean;
+  readonly parentTargetId?: string;
   readonly lease?: AgentLease | null;
 }
 
@@ -226,6 +246,27 @@ export interface PluginThreadResolvedInput {
   readonly resolved: boolean;
 }
 
+export interface PluginFeedbackReplyNotificationInput {
+  readonly targetId: string;
+  readonly collection?: Collection;
+  readonly artifact?: Artifact;
+  readonly batch: FeedbackBatch;
+  readonly outcome: "updated" | "answered" | "acknowledged";
+  readonly text?: string;
+  readonly summary?: string;
+}
+
+export interface PluginFeedbackReplyNotificationDecision {
+  readonly notify: boolean;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly category?: NotificationCategory;
+  readonly attention?: NotificationAttention;
+  readonly groupKey?: string;
+  readonly threadId?: string;
+  readonly statusLabel?: string;
+}
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
@@ -268,6 +309,13 @@ export interface PairPlugin {
   onFeedbackSubmitted?(
     input: PluginFeedbackSubmittedInput,
   ): Promise<void> | void;
+  shouldNotifyFeedbackReply?(
+    input: PluginFeedbackReplyNotificationInput,
+  ):
+    | Promise<boolean | PluginFeedbackReplyNotificationDecision | undefined>
+    | boolean
+    | PluginFeedbackReplyNotificationDecision
+    | undefined;
   onThreadCreated?(input: PluginThreadCreatedInput): Promise<void> | void;
   onThreadReplied?(input: PluginThreadRepliedInput): Promise<void> | void;
   onThreadResolved?(input: PluginThreadResolvedInput): Promise<void> | void;

@@ -17,6 +17,7 @@ import {
   resolvePairSnapshotInputs,
 } from "./page-persistence.ts";
 import {
+  broadcastNotificationDiff,
   buildViewContext,
   closeCompletedProposalRuns,
   compilePageModule,
@@ -160,6 +161,9 @@ async function handleProposalAction(
   const input = ProposalActionInputSchema.parse(
     await readJsonBody(req, MAX_JSON_BYTES),
   );
+  const before = state.sessions.getSession(sessionId, {
+    includeContent: false,
+  });
   const result = state.sessions.applyProposalAction(
     sessionId,
     proposalId,
@@ -174,6 +178,7 @@ async function handleProposalAction(
     closeCompletedProposalRuns(state, sessionId, [result.proposal]);
   }
   emitMutation(state, "proposal:updated", result.session);
+  broadcastNotificationDiff(state, before, result.session);
   if (input.action) {
     await notifyAgentOfProposalDecision(state, {
       ...payload,
@@ -225,6 +230,9 @@ async function handleMarkSeen(
   const { round, pages } = MarkSeenPagesInputSchema.parse(
     await readJsonBody(req, MAX_JSON_BYTES),
   );
+  const before = state.sessions.getSession(sessionId, {
+    includeContent: false,
+  });
   const { session, changed } = state.sessions.markPagesSeen(
     sessionId,
     round,
@@ -240,6 +248,7 @@ async function handleMarkSeen(
       kind: "pages:seen",
       seenPages,
     });
+    broadcastNotificationDiff(state, before, session);
   }
   sendJson(res, 200, { ok: true, round, seenPages });
 }

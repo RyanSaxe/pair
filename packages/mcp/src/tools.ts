@@ -1,7 +1,9 @@
-import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import {
   checkUpstreamReachable,
   computeArtifactLiveness,
+  deriveTargetLiveness,
+  hasTargetActiveReviewerState,
   isLoopbackUrl,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
@@ -84,16 +86,15 @@ function buildCreateArtifactHandler(
         summary: input.summary,
         namespace: input.namespace,
         providerId: input.providerId,
+        scratch: input.scratch,
+        parentTargetId: input.parentTargetId,
         lease,
       });
       leases.trackOwned(artifact.id, lease);
       hub.indexDb.upsertDocument(
         hub.store.buildArtifactSearchDocument(artifact),
       );
-      const liveness = deriveLiveness({
-        archived: artifact.archived,
-        lease: artifact.lease,
-      });
+      const liveness = deriveTargetLiveness(hub.store, artifact);
       hub.sse.broadcast("artifact:updated", { artifact, liveness });
       const urls = buildArtifactUrls(options, artifact.id);
       return {
@@ -130,6 +131,18 @@ function resolveReadableRevision(
   return { artifact, revision };
 }
 
+function computeCheckedArtifactLiveness(
+  hub: PairServerHandle,
+  artifact: NonNullable<ReturnType<PairServerHandle["store"]["getArtifact"]>>,
+  upstreamTimeoutMs?: number,
+) {
+  return computeArtifactLiveness(artifact, upstreamTimeoutMs, {
+    hasActiveReviewerState: artifact.scratch
+      ? hasTargetActiveReviewerState(hub.store, artifact.id)
+      : false,
+  });
+}
+
 function buildReadArtifactHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -150,7 +163,8 @@ function buildReadArtifactHandler(
       const content = revision.kind === "url" ? null : (read?.content ?? null);
       const title =
         read?.title ?? hub.store.readRevisionTitle(artifact, revision.number);
-      const liveness = await computeArtifactLiveness(
+      const liveness = await computeCheckedArtifactLiveness(
+        hub,
         artifact,
         upstreamTimeoutMs,
       );
@@ -201,15 +215,15 @@ function buildAttachUrlHandler(
         summary: input.summary,
         namespace: input.namespace,
         providerId: input.providerId,
+        scratch: input.scratch,
+        parentTargetId: input.parentTargetId,
         lease,
       });
       leases.trackOwned(artifact.id, lease);
       hub.indexDb.upsertDocument(
         hub.store.buildArtifactSearchDocument(artifact),
       );
-      const liveness = deriveLiveness({
-        archived: artifact.archived,
-        lease: artifact.lease,
+      const liveness = deriveTargetLiveness(hub.store, artifact, {
         upstreamReachable: reachable,
       });
       hub.sse.broadcast("artifact:updated", { artifact, liveness });
@@ -245,7 +259,8 @@ function buildListArtifactsHandler(
         artifact.providerId,
       );
       if (input.namespace && namespace !== input.namespace) continue;
-      const liveness = await computeArtifactLiveness(
+      const liveness = await computeCheckedArtifactLiveness(
+        hub,
         artifact,
         upstreamTimeoutMs,
       );
@@ -290,10 +305,7 @@ function buildListCollectionsHandler(
         collection.providerId,
       );
       if (input.namespace && namespace !== input.namespace) continue;
-      const liveness = deriveLiveness({
-        archived: collection.archived,
-        lease: collection.lease,
-      });
+      const liveness = deriveTargetLiveness(hub.store, collection);
       const urls = buildTargetUrls(
         options,
         collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,

@@ -1,4 +1,4 @@
-import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Artifact, LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactMeta,
@@ -6,6 +6,7 @@ import type {
   OverlayOutlineConfig,
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { deriveTargetLiveness } from "./archive-targets.ts";
 import { compileTailwindCss } from "./compiler/tailwind.ts";
 import {
   formatOverlayThemeCss,
@@ -292,9 +293,7 @@ function proxyStoredUrlArtifact(options: {
       buildArtifactOverlayScriptTag({
         ctx,
         result,
-        liveness: deriveLiveness({
-          archived: result.artifact.archived,
-          lease: result.artifact.lease,
+        liveness: deriveTargetLiveness(ctx.store, result.artifact, {
           upstreamReachable: true,
         }),
         override: options.overlayConfig,

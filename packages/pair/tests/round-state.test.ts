@@ -125,28 +125,162 @@ void test("transitionPairState owns rounds, phases, pages, agreed, work proposal
   });
   assert.deepEqual(prop.syncScope, {
     kind: "work",
-    notificationId: "notif-1",
+    notificationIds: ["notif-1"],
   });
   assert.equal(prop.proposal?.id, "prop-1");
+  const createdNotif = prop.session.notifications[0];
+  assert.ok(createdNotif);
+  assert.equal(createdNotif.attention, "review");
+  assert.equal(createdNotif.groupKey, "proposal:prop-1");
+  assert.equal(createdNotif.statusLabel, "Proposed");
 
-  const started = transitionPairState(prop.session, {
+  const glanced = transitionPairState(prop.session, {
+    type: "mark_notification_read",
+    notificationId: "notif-1",
+  });
+  assert.deepEqual(glanced.syncScope, {
+    kind: "notification",
+    notificationId: "notif-1",
+  });
+  const glancedNotif = glanced.session.notifications[0];
+  assert.ok(glancedNotif);
+  assert.equal(glancedNotif.unread, false);
+  // Undecided proposals keep attention: "review" until started or declined.
+  assert.equal(glancedNotif.attention, "review");
+
+  const started = transitionPairState(glanced.session, {
     type: "apply_proposal_action",
     proposalId: "prop-1",
     timestamp: T3,
     input: { action: "here" },
   });
-  assert.deepEqual(started.syncScope, { kind: "work" });
+  assert.deepEqual(started.syncScope, {
+    kind: "work",
+    notificationIds: ["notif-1"],
+  });
   assert.equal(started.proposal?.state, "here");
+  const settledNotif = started.session.notifications[0];
+  assert.ok(settledNotif);
+  assert.equal(settledNotif.attention, "quiet");
+  assert.equal(settledNotif.statusLabel, "Started");
+  assert.equal(settledNotif.unread, false);
+});
 
-  const readNotif = transitionPairState(started.session, {
-    type: "mark_notification_read",
-    notificationId: "notif-1",
+void test("Round N is ready emits once all planned pages publish and settles once seen", () => {
+  const initial = createInitialPairState({
+    id: "ses-hybrid",
+    timestamp: T1,
+    input: {
+      title: "Hybrid Bell",
+      pages: [
+        { id: "a", title: "Alpha", status: "started", content: "" },
+        { id: "b", title: "Beta", status: "pending", content: "" },
+      ],
+    },
   });
-  assert.deepEqual(readNotif.syncScope, {
-    kind: "notification",
-    notificationId: "notif-1",
+  assert.equal(initial.notifications.length, 0);
+
+  const pubA = transitionPairState(initial, {
+    type: "upsert_page",
+    timestamp: T2,
+    input: {
+      id: "a",
+      title: "Alpha",
+      status: "published",
+      content: "<p>A</p>",
+    },
   });
-  assert.equal(readNotif.session.notifications[0]?.unread, false);
+  assert.equal(pubA.session.notifications.length, 0);
+
+  const pubB = transitionPairState(pubA.session, {
+    type: "upsert_page",
+    timestamp: T2,
+    input: { id: "b", title: "Beta", status: "published", content: "<p>B</p>" },
+  });
+  const roundNotif = pubB.session.notifications[0];
+  assert.ok(roundNotif);
+  assert.equal(roundNotif.title, "Round 1 is ready");
+  assert.equal(roundNotif.summary, "Alpha · Beta");
+  assert.equal(roundNotif.attention, "review");
+  assert.equal(roundNotif.href, "/s/ses-hybrid/p/a");
+
+  const seenA = transitionPairState(pubB.session, {
+    type: "mark_pages_seen",
+    round: 1,
+    pages: { a: 1 },
+  });
+  assert.equal(seenA.session.notifications[0]?.attention, "review");
+
+  const seenB = transitionPairState(seenA.session, {
+    type: "mark_pages_seen",
+    round: 1,
+    pages: { b: 1 },
+  });
+  const settled = seenB.session.notifications[0];
+  assert.ok(settled);
+  assert.equal(settled.attention, "quiet");
+  assert.equal(settled.unread, false);
+});
+
+void test("already-started proposals stay silent and finishing a proposal emits a distinct quiet Done notification with result and threadId", () => {
+  const initial = createInitialPairState({
+    id: "ses-props",
+    timestamp: T1,
+    input: { title: "Proposals" },
+  });
+  const alreadyStarted = transitionPairState(initial, {
+    type: "create_proposal",
+    id: "prop-running",
+    notificationId: "pnotif-running",
+    timestamp: T3,
+    input: {
+      title: "Already running",
+      delivers: "Background work",
+      state: "here",
+    },
+  });
+  assert.equal(alreadyStarted.session.notifications.length, 0);
+
+  const opened = transitionPairState(alreadyStarted.session, {
+    type: "upsert_proposal",
+    idIfCreated: "prop-csv",
+    notificationIdIfCreated: "pnotif-open",
+    timestamp: T3,
+    input: {
+      id: "prop-csv",
+      title: "Export CSV",
+      delivers: "Streams CSV rows",
+      threadId: "thr-42",
+    },
+  });
+  const done = transitionPairState(opened.session, {
+    type: "upsert_proposal",
+    idIfCreated: "prop-unused",
+    notificationIdIfCreated: "pnotif-done",
+    timestamp: T3,
+    input: {
+      id: "prop-csv",
+      state: "done",
+      result: "Exported 41,200 rows in 180ms.",
+    },
+  });
+  const doneNotif = done.session.notifications.find(
+    (n) => n.id === "pnotif-done",
+  );
+  const openNotif = done.session.notifications.find(
+    (n) => n.id === "pnotif-open",
+  );
+  assert.ok(doneNotif);
+  assert.ok(openNotif);
+  assert.equal(doneNotif.title, "Done: Export CSV");
+  assert.equal(doneNotif.summary, "Exported 41,200 rows in 180ms.");
+  assert.equal(doneNotif.attention, "quiet");
+  assert.equal(doneNotif.unread, false);
+  assert.equal(doneNotif.groupKey, "proposal:prop-csv");
+  assert.equal(doneNotif.threadId, "thr-42");
+  assert.equal(doneNotif.statusLabel, "Done");
+  assert.equal(openNotif.attention, "quiet");
+  assert.equal(openNotif.unread, false);
 });
 
 void test("PairSessionStore persists pointer-only plugin-pair.json with bodies solely in PairStore revisions", (t) => {

@@ -151,16 +151,25 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
   });
   assert.equal(countNotifs(), 0);
 
-  for (const [id, title] of [
-    ["a", "Page A"],
-    ["b", "Page B"],
-  ] as const) {
-    await h.tools.update_collection({
-      collectionId: "notif-ses",
-      pages: [{ id, title, status: "published", content: `<p>${id}</p>` }],
-    });
-    assert.equal(countNotifs(), 0);
-  }
+  await h.tools.update_collection({
+    collectionId: "notif-ses",
+    pages: [
+      { id: "a", title: "Page A", status: "published", content: "<p>a</p>" },
+    ],
+  });
+  assert.equal(countNotifs(), 0);
+
+  await h.tools.update_collection({
+    collectionId: "notif-ses",
+    pages: [
+      { id: "b", title: "Page B", status: "published", content: "<p>b</p>" },
+    ],
+  });
+  assert.equal(countNotifs(), 1);
+  assert.equal(
+    h.sessions.getSession("notif-ses")?.notifications[0]?.title,
+    "Round 2 is ready",
+  );
 
   await h.tools.update_collection({
     collectionId: "notif-ses",
@@ -172,7 +181,94 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       { id: "e", title: "Page E", status: "started", content: "" },
     ],
   });
-  assert.equal(countNotifs(), 0);
+  // Round 3 still has unfinished pages, so only Round 2's notification exists.
+  assert.equal(countNotifs(), 1);
+});
+
+void test("pair plugin silences plumbing reply_feedback notifications, keeps answered with lead title, and renders proposal result on Done card", async (t) => {
+  const h = await startHarness(t);
+  await h.tools.create_collection({
+    id: "reply-ses",
+    title: "Reply Silencing",
+    providerId: "pair",
+    lease: makeLease(),
+    pages: [{ id: "p1", title: "Page 1", content: "<h1>P1</h1>" }],
+    metadata: {
+      proposals: [
+        {
+          id: "prop-1",
+          title: "Replay webhooks",
+          delivers: "Deduplicates webhook retries",
+          state: "open",
+        },
+      ],
+    },
+  });
+
+  // Start proposal -> silences start-proposal batch reply_feedback notification.
+  const startBatch = h.server.store.createFeedback("reply-ses", {
+    revision: 1,
+    intent: "start-proposal",
+    summary: "Start prop-1",
+    items: [],
+  });
+  await h.tools.reply_feedback({
+    targetId: "reply-ses",
+    batchId: startBatch.id,
+    outcome: "answered",
+    text: "Started prop-1.",
+  });
+  const ackBatch = h.server.store.createFeedback("reply-ses", {
+    revision: 1,
+    summary: "Just ack",
+    items: [],
+  });
+  await h.tools.reply_feedback({
+    targetId: "reply-ses",
+    batchId: ackBatch.id,
+    outcome: "acknowledged",
+    text: "Acknowledged.",
+  });
+  assert.equal(
+    h.server.store
+      .listNotifications()
+      .some((n) => n.targetId === "reply-ses" && n.category === "reply"),
+    false,
+  );
+
+  // Real answered batch uses the answer's leading sentence as title.
+  const realBatch = h.server.store.createFeedback("reply-ses", {
+    revision: 1,
+    summary: "Question on retry cap",
+    items: [],
+  });
+  await h.tools.reply_feedback({
+    targetId: "reply-ses",
+    batchId: realBatch.id,
+    outcome: "answered",
+    text: "Three retries with exponential backoff. More details here.",
+  });
+  const replyNotif = h.server.store
+    .listNotifications()
+    .find((n) => n.targetId === "reply-ses" && n.category === "reply");
+  assert.equal(replyNotif?.title, "Three retries with exponential backoff.");
+
+  // Done proposal renders result cleanly on the Work Done card.
+  await h.tools.update_collection({
+    collectionId: "reply-ses",
+    metadata: {
+      proposals: [
+        {
+          id: "prop-1",
+          state: "done",
+          result: "41,200 replayed, 0 double-processed.",
+        },
+      ],
+    },
+  });
+  const workHtml = await (await fetch(`${h.url}/s/reply-ses/work`)).text();
+  assert.match(workHtml, /data-proposal-result="1"/);
+  assert.match(workHtml, /41,200 replayed, 0 double-processed\./);
 });
 
 void test("live set_status syncs pending pages and Work rows, and post-Send /work shows active feedback card", async (t) => {

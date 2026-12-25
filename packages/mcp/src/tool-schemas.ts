@@ -52,6 +52,21 @@ const CollectionPageTitleSchema = z
     `Short subject-first sidebar/outline title (max ${MAX_COLLECTION_PAGE_TITLE_CHARS} chars). Put longer headlines inside <Page title="...">.`,
   );
 
+const ScratchSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Set true for throwaway targets (probes, tests, helper workspaces). Stays out of the main hub list and auto-archives when released with no unread replies or drafts.",
+  );
+
+const ParentTargetIdSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Optional parent artifact or collection ID. Attached children stay grouped under their parent, never catch /, and archive with their parent.",
+  );
+
 export const CreateArtifactToolShape = {
   id: z.string().min(1).optional(),
   title: TargetTitleSchema,
@@ -65,6 +80,8 @@ export const CreateArtifactToolShape = {
   pageId: z.string().min(1).optional(),
   round: z.number().int().positive().optional(),
   status: z.enum(["pending", "started", "published"]).optional(),
+  scratch: ScratchSchema,
+  parentTargetId: ParentTargetIdSchema,
   lease: AgentLeaseSchema.nullable().optional(),
 };
 export const CreateArtifactToolObjectSchema = z
@@ -98,18 +115,28 @@ export const UpdateArtifactToolShape = {
   pageId: z.string().min(1).optional(),
   round: z.number().int().positive().optional(),
   status: z.enum(["pending", "started", "published"]).optional(),
+  archived: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set true to archive this artifact or URL proxy, or false to restore it.",
+    ),
 };
 export const UpdateArtifactToolObjectSchema = z
   .object(UpdateArtifactToolShape)
   .strict();
 export const UpdateArtifactToolInputSchema =
   UpdateArtifactToolObjectSchema.superRefine((val, ctx) => {
-    if (val.content === undefined && val.data === undefined) {
+    if (
+      val.content === undefined &&
+      val.data === undefined &&
+      val.archived === undefined
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["content"],
         message:
-          'update_artifact requires at least one of "content" or "data".',
+          'update_artifact requires at least one of "content", "data", or "archived".',
       });
     }
     if (
@@ -151,6 +178,8 @@ export const CreateCollectionToolShape = {
   pages: z.array(CollectionPageInputSchema).default([]),
   metadata: z.record(z.unknown()).optional(),
   openBrowser: z.boolean().default(false),
+  scratch: ScratchSchema,
+  parentTargetId: ParentTargetIdSchema,
   lease: AgentLeaseSchema.nullable().optional(),
 };
 export const CreateCollectionToolInputSchema = z
@@ -196,6 +225,8 @@ export const AttachUrlToolShape = {
   summary: z.string().optional(),
   namespace: NamespaceSchema.optional(),
   providerId: z.string().min(1).default("artifact"),
+  scratch: ScratchSchema,
+  parentTargetId: ParentTargetIdSchema,
   lease: AgentLeaseSchema.nullable().optional(),
 };
 export const AttachUrlToolInputSchema = z.object(AttachUrlToolShape).strict();
@@ -375,6 +406,8 @@ export interface UpdateArtifactResult {
   readonly createdAt: string;
   readonly updatedAt?: string;
   readonly dataOnly?: boolean;
+  readonly archived?: boolean;
+  readonly liveness?: LivenessState;
   readonly collectionId?: string;
   readonly pageId?: string;
   readonly round?: number;

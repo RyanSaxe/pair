@@ -657,6 +657,10 @@ export function buildArtifactSnapshot(
       url: `/a/${encodeURIComponent(artifact.id)}`,
       liveness: deriveLiveness({
         archived: artifact.archived,
+        scratch: artifact.scratch,
+        hasActiveReviewerState:
+          feedback.notes.some((n) => !n.submittedIn) ||
+          feedback.threads.some((t) => !t.resolved && t.unread),
         lease: artifact.lease,
       }),
     };
@@ -671,6 +675,10 @@ export function buildArtifactSnapshot(
       ? {
           liveness: deriveLiveness({
             archived: collection.archived,
+            scratch: collection.scratch,
+            hasActiveReviewerState:
+              feedback.notes.some((n) => !n.submittedIn) ||
+              feedback.threads.some((t) => !t.resolved && t.unread),
             lease: collection.lease,
           }),
         }

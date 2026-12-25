@@ -47,11 +47,22 @@ const NotificationRowSchema = z.object({
   title: z.string(),
   summary: z.string(),
   category: z.string(),
+  attention: z.string().nullable(),
+  group_key: z.string().nullable(),
+  thread_id: z.string().nullable(),
+  status_label: z.string().nullable(),
   href: z.string(),
   fallback_href: z.string(),
   unread: z.number(),
   created_at: z.string(),
 });
+
+const NOTIFICATION_MIGRATION_COLUMNS = [
+  "attention",
+  "group_key",
+  "thread_id",
+  "status_label",
+] as const;
 
 const TagsArraySchema = z.array(z.string());
 const CountRowSchema = z.object({ cnt: z.number() });
@@ -108,6 +119,10 @@ CREATE TABLE IF NOT EXISTS notifications (
   title TEXT NOT NULL,
   summary TEXT NOT NULL,
   category TEXT NOT NULL,
+  attention TEXT,
+  group_key TEXT,
+  thread_id TEXT,
+  status_label TEXT,
   href TEXT NOT NULL,
   fallback_href TEXT NOT NULL,
   unread INTEGER NOT NULL,
@@ -240,6 +255,21 @@ function rowToSearchHit(rawRow: unknown): SearchHit {
   };
 }
 
+function ensureNotificationColumns(db: DatabaseSync): void {
+  const existing = new Set<string>();
+  for (const row of db.prepare("PRAGMA table_info(notifications)").all()) {
+    if (typeof row === "object" && row !== null) {
+      const name: unknown = Reflect.get(row, "name");
+      if (typeof name === "string") existing.add(name);
+    }
+  }
+  for (const col of NOTIFICATION_MIGRATION_COLUMNS) {
+    if (!existing.has(col)) {
+      db.exec(`ALTER TABLE notifications ADD COLUMN ${col} TEXT`);
+    }
+  }
+}
+
 function rowToNotification(rawRow: unknown): NotificationItem {
   const row = NotificationRowSchema.parse(rawRow);
   return NotificationItemSchema.parse({
@@ -250,6 +280,10 @@ function rowToNotification(rawRow: unknown): NotificationItem {
     title: row.title,
     summary: row.summary,
     category: row.category,
+    ...(row.attention === null ? {} : { attention: row.attention }),
+    ...(row.group_key === null ? {} : { groupKey: row.group_key }),
+    ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
+    ...(row.status_label === null ? {} : { statusLabel: row.status_label }),
     href: row.href,
     fallbackHref: row.fallback_href,
     unread: row.unread !== 0,
@@ -310,6 +344,7 @@ export class PairIndexDb {
     try {
       db = new DatabaseSync(this.dbPath);
       db.exec(SCHEMA_SQL);
+      ensureNotificationColumns(db);
       return db;
     } catch {
       try {
@@ -501,8 +536,9 @@ export class PairIndexDb {
       .prepare(
         `INSERT OR REPLACE INTO notifications (
           id, provider_id, namespace, target_id, title, summary,
-          category, href, fallback_href, unread, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          category, attention, group_key, thread_id, status_label,
+          href, fallback_href, unread, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
@@ -512,6 +548,10 @@ export class PairIndexDb {
         item.title,
         item.summary,
         item.category,
+        item.attention ?? null,
+        item.groupKey ?? null,
+        item.threadId ?? null,
+        item.statusLabel ?? null,
         item.href,
         item.fallbackHref,
         item.unread ? 1 : 0,
@@ -536,9 +576,10 @@ export class PairIndexDb {
       .prepare(
         `SELECT
           id, provider_id, namespace, target_id, title, summary,
-          category, href, fallback_href, unread, created_at
+          category, attention, group_key, thread_id, status_label,
+          href, fallback_href, unread, created_at
         FROM notifications
-        WHERE (? = 0 OR unread = 1)
+        WHERE (? = 0 OR (unread = 1 AND COALESCE(attention, '') != 'quiet') OR attention = 'review')
         ORDER BY unread DESC, created_at DESC
         LIMIT ?`,
       )
@@ -555,7 +596,9 @@ export class PairIndexDb {
     }
     const countRow = CountRowSchema.parse(
       this.db
-        .prepare("SELECT COUNT(*) AS cnt FROM notifications WHERE unread = 1")
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM notifications WHERE (unread = 1 AND COALESCE(attention, '') != 'quiet') OR attention = 'review'",
+        )
         .get(),
     );
     return { items, here, elsewhere, unreadCount: countRow.cnt };

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import type { AgentLease, Artifact, Collection } from "@ryansaxe/pair-protocol";
+import { deriveTargetLiveness } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
   detectCurrentAgent,
@@ -127,7 +128,7 @@ function applyArtifactLeaseBroadcast(
   if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
   }
-  const liveness = deriveLiveness({ archived: updated.archived, lease });
+  const liveness = deriveTargetLiveness(hub.store, updated);
   hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
   hub.sse.broadcast("liveness:updated", { targetId: updated.id, liveness });
 }
@@ -140,7 +141,7 @@ function applyCollectionLeaseBroadcast(
   const updated = hub.store.updateCollection(targetId, { lease });
   if (!updated) return;
   hub.indexDb.upsertDocument(hub.store.buildCollectionSearchDocument(updated));
-  const liveness = deriveLiveness({ archived: updated.archived, lease });
+  const liveness = deriveTargetLiveness(hub.store, updated);
   hub.sse.broadcast("collection:updated", {
     collectionId: updated.id,
     collection: updated,

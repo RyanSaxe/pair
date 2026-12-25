@@ -191,7 +191,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     name: "update_artifact",
     title: "Update Artifact",
     description:
-      'Append a new revision and optional JSON data to an existing HTML or TSX artifact, or omit content and pass only data to update the latest revision\'s data.json in place without incrementing the revision or recompiling TSX (for live dashboards). Syncs its collection page when linked or when collectionId/pageId is provided. Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
+      'Append a new revision and optional JSON data to an existing HTML or TSX artifact, omit content and pass only data to update data.json in place, or pass archived to archive or restore any artifact including attach_url proxies. Syncs its collection page when linked or when collectionId/pageId is provided. Call read_artifact first before editing content, and get_component_reference before adding "@/ui" components.',
     shape: UpdateArtifactToolShape,
     inputSchema: UpdateArtifactToolObjectSchema,
     schema: UpdateArtifactToolInputSchema,

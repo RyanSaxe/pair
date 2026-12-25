@@ -5,8 +5,11 @@ import type {
   Artifact,
   Attachment,
   FeedbackBatch,
+  NotificationAttention,
+  NotificationCategory,
   PluginAfterToolEvent,
   PluginAfterToolName,
+  PluginFeedbackReplyNotificationDecision,
   Thread,
 } from "@ryansaxe/pair-protocol";
 import {
@@ -165,11 +168,35 @@ export async function validateArtifactContent(options: {
   return [];
 }
 
+const MAX_REPLY_TITLE_CHARS = 60;
+
+/** Extracts a concise leading sentence/line for feedback-reply notification titles. */
+export function deriveReplyNotificationTitle(
+  rawText: string | undefined,
+  fallback = "Feedback replied",
+): string {
+  const firstLine = (rawText ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return fallback;
+  const sentenceMatch = /^(.+?[.!?])(?:\s|$)/.exec(firstLine);
+  const lead = (sentenceMatch?.[1] ?? firstLine).replace(/\s+/g, " ").trim();
+  if (lead.length <= MAX_REPLY_TITLE_CHARS) return lead;
+  return `${lead.slice(0, MAX_REPLY_TITLE_CHARS - 1).trimEnd()}…`;
+}
+
 export function saveAgentReplyNotification(options: {
   hub: PairServerHandle;
   targetId: string;
   title: string;
   summary: string;
+  category?: NotificationCategory;
+  attention?: NotificationAttention;
+  groupKey?: string;
+  threadId?: string;
+  statusLabel?: string;
+  unread?: boolean;
   fragment?: string;
   thread?: Thread;
   href?: string;
@@ -177,8 +204,77 @@ export function saveAgentReplyNotification(options: {
   namespace?: string;
   providerId?: string;
 }): void {
-  const { hub, ...rest } = options;
-  createTargetNotification(hub, { ...rest, category: "reply" });
+  const { hub, category, ...rest } = options;
+  createTargetNotification(hub, { ...rest, category: category ?? "reply" });
+}
+
+function normalizeReplyDecision(
+  raw: boolean | PluginFeedbackReplyNotificationDecision | undefined,
+): PluginFeedbackReplyNotificationDecision {
+  if (raw === false) return { notify: false };
+  if (raw === true || raw === undefined) return { notify: true };
+  return raw;
+}
+
+async function queryFeedbackReplyDecision(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly batch: FeedbackBatch;
+  readonly outcome: "updated" | "answered" | "acknowledged";
+  readonly text?: string;
+  readonly summary?: string;
+}): Promise<PluginFeedbackReplyNotificationDecision> {
+  const { hub, targetId, batch, outcome, text, summary } = options;
+  const collection = hub.store.getCollection(targetId) ?? undefined;
+  const artifact = collection
+    ? undefined
+    : (hub.store.getArtifact(targetId) ?? undefined);
+  const providerId = collection?.providerId ?? artifact?.providerId;
+  const plugin = providerId ? hub.plugins.getPlugin(providerId) : undefined;
+  if (!plugin?.shouldNotifyFeedbackReply) return { notify: true };
+  return normalizeReplyDecision(
+    await plugin.shouldNotifyFeedbackReply({
+      targetId,
+      collection,
+      artifact,
+      batch,
+      outcome,
+      text,
+      summary,
+    }),
+  );
+}
+
+export async function announceFeedbackReply(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly batch: FeedbackBatch;
+  readonly outcome: "updated" | "answered" | "acknowledged";
+  readonly text?: string;
+  readonly summary?: string;
+}): Promise<void> {
+  const { hub, targetId, batch, outcome, summary } = options;
+  const decision = await queryFeedbackReplyDecision(options);
+  hub.sse.broadcast("feedback:created", {
+    targetId,
+    feedback: batch,
+    ...(decision.notify ? {} : { silent: true }),
+  });
+  if (!decision.notify) return;
+  saveAgentReplyNotification({
+    hub,
+    targetId,
+    title:
+      decision.title ??
+      deriveReplyNotificationTitle(summary, "Feedback replied"),
+    summary: decision.summary ?? summary ?? `Outcome: ${outcome}`,
+    category: decision.category,
+    attention: decision.attention,
+    groupKey: decision.groupKey ?? batch.groupKey,
+    threadId: decision.threadId,
+    statusLabel: decision.statusLabel,
+    fragment: batch.id,
+  });
 }
 
 export function resolveContainedPath(

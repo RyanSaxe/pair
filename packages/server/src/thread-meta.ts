@@ -356,8 +356,11 @@ export function buildThreadSearchDocument(
   });
 }
 
-function livenessToSearchTier(liveness: LivenessState): SearchTier {
-  if (liveness === "live") return "live";
+function livenessToSearchTier(
+  liveness: LivenessState,
+  scratch?: boolean,
+): SearchTier {
+  if (liveness === "live") return scratch ? "recent" : "live";
   if (liveness === "archived") return "archived";
   return "recent";
 }
@@ -377,6 +380,7 @@ export function buildCollectionSearchDoc(
 ): SearchDocument {
   const liveness = deriveLiveness({
     archived: collection.archived,
+    scratch: collection.scratch,
     lease: collection.lease,
     nowMs,
   });
@@ -397,7 +401,7 @@ export function buildCollectionSearchDoc(
     subtitle: formatCollectionSearchSubtitle(collection),
     body: pageTitles || collection.title,
     href: collection.baseHref ?? `/s/${collection.id}`,
-    tier: livenessToSearchTier(liveness),
+    tier: livenessToSearchTier(liveness, collection.scratch),
     tags: [namespace, liveness],
     updatedAt: collection.updatedAt,
   });
@@ -467,6 +471,7 @@ export function buildArtifactSearchDoc(options: {
   }
   const liveness = deriveLiveness({
     archived: artifact.archived,
+    scratch: artifact.scratch,
     lease: artifact.lease,
     nowMs,
   });
@@ -482,7 +487,7 @@ export function buildArtifactSearchDoc(options: {
     subtitle,
     body: rawText || artifact.title,
     href: `/a/${artifact.id}`,
-    tier: livenessToSearchTier(liveness),
+    tier: livenessToSearchTier(liveness, artifact.scratch),
     tags: [artifact.kind, namespace, liveness],
     updatedAt: artifact.updatedAt,
   });

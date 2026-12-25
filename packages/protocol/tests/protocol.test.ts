@@ -61,6 +61,23 @@ void test("deriveLiveness derives live, offline, and archived strictly from leas
     deriveLiveness({ lease: activeLease, archived: true, nowMs: now }),
     "archived",
   );
+  assert.equal(
+    deriveLiveness({ lease: activeLease, scratch: true, nowMs: now }),
+    "live",
+  );
+  assert.equal(
+    deriveLiveness({ lease: null, scratch: true, nowMs: now }),
+    "archived",
+  );
+  assert.equal(
+    deriveLiveness({
+      lease: null,
+      scratch: true,
+      hasActiveReviewerState: true,
+      nowMs: now,
+    }),
+    "offline",
+  );
 });
 
 void test("theme engine defaults to Catppuccin Latte/Mocha, supports all 5 presets, and escapes </style>", () => {

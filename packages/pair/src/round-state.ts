@@ -5,17 +5,24 @@ import {
   buildProposalAfterAction,
   buildReviewerWorkItemProposal,
   mergeAgentUpsertProposal,
+  reconcileProposalNotifications,
+  reconcileRoundReadyNotification,
+  settleSeenRoundNotifications,
 } from "./proposal-helpers.ts";
 import {
-  buildPageFromInput,
+  assertSafeSessionId,
+  buildAgreedRecord,
   buildRoundTimestamps,
+  createRoundRecord,
+  createValidatedPage,
+  freezePreviousRound,
   maxSeenPageRevision,
   mergeRoundIntoList,
-  normalizeLatestRoundLabels,
   normalizeSteps,
+  updateRoundWithPage,
+  upsertRoundInList,
 } from "./session-helpers.ts";
 import {
-  CreateAgreedInputSchema,
   CreateProposalInputSchema,
   CreateRoundInputSchema,
   CreateSessionInputSchema,
@@ -32,34 +39,36 @@ import type {
   CreateRoundInput,
   CreateSessionInput,
   CreateWorkItemInput,
-  PairAgreed,
-  PairPage,
   PairProposal,
-  PairRound,
   PairSession,
-  PairSessionNotification,
   ProposalActionInput,
-  SessionPhase,
   UpdatePhaseInput,
   UpsertPageInput,
   UpsertProposalInput,
 } from "./session-types.ts";
 
-const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-
-export function assertSafeSessionId(raw: string, label: string): string {
-  if (!SAFE_ID_RE.test(raw)) throw new Error(`Invalid ${label}: "${raw}".`);
-  return raw;
-}
+export {
+  assertSafeSessionId,
+  findFallbackRoundForPage,
+  findLatestRound,
+  findLatestRoundWithPage,
+} from "./session-helpers.ts";
 
 export type PairSyncScope =
   | { readonly kind: "none" }
   | { readonly kind: "lease_only" }
-  | { readonly kind: "seen_pages" }
+  | {
+      readonly kind: "seen_pages";
+      readonly notificationIds?: readonly string[];
+    }
   | { readonly kind: "collection" }
   | { readonly kind: "agreed" }
-  | { readonly kind: "page"; readonly pageId: string }
-  | { readonly kind: "work"; readonly notificationId?: string }
+  | {
+      readonly kind: "page";
+      readonly pageId: string;
+      readonly notificationIds?: readonly string[];
+    }
+  | { readonly kind: "work"; readonly notificationIds?: readonly string[] }
   | { readonly kind: "notification"; readonly notificationId: string }
   | { readonly kind: "full" };
 
@@ -78,6 +87,8 @@ interface PairStateEventPayloads {
     readonly patch: {
       readonly title?: string;
       readonly archived?: boolean;
+      readonly scratch?: boolean;
+      readonly parentTargetId?: string;
       readonly lease?: AgentLease | null;
     };
   };
@@ -110,6 +121,7 @@ interface PairStateEventPayloads {
   apply_proposal_action: Stamped & {
     readonly proposalId: string;
     readonly input: ProposalActionInput;
+    readonly notificationId?: string;
   };
   mark_notification_read: { readonly notificationId: string };
 }
@@ -149,123 +161,6 @@ function unchanged(session: PairSession): PairStateTransitionResult {
   return { session, changed: false, syncScope: { kind: "none" } };
 }
 
-export function findLatestRound(session: PairSession): PairRound | null {
-  return (
-    session.rounds.find((r) => r.number === session.round) ??
-    session.rounds.at(-1) ??
-    null
-  );
-}
-
-export function findFallbackRoundForPage(
-  session: PairSession,
-  pageId: string,
-): PairRound | null {
-  const newestFirst = session.rounds.toSorted((a, b) => b.number - a.number);
-  return (
-    newestFirst.find((round) => round.pages.some((p) => p.id === pageId)) ??
-    null
-  );
-}
-
-export function findLatestRoundWithPage(
-  session: PairSession,
-  pageId: string,
-): PairRound | null {
-  const latest = findLatestRound(session);
-  if (latest?.pages.some((p) => p.id === pageId)) return latest;
-  return findFallbackRoundForPage(session, pageId) ?? latest;
-}
-
-function createValidatedPage(
-  input: UpsertPageInput,
-  timestamp: string,
-  existing?: PairPage,
-): PairPage {
-  const safeId = assertSafeSessionId(input.id, "pageId");
-  return buildPageFromInput({ input, safeId, timestamp, existing });
-}
-
-function createRound(options: {
-  readonly number: number;
-  readonly phase: SessionPhase;
-  readonly label?: string;
-  readonly pages: readonly PairPage[];
-  readonly agreed: PairAgreed;
-  readonly timestamp: string;
-}): PairRound {
-  const { timestamp, pages } = options;
-  return PairRoundSchema.parse({
-    number: options.number,
-    phase: options.phase,
-    label: options.label ?? "Latest",
-    pages,
-    agreed: structuredClone(options.agreed),
-    ...buildRoundTimestamps(pages, timestamp),
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  });
-}
-
-function buildAgreed(input: CreateAgreedInput, timestamp: string): PairAgreed {
-  const parsed = CreateAgreedInputSchema.parse(input);
-  return {
-    ...(parsed.task ? { task: parsed.task } : {}),
-    items: parsed.items,
-    updatedAt: timestamp,
-  };
-}
-
-function freezePreviousRound(
-  session: PairSession,
-  nextRoundNum: number,
-  snapshotInputs: Record<string, unknown> | undefined,
-): PairRound[] {
-  if (snapshotInputs === undefined || nextRoundNum <= session.round) {
-    return session.rounds;
-  }
-  return session.rounds.map((round) =>
-    round.number === session.round && round.snapshotInputs === undefined
-      ? { ...round, snapshotInputs: { ...snapshotInputs } }
-      : round,
-  );
-}
-
-function updateRoundWithPage(
-  round: PairRound,
-  input: UpsertPageInput,
-  timestamp: string,
-): PairRound {
-  const existing = round.pages.find((p) => p.id === input.id);
-  const page = createValidatedPage(input, timestamp, existing);
-  const pages = existing
-    ? round.pages.map((p) => (p.id === page.id ? page : p))
-    : [...round.pages, page];
-  return PairRoundSchema.parse({
-    ...round,
-    phase: input.phase ?? round.phase,
-    pages,
-    completedAt: undefined,
-    ...buildRoundTimestamps(pages, timestamp, round),
-    updatedAt: timestamp,
-  });
-}
-
-/** Updates the target round in place, or appends it when it does not exist. */
-function upsertRound(
-  rounds: readonly PairRound[],
-  number: number,
-  change: {
-    readonly update: (round: PairRound) => PairRound;
-    readonly create: () => PairRound;
-  },
-): PairRound[] {
-  const next = rounds.some((r) => r.number === number)
-    ? rounds.map((r) => (r.number === number ? change.update(r) : r))
-    : [...rounds, change.create()];
-  return normalizeLatestRoundLabels(next);
-}
-
 export function createInitialPairState(options: {
   readonly id: string;
   readonly input: CreateSessionInput;
@@ -273,7 +168,7 @@ export function createInitialPairState(options: {
 }): PairSession {
   const { timestamp } = options;
   const input = CreateSessionInputSchema.parse(options.input);
-  const agreed = buildAgreed(input.agreed ?? {}, timestamp);
+  const agreed = buildAgreedRecord(input.agreed ?? {}, timestamp);
   const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
   return PairSessionSchema.parse({
     id: assertSafeSessionId(options.id, "sessionId"),
@@ -282,10 +177,12 @@ export function createInitialPairState(options: {
     round: input.round,
     phase: input.phase,
     archived: input.archived,
+    ...(input.scratch ? { scratch: true } : {}),
+    ...(input.parentTargetId ? { parentTargetId: input.parentTargetId } : {}),
     lease: input.lease,
     agreed,
     rounds: [
-      createRound({
+      createRoundRecord({
         number: input.round,
         phase: input.phase,
         pages,
@@ -302,7 +199,7 @@ function applyUpdateAgreed(
   session: PairSession,
   event: PairStateEvent<"update_agreed">,
 ): PairStateTransitionResult {
-  const agreed = buildAgreed(event.input, event.timestamp);
+  const agreed = buildAgreedRecord(event.input, event.timestamp);
   const rounds = session.rounds.map((round) =>
     round.number === session.round
       ? { ...round, agreed: structuredClone(agreed) }
@@ -315,19 +212,30 @@ function applyUpdateAgreed(
   );
 }
 
+function isLeaseOnlyMetaPatch(
+  patch: PairStateEvent<"update_meta">["patch"],
+): boolean {
+  return (
+    patch.lease !== undefined &&
+    patch.title === undefined &&
+    patch.archived === undefined &&
+    patch.scratch === undefined &&
+    patch.parentTargetId === undefined
+  );
+}
+
 function applyUpdateMeta(
   session: PairSession,
   { patch, timestamp }: PairStateEvent<"update_meta">,
 ): PairStateTransitionResult {
-  const leaseOnly =
-    patch.lease !== undefined &&
-    patch.title === undefined &&
-    patch.archived === undefined;
+  const leaseOnly = isLeaseOnlyMetaPatch(patch);
   return changed(
     session,
     {
       title: patch.title ?? session.title,
       archived: patch.archived ?? session.archived,
+      scratch: patch.scratch ?? session.scratch,
+      parentTargetId: patch.parentTargetId ?? session.parentTargetId,
       lease: patch.lease === undefined ? session.lease : patch.lease,
       updatedAt: leaseOnly ? session.updatedAt : timestamp,
     },
@@ -344,9 +252,9 @@ function applyCreateRound(
   const number = input.number ?? session.round + 1;
   const phase = input.phase ?? session.phase;
   const agreed = input.agreed
-    ? buildAgreed(input.agreed, timestamp)
+    ? buildAgreedRecord(input.agreed, timestamp)
     : session.agreed;
-  const round = createRound({
+  const round = createRoundRecord({
     number,
     phase,
     label: input.label,
@@ -359,13 +267,21 @@ function applyCreateRound(
     number,
     event.previousRoundSnapshotInputs,
   );
+  const nextRounds = mergeRoundIntoList(frozen, round);
+  const ready = reconcileRoundReadyNotification({
+    session,
+    nextRounds,
+    targetRound: number,
+    timestamp,
+  });
   return changed(
     session,
     {
       round: Math.max(session.round, number),
       phase,
       agreed,
-      rounds: mergeRoundIntoList(frozen, round),
+      rounds: nextRounds,
+      notifications: ready.notifications,
       updatedAt: timestamp,
     },
     { kind: "full" },
@@ -375,12 +291,19 @@ function applyCreateRound(
 function resolvePageSyncScope(
   session: PairSession,
   targetRound: number,
-  pageId: string,
+  options: { readonly pageId: string; readonly createdNotifId?: string },
 ): PairSyncScope {
   if (targetRound > session.round) return { kind: "full" };
-  return targetRound === session.round
-    ? { kind: "page", pageId }
-    : { kind: "collection" };
+  if (targetRound === session.round) {
+    return options.createdNotifId
+      ? {
+          kind: "page",
+          pageId: options.pageId,
+          notificationIds: [options.createdNotifId],
+        }
+      : { kind: "page", pageId: options.pageId };
+  }
+  return { kind: "collection" };
 }
 
 function applyUpsertPage(
@@ -390,13 +313,13 @@ function applyUpsertPage(
   const { timestamp } = event;
   const input = UpsertPageInputSchema.parse(event.input);
   const target = input.round ?? session.round;
-  const rounds = upsertRound(
+  const rounds = upsertRoundInList(
     freezePreviousRound(session, target, event.previousRoundSnapshotInputs),
     target,
     {
       update: (round) => updateRoundWithPage(round, input, timestamp),
       create: () =>
-        createRound({
+        createRoundRecord({
           number: target,
           phase: input.phase ?? session.phase,
           pages: [createValidatedPage(input, timestamp)],
@@ -405,6 +328,12 @@ function applyUpsertPage(
         }),
     },
   );
+  const ready = reconcileRoundReadyNotification({
+    session,
+    nextRounds: rounds,
+    targetRound: target,
+    timestamp,
+  });
   return changed(
     session,
     {
@@ -412,9 +341,13 @@ function applyUpsertPage(
       phase:
         input.phase && target >= session.round ? input.phase : session.phase,
       rounds,
+      notifications: ready.notifications,
       updatedAt: timestamp,
     },
-    resolvePageSyncScope(session, target, input.id),
+    resolvePageSyncScope(session, target, {
+      pageId: input.id,
+      createdNotifId: ready.createdId,
+    }),
   );
 }
 
@@ -430,7 +363,7 @@ function applyReplaceRoundPages(
     const prev = existingRound?.pages.find((p) => p.id === parsed.id);
     return createValidatedPage(parsed, timestamp, prev);
   });
-  const rounds = upsertRound(session.rounds, target, {
+  const rounds = upsertRoundInList(session.rounds, target, {
     update: (round) =>
       PairRoundSchema.parse({
         ...round,
@@ -440,7 +373,7 @@ function applyReplaceRoundPages(
         updatedAt: timestamp,
       }),
     create: () =>
-      createRound({
+      createRoundRecord({
         number: target,
         phase: session.phase,
         pages,
@@ -448,9 +381,20 @@ function applyReplaceRoundPages(
         timestamp,
       }),
   });
+  const ready = reconcileRoundReadyNotification({
+    session,
+    nextRounds: rounds,
+    targetRound: target,
+    timestamp,
+  });
   return changed(
     session,
-    { round: Math.max(session.round, target), rounds, updatedAt: timestamp },
+    {
+      round: Math.max(session.round, target),
+      rounds,
+      notifications: ready.notifications,
+      updatedAt: timestamp,
+    },
     { kind: target >= session.round ? "full" : "collection" },
   );
 }
@@ -462,13 +406,13 @@ function applyUpdatePhase(
   const { timestamp } = event;
   const { phase, round } = UpdatePhaseInputSchema.parse(event.input);
   const target = round ?? session.round;
-  const rounds = upsertRound(
+  const rounds = upsertRoundInList(
     freezePreviousRound(session, target, event.previousRoundSnapshotInputs),
     target,
     {
       update: (existing) => ({ ...existing, phase, updatedAt: timestamp }),
       create: () =>
-        createRound({
+        createRoundRecord({
           number: target,
           phase,
           pages: [],
@@ -500,26 +444,58 @@ function applyMarkPagesSeen(
     .filter(
       ([id, rev]) => id && rev > maxSeenPageRevision(session.seenPages, id),
     );
-  if (newer.length === 0) return unchanged(session);
-  const seen = { ...current, ...Object.fromEntries(newer) };
+  const nextSeenPages =
+    newer.length > 0
+      ? {
+          ...session.seenPages,
+          [roundKey]: { ...current, ...Object.fromEntries(newer) },
+        }
+      : session.seenPages;
+  const settled = settleSeenRoundNotifications(session, nextSeenPages);
+  if (newer.length === 0 && settled.settledIds.length === 0) {
+    return unchanged(session);
+  }
   return changed(
     session,
-    { seenPages: { ...session.seenPages, [roundKey]: seen } },
-    { kind: "seen_pages" },
+    { seenPages: nextSeenPages, notifications: settled.notifications },
+    settled.settledIds.length > 0
+      ? { kind: "seen_pages", notificationIds: settled.settledIds }
+      : { kind: "seen_pages" },
   );
 }
 
 function withProposal(
   session: PairSession,
   proposal: PairProposal,
-  timestamp: string,
+  options: {
+    readonly timestamp: string;
+    readonly previous?: PairProposal;
+    readonly notificationId?: string;
+    readonly byAgent?: boolean;
+  },
 ): PairStateTransitionResult {
   const exists = session.proposals.some((p) => p.id === proposal.id);
   const proposals = exists
     ? session.proposals.map((p) => (p.id === proposal.id ? proposal : p))
     : [...session.proposals, proposal];
+  const { notifications, notificationIds } = reconcileProposalNotifications({
+    session,
+    previous: options.previous,
+    next: proposal,
+    notificationId: options.notificationId,
+    timestamp: options.timestamp,
+    byAgent: options.byAgent ?? false,
+  });
+  const scope: PairSyncScope =
+    notificationIds.length > 0
+      ? { kind: "work", notificationIds }
+      : { kind: "work" };
   return {
-    ...changed(session, { proposals, updatedAt: timestamp }, { kind: "work" }),
+    ...changed(
+      session,
+      { proposals, notifications, updatedAt: options.timestamp },
+      scope,
+    ),
     proposal,
   };
 }
@@ -545,28 +521,11 @@ function applyCreateProposal(
     createdAt: timestamp,
     updatedAt: timestamp,
   });
-  const notif: PairSessionNotification = {
-    id: event.notificationId,
-    title: `Proposal: ${proposal.title}`,
-    summary: proposal.delivers,
-    category: "proposal",
-    href: `/s/${session.id}/work#proposal=${encodeURIComponent(proposal.id)}`,
-    fallbackHref: `/s/${session.id}/work`,
-    unread: true,
-    createdAt: timestamp,
-  };
-  return {
-    ...changed(
-      session,
-      {
-        proposals: [...session.proposals, proposal],
-        notifications: [notif, ...session.notifications].slice(0, 50),
-        updatedAt: timestamp,
-      },
-      { kind: "work", notificationId: notif.id },
-    ),
-    proposal,
-  };
+  return withProposal(session, proposal, {
+    timestamp,
+    notificationId: event.notificationId,
+    byAgent: true,
+  });
 }
 
 function applyUpsertProposal(
@@ -580,7 +539,12 @@ function applyUpsertProposal(
     return withProposal(
       session,
       mergeAgentUpsertProposal({ existing, rawInput: input, timestamp }),
-      timestamp,
+      {
+        timestamp,
+        previous: existing,
+        notificationId: event.notificationIdIfCreated,
+        byAgent: true,
+      },
     );
   }
   const createInput = CreateProposalInputSchema.parse(input);
@@ -607,7 +571,7 @@ function applyCreateWorkItem(
   return withProposal(
     session,
     buildReviewerWorkItemProposal({ id, rawInput: event.input, timestamp }),
-    timestamp,
+    { timestamp },
   );
 }
 
@@ -638,7 +602,12 @@ function isAlreadyStartedOrDone(state: PairProposal["state"]): boolean {
 
 function applyProposalActionTransition(
   session: PairSession,
-  { proposalId, input, timestamp }: PairStateEvent<"apply_proposal_action">,
+  {
+    proposalId,
+    input,
+    timestamp,
+    notificationId,
+  }: PairStateEvent<"apply_proposal_action">,
 ): PairStateTransitionResult {
   const existing = requireProposal(session, proposalId);
   const duplicateStart =
@@ -652,7 +621,7 @@ function applyProposalActionTransition(
   return withProposal(
     session,
     buildProposalAfterAction({ existing, rawInput: input, timestamp }),
-    timestamp,
+    { timestamp, previous: existing, notificationId, byAgent: false },
   );
 }
 
