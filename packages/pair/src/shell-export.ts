@@ -247,7 +247,7 @@ export function buildTsxMountMarkup(
     ? ` data-pair-page-id="${escapeHtml(options.pageId)}"`
     : "";
   const dataJson = escapeJsonForScript(options?.data ?? {});
-  return `<div id="__pair_tsx_root__" data-tsx-page="1"${pageIdAttr}></div>
+  return `<div id="__pair_tsx_root__" data-tsx-page="1" data-tsx-loading="1" data-tsx-initial="1"${pageIdAttr}></div>
 <script id="__pair_data__" type="application/json">${dataJson}</script>
 <script type="module">
   import { mountTsxModule } from "/__pair/vendor/mount.js";

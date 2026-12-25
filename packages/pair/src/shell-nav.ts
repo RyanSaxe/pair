@@ -10,6 +10,7 @@ import type { IconName } from "./cards/pair-cards.ts";
 import type { PageRevisionHistory } from "./page-persistence.ts";
 import {
   buildOfflineHandoffPrompt,
+  isPageUnseen,
   resolvePairSendDisabledReason,
 } from "./session-helpers.ts";
 import { getPhaseSendIntents } from "./session-types.ts";
@@ -17,6 +18,7 @@ import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 import { buildSessionRoute, roundRoute } from "./shared/routes.ts";
 import { formatCompactRelativeTime } from "./shared/work-copy.ts";
 import { countProposedWorkItems } from "./shell-work.ts";
+import type { ShellLiveContext } from "./shell-work.ts";
 
 export type ShellView =
   | { readonly kind: "agreed" }
@@ -28,6 +30,7 @@ export interface NavContext {
   readonly round: PairRound;
   readonly view: ShellView;
   readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
+  readonly live?: ShellLiveContext;
 }
 
 interface TimelineEntry {
@@ -60,17 +63,36 @@ function versionLabel(version: number, round: number, latest: number): string {
   return `<b>v${version}</b> · Round ${round}${version === latest ? ", latest" : ""}`;
 }
 
-/** One version per round that published the page. */
+function isSamePublishedVersion(
+  prev: PairPage | undefined,
+  next: PairPage,
+): boolean {
+  if (!prev) return false;
+  if (next.revision !== undefined) return next.revision === prev.revision;
+  return prev.revision === undefined && next.content === prev.content;
+}
+
+function collectDistinctPublishedRounds(
+  session: PairSession,
+  pageId: string,
+): Array<{ readonly round: PairRound; readonly page: PairPage }> {
+  const out: Array<{ readonly round: PairRound; readonly page: PairPage }> = [];
+  for (const r of session.rounds.toSorted((a, b) => a.number - b.number)) {
+    const match = r.pages.find((p) => p.id === pageId);
+    if (match?.status !== "published") continue;
+    if (!isSamePublishedVersion(out.at(-1)?.page, match)) {
+      out.push({ round: r, page: match });
+    }
+  }
+  return out;
+}
+
+/** One version per distinct published revision across rounds (fallback when no backing artifact history is loaded). */
 function buildRoundTimeline(
   { session, round }: NavContext,
   page: PairPage,
 ): PageTimeline {
-  const published = session.rounds
-    .toSorted((a, b) => a.number - b.number)
-    .flatMap((r) => {
-      const match = r.pages.find((p) => p.id === page.id);
-      return match?.status === "published" ? [{ round: r, page: match }] : [];
-    });
+  const published = collectDistinctPublishedRounds(session, page.id);
   const latest = published.length;
   const entries = published.map((item, index) => ({
     number: index + 1,
@@ -78,7 +100,9 @@ function buildRoundTimeline(
     href: roundRoute(session, item.round.number, page.id),
     at: item.page.publishedAt ?? item.page.updatedAt,
     note: customRoundLabel(item.round),
-    inView: item.round.number === round.number,
+    inView:
+      item.round.number === round.number ||
+      (page.revision !== undefined && item.page.revision === page.revision),
   }));
   return {
     noun: "versions",
@@ -123,14 +147,12 @@ function resolveTimeline(
   page: PairPage,
 ): PageTimeline | null {
   const history = context.pageRevisions?.get(page.id);
+  if (history && history.entries.length > 1) {
+    return buildRevisionTimeline(context, history);
+  }
+  if (context.pageRevisions && page.revision !== undefined) return null;
   const byRound = buildRoundTimeline(context, page);
-  const timeline =
-    history &&
-    history.entries.length > 1 &&
-    history.entries.length >= byRound.entries.length
-      ? buildRevisionTimeline(context, history)
-      : byRound;
-  return timeline.entries.length > 1 ? timeline : null;
+  return byRound.entries.length > 1 ? byRound : null;
 }
 
 function renderTimelineEntry(entry: TimelineEntry, active: boolean): string {
@@ -169,20 +191,44 @@ function latestPageRevision(
 
 function isUnseen(context: NavContext, page: PairPage): boolean {
   const { session, round, view } = context;
-  if (
-    page.status !== "published" ||
-    !page.updated ||
-    round.number !== session.round ||
-    (view.kind === "page" && view.page.id === page.id)
-  ) {
-    return false;
-  }
-  const seen = session.seenPages[String(session.round)]?.[page.id] ?? 0;
-  return seen < latestPageRevision(context, page);
+  if (view.kind === "page" && view.page.id === page.id) return false;
+  return isPageUnseen({
+    session,
+    round,
+    page,
+    latestRevision: latestPageRevision(context, page),
+  });
 }
 
 export function countUnseenPages(context: NavContext): number {
   return context.round.pages.filter((page) => isUnseen(context, page)).length;
+}
+
+function resolveEffectiveNavStatus(
+  context: NavContext,
+  page: PairPage,
+): PairPage["status"] {
+  if (
+    page.status === "pending" &&
+    context.live?.liveRuns?.[page.id]?.state === "running"
+  ) {
+    return "started";
+  }
+  return page.status;
+}
+
+function renderNavIndicator(
+  context: NavContext,
+  page: PairPage,
+  effectiveStatus: PairPage["status"],
+): string {
+  if (effectiveStatus === "started") {
+    return `<span class="pk-pulse" title="Building page"></span>`;
+  }
+  if (isUnseen(context, page)) {
+    return `<span class="pair-new-tag" data-new-badge="${escapeHtml(page.id)}">new</span>`;
+  }
+  return "";
 }
 
 function renderPageRow(
@@ -201,13 +247,11 @@ function renderPageRow(
     page.status === "published"
       ? ` data-page-rev="${latestPageRevision(context, page)}"`
       : "";
-  let indicator = "";
-  if (page.status === "started") {
-    indicator = `<span class="pk-pulse" title="Building page"></span>`;
-  } else if (isUnseen(context, page)) {
-    indicator = `<span class="pair-new-tag" data-new-badge="${id}">new</span>`;
-  }
-  return `<div class="pair-nav-group" data-key="page:${id}" data-status="${page.status}"><div class="pair-nav-row${active ? " is-current" : ""}"><a class="pair-nav-item${page.status === "pending" ? " is-pending" : ""}" href="${roundRoute(session, round.number, page.id)}" data-page-id="${id}"${rev}${active ? ' aria-current="page"' : ""}><span>${escapeHtml(page.title)}</span>${indicator}</a>${history.button}</div>${history.list}</div>`;
+  const effectiveStatus = resolveEffectiveNavStatus(context, page);
+  const indicator = renderNavIndicator(context, page, effectiveStatus);
+  const pendingCls = effectiveStatus === "pending" ? " is-pending" : "";
+  const currentAttr = active ? ' aria-current="page"' : "";
+  return `<div class="pair-nav-group" data-key="page:${id}" data-status="${effectiveStatus}"><div class="pair-nav-row${active ? " is-current" : ""}"><a class="pair-nav-item${pendingCls}" href="${roundRoute(session, round.number, page.id)}" data-page-id="${id}"${rev}${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>${history.button}</div>${history.list}</div>`;
 }
 
 export function renderNavList(context: NavContext): string {

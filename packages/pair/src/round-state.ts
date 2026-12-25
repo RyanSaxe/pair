@@ -9,6 +9,7 @@ import {
 import {
   buildPageFromInput,
   buildRoundTimestamps,
+  maxSeenPageRevision,
   mergeRoundIntoList,
   normalizeLatestRoundLabels,
   normalizeSteps,
@@ -81,6 +82,10 @@ interface PairStateEventPayloads {
   };
   create_round: RoundOpening & { readonly input: CreateRoundInput };
   upsert_page: RoundOpening & { readonly input: UpsertPageInput };
+  replace_round_pages: Stamped & {
+    readonly round?: number;
+    readonly pages: readonly UpsertPageInput[];
+  };
   update_phase: RoundOpening & { readonly input: UpdatePhaseInput };
   mark_pages_seen: {
     readonly round: number;
@@ -412,6 +417,43 @@ function applyUpsertPage(
   );
 }
 
+function applyReplaceRoundPages(
+  session: PairSession,
+  event: PairStateEvent<"replace_round_pages">,
+): PairStateTransitionResult {
+  const { timestamp } = event;
+  const target = event.round ?? session.round;
+  const existingRound = session.rounds.find((r) => r.number === target);
+  const pages = event.pages.map((raw) => {
+    const parsed = UpsertPageInputSchema.parse(raw);
+    const prev = existingRound?.pages.find((p) => p.id === parsed.id);
+    return createValidatedPage(parsed, timestamp, prev);
+  });
+  const rounds = upsertRound(session.rounds, target, {
+    update: (round) =>
+      PairRoundSchema.parse({
+        ...round,
+        pages,
+        completedAt: undefined,
+        ...buildRoundTimestamps(pages, timestamp, round),
+        updatedAt: timestamp,
+      }),
+    create: () =>
+      createRound({
+        number: target,
+        phase: session.phase,
+        pages,
+        agreed: session.agreed,
+        timestamp,
+      }),
+  });
+  return changed(
+    session,
+    { round: Math.max(session.round, target), rounds, updatedAt: timestamp },
+    { kind: target >= session.round ? "full" : "collection" },
+  );
+}
+
 function applyUpdatePhase(
   session: PairSession,
   event: PairStateEvent<"update_phase">,
@@ -454,13 +496,15 @@ function applyMarkPagesSeen(
   const current = session.seenPages[roundKey] ?? {};
   const newer = Object.entries(event.pages)
     .map(([id, rev]) => [id.trim(), rev] as const)
-    .filter(([id, rev]) => id && rev > (current[id] ?? 0));
+    .filter(
+      ([id, rev]) => id && rev > maxSeenPageRevision(session.seenPages, id),
+    );
   if (newer.length === 0) return unchanged(session);
   const seen = { ...current, ...Object.fromEntries(newer) };
   return changed(
     session,
     { seenPages: { ...session.seenPages, [roundKey]: seen } },
-    { kind: "none" },
+    { kind: "collection" },
   );
 }
 
@@ -538,10 +582,11 @@ function applyUpsertProposal(
       timestamp,
     );
   }
+  const createInput = CreateProposalInputSchema.parse(input);
   return applyCreateProposal(session, {
     type: "create_proposal",
-    input,
-    id: input.id ?? event.idIfCreated,
+    input: createInput,
+    id: createInput.id ?? event.idIfCreated,
     notificationId: event.notificationIdIfCreated,
     timestamp,
   });
@@ -614,6 +659,7 @@ const TRANSITIONS: TransitionTable<PairStateEventType> = {
   update_meta: applyUpdateMeta,
   create_round: applyCreateRound,
   upsert_page: applyUpsertPage,
+  replace_round_pages: applyReplaceRoundPages,
   update_phase: applyUpdatePhase,
   mark_pages_seen: applyMarkPagesSeen,
   create_proposal: applyCreateProposal,

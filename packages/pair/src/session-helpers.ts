@@ -62,6 +62,51 @@ export function buildOfflineHandoffPrompt(session: PairSession): string {
   return lines.join("\n");
 }
 
+/** Highest revision of `pageId` seen across all rounds. */
+export function maxSeenPageRevision(
+  seenPages: PairSession["seenPages"],
+  pageId: string,
+): number {
+  let max = 0;
+  for (const roundSeen of Object.values(seenPages)) {
+    const rev = roundSeen[pageId] ?? 0;
+    if (rev > max) max = rev;
+  }
+  return max;
+}
+
+/** Merged seen map across all rounds: highest revision seen per pageId. */
+export function mergeSeenPagesAcrossRounds(
+  seenPages: PairSession["seenPages"],
+): Record<string, number> {
+  const merged: Record<string, number> = {};
+  for (const roundSeen of Object.values(seenPages)) {
+    for (const [pageId, rev] of Object.entries(roundSeen)) {
+      if (rev > (merged[pageId] ?? 0)) merged[pageId] = rev;
+    }
+  }
+  return merged;
+}
+
+/** Whether a published page in the active round has an unseen revision. */
+export function isPageUnseen(options: {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly page: PairPage;
+  readonly latestRevision?: number;
+}): boolean {
+  const { session, round, page, latestRevision } = options;
+  if (
+    page.status !== "published" ||
+    !page.updated ||
+    round.number !== session.round
+  ) {
+    return false;
+  }
+  const rev = latestRevision ?? page.revision ?? 1;
+  return maxSeenPageRevision(session.seenPages, page.id) < rev;
+}
+
 export function toCollectionPages(session: PairSession): CollectionPage[] {
   const round = session.rounds.find((r) => r.number === session.round);
   if (!round) return [];
@@ -73,6 +118,7 @@ export function toCollectionPages(session: PairSession): CollectionPage[] {
       artifactId: page.artifactId ?? `${session.id}--${page.id}`,
       href: `/s/${session.id}/p/${page.id}`,
       status: page.status,
+      unseen: isPageUnseen({ session, round, page }),
       ...(page.progressNote ? { progressNote: page.progressNote } : {}),
     });
   }
@@ -423,7 +469,7 @@ export function mergeCandidatePages(
 ): readonly CandidatePage[] {
   const incoming = input.pages ?? [];
   const target = input.round ?? session.round;
-  if (target > session.round) return incoming;
+  if (target > session.round || input.replacePages) return incoming;
   const round = session.rounds.find((r) => r.number === target);
   const byId = new Map<string, CandidatePage>();
   for (const page of [...(round?.pages ?? []), ...incoming]) {

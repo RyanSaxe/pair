@@ -31,6 +31,7 @@ import type {
 import { z } from "zod";
 import {
   announceLatestProposal,
+  closeCompletedProposalRuns,
   dispatchRoutes,
   emitMutation,
 } from "./plugin-context.ts";
@@ -59,6 +60,7 @@ import {
 } from "./session-types.ts";
 import type {
   CreateAgreedInput,
+  PairProposal,
   PairSession,
   UpsertPageInput,
   UpsertProposalInput,
@@ -174,6 +176,10 @@ export function createPairPlugin(
       emitMutation(state, kind, session);
       if (kind === "proposal:created") announceLatestProposal(state, session);
     },
+    closeProposalRuns: (
+      sessionId: string,
+      proposals: readonly PairProposal[],
+    ) => closeCompletedProposalRuns(state, sessionId, proposals),
   };
 
   return {
@@ -246,6 +252,10 @@ interface PairCollectionHookDeps {
   readonly sessions: PairSessionStore;
   readonly getPairStore: () => PairStore | null;
   readonly onMutate: (kind: PairMutationKind, session: PairSession) => void;
+  readonly closeProposalRuns: (
+    sessionId: string,
+    proposals: readonly PairProposal[],
+  ) => void;
 }
 
 const AgreedMetadataSchema = z
@@ -303,11 +313,20 @@ function upsertProposals(
   proposals: readonly UpsertProposalInput[] = [],
 ): PairSession {
   let latest = session;
+  const completed: PairProposal[] = [];
   for (const proposal of proposals) {
     const existed = latest.proposals.some((p) => p.id === proposal.id);
-    latest = deps.sessions.upsertProposal(session.id, proposal).session;
+    const result = deps.sessions.upsertProposal(session.id, proposal);
+    latest = result.session;
+    if (
+      result.proposal.state === "done" ||
+      result.proposal.state === "declined"
+    ) {
+      completed.push(result.proposal);
+    }
     deps.onMutate(existed ? "proposal:updated" : "proposal:created", latest);
   }
+  if (completed.length > 0) deps.closeProposalRuns(session.id, completed);
   return latest;
 }
 
@@ -384,7 +403,7 @@ function applyMeta(
 function applyPages(
   deps: PairCollectionHookDeps,
   session: PairSession,
-  { round = session.round, pages }: PluginUpdateCollectionInput,
+  { round = session.round, pages, replacePages }: PluginUpdateCollectionInput,
 ): PairSession {
   if (round > session.round) {
     const next = deps.sessions.createRound(session.id, {
@@ -395,6 +414,14 @@ function applyPages(
     return next;
   }
   if (!pages) return session;
+  if (replacePages) {
+    const latest = deps.sessions.replaceRoundPages(session.id, {
+      round,
+      pages: pages.map((page) => toUpsertPageInput(page, round)),
+    });
+    deps.onMutate("page:upserted", latest);
+    return latest;
+  }
   let latest = session;
   for (const page of pages) {
     latest = deps.sessions.upsertPage(

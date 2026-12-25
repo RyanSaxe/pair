@@ -250,11 +250,8 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     false,
   );
   await page.keyboard.press("Escape");
-  assert.equal(
-    await page
-      .locator("#pairRoundPop")
-      .evaluate((el) => el.hasAttribute("hidden")),
-    true,
+  await page.waitForFunction(() =>
+    Boolean(document.getElementById("pairRoundPop")?.hasAttribute("hidden")),
   );
 
   // Toggle sidebar from dock button and verify persistence across reload

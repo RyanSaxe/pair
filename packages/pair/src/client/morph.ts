@@ -354,14 +354,46 @@ export function trackMotion(root: Element, items: string): MorphMotion {
   };
 }
 
-/** Swaps a region's contents, easing from the height it had before. */
+const swapFades = new WeakMap<Element, Animation>();
+
+/** Subtle motion-safe fade-in on full content swaps (cancelled on rapid nav). */
+export function fadeInSwap(el: Element): void {
+  swapFades.get(el)?.cancel();
+  swapFades.delete(el);
+  if (prefersReducedMotion()) return;
+  const animation = el.animate([{ opacity: 0 }, { opacity: 1 }], {
+    duration: 160,
+    easing: EASE,
+  });
+  swapFades.set(el, animation);
+  animation.addEventListener("finish", () => {
+    if (swapFades.get(el) === animation) swapFades.delete(el);
+  });
+}
+
+/** Swaps a region's contents with a subtle crossfade, without blanking or clipping. */
 export function animateSwap(el: HTMLElement, fromHeight: number): void {
   cancelLayout(el);
   if (prefersReducedMotion() || fromHeight === 0) return;
-  runLayout(el, [
-    { height: `${fromHeight}px`, opacity: 0, transform: "translateY(4px)" },
-    { height: `${el.offsetHeight}px`, opacity: 1, transform: "none" },
-  ]);
+  const animation = el.animate(
+    [
+      {
+        minHeight: `${fromHeight}px`,
+        opacity: 0.72,
+        transform: "translateY(3px)",
+      },
+      {
+        minHeight: `${el.offsetHeight}px`,
+        opacity: 1,
+        transform: "none",
+      },
+    ],
+    { duration: 160, easing: EASE },
+  );
+  layoutAnimations.set(el, animation);
+  animation.addEventListener("finish", () => {
+    if (layoutAnimations.get(el) === animation) layoutAnimations.delete(el);
+  });
 }
 
 export function toggleHeight(el: HTMLElement, open: boolean): void {

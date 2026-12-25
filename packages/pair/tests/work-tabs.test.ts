@@ -378,7 +378,7 @@ void test("Direct New work item Start wakes agent and lands in its target tab", 
   );
 });
 
-void test("Direct agent-started cards land in Active (here) and Done (sub, agent)", async (t) => {
+void test("Direct agent-started cards land in Active (here, sub) and Done (agent)", async (t) => {
   const h = await startWorkHarness(t);
   await createBasicSession(h.tools, "agent-direct-ses");
 
@@ -411,16 +411,16 @@ void test("Direct agent-started cards land in Active (here) and Done (sub, agent
 
   const html = await (await fetch(`${h.url}/s/agent-direct-ses/work`)).text();
   assert.match(html, /data-work-active-tab="running"/);
-  assert.match(html, /data-work-tab-count="running">\(1\)<\/span>/);
+  assert.match(html, /data-work-tab-count="running">\(2\)<\/span>/);
   assert.match(html, /data-work-tab-count="proposed">\(0\)<\/span>/);
-  assert.match(html, /data-work-tab-count="done">\(2\)<\/span>/);
+  assert.match(html, /data-work-tab-count="done">\(1\)<\/span>/);
   assert.match(
     html,
     /data-proposal="run-here" data-proposal-state="here" data-work-tab="running"/,
   );
   assert.match(
     html,
-    /data-proposal="run-sub" data-proposal-state="sub" data-work-tab="done"/,
+    /data-proposal="run-sub" data-proposal-state="sub" data-work-tab="running"/,
   );
   assert.match(
     html,
@@ -583,4 +583,111 @@ void test("Active work cards reflect honest plan-approval, idle, and live work:<
     buildHtml.slice(buildPlanStart, buildIdleStart),
     /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
   );
+});
+
+void test("Proposal partial updates, auto-closing work runs, errored run display, idle step dots, and replacePages", async (t) => {
+  const h = await startWorkHarness(t);
+  await h.tools.create_collection({
+    id: "polish-work-ses",
+    title: "Work Polish",
+    providerId: "pair",
+    lease: makeActiveLease(),
+    pages: [
+      {
+        id: "keep",
+        title: "Keep",
+        status: "published",
+        content: "<p>Keep</p>",
+      },
+      { id: "stale", title: "Stale", status: "pending", content: "" },
+    ],
+    metadata: {
+      proposals: [
+        {
+          id: "auth-fix",
+          title: "Fix auth token refresh",
+          delivers: "Refresh expired tokens automatically.",
+          state: "here",
+          steps: [{ label: "Add retry", status: "running" }],
+        },
+      ],
+    },
+  });
+
+  // Idle card with a stored "running" step must NOT render a pulsing dot
+  const idleHtml = await fetchText(`${h.url}/s/polish-work-ses/work`);
+  const cardStart = idleHtml.indexOf('data-proposal="auth-fix"');
+  assert.ok(cardStart > 0);
+  const idleCard = idleHtml.slice(cardStart);
+  assert.match(idleCard, /data-work-status="idle">Idle<\/span>/);
+  assert.equal(idleCard.includes("pk-pulse"), false);
+
+  // Errored work:<id> run shows proposal title (not raw work:<id>), surfaces error on summary & card
+  await h.tools.set_status({
+    targetId: "polish-work-ses",
+    runId: "work:auth-fix",
+    text: "Token test suite failed",
+    state: "error",
+  });
+  const errHtml = await fetchText(`${h.url}/s/polish-work-ses/work`);
+  assert.equal(errHtml.includes("No agents currently working"), false);
+  assert.equal(errHtml.includes(">work:auth-fix<"), false);
+  assert.match(errHtml, /Fix auth token refresh/);
+  const errCard = errHtml.slice(errHtml.indexOf('data-proposal="auth-fix"'));
+  assert.match(errCard, /data-work-status="error">Error<\/span>/);
+  assert.match(
+    errCard,
+    /pair-work-live is-error[\s\S]*data-work-live-text="1">Token test suite failed<\/p>/,
+  );
+
+  // Running work:<id> closes automatically when proposal is marked done via partial update (no title/delivers echo)
+  await h.tools.set_status({
+    targetId: "polish-work-ses",
+    runId: "work:auth-fix",
+    text: "Retrying tests",
+    state: "running",
+  });
+  await h.tools.update_collection({
+    collectionId: "polish-work-ses",
+    metadata: {
+      proposals: [{ id: "auth-fix", state: "done" }],
+    },
+  });
+  const updatedProp = h.sessions
+    .getSession("polish-work-ses")
+    ?.proposals.find((p) => p.id === "auth-fix");
+  assert.equal(updatedProp?.state, "done");
+  assert.equal(updatedProp?.title, "Fix auth token refresh");
+  assert.equal(updatedProp?.delivers, "Refresh expired tokens automatically.");
+
+  // Brand-new proposal without title/delivers still fails validation
+  await assert.rejects(() =>
+    h.tools.update_collection({
+      collectionId: "polish-work-ses",
+      metadata: {
+        proposals: [{ id: "brand-new-missing-fields", state: "open" }],
+      },
+    }),
+  );
+
+  // replacePages: true removes stale planned pages from the active round
+  await h.tools.update_collection({
+    collectionId: "polish-work-ses",
+    replacePages: true,
+    pages: [
+      {
+        id: "keep",
+        title: "Keep",
+        status: "published",
+        content: "<p>Keep</p>",
+      },
+    ],
+  });
+  const col = h.server.store.getCollection("polish-work-ses");
+  assert.deepEqual(
+    col?.pages.map((p) => p.id),
+    ["keep"],
+  );
+  const afterDoneWork = await fetchText(`${h.url}/s/polish-work-ses/work`);
+  assert.match(afterDoneWork, /No agents currently working/);
 });

@@ -155,6 +155,7 @@ export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
   readonly latestRound?: number;
+  readonly isSnapshot?: boolean;
   readonly seenPages?: Readonly<Record<string, number>>;
   readonly pageRevision?: number | null;
   readonly tsxModuleUrl?: string | null;

@@ -17,6 +17,7 @@ import {
 } from "./page-persistence.ts";
 import {
   buildViewContext,
+  closeCompletedProposalRuns,
   compilePageModule,
   emitMutation,
   notifyAgentOfProposalDecision,
@@ -24,6 +25,7 @@ import {
   requireRound,
 } from "./plugin-context.ts";
 import type { PairRoute, PluginState, ViewTarget } from "./plugin-context.ts";
+import { mergeSeenPagesAcrossRounds } from "./session-helpers.ts";
 import {
   CreateWorkItemInputSchema,
   MarkSeenPagesInputSchema,
@@ -133,6 +135,9 @@ async function handleProposalAction(
     proposalId,
     input,
   );
+  if (result.proposal.state === "declined") {
+    closeCompletedProposalRuns(state, sessionId, [result.proposal]);
+  }
   emitMutation(state, "proposal:updated", result.session);
   if (input.action) {
     await notifyAgentOfProposalDecision(state, {
@@ -190,11 +195,12 @@ async function handleMarkSeen(
     round,
     pages,
   );
-  const seenPages = session.seenPages[String(round)] ?? {};
+  const seenPages = mergeSeenPagesAcrossRounds(session.seenPages);
   if (changed) {
     state.sse?.broadcast("collection:updated", {
       collectionId: sessionId,
       sessionId,
+      targetId: sessionId,
       round,
       kind: "pages:seen",
       seenPages,

@@ -72,6 +72,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     "The reviewer started a proposal, which approves its work.",
     "- For start-here, build it in this session on a new branch. For start-sub-session, create a pair session for it and run that session yourself. For start-new-agent, start another agent and brief it to open its own pair session.",
     "- When the batch summary contains [plan first], write a plan and build only after the reviewer approves it.",
+    '- Call set_status with runId: "work:<proposalId>" while working on the proposal, and set state: "done" via update_collection when finished.',
     "- Send the proposal's steps again as each part starts and finishes, and mark a step running only while you are doing it.",
   ].join("\n"),
   "read-decline-proposal":

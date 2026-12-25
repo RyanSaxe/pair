@@ -101,9 +101,13 @@ function bootPairShell(): void {
     window.location.pathname,
     boot.sessionId,
   );
+  const isInitialSnapshot =
+    boot.isSnapshot ||
+    boot.round !== boot.latestRound ||
+    new URLSearchParams(window.location.search).has("rev");
   if (
     initial?.page &&
-    boot.round === boot.latestRound &&
+    !isInitialSnapshot &&
     !document.querySelector(".pair-doc .pair-loading-card")
   ) {
     seen.markSeen(initial.page, boot.latestRound, {
@@ -289,14 +293,14 @@ function installHubEvents(options: {
     if (!isRecord(detail) || !isRecord(detail.payload)) return;
     const { type, payload } = detail;
     if (type === "collection:updated") handleCollectionUpdate(payload);
-    else if (
-      payload.targetId === sessionId &&
-      (type === "progress:updated" ||
-        type === "status:updated" ||
-        type === "feedback:created") &&
-      isLiveView(sessionId)
-    ) {
-      scheduleRefresh();
+    else if (payload.targetId === sessionId) {
+      if (type === "progress:updated") scheduleRefresh();
+      else if (
+        (type === "status:updated" || type === "feedback:created") &&
+        isLiveView(sessionId)
+      ) {
+        scheduleRefresh();
+      }
     }
   });
   window.addEventListener("pair:hub-reconnected", scheduleRefresh);

@@ -398,8 +398,8 @@ export type CreateProposalInput = z.input<typeof CreateProposalInputSchema>;
 
 export const UpsertProposalInputSchema = z.object({
   id: z.string().min(1).optional(),
-  title: z.string().min(1),
-  delivers: z.string().min(1),
+  title: z.string().min(1).optional(),
+  delivers: z.string().min(1).optional(),
   steps: z.array(StepInputSchema).optional(),
   recommend: PairProposalRecommendSchema.optional(),
   planItFirst: z.boolean().optional(),

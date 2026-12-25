@@ -327,6 +327,16 @@
       transform: translateY(4px);
     }
   }
+  .pair-pop[data-closing="true"] {
+    pointer-events: none;
+    animation: pair-pop-out 150ms var(--ease) forwards;
+  }
+  @keyframes pair-pop-out {
+    to {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
   .pair-pop-h {
     font: 600 10.5px/1 var(--sans);
     padding: 9px 9px 6px;

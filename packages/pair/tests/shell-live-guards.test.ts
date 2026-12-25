@@ -278,15 +278,17 @@ void test("Working on Round N+1 timer uses pending feedback createdAt instead of
     h.url,
   );
   assert.equal(threadRes.status, 201);
-  const threadJson = z
-    .object({
-      feedback: z.object({
-        runs: z.record(z.object({ startedAt: z.string() })),
-      }),
-    })
+  const createdThread = z
+    .object({ thread: z.object({ id: z.string() }) })
     .parse(await threadRes.json());
-  const oldThreadStartedAt = Object.values(threadJson.feedback.runs)[0]
-    ?.startedAt;
+  const statusRes = await h.tools.set_status({
+    targetId: "timer-ses",
+    threadId: createdThread.thread.id,
+    text: "Working on thread",
+    state: "running",
+  });
+  const oldThreadStartedAt =
+    statusRes.runs[`thread:${createdThread.thread.id}`]?.startedAt;
   assert.ok(oldThreadStartedAt);
 
   // Wait briefly so Send's feedback batch has a strictly newer timestamp
@@ -729,4 +731,80 @@ void test("monotonic per-page edit versions across Rounds and frozen past-round 
     );
   assert.equal(r1Frag.isSnapshot, true);
   assert.deepEqual(r1Frag.snapshotInputs, { "spec::decision": "r1-choice" });
+
+  // Snapshot round revision links preserve /r/1 prefix for Round 1 revisions
+  assert.match(r1Html, /href="\/s\/mono-ses\/r\/1\/p\/spec"/);
+  assert.match(r1Html, /href="\/s\/mono-ses\/r\/1\/p\/spec\?rev=1"/);
+
+  // Viewing an older ?rev=<old> on the latest round sets isSnapshot: true
+  const oldRevFrag = z
+    .object({ isSnapshot: z.boolean() })
+    .parse(
+      await (
+        await fetch(
+          `${h.url}/api/pair/sessions/mono-ses/view?view=page&page=spec&rev=1`,
+        )
+      ).json(),
+    );
+  assert.equal(oldRevFrag.isSnapshot, true);
+});
+
+void test("cross-round seen persistence avoids re-badging unchanged pages or showing phantom v2", async (t) => {
+  const h = await startHarness(t);
+  await h.tools.create_collection({
+    id: "carry-ses",
+    title: "Carry Forward",
+    providerId: "pair",
+    lease: makeLease(),
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Same content</h1>",
+      },
+    ],
+  });
+
+  // Reviewer sees overview rev 1 in Round 1 -> collection.pages marks unseen: false
+  const seenRes = await postJson(
+    `${h.url}/api/pair/sessions/carry-ses/seen`,
+    { round: 1, pages: { overview: 1 } },
+    h.url,
+  );
+  assert.equal(seenRes.status, 200);
+  const colAfterSeen = h.server.store.getCollection("carry-ses");
+  assert.equal(colAfterSeen?.pages[0]?.unseen, false);
+
+  // Advance to Round 2 carrying overview unchanged + adding a brand-new page
+  await h.tools.update_collection({
+    collectionId: "carry-ses",
+    round: 2,
+    metadata: { allowNewRound: true },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Same content</h1>",
+      },
+      {
+        id: "details",
+        title: "Details",
+        status: "published",
+        content: "<h1>New in Round 2</h1>",
+      },
+    ],
+  });
+
+  const colR2 = h.server.store.getCollection("carry-ses");
+  assert.equal(colR2?.pages.find((p) => p.id === "overview")?.unseen, false);
+  assert.equal(colR2?.pages.find((p) => p.id === "details")?.unseen, true);
+
+  const agreedR2 = await fetchText(`${h.url}/s/carry-ses/agreed`);
+  // Unchanged carried-forward overview has NO "new" badge and NO phantom "v2" button
+  assert.equal(agreedR2.includes('data-new-badge="overview"'), false);
+  assert.equal(agreedR2.includes('data-nav-ver="overview"'), false);
+  // New page in Round 2 still gets "new" badge
+  assert.match(agreedR2, /data-new-badge="details"/);
 });

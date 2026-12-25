@@ -111,6 +111,13 @@ export function hasRunningRun({
   );
 }
 
+function hasErrorRun({ liveRuns = {}, liveStatus }: ShellLiveContext): boolean {
+  return (
+    liveStatus?.state === "error" ||
+    Object.values(liveRuns).some((run) => run.state === "error")
+  );
+}
+
 export function computeRoundProgressSummary(
   round: PairRound,
   live?: ShellLiveContext,
@@ -158,51 +165,92 @@ const FEEDBACK_CARD_TITLES: ReadonlyMap<string, string> = new Map([
   ["start-proposal", "Starting proposal"],
 ]);
 
-function resolveLiveCardTitle(
-  round: PairRound,
-  batch: FeedbackBatch | undefined,
-  onlyThreads: boolean,
-): string {
-  if (!batch) return onlyThreads ? "Replying to threads" : "Agent activity";
+function resolveLiveCardTitle(options: {
+  readonly round: PairRound;
+  readonly batch: FeedbackBatch | undefined;
+  readonly onlyThreads: boolean;
+  readonly hasError: boolean;
+  readonly isRunning: boolean;
+}): string {
+  const { round, batch, onlyThreads, hasError, isRunning } = options;
+  if (!batch) {
+    if (hasError && !isRunning) return "Agent error";
+    return onlyThreads ? "Replying to threads" : "Agent activity";
+  }
   const target = round.pages.length === 0 ? round.number : round.number + 1;
   return (
     FEEDBACK_CARD_TITLES.get(batch.intent ?? "") ?? `Working on Round ${target}`
   );
 }
 
-function toRunItem(run: LiveRun): RoundProgressItem {
+function findProposalForRun(
+  runId: string,
+  proposals: readonly PairProposal[],
+): PairProposal | undefined {
+  const id = runId.startsWith("work:") ? runId.slice(5) : runId;
+  return proposals.find((p) => p.id === id);
+}
+
+function resolveRunLabel(
+  run: LiveRun,
+  proposals: readonly PairProposal[],
+): string | undefined {
+  const label = run.label.trim();
+  const isGeneric = !label || label === "Agent" || label === run.runId;
+  if (!isGeneric) return label;
+  return findProposalForRun(run.runId, proposals)?.title;
+}
+
+function toRunItemState(run: LiveRun): RoundProgressItem["state"] {
+  if (run.state === "running") return "now";
+  return run.state === "error" ? "error" : "done";
+}
+
+function toRunItem(
+  run: LiveRun,
+  proposals: readonly PairProposal[],
+): RoundProgressItem {
   const text = latestStepText(run);
-  const isUnnamed = run.label === "Agent";
+  const label = resolveRunLabel(run, proposals);
   return {
     id: run.runId,
-    title: isUnnamed ? (text ?? "Working") : run.label,
-    state: run.state === "running" ? "now" : "done",
-    note: isUnnamed ? undefined : text,
+    title: label ?? text ?? "Working",
+    state: toRunItemState(run),
+    note: label ? text : undefined,
     startedAt: run.startedAt,
     updatedAt: run.updatedAt,
   };
+}
+
+function stepStateToItemState(
+  status: "running" | "done" | "error" | undefined,
+): RoundProgressItem["state"] {
+  if (status === "running") return "now";
+  return status === "error" ? "error" : "done";
 }
 
 function toMainStepItems(main: LiveRun): RoundProgressItem[] {
   return main.steps.map(({ text, at, status }, index) => ({
     id: `main-step-${index + 1}`,
     title: text,
-    state: status === "running" ? "now" : "done",
+    state: stepStateToItemState(status),
     startedAt: at,
     updatedAt: at,
   }));
 }
 
-function buildLiveItems(
-  runs: readonly LiveRun[],
-  batch: FeedbackBatch | undefined,
-  hasThreads: boolean,
-): RoundProgressItem[] {
+function buildLiveItems(options: {
+  readonly runs: readonly LiveRun[];
+  readonly proposals: readonly PairProposal[];
+  readonly batch: FeedbackBatch | undefined;
+  readonly hasThreads: boolean;
+}): RoundProgressItem[] {
+  const { runs, proposals, batch, hasThreads } = options;
   const [first] = runs;
   if (runs.length === 1 && first?.runId === "main" && first.steps.length > 0) {
     return toMainStepItems(first);
   }
-  if (runs.length > 0) return runs.map(toRunItem);
+  if (runs.length > 0) return runs.map((run) => toRunItem(run, proposals));
   const reviewing = { title: "Reviewing your feedback", state: "now" } as const;
   if (!batch) {
     return hasThreads ? [] : [{ ...reviewing, id: "feedback-pending" }];
@@ -234,39 +282,56 @@ function resolveWorkStart(
   );
 }
 
-function renderLiveWorkCard(round: PairRound, live: ShellLiveContext): string {
+function renderLiveWorkCard(
+  session: PairSession,
+  round: PairRound,
+  live: ShellLiveContext,
+): string {
   const batch = live.pendingFeedback?.at(-1);
   const all = Object.values(live.liveRuns ?? {});
   const runs = all.filter(
     (run) =>
-      run.state === "running" || (batch && run.updatedAt >= batch.createdAt),
+      run.state === "running" ||
+      run.state === "error" ||
+      (batch && run.updatedAt >= batch.createdAt),
   );
   const threads = runs.filter(isThreadRun);
-  const items = buildLiveItems(
-    runs.filter((run) => !isThreadRun(run)),
+  const items = buildLiveItems({
+    runs: runs.filter((run) => !isThreadRun(run)),
+    proposals: session.proposals,
     batch,
-    threads.length > 0,
-  );
+    hasThreads: threads.length > 0,
+  });
+  const isRunning = runs.some((run) => run.state === "running");
+  const hasError = runs.some((run) => run.state === "error");
   return renderRoundProgressCard({
-    title: resolveLiveCardTitle(round, batch, items.length === 0),
+    title: resolveLiveCardTitle({
+      round,
+      batch,
+      onlyThreads: items.length === 0,
+      hasError,
+      isRunning,
+    }),
     startedAt:
       resolveWorkStart(runs, batch) ??
       earliestStart([live.liveStatus, ...runs]),
     items,
-    threadItems: threads.map(toRunItem),
+    threadItems: threads.map((run) => toRunItem(run, session.proposals)),
   });
 }
 
-function selectRecentRuns({
-  liveRuns = {},
-}: ShellLiveContext): RoundProgressItem[] {
+function selectRecentRuns(
+  session: PairSession,
+  { liveRuns = {} }: ShellLiveContext,
+): RoundProgressItem[] {
   return Object.values(liveRuns)
     .filter((run) => run.state === "done")
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, MAX_RECENT_RUNS)
     .map((run) => ({
       id: run.runId,
-      title: run.label || "Agent run",
+      title:
+        resolveRunLabel(run, session.proposals) ?? (run.label || "Agent run"),
       state: "done",
     }));
 }
@@ -319,10 +384,13 @@ export function renderWorkProgressSection(
   if (round.pages.some((page) => page.status !== "published")) {
     return renderBuildingCard(session, round, live);
   }
-  const isWorking = hasRunningRun(live) || live.pendingFeedback?.length;
+  const isWorking =
+    hasRunningRun(live) ||
+    hasErrorRun(live) ||
+    Boolean(live.pendingFeedback?.length);
   const card = isWorking
-    ? renderLiveWorkCard(round, live)
-    : renderIdleWorkProgressCard(selectRecentRuns(live));
+    ? renderLiveWorkCard(session, round, live)
+    : renderIdleWorkProgressCard(selectRecentRuns(session, live));
   return `${card}\n${renderRoundSummary(session, round)}`;
 }
 
@@ -330,7 +398,7 @@ const PLUS_ICON_SVG =
   '<svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>';
 
 function resolveProposalTab({ state }: PairProposal): WorkTabId {
-  if (state === "here") return "running";
+  if (state === "here" || state === "sub") return "running";
   return state === "open" ? "proposed" : "done";
 }
 
@@ -374,6 +442,16 @@ function resolveSessionLiveText({
   };
 }
 
+function resolveCardLiveText(
+  run: LiveRun | undefined,
+  live: ShellLiveContext,
+): Pick<WorkCardLive, "liveText" | "liveStartedAt"> {
+  if (run?.state === "running" || run?.state === "error") {
+    return { liveText: runText(run), liveStartedAt: run.startedAt };
+  }
+  return resolveSessionLiveText(live);
+}
+
 function resolveCardLive(
   session: PairSession,
   proposal: PairProposal,
@@ -391,11 +469,7 @@ function resolveCardLive(
     hasAnySessionRunRunning: hasRunningRun(live),
     workRunState: run?.state,
   });
-  const text =
-    run?.state === "running"
-      ? { liveText: runText(run), liveStartedAt: run.startedAt }
-      : resolveSessionLiveText(live);
-  return { statusKind, liveRun: run, ...text };
+  return { statusKind, liveRun: run, ...resolveCardLiveText(run, live) };
 }
 
 export function renderWorkPageContent(options: {

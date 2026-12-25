@@ -23,6 +23,7 @@ export interface MutableShellBoot {
   readonly sessionId: string;
   round: number;
   latestRound: number;
+  readonly isSnapshot: boolean;
   readonly seenPages: SeenPages;
   readonly pageRevision: number | null;
   readonly tsxModuleUrl: string | null;
@@ -179,6 +180,7 @@ export function parseShellBoot(raw: unknown): MutableShellBoot {
     sessionId: optStr(rec, "sessionId") ?? "",
     round,
     latestRound: typeof rec.latestRound === "number" ? rec.latestRound : round,
+    isSnapshot: Boolean(rec.isSnapshot),
     seenPages: parseSeenPagesPayload(rec.seenPages) ?? {},
     pageRevision: parsePositiveRevNumber(rec.pageRevision),
     tsxModuleUrl: nullStr(rec, "tsxModuleUrl"),

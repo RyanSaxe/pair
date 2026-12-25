@@ -174,6 +174,9 @@
     justify-content: space-between;
     gap: 10px;
   }
+  .pair-work-live.is-error {
+    background: color-mix(in srgb, var(--red) 10%, transparent);
+  }
   .pair-work-live-text {
     margin: 0;
     min-width: 0;
@@ -182,6 +185,9 @@
     line-height: 1.4;
     color: var(--fg);
     overflow-wrap: anywhere;
+  }
+  .pair-work-live.is-error .pair-work-live-text {
+    color: var(--red);
   }
   .pair-work-activity {
     margin-top: 10px;

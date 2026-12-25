@@ -26,13 +26,14 @@ function parsePositiveRound(raw: string | undefined): number | null {
 function parseRoundSubroute(
   parts: readonly string[],
 ): ParsedSessionRoute | null {
-  const round = parsePositiveRound(parts[3]);
+  const round = parsePositiveRound(parts[4]);
   if (round === null) return null;
-  if (parts.length === 5 && parts[4] === "agreed") {
-    return { view: "agreed", round };
+  if (parts.length === 5) return { view: "agreed", round };
+  if (parts.length === 6 && (parts[5] === "agreed" || parts[5] === "work")) {
+    return { view: parts[5], round };
   }
-  if (parts.length === 6 && parts[4] === "p") {
-    const page = decodePathPart(parts[5]);
+  if (parts.length === 7 && parts[5] === "p") {
+    const page = decodePathPart(parts[6]);
     return page ? { view: "page", page, round } : null;
   }
   return null;

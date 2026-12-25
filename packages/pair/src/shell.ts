@@ -18,7 +18,10 @@ import {
   renderAgreedCard,
   renderInProgressPageCard,
 } from "./cards/pair-cards.ts";
-import { resolvePairSendDisabledReason } from "./session-helpers.ts";
+import {
+  mergeSeenPagesAcrossRounds,
+  resolvePairSendDisabledReason,
+} from "./session-helpers.ts";
 import type { PairPage, PairSession } from "./session-types.ts";
 import { buildSessionRoute, roundRoute } from "./shared/routes.ts";
 import type {
@@ -222,13 +225,14 @@ export function renderPairViewFragment(
 ): PairViewFragment {
   const { session, round, view, outline } = options;
   const page = view.kind === "page" ? view.page : null;
+  const isReadOnly = isReadOnlyView(options);
   return {
     title: viewTitle(view),
     documentTitle: documentTitle(options),
     route: viewRoute(options),
     round: round.number,
     latestRound: session.round,
-    seenPages: session.seenPages[String(session.round)] ?? {},
+    seenPages: mergeSeenPagesAcrossRounds(session.seenPages),
     roundLabel: formatRoundMeta(session, round),
     view: view.kind,
     pageId: page?.id ?? null,
@@ -238,10 +242,8 @@ export function renderPairViewFragment(
     navHtml: renderNavList(options),
     roundPopHtml: renderRoundPopover(session, round.number),
     ...pageModuleFields(options),
-    isSnapshot: round.number !== session.round,
-    snapshotInputs: isReadOnlyView(options)
-      ? (options.snapshotInputs ?? {})
-      : null,
+    isSnapshot: isReadOnly,
+    snapshotInputs: isReadOnly ? (options.snapshotInputs ?? {}) : null,
     roundProgress: computeRoundProgressSummary(round, options.live),
     shellVersion: getPairShellVersion(),
     sendIntents: buildSendIntents(session),
@@ -262,7 +264,8 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
-    seenPages: session.seenPages[String(session.round)] ?? {},
+    isSnapshot: isReadOnly,
+    seenPages: mergeSeenPagesAcrossRounds(session.seenPages),
     pageRevision: activePageRevision(options),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(round, options.live),

@@ -5,6 +5,7 @@ import {
   HttpError,
   buildFeedbackState,
   compileTailwindCss,
+  readOverlaySidecar,
   resolveConfigDir,
   sendJson,
   updateTargetStatus,
@@ -359,12 +360,51 @@ function formatProposalDecisionSummary(
   return words && words !== proposal.title ? `${base}: ${words}` : `${base}.`;
 }
 
+function closeActiveProposalRunIds(options: {
+  readonly pairStore: PairStore;
+  readonly sse: SseBroker;
+  readonly sessionId: string;
+  readonly proposal: PairProposal;
+}): void {
+  const { pairStore, sse, sessionId, proposal } = options;
+  const runs = readOverlaySidecar(pairStore, sessionId).runs ?? {};
+  const text = proposal.state === "declined" ? "Declined" : "Done";
+  for (const runId of [`work:${proposal.id}`, proposal.id]) {
+    if (runs[runId]?.state === "running") {
+      updateTargetStatus({ store: pairStore, sse }, sessionId, {
+        runId,
+        state: "done",
+        text,
+      });
+    }
+  }
+}
+
+export function closeCompletedProposalRuns(
+  state: PluginState,
+  sessionId: string,
+  proposals: readonly PairProposal[],
+): void {
+  const { pairStore, sse } = state;
+  if (!pairStore || !sse) return;
+  for (const proposal of proposals) {
+    if (proposal.state === "done" || proposal.state === "declined") {
+      closeActiveProposalRunIds({ pairStore, sse, sessionId, proposal });
+    }
+  }
+}
+
 async function wakeAgentForProposal(
   state: PluginState,
   pairStore: PairStore,
-  options: { readonly session: PairSession; readonly summary: string },
+  options: {
+    readonly session: PairSession;
+    readonly proposal: PairProposal;
+    readonly action: string;
+    readonly summary: string;
+  },
 ): Promise<void> {
-  const { session, summary } = options;
+  const { session, proposal, action, summary } = options;
   const env = state.env ?? process.env;
   const { result } = await wakeTargetWithMessage(
     {
@@ -383,10 +423,14 @@ async function wakeAgentForProposal(
     result?.ok &&
     pairStore.getTargetLiveness(session.id) === "live"
   ) {
+    const runTarget =
+      action === "decline"
+        ? { runId: "main" }
+        : { runId: `work:${proposal.id}`, label: proposal.title };
     updateTargetStatus({ store: pairStore, sse: state.sse }, session.id, {
       text: "Sent to agent",
       state: "running",
-      runId: "main",
+      ...runTarget,
     });
   }
 }
@@ -424,5 +468,10 @@ export async function notifyAgentOfProposalDecision(
     ],
   });
   state.sse?.broadcast("feedback:created", { targetId: session.id, feedback });
-  await wakeAgentForProposal(state, pairStore, { session, summary });
+  await wakeAgentForProposal(state, pairStore, {
+    session,
+    proposal,
+    action,
+    summary,
+  });
 }

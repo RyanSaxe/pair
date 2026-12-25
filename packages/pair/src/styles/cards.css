@@ -115,7 +115,12 @@
     background: var(--ok);
     color: var(--raise);
   }
-  .pair-prog-ic.done svg {
+  .pair-prog-ic.error {
+    background: var(--red);
+    color: var(--raise);
+  }
+  .pair-prog-ic.done svg,
+  .pair-prog-ic.error svg {
     width: 10px;
     height: 10px;
     stroke-width: 3;
@@ -172,6 +177,9 @@
     font-size: 13px;
     color: var(--fg-2);
     overflow-wrap: anywhere;
+  }
+  .pair-prog-row[data-state="error"] .pair-prog-note {
+    color: var(--red);
   }
   .pair-round-summary {
     box-sizing: border-box;

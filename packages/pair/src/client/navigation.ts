@@ -1,4 +1,3 @@
-import type { TsxRootHandle } from "@ryansaxe/pair-ui/mount";
 import {
   parseSameSessionRoute,
   preservePreviewHref,
@@ -21,9 +20,16 @@ import {
   syncTailwindCss,
   tickLiveTimes,
 } from "./dom.ts";
-import { morphHtml, replaceServerHtml, trackMotion } from "./morph.ts";
+import {
+  fadeInSwap,
+  morphHtml,
+  replaceServerHtml,
+  trackMotion,
+} from "./morph.ts";
 import type { MorphMotion } from "./morph.ts";
 import type { RailController, SeenPagesController } from "./rail.ts";
+import { createTsxStage, loadTsxPage } from "./tsx-stage.ts";
+import type { LoadedTsxPage } from "./tsx-stage.ts";
 import type {
   MutableShellBoot,
   NavMode,
@@ -62,6 +68,20 @@ function reloadDocument(mode: NavMode, href: string): void {
   else if (mode === "popstate") window.location.reload();
 }
 
+function normalizeHtml(html: string): string {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  return tpl.innerHTML;
+}
+
+function revealGoLatestInRoundPop(): void {
+  const goLatest = document.getElementById("pairGoLatest");
+  if (!goLatest) return;
+  goLatest.removeAttribute("hidden");
+  const sep = goLatest.nextElementSibling;
+  if (sep?.classList.contains("pair-pop-sep")) sep.removeAttribute("hidden");
+}
+
 export function createNavigationController(deps: NavigationDeps) {
   const { boot, app, seen } = deps;
   const tsxStage = createTsxStage();
@@ -71,7 +91,8 @@ export function createNavigationController(deps: NavigationDeps) {
   let shownModuleUrl = boot.tsxModuleUrl;
   let shownDataJson =
     document.getElementById("__pair_data__")?.textContent || "{}";
-  let shownHtml: string | null = null;
+  let shownHtml: string | null =
+    document.querySelector(".pair-doc")?.innerHTML ?? null;
 
   function syncChrome(data: PairViewFragmentPayload): void {
     const rail = deps.getRail();
@@ -92,6 +113,23 @@ export function createNavigationController(deps: NavigationDeps) {
     tickLiveTimes();
   }
 
+  /** Updates round-switcher chrome without pulling the reader off boot.round. */
+  function syncChromeForNewerRound(data: PairViewFragmentPayload): void {
+    const rail = deps.getRail();
+    boot.latestRound = data.latestRound;
+    if (data.seenPages) seen.applyFromHub(data.latestRound, data.seenPages);
+    setText("pairSnapshotBadge", "Snapshot");
+    document.getElementById("pairRoundBtn")?.classList.add("is-snapshot");
+    if (data.roundPopHtml) {
+      rail.patchRoundPop(data.roundPopHtml);
+      revealGoLatestInRoundPop();
+    }
+    seen.syncBadges();
+    rail.setRound({ round: boot.round, latestRound: data.latestRound });
+    rail.setRoundProgress(data.roundProgress ?? null);
+    tickLiveTimes();
+  }
+
   function markSeen(
     docEl: Element,
     data: PairViewFragmentPayload,
@@ -103,7 +141,7 @@ export function createNavigationController(deps: NavigationDeps) {
       isPastOutlineRevision(data.outline) ||
       docEl.querySelector(".pair-loading-card")
     ) {
-      seen.cancelPending();
+      seen.flushPending();
       return;
     }
     seen.markSeen(data.pageId, data.latestRound, {
@@ -112,17 +150,17 @@ export function createNavigationController(deps: NavigationDeps) {
     });
   }
 
-  function showContent(options: {
+  async function showContent(options: {
     readonly docEl: Element;
     readonly data: PairViewFragmentPayload;
     readonly page: LoadedTsxPage | null;
     readonly apply: ApplyOptions;
     readonly restoreScroll: () => void;
-  }): MorphMotion | null {
+  }): Promise<MorphMotion | null> {
     const { docEl, data, page, apply } = options;
     const reopenDetails = apply.inPlace ? keepOpenDetails(docEl) : () => {};
     if (page) {
-      tsxStage.mount({
+      await tsxStage.mount({
         docEl,
         page,
         fragment: data,
@@ -131,6 +169,7 @@ export function createNavigationController(deps: NavigationDeps) {
           syncTailwindCss(data.tailwindCss ?? "");
           reopenDetails();
           options.restoreScroll();
+          if (!apply.inPlace) fadeInSwap(docEl);
           tickLiveTimes();
         },
       });
@@ -145,6 +184,7 @@ export function createNavigationController(deps: NavigationDeps) {
     }
     replaceServerHtml(docEl, data.html);
     reopenDetails();
+    if (!apply.inPlace) fadeInSwap(docEl);
     return null;
   }
 
@@ -165,13 +205,14 @@ export function createNavigationController(deps: NavigationDeps) {
     shownDataJson = JSON.stringify(data.data ?? {});
     shownModuleUrl = (page && data.tsxModuleUrl) ?? null;
     shownHtml = data.html;
-    const motion = showContent({
+    const motion = await showContent({
       docEl,
       data,
       page,
       apply: options,
       restoreScroll,
     });
+    if (options.seq !== activeSeq) return false;
     settleView({ docEl, data, options, motion, restoreScroll, isTsx: !!page });
     syncOverlayRoute(data, isReadOnly);
     return true;
@@ -190,8 +231,8 @@ export function createNavigationController(deps: NavigationDeps) {
     const work = deps.getWork();
     if (data.documentTitle) document.title = data.documentTitle;
     const hash = viewHistory.update(data.route, options);
-    syncChrome(data);
     markSeen(docEl, data, options);
+    syncChrome(data);
     work.initView({ fresh: !options.inPlace });
     view.motion?.play();
     const isAtProposal = !options.inPlace && work.focusProposal(hash);
@@ -224,13 +265,15 @@ export function createNavigationController(deps: NavigationDeps) {
     });
   }
 
-  async function navigateInPlace(
-    href: string,
-    route: ParsedSessionRoute,
-    modeOrOptions: NavigateModeOrOptions = "push",
-  ): Promise<boolean> {
-    const target = preservePreviewHref(href, window.location.search);
-    const { mode = "push", trustedGesture } = resolveMode(modeOrOptions);
+  function beginNavigation(mode: NavMode): {
+    readonly seq: number;
+    readonly controller: AbortController;
+    readonly timer: number;
+  } {
+    if (mode !== "refresh") {
+      seen.flushPending();
+      dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
+    }
     const seq = ++activeSeq;
     pendingNavigation?.abort();
     const controller = new AbortController();
@@ -240,6 +283,17 @@ export function createNavigationController(deps: NavigationDeps) {
       () => app?.classList.add("loading-view"),
       80,
     );
+    return { seq, controller, timer };
+  }
+
+  async function navigateInPlace(
+    href: string,
+    route: ParsedSessionRoute,
+    modeOrOptions: NavigateModeOrOptions = "push",
+  ): Promise<boolean> {
+    const target = preservePreviewHref(href, window.location.search);
+    const { mode = "push", trustedGesture } = resolveMode(modeOrOptions);
+    const { seq, controller, timer } = beginNavigation(mode);
     try {
       const applied = await fetchAndApply(
         { href: target, trustedGesture },
@@ -262,10 +316,16 @@ export function createNavigationController(deps: NavigationDeps) {
 
   function isAlreadyShown(data: PairViewFragmentPayload): boolean {
     if (data.tsxCompileError || data.round !== boot.round) return false;
-    return data.tsxModuleUrl
-      ? data.tsxModuleUrl === shownModuleUrl &&
-          JSON.stringify(data.data ?? {}) === shownDataJson
-      : data.html === shownHtml;
+    if (data.tsxModuleUrl) {
+      return (
+        data.tsxModuleUrl === shownModuleUrl &&
+        JSON.stringify(data.data ?? {}) === shownDataJson
+      );
+    }
+    return (
+      shownHtml !== null &&
+      (data.html === shownHtml || normalizeHtml(data.html) === shownHtml)
+    );
   }
 
   /** Never rebuilds a page under an open menu or a field being typed in. */
@@ -306,22 +366,35 @@ export function createNavigationController(deps: NavigationDeps) {
       pathname,
       sessionId,
     ) ?? { view: "agreed" };
+    const isPinned =
+      route.round !== undefined || new URLSearchParams(search).has("rev");
     const { status, data } = await fetchView({ sessionId, route, search });
     if (seq !== activeSeq) return;
-    if (status === 404 && route.view === "page" && route.round === undefined) {
+    if (status === 404 && route.view === "page" && !isPinned) {
       await leaveDeletedPage(seq);
-    } else if (data) await showHubUpdate(data, seq);
+    } else if (data) {
+      await showHubUpdate({ data, seq, route, isPinned });
+    }
   }
 
-  async function showHubUpdate(
-    data: PairViewFragmentPayload,
-    seq: number,
-  ): Promise<void> {
+  async function showHubUpdate(options: {
+    readonly data: PairViewFragmentPayload;
+    readonly seq: number;
+    readonly route: ParsedSessionRoute;
+    readonly isPinned: boolean;
+  }): Promise<void> {
+    const { data, seq, route, isPinned } = options;
     const docEl = document.querySelector(".pair-doc");
     if (!docEl) return;
-    const shown = data.isSnapshot || isAlreadyShown(data);
-    if (shown || mustDefer(docEl, data)) {
-      if (!shown) deps.getWork().deferRefresh();
+    const roundChanged = route.view !== "work" && data.round !== boot.round;
+    if (roundChanged) {
+      syncChromeForNewerRound(data);
+      syncOverlayIntents(data);
+      return;
+    }
+    const stay = isPinned || data.isSnapshot || isAlreadyShown(data);
+    if (stay || mustDefer(docEl, data)) {
+      if (!stay) deps.getWork().deferRefresh();
       morphPageStrips(docEl, data.html);
       syncChrome(data);
       syncOverlayIntents(data);
@@ -375,7 +448,7 @@ export function createNavigationController(deps: NavigationDeps) {
         dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
         return;
       }
-      if (navigateToUrl(url, false)) evt.preventDefault();
+      if (navigateToUrl(url, true)) evt.preventDefault();
     },
     handlePopstate(): void {
       const route = parseSameSessionRoute(
@@ -498,114 +571,5 @@ async function fetchView(options: {
   return {
     status: res.status,
     data: res.ok ? parseViewFragment(await res.json()) : null,
-  };
-}
-
-const TSX_ROOT_ID = "__pair_tsx_root__";
-const TSX_ROOT_GLOBAL = "__PAIR_TSX_ROOT__";
-
-type MountModule = typeof import("@ryansaxe/pair-ui/mount");
-
-interface LoadedTsxPage {
-  readonly mount: MountModule;
-  readonly module?: unknown;
-  readonly error?: unknown;
-}
-
-/** Loads a page's module up front, so the old page stays until it is ready. */
-async function loadTsxPage(
-  data: PairViewFragmentPayload,
-): Promise<LoadedTsxPage | null> {
-  if (!data.tsxModuleUrl || data.tsxCompileError) return null;
-  const mounting = import("@ryansaxe/pair-ui/mount");
-  const loaded = await import(data.tsxModuleUrl)
-    .then((module: unknown) => ({ module }))
-    .catch((error: unknown) => ({ error }));
-  return { ...loaded, mount: await mounting };
-}
-
-function unmountQuietly(root: unknown): void {
-  const unmount: unknown = isRecord(root)
-    ? Reflect.get(root, "unmount")
-    : undefined;
-  if (typeof unmount !== "function") return;
-  try {
-    Reflect.apply(unmount, root, []);
-  } catch {}
-}
-
-/** Mounts the next TSX page off screen, then swaps it in once it has rendered. */
-function createTsxStage() {
-  let pending: { stage: HTMLElement; root: TsxRootHandle | null } | null = null;
-
-  function discardPending(): void {
-    if (!pending) return;
-    unmountQuietly(pending.root);
-    pending.stage.remove();
-    pending = null;
-  }
-
-  return {
-    unmount(): void {
-      discardPending();
-      unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
-      Reflect.set(window, TSX_ROOT_GLOBAL, null);
-    },
-    mount(options: {
-      readonly docEl: Element;
-      readonly page: LoadedTsxPage;
-      readonly fragment: PairViewFragmentPayload;
-      readonly isCurrent: () => boolean;
-      readonly onCommitted: () => void;
-    }): void {
-      const { docEl, page, fragment } = options;
-      discardPending();
-      const stage = document.createElement("div");
-      // The UI kit reads the page ID off this marker, so inputs on the incoming
-      // page are not saved under the page still on screen.
-      stage.setAttribute("data-pair-tsx-stage", "1");
-      stage.setAttribute("aria-hidden", "true");
-      stage.style.cssText =
-        "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;overflow:hidden";
-      stage.innerHTML = fragment.html;
-      const rootEl = stage.querySelector<HTMLElement>(`#${TSX_ROOT_ID}`);
-      if (!rootEl) return;
-      // The page on screen still owns the ID until this one takes its place.
-      rootEl.removeAttribute("id");
-      document.body.append(stage);
-      const entry: NonNullable<typeof pending> = { stage, root: null };
-      pending = entry;
-
-      const commit = (root: TsxRootHandle | null): void => {
-        if (pending === entry) pending = null;
-        if (!options.isCurrent() || !docEl.isConnected) {
-          unmountQuietly(root);
-          stage.remove();
-          return;
-        }
-        unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
-        Reflect.set(window, TSX_ROOT_GLOBAL, root);
-        rootEl.id = TSX_ROOT_ID;
-        docEl.replaceChildren(...stage.childNodes);
-        stage.remove();
-        options.onCommitted();
-      };
-
-      if ("error" in page) {
-        rootEl.replaceChildren(page.mount.buildTsxErrorCallout(page.error));
-        commit(null);
-        return;
-      }
-      void page.mount
-        .mountTsxModule({
-          rootEl,
-          loadedModule: page.module,
-          data: fragment.data ?? {},
-          onCommitted: commit,
-        })
-        .then((root) => {
-          entry.root = root;
-        });
-    },
   };
 }

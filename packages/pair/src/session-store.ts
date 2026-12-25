@@ -325,6 +325,41 @@ export class PairSessionStore {
     ).session;
   }
 
+  replaceRoundPages(
+    sessionId: string,
+    input: {
+      readonly round?: number;
+      readonly pages: readonly UpsertPageInput[];
+    },
+  ): PairSession {
+    const current = this.requireSession(sessionId);
+    const round = input.round ?? current.round;
+    const prevIds = new Set(
+      (current.rounds.find((r) => r.number === round)?.pages ?? []).map(
+        (p) => p.id,
+      ),
+    );
+    const next = this.transition(
+      current,
+      {
+        type: "replace_round_pages",
+        round,
+        pages: input.pages,
+        timestamp: nowIso(),
+      },
+      { persistPages: { round } },
+    ).session;
+    if (this.indexDb && round === next.round) {
+      const kept = new Set(input.pages.map((p) => p.id));
+      for (const oldId of prevIds) {
+        if (!kept.has(oldId)) {
+          this.indexDb.deleteDocument(`pair:${sessionId}:page:${oldId}`);
+        }
+      }
+    }
+    return next;
+  }
+
   markPagesSeen(
     sessionId: string,
     round: number,
@@ -333,6 +368,7 @@ export class PairSessionStore {
     const { session, changed } = this.transition(
       this.requireSession(sessionId),
       { type: "mark_pages_seen", round, pages },
+      { preserveContentUpdatedAt: true },
     );
     return { session, changed };
   }

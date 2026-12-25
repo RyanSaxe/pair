@@ -60,26 +60,31 @@ export function buildSyncedProposalsMetadata(
   return out;
 }
 
+function changesReviewerOwnedFields(
+  existing: PairProposal,
+  input: ReturnType<typeof UpsertProposalInputSchema.parse>,
+): boolean {
+  if (input.title !== undefined && input.title !== existing.title) return true;
+  if (input.delivers !== undefined && input.delivers !== existing.delivers) {
+    return true;
+  }
+  if (input.recommend !== undefined && input.recommend !== existing.recommend) {
+    return true;
+  }
+  return (
+    input.state !== undefined &&
+    input.state !== existing.state &&
+    input.state !== "done"
+  );
+}
+
 export function assertAgentProposalMutationAllowed(
   existing: PairProposal,
   rawInput: UpsertProposalInput,
 ): void {
   if (existing.origin !== "reviewer") return;
-  if (existing.savedDraft) {
-    throw new ReviewerProposalError(
-      `The reviewer wrote proposal "${existing.id}", so an agent cannot revise, overwrite, or decline it.`,
-    );
-  }
   const input = UpsertProposalInputSchema.parse(rawInput);
-  const changesText =
-    input.title !== existing.title || input.delivers !== existing.delivers;
-  const changesRecommend =
-    input.recommend !== undefined && input.recommend !== existing.recommend;
-  const illegalState =
-    input.state !== undefined &&
-    input.state !== existing.state &&
-    input.state !== "done";
-  if (changesText || changesRecommend || illegalState) {
+  if (existing.savedDraft || changesReviewerOwnedFields(existing, input)) {
     throw new ReviewerProposalError(
       `The reviewer wrote proposal "${existing.id}", so an agent cannot revise, overwrite, or decline it.`,
     );
@@ -144,8 +149,10 @@ export function mergeAgentUpsertProposal(options: {
   const keepReviewer = existing.origin === "reviewer";
   return PairProposalSchema.parse({
     ...existing,
-    title: keepReviewer ? existing.title : input.title,
-    delivers: keepReviewer ? existing.delivers : input.delivers,
+    title: keepReviewer ? existing.title : (input.title ?? existing.title),
+    delivers: keepReviewer
+      ? existing.delivers
+      : (input.delivers ?? existing.delivers),
     steps:
       input.steps === undefined ? existing.steps : normalizeSteps(input.steps),
     recommend: keepReviewer

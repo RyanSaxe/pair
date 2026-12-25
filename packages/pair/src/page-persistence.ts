@@ -12,6 +12,7 @@ import {
   readOverlaySidecar,
 } from "@ryansaxe/pair-server";
 import type { PairStore, RevisionReadResult } from "@ryansaxe/pair-server";
+import { maxSeenPageRevision } from "./session-helpers.ts";
 import { composeSession } from "./session-types.ts";
 import type {
   PairPage,
@@ -156,7 +157,7 @@ function canReplaceLatestRevisionInPlace(options: {
   const revCheck = isSameRoundLatestRevision(existing, page, roundNumber);
   if (!revCheck.ok) return false;
   const latestRev = existing.currentRevision;
-  const seenRev = session.seenPages[String(roundNumber)]?.[page.id] ?? 0;
+  const seenRev = maxSeenPageRevision(session.seenPages, page.id);
   if (seenRev >= latestRev) return false;
   if (hasArtifactTargetAnnotations(pairStore, existing.id, latestRev)) {
     return false;
@@ -394,6 +395,50 @@ export function resolvePairSnapshotInputs(options: {
   return isPastRound ? { ...round.snapshotInputs } : undefined;
 }
 
+function resolveRevisionTargetRound(options: {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly pageId: string;
+  readonly revRound: number | undefined;
+}): PairRound {
+  const { session, round, pageId, revRound } = options;
+  if (revRound === undefined) return round;
+  const matched = session.rounds.find(
+    (r) => r.number === revRound && r.pages.some((p) => p.id === pageId),
+  );
+  return matched ?? round;
+}
+
+function buildSnapshotRevisionHref(options: {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly pageId: string;
+  readonly backing: Artifact;
+  readonly rev: number;
+  readonly isLatest: boolean;
+}): string {
+  const { session, round, pageId, backing, rev, isLatest } = options;
+  const sid = encodeURIComponent(session.id);
+  const pid = encodeURIComponent(pageId);
+  const latestHref = `/s/${sid}/p/${pid}`;
+  if (round.number === session.round) {
+    return isLatest ? latestHref : `${latestHref}?rev=${rev}`;
+  }
+  const revRound = backing.revisions.find((r) => r.number === rev)?.round;
+  const targetRound = resolveRevisionTargetRound({
+    session,
+    round,
+    pageId,
+    revRound,
+  });
+  if (targetRound.number === session.round) {
+    return isLatest ? latestHref : `${latestHref}?rev=${rev}`;
+  }
+  const roundHref = `/s/${sid}/r/${targetRound.number}/p/${pid}`;
+  const defaultRev = resolvePastRoundPageRevisionNumber(backing, targetRound);
+  return rev === defaultRev ? roundHref : `${roundHref}?rev=${rev}`;
+}
+
 export function buildSessionPageRevisions(options: {
   readonly pairStore: PairStore | null;
   readonly session: PairSession;
@@ -405,15 +450,12 @@ export function buildSessionPageRevisions(options: {
     options;
   const out = new Map<string, PageRevisionHistory>();
   if (!pairStore) return out;
-  const sid = encodeURIComponent(session.id);
   const isLatestRound = round.number === session.round;
   for (const page of round.pages) {
     if (page.status !== "published") continue;
     const backingId = page.artifactId ?? `${session.id}--${page.id}`;
     const backing = pairStore.getArtifact(backingId);
     if (!backing || backing.revisions.length < 2) continue;
-    const pid = encodeURIComponent(page.id);
-    const pageHref = `/s/${sid}/p/${pid}`;
     let currentRevision: number;
     if (page.id === activePageId && activePageRevision !== undefined) {
       currentRevision = activePageRevision;
@@ -425,7 +467,15 @@ export function buildSessionPageRevisions(options: {
     const entries = buildArtifactRevisionEntries(
       backing,
       currentRevision,
-      (rev, isLatest) => (isLatest ? pageHref : `${pageHref}?rev=${rev}`),
+      (rev, isLatest) =>
+        buildSnapshotRevisionHref({
+          session,
+          round,
+          pageId: page.id,
+          backing,
+          rev,
+          isLatest,
+        }),
     );
     out.set(page.id, {
       currentRevision,
