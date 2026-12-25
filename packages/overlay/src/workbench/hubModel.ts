@@ -569,6 +569,8 @@ export function computeTotalHubUnseenCount(
 ): number {
   let total = 0;
   for (const entry of entries) {
+    // The current hub's unseen pages already appear on the Sidebar/Outline badge.
+    if (entry.artifactId === currentArtifactId) continue;
     total += computeHubUnseenDelta(
       entry,
       seenMap,

@@ -45,7 +45,9 @@
 }
 :is(.send-body-fold, .send-compose-fold, .send-sec-wrap-fold, .send-msg-fold) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
+  min-width: 0;
   opacity: 0;
   pointer-events: none;
   flex-shrink: 0;
