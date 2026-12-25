@@ -201,7 +201,8 @@ void test("Round N is ready emits once all planned pages publish and settles onc
   assert.ok(roundNotif);
   assert.equal(roundNotif.title, "Round 1 is ready");
   assert.equal(roundNotif.summary, "Alpha · Beta");
-  assert.equal(roundNotif.attention, "review");
+  assert.equal(roundNotif.unread, true);
+  assert.equal(roundNotif.attention, undefined);
   assert.equal(roundNotif.href, "/s/ses-hybrid/p/a");
 
   const seenA = transitionPairState(pubB.session, {
@@ -209,14 +210,7 @@ void test("Round N is ready emits once all planned pages publish and settles onc
     round: 1,
     pages: { a: 1 },
   });
-  assert.equal(seenA.session.notifications[0]?.attention, "review");
-
-  const seenB = transitionPairState(seenA.session, {
-    type: "mark_pages_seen",
-    round: 1,
-    pages: { b: 1 },
-  });
-  const settled = seenB.session.notifications[0];
+  const settled = seenA.session.notifications[0];
   assert.ok(settled);
   assert.equal(settled.attention, "quiet");
   assert.equal(settled.unread, false);

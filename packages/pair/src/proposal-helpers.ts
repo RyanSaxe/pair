@@ -500,7 +500,6 @@ export function reconcileRoundReadyNotification(options: {
     title: `Round ${targetRound} is ready`,
     summary: summary || firstPage.title,
     category: "round-ready",
-    attention: "review",
     groupKey: roundReadyGroupKey(targetRound),
     statusLabel: "Ready",
     href: `/s/${session.id}/p/${encodeURIComponent(firstPage.id)}`,
@@ -517,7 +516,7 @@ export function reconcileRoundReadyNotification(options: {
   };
 }
 
-function areRoundUpdatedPagesSeen(
+function isAnyRoundUpdatedPageSeen(
   seenPages: PairSession["seenPages"],
   round: PairRound,
 ): boolean {
@@ -528,7 +527,7 @@ function areRoundUpdatedPagesSeen(
     publishedUpdated.length > 0
       ? publishedUpdated
       : round.pages.filter((p) => p.status === "published");
-  return pagesToCheck.every(
+  return pagesToCheck.some(
     (page) => maxSeenPageRevision(seenPages, page.id) >= (page.revision ?? 1),
   );
 }
@@ -561,7 +560,7 @@ export function settleSeenRoundNotifications(
       roundNum === null
         ? undefined
         : session.rounds.find((r) => r.number === roundNum);
-    if (!round || !areRoundUpdatedPagesSeen(nextSeenPages, round)) {
+    if (!round || !isAnyRoundUpdatedPageSeen(nextSeenPages, round)) {
       return notif;
     }
     settledIds.push(notif.id);

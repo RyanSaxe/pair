@@ -760,7 +760,7 @@ void test("FTS5 search and notifications index pair session pages with origin-re
     .parse(await notifRes.json());
   assert.equal(notifData.here.length, 1);
   assert.equal(notifData.here[0]?.title, "Round 2 is ready");
-  assert.equal(notifData.here[0]?.attention, "review");
+  assert.equal(notifData.here[0]?.unread, true);
   assert.equal(notifData.here[0]?.href, "/s/search-ses/p/ingest");
 });
 
