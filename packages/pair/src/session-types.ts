@@ -168,27 +168,10 @@ export type PairSessionNotification = z.infer<
   typeof PairSessionNotificationSchema
 >;
 
-export const RoundSeenPagesSchema = z.preprocess(
-  (raw) => {
-    if (Array.isArray(raw)) {
-      const migrated: Record<string, number> = {};
-      for (const item of raw) {
-        if (typeof item === "string" && item.trim().length > 0) {
-          migrated[item.trim()] = 1;
-        }
-      }
-      return migrated;
-    }
-    return raw;
-  },
-  z.record(z.string(), z.number().int().positive()),
-);
-export type RoundSeenPages = z.infer<typeof RoundSeenPagesSchema>;
-
+/** Highest page revision the reviewer has seen, by page ID, for each round. */
 export const SeenPagesMapSchema = z
-  .record(z.string(), RoundSeenPagesSchema)
+  .record(z.string(), z.record(z.string(), z.number().int().positive()))
   .default({});
-export type SeenPagesMap = z.infer<typeof SeenPagesMapSchema>;
 
 export const PairSessionSchema = z.object({
   id: z.string().min(1),
@@ -201,7 +184,6 @@ export const PairSessionSchema = z.object({
   agreed: PairAgreedSchema,
   rounds: z.array(PairRoundSchema).min(1),
   proposals: z.array(PairProposalSchema).default([]),
-  progress: z.array(PairProgressEntrySchema).default([]),
   notifications: z.array(PairSessionNotificationSchema).default([]),
   seenPages: SeenPagesMapSchema,
   createdAt: z.string().datetime(),
@@ -237,24 +219,18 @@ export const UpdatePhaseInputSchema = z.object({
   round: z.number().int().positive().optional(),
 });
 
-export const MarkSeenPagesInputSchema = z
-  .object({
-    round: z.number().int().positive(),
-    pages: z
-      .record(z.string().min(1), z.number().int().positive())
-      .refine((rec) => Object.keys(rec).length <= 200, {
-        message: "At most 200 pages may be marked seen per request.",
-      })
-      .optional(),
-    pageIds: z.array(z.string().min(1)).max(200).optional(),
-  })
-  .refine(
-    (val) =>
-      (val.pages !== undefined && Object.keys(val.pages).length > 0) ||
-      (val.pageIds !== undefined && val.pageIds.length > 0),
-    { message: "Expected non-empty pages or pageIds." },
-  );
-export type MarkSeenPagesInput = z.input<typeof MarkSeenPagesInputSchema>;
+export const MarkSeenPagesInputSchema = z.object({
+  round: z.number().int().positive(),
+  pages: z
+    .record(z.string().min(1), z.number().int().positive())
+    .refine((rec) => Object.keys(rec).length > 0, {
+      message: "Expected non-empty pages.",
+    })
+    .refine((rec) => Object.keys(rec).length <= 200, {
+      message: "At most 200 pages may be marked seen per request.",
+    }),
+});
+
 export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 
 export const CreateSessionInputSchema = z.object({

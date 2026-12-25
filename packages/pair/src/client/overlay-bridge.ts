@@ -2,6 +2,7 @@ import type {
   OverlayApi,
   OverlayRuntimeConfig,
   OverlayStatusPayload,
+  PairViewFragmentPayload,
 } from "./types.ts";
 import { isRecord } from "./types.ts";
 
@@ -69,4 +70,56 @@ export function closeOverlayModal(id: string): void {
   if (typeof api?.closeModal === "function") {
     api.closeModal(id);
   }
+}
+
+function dispatchRouteChange(
+  data: PairViewFragmentPayload,
+  detail: Readonly<Record<string, unknown>>,
+): void {
+  const { route, round, sendIntents } = data;
+  dispatchOverlayEvent("pair-overlay:route-changed", {
+    route,
+    round,
+    ...detail,
+    ...(sendIntents ? { sendIntents } : {}),
+  });
+}
+
+/** Tells the overlay which view it now covers and what may be sent from it. */
+export function syncOverlayRoute(
+  data: PairViewFragmentPayload,
+  readOnlyNotes: boolean,
+): void {
+  const { sendIntents, outline, sendDisabledReason } = data;
+  const scopeCommentsByRevision = data.route.endsWith("/agreed");
+  const cfg = getOverlayConfig();
+  if (cfg) {
+    Object.assign(cfg, {
+      revision: data.round,
+      readOnlyNotes,
+      sendDisabledReason: sendDisabledReason || undefined,
+      scopeCommentsByRevision,
+      suppressStatusPill: false,
+      outline: outline ?? undefined,
+      ...(sendIntents ? { sendIntents } : {}),
+    });
+  }
+  dispatchRouteChange(data, {
+    isSnapshot: data.isSnapshot,
+    readOnlyNotes,
+    sendDisabledReason: sendDisabledReason || null,
+    scopeCommentsByRevision,
+    suppressStatusPill: false,
+    outline: outline ?? null,
+  });
+}
+
+export function syncOverlayIntents(data: PairViewFragmentPayload): void {
+  const { sendIntents } = data;
+  const cfg = getOverlayConfig();
+  if (!sendIntents || !cfg) return;
+  const isChanged =
+    JSON.stringify(cfg.sendIntents) !== JSON.stringify(sendIntents);
+  cfg.sendIntents = sendIntents;
+  if (isChanged) dispatchRouteChange(data, {});
 }

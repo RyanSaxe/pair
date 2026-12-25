@@ -162,32 +162,12 @@ export function syncReadonlyState(isReadOnly: boolean): void {
   mainEl?.removeAttribute("data-pair-readonly");
 }
 
-function detailsKey(el: HTMLDetailsElement, idx: number): string {
-  return (
-    el.getAttribute("data-round-progress") ||
-    el.closest("[data-proposal]")?.getAttribute("data-proposal") ||
-    `idx:${idx}`
-  );
-}
-
-export function snapshotOpenDetails(root: Element): Set<string> {
-  const openKeys = new Set<string>();
-  let idx = 0;
-  for (const el of root.querySelectorAll("details")) {
-    if (el.open) openKeys.add(detailsKey(el, idx));
-    idx += 1;
-  }
-  return openKeys;
-}
-
-export function restoreOpenDetails(
-  root: Element,
-  openKeys: ReadonlySet<string> | null,
-): void {
-  if (!openKeys || openKeys.size === 0) return;
-  let idx = 0;
-  for (const el of root.querySelectorAll("details")) {
-    if (openKeys.has(detailsKey(el, idx))) el.open = true;
-    idx += 1;
-  }
+/** Reopens the disclosures an authored page had open before it was replaced. */
+export function keepOpenDetails(root: Element): () => void {
+  const wasOpen = Array.from(root.querySelectorAll("details"), (el) => el.open);
+  return (): void => {
+    root.querySelectorAll("details").forEach((el, index) => {
+      if (wasOpen[index]) el.open = true;
+    });
+  };
 }

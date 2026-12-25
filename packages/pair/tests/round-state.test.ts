@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -14,19 +14,6 @@ import { createTempDir, startPairHarness } from "./helpers.ts";
 const T1 = "2026-06-01T10:00:00.000Z";
 const T2 = "2026-06-01T10:05:00.000Z";
 const T3 = "2026-06-01T10:10:00.000Z";
-
-function legacyPage(content: string, ts: string) {
-  return {
-    id: "overview",
-    title: "Overview",
-    kind: "html",
-    status: "published",
-    content,
-    artifactId: "legacy-ses--overview",
-    updated: true,
-    updatedAt: ts,
-  };
-}
 
 void test("transitionPairState owns rounds, phases, pages, agreed, work proposals, and minimal sync scopes", () => {
   const initial = createInitialPairState({
@@ -49,7 +36,7 @@ void test("transitionPairState owns rounds, phases, pages, agreed, work proposal
   const seen = transitionPairState(initial, {
     type: "mark_pages_seen",
     round: 1,
-    pageIds: ["overview"],
+    pages: { overview: 1 },
   });
   assert.equal(seen.changed, true);
   assert.deepEqual(seen.syncScope, { kind: "none" });
@@ -208,10 +195,6 @@ void test("PairSessionStore persists pointer-only plugin-pair.json with bodies s
     "plugin-pair.json",
   );
   assert.equal(existsSync(pluginFile), true);
-  assert.equal(
-    existsSync(path.join(dir, "pair-sessions", "ses-ptr", "session.json")),
-    false,
-  );
 
   const rawText = readFileSync(pluginFile, "utf8");
   assert.doesNotMatch(rawText, /Rev 1/);
@@ -233,91 +216,23 @@ void test("PairSessionStore persists pointer-only plugin-pair.json with bodies s
   assert.deepEqual(r2Spec.data, { version: 2 });
 
   assert.equal(pairStore.getArtifact("ses-ptr--spec")?.revisions.length, 2);
-});
 
-void test("PairSessionStore lazily migrates legacy pair-sessions/<id>/session.json non-destructively without duplicating revisions", (t) => {
-  const dir = createTempDir(t, "pair-legacy-migrate-");
-  const pairStore = new PairStore(dir);
-  pairStore.createArtifact({
-    id: "legacy-ses--overview",
-    title: "Overview",
-    kind: "html",
-    content: "<h1>Legacy R1</h1>",
-    round: 1,
-    providerId: "pair",
-    namespace: "pair",
-  });
-
-  const legacyDir = path.join(dir, "pair-sessions", "legacy-ses");
-  mkdirSync(legacyDir, { recursive: true });
-  const legacyPath = path.join(legacyDir, "session.json");
-  const legacyPayload = {
-    id: "legacy-ses",
-    title: "Live hub legacy session",
-    namespace: "pair",
-    round: 2,
-    phase: "iterate",
-    archived: false,
-    lease: null,
-    agreed: {
-      task: { title: "Keep live data readable" },
-      items: [{ id: "g1", title: "Zero data loss" }],
-      updatedAt: T2,
-    },
-    rounds: [
-      {
-        number: 1,
-        phase: "iterate",
-        pages: [legacyPage("<h1>Legacy R1</h1>", T1)],
-        createdAt: T1,
-        updatedAt: T1,
-      },
-      {
-        number: 2,
-        phase: "iterate",
-        label: "Latest",
-        pages: [legacyPage("<h1>Legacy R2</h1>", T2)],
-        createdAt: T2,
-        updatedAt: T2,
-      },
-    ],
-    proposals: [],
-    progress: [],
-    notifications: [],
-    seenPages: { "1": ["overview"] },
-    createdAt: T1,
-    updatedAt: T2,
-  };
-  const rawLegacy = `${JSON.stringify(legacyPayload, null, 2)}\n`;
-  writeFileSync(legacyPath, rawLegacy, "utf8");
-
-  const sessions = new PairSessionStore({ stateDir: dir, pairStore });
-  const listed = sessions.listSessions();
-  assert.equal(listed.length, 1);
-  const migrated = listed[0];
-  assert.ok(migrated);
-  assert.equal(migrated.id, "legacy-ses");
-  assert.equal(migrated.rounds[0]?.pages[0]?.content, "<h1>Legacy R1</h1>");
-  assert.equal(migrated.rounds[1]?.pages[0]?.content, "<h1>Legacy R2</h1>");
-  assert.equal(migrated.agreed.items[0]?.title, "Zero data loss");
-  assert.deepEqual(migrated.seenPages["1"], { overview: 1 });
-
-  // Existing R1 revision was reused (only R2 added => 2 revisions total, not 3).
-  assert.equal(
-    pairStore.getArtifact("legacy-ses--overview")?.revisions.length,
-    2,
-  );
-
-  // Lightweight plugin-pair.json exists with zero inline bodies; legacy file untouched.
-  const pluginPath = path.join(
-    dir,
-    "collections",
-    "legacy-ses",
-    "plugin-pair.json",
-  );
-  assert.equal(existsSync(pluginPath), true);
-  assert.doesNotMatch(readFileSync(pluginPath, "utf8"), /Legacy R1|Legacy R2/);
-  assert.equal(readFileSync(legacyPath, "utf8"), rawLegacy);
+  // Core fields live only on the Collection, so a core write is what a session reads back
+  const storedKeys = Object.keys(JSON.parse(rawText));
+  for (const coreField of [
+    "title",
+    "namespace",
+    "round",
+    "lease",
+    "archived",
+  ]) {
+    assert.equal(storedKeys.includes(coreField), false, coreField);
+  }
+  pairStore.updateCollection("ses-ptr", { title: "Renamed", archived: true });
+  const renamed = sessions.getSession("ses-ptr");
+  assert.equal(renamed?.title, "Renamed");
+  assert.equal(renamed?.archived, true);
+  assert.equal(renamed?.round, 2);
 });
 
 void test("PairSessionStore updates observable FTS5 search results on agreed/page/proposal writes and read_thread guidance covers quiet reactions", (t) => {

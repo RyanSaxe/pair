@@ -1,14 +1,18 @@
-import type { Artifact, ArtifactKind } from "@ryansaxe/pair-protocol";
+import type {
+  Artifact,
+  ArtifactKind,
+  Collection,
+} from "@ryansaxe/pair-protocol";
 import { readOverlaySidecar } from "@ryansaxe/pair-server";
 import type { PairStore, RevisionReadResult } from "@ryansaxe/pair-server";
+import { composeSession } from "./plugin-state.ts";
 import type {
   StoredPairPagePointer,
   StoredPairPluginState,
-} from "./round-state.ts";
-import { PairSessionSchema } from "./session-types.ts";
-import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+} from "./plugin-state.ts";
+import type { PairPage, PairSession } from "./session-types.ts";
 
-const PAIR_PLUGIN_ID = "pair";
+export const PAIR_PLUGIN_ID = "pair";
 
 function toBackingKind(kind: ArtifactKind): "html" | "tsx" {
   return kind === "tsx" ? "tsx" : "html";
@@ -31,61 +35,6 @@ function revisionMatchesPage(
     read.revision.kind === backingKind &&
     sameOptionalJson(read.hasData ? read.data : undefined, page.data)
   );
-}
-
-export function shouldPersistPageBody(page: PairPage): boolean {
-  return page.status === "published";
-}
-
-function findMatchingMigrationRevision(options: {
-  readonly pairStore: PairStore;
-  readonly artifact: Artifact;
-  readonly page: PairPage;
-  readonly roundNumber: number;
-}): number | null {
-  const { pairStore, artifact, page, roundNumber } = options;
-  const backingKind = toBackingKind(page.kind);
-  let fallback: number | null = null;
-  for (let i = artifact.revisions.length - 1; i >= 0; i -= 1) {
-    const revMeta = artifact.revisions[i];
-    if (!revMeta) continue;
-    const read = pairStore.readRevision(artifact.id, revMeta.number);
-    if (!read) continue;
-    if (
-      read.content !== page.content ||
-      read.revision.kind !== backingKind ||
-      !sameOptionalJson(read.hasData ? read.data : undefined, page.data)
-    ) {
-      continue;
-    }
-    if (revMeta.round === roundNumber) return revMeta.number;
-    if (fallback === null) fallback = revMeta.number;
-  }
-  return fallback;
-}
-
-function findExistingRevisionForPage(options: {
-  readonly pairStore: PairStore;
-  readonly artifact: Artifact;
-  readonly page: PairPage;
-  readonly roundNumber: number;
-  readonly backingKind: "html" | "tsx";
-  readonly matchHistory?: boolean;
-}): number | null {
-  const { pairStore, artifact, page, roundNumber, backingKind, matchHistory } =
-    options;
-  if (matchHistory) {
-    return findMatchingMigrationRevision({
-      pairStore,
-      artifact,
-      page,
-      roundNumber,
-    });
-  }
-  const latest = pairStore.readRevision(artifact.id, artifact.currentRevision);
-  return latest && revisionMatchesPage(latest, page, backingKind)
-    ? latest.revision.number
-    : null;
 }
 
 function matchesCollectionTargetAnnotation(options: {
@@ -213,58 +162,15 @@ function canReplaceLatestRevisionInPlace(options: {
   });
 }
 
-function writeExistingArtifactPage(options: {
-  readonly pairStore: PairStore;
-  readonly session: PairSession;
-  readonly existing: Artifact;
-  readonly roundNumber: number;
-  readonly page: PairPage;
-  readonly backingKind: "html" | "tsx";
-  readonly matchHistory?: boolean;
-}): PairPage {
-  const {
-    pairStore,
-    session,
-    existing,
-    roundNumber,
-    page,
-    backingKind,
-    matchHistory,
-  } = options;
-  const reused = findExistingRevisionForPage({
-    pairStore,
-    artifact: existing,
-    page,
-    roundNumber,
-    backingKind,
-    matchHistory,
-  });
-  if (reused !== null) {
-    return { ...page, artifactId: existing.id, revision: reused };
-  }
-  const revPayload = {
-    title: page.title,
-    kind: backingKind,
-    content: page.content,
-    ...(page.data === undefined ? {} : { data: page.data }),
-    ...(page.summary === undefined ? {} : { summary: page.summary }),
-    round: roundNumber,
-  };
-  const updated =
-    !matchHistory &&
-    canReplaceLatestRevisionInPlace({
-      pairStore,
-      session,
-      existing,
-      page,
-      roundNumber,
-    })
-      ? pairStore.replaceLatestRevision(existing.id, revPayload)
-      : pairStore.addRevision(existing.id, revPayload);
+function buildRevisionBody(page: PairPage, round: number) {
+  const { title, content, data, summary } = page;
   return {
-    ...page,
-    artifactId: existing.id,
-    revision: updated ? updated.currentRevision : existing.currentRevision,
+    title,
+    kind: toBackingKind(page.kind),
+    content,
+    ...(data === undefined ? {} : { data }),
+    ...(summary === undefined ? {} : { summary }),
+    round,
   };
 }
 
@@ -273,82 +179,66 @@ export function persistPageBody(options: {
   readonly session: PairSession;
   readonly roundNumber: number;
   readonly page: PairPage;
-  readonly matchHistory?: boolean;
 }): PairPage {
-  const { pairStore, session, roundNumber, page, matchHistory } = options;
-  if (!shouldPersistPageBody(page)) return page;
+  const { pairStore, session, roundNumber, page } = options;
+  if (page.status !== "published") return page;
 
-  const targetId = page.artifactId ?? `${session.id}--${page.id}`;
-  const backingKind = toBackingKind(page.kind);
-  const existing = pairStore.getArtifact(targetId);
-
-  if (existing) {
-    return writeExistingArtifactPage({
-      pairStore,
-      session,
-      existing,
-      roundNumber,
-      page,
-      backingKind,
-      matchHistory,
+  const id = page.artifactId ?? `${session.id}--${page.id}`;
+  const body = buildRevisionBody(page, roundNumber);
+  const existing = pairStore.getArtifact(id);
+  if (!existing) {
+    const created = pairStore.createArtifact({
+      ...body,
+      id,
+      providerId: PAIR_PLUGIN_ID,
+      namespace: session.namespace,
+      lease: session.lease,
     });
+    return { ...page, artifactId: id, revision: created.currentRevision };
   }
-
-  const created = pairStore.createArtifact({
-    id: targetId,
-    title: page.title,
-    kind: backingKind,
-    content: page.content,
-    ...(page.data === undefined ? {} : { data: page.data }),
-    ...(page.summary === undefined ? {} : { summary: page.summary }),
-    round: roundNumber,
-    providerId: PAIR_PLUGIN_ID,
-    namespace: session.namespace,
-    lease: session.lease,
-  });
+  const latest = pairStore.readRevision(id, existing.currentRevision);
+  if (latest && revisionMatchesPage(latest, page, body.kind)) {
+    return { ...page, artifactId: id, revision: latest.revision.number };
+  }
+  const updated = canReplaceLatestRevisionInPlace({
+    pairStore,
+    session,
+    existing,
+    page,
+    roundNumber,
+  })
+    ? pairStore.replaceLatestRevision(id, body)
+    : pairStore.addRevision(id, body);
   return {
     ...page,
-    artifactId: created.id,
-    revision: created.currentRevision,
+    artifactId: id,
+    revision: updated?.currentRevision ?? existing.currentRevision,
   };
 }
 
-export function hydratePagePointer(
+function hydratePagePointer(
   pairStore: PairStore,
   pointer: StoredPairPagePointer,
 ): PairPage {
-  let content = "";
-  let data: unknown;
-  if (pointer.artifactId) {
-    let read: RevisionReadResult | null = null;
-    if (pointer.revision !== undefined) {
-      read = pairStore.readRevision(pointer.artifactId, pointer.revision);
-    } else if (pointer.status === "published") {
-      read = pairStore.readRevision(pointer.artifactId);
-    }
-    if (read) {
-      content = read.content;
-      if (read.hasData) data = read.data;
-    }
-  }
+  const { artifactId, revision, status } = pointer;
+  const hasBody = revision !== undefined || status === "published";
+  const read =
+    artifactId && hasBody ? pairStore.readRevision(artifactId, revision) : null;
   return {
     ...pointer,
-    content,
-    ...(data === undefined ? {} : { data }),
+    content: read?.content ?? "",
+    ...(read?.hasData ? { data: read.data } : {}),
   };
 }
 
-export function hydratePluginState(
+export function hydrateSession(
   pairStore: PairStore,
+  collection: Collection,
   stored: StoredPairPluginState,
 ): PairSession {
-  const rounds: PairRound[] = [];
-  for (const round of stored.rounds) {
-    const pages: PairPage[] = [];
-    for (const pointer of round.pages) {
-      pages.push(hydratePagePointer(pairStore, pointer));
-    }
-    rounds.push({ ...round, pages });
-  }
-  return PairSessionSchema.parse({ ...stored, rounds });
+  const rounds = stored.rounds.map((round) => ({
+    ...round,
+    pages: round.pages.map((page) => hydratePagePointer(pairStore, page)),
+  }));
+  return composeSession(collection, stored, rounds);
 }

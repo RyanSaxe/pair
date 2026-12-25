@@ -20,13 +20,6 @@
     font-size: 16px;
     font-weight: 620;
   }
-  .pair-loading-elapsed,
-  .pair-loading-state {
-    font: 400 12px/1 var(--mono);
-    color: var(--fg-3);
-    flex: none;
-    font-variant-numeric: tabular-nums;
-  }
   .pair-loading-note {
     margin: 0;
     color: var(--fg-2);
@@ -126,19 +119,11 @@
       z-index: 45;
       opacity: 0;
       pointer-events: none;
-      background: rgba(15, 17, 26, 0.28);
+      background: light-dark(rgba(15, 17, 26, 0.28), rgba(15, 17, 26, 0.42));
       -webkit-backdrop-filter: blur(2.5px);
       backdrop-filter: blur(2.5px);
       will-change: opacity;
       transition: opacity 240ms ease;
-    }
-    :root[data-theme="dark"] .pair-scrim {
-      background: rgba(15, 17, 26, 0.42);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) .pair-scrim {
-        background: rgba(15, 17, 26, 0.42);
-      }
     }
     :root[data-sidebar="open"] .pair-scrim {
       opacity: 1;
@@ -186,7 +171,6 @@
       bottom: -15px;
     }
   }
-
   @media (max-width: 720px) {
     .pair-doc {
       --doc-pad-x: 18px;
@@ -232,7 +216,6 @@
       font-size: 16px;
     }
   }
-
   @media (prefers-reduced-motion: reduce) {
     .pair-doc,
     .pair-rail,

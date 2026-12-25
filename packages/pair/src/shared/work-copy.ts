@@ -64,14 +64,13 @@ export const WORK_CARD_STATUS_LABELS: Readonly<
 const PLAN_PENDING_PHASES = new Set(["plan", "iterate"]);
 
 export function resolveWorkCardStatus(input: {
-  readonly state: "here" | "sub" | "agent" | "done";
+  readonly state: ProposalPrimaryAction;
   readonly planItFirst: boolean;
   readonly sessionPhase: string;
   readonly hasRunningStep: boolean;
   readonly hasAnySessionRunRunning: boolean;
   readonly workRunState?: "running" | "done" | "error";
 }): WorkCardStatusKind {
-  if (input.state === "done") return "done";
   if (input.workRunState === "running") return "running";
   if (input.state !== "here") {
     return input.workRunState === "error" ? "error" : input.state;
@@ -98,6 +97,12 @@ export function isWorkTabId(
 }
 
 export type ProposalPrimaryAction = "here" | "sub" | "agent";
+
+export function isProposalPrimaryAction(
+  value: unknown,
+): value is ProposalPrimaryAction {
+  return value === "here" || value === "sub" || value === "agent";
+}
 
 export const PROPOSAL_PRIMARY_LABELS: Readonly<
   Record<ProposalPrimaryAction, readonly [string, string]>

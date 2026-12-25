@@ -72,53 +72,54 @@ export {
   StoredPairPagePointerSchema,
   StoredPairPluginStateSchema,
   StoredPairRoundSchema,
-  createInitialPairState,
+  stripPageToPointer,
+  stripSessionToPluginState,
+} from "./plugin-state.ts";
+export type {
+  StoredPairPagePointer,
+  StoredPairPluginState,
+  StoredPairRound,
+} from "./plugin-state.ts";
+export {
   findFallbackRoundForPage,
   findLatestRound,
   findLatestRoundWithPage,
-  stripPageToPointer,
-  stripSessionToPluginState,
   transitionPairState,
 } from "./round-state.ts";
+export { createInitialPairState } from "./round-transitions.ts";
+export { assertSafeSessionId } from "./state-events.ts";
 export type {
   PairStateEvent,
   PairStateTransitionResult,
   PairSyncScope,
-  StoredPairPagePointer,
-  StoredPairPluginState,
-  StoredPairRound,
-} from "./round-state.ts";
+} from "./state-events.ts";
 
+export { ReviewerProposalError } from "./proposal-helpers.ts";
 export {
-  PairSessionStore,
-  PlanSnapshotError,
-  ReviewerProposalError,
-  assertSafeSessionId,
   buildOfflineHandoffPrompt,
-  buildPlanHandoffPrompt,
   countOpenDecisions,
   countRoundOpenDecisions,
+} from "./session-helpers.ts";
+export {
+  PlanSnapshotError,
+  buildPlanHandoffPrompt,
   renderAgreedStaticHtml,
-} from "./session-store.ts";
+} from "./plan-bundle.ts";
+export type { PlanBundleResult } from "./plan-bundle.ts";
+export { PairSessionStore } from "./session-store.ts";
+export type { PairSessionStoreOptions } from "./session-store.ts";
 export { WORK_TABS, countProposedWorkItems } from "./work-tabs.ts";
 export type { WorkTabDefinition, WorkTabId } from "./work-tabs.ts";
-export type {
-  PairSessionStoreOptions,
-  PlanBundleResult,
-} from "./session-store.ts";
 
 export type {
   RoundProgressSummary,
   ShellClientBootstrap,
 } from "./shared/work-copy.ts";
-export {
-  renderPairRoundExportHtml,
-  renderPairShellPage,
-  renderPairViewFragment,
-} from "./shell.ts";
+export { renderPairRoundExportHtml } from "./shell-export.ts";
+export type { RenderPairRoundExportOptions } from "./shell-export.ts";
+export { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
 export type {
   PairViewFragment,
-  RenderPairRoundExportOptions,
   RenderPairShellOptions,
   RenderPairViewFragmentOptions,
   ShellView,

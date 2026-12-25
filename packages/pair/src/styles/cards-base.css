@@ -1,0 +1,214 @@
+@layer components {
+  .pk-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .pk-stack > .pk-card + .pk-card {
+    margin-top: 0;
+  }
+  .pair-card {
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px 20px;
+    min-width: 0;
+  }
+  .pair-card button:focus-visible,
+  .pair-card a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .pair-card-eyebrow {
+    font: 600 11px/1 var(--sans);
+    margin-bottom: 6px;
+  }
+  .pair-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pair-card-title {
+    margin: 0;
+    font-size: 15.5px;
+    line-height: 1.35;
+    font-weight: 620;
+    color: var(--fg);
+  }
+  .pair-card-sub,
+  .pair-task-summary {
+    margin: 6px 0 0;
+    font-size: 13.5px;
+    color: var(--fg-2);
+  }
+  .pair-empty-state {
+    margin: 4px 0 0;
+    font-size: 14px;
+    color: var(--fg-2);
+  }
+  .pair-agreed-list {
+    padding: 6px 20px;
+  }
+  .pair-agreed-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .pair-agreed-item {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .pair-agreed-item:last-child {
+    border-bottom: 0;
+  }
+  .pair-agreed-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pair-agreed-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--fg);
+  }
+  .pair-agreed-detail {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--fg-2);
+  }
+  .pair-agreed-source {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--fg-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pair-source-quote {
+    font-style: italic;
+  }
+  .pk-sig {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font: 600 11px/1.2 var(--sans);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .pk-pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: none;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    animation: pair-pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pair-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.88);
+    }
+  }
+  .pair-running-pill,
+  .pair-declined-pill,
+  .pair-done-pill,
+  .pair-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font: 500 11.5px/1.2 var(--sans);
+  }
+  .pair-running-pill {
+    gap: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .pair-declined-pill {
+    background: var(--wash-2);
+    color: var(--fg-3);
+  }
+  .pair-done-pill,
+  .pair-status-pill {
+    background: var(--wash-2);
+    color: var(--fg-2);
+  }
+  .pair-status-pill.is-plan {
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    color: var(--warn-fg);
+  }
+  .pair-status-pill.is-error {
+    background: color-mix(in srgb, var(--red) 14%, transparent);
+    color: var(--red);
+  }
+  .pair-step-list {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pair-step-row {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    font-size: 13.5px;
+    color: var(--fg);
+  }
+  .pair-step-row > .pair-step-ic,
+  .pair-step-row > .pk-pulse {
+    justify-self: center;
+  }
+  .pair-step-row[data-status="queued"] .pair-step-label {
+    color: var(--fg-2);
+  }
+  .pair-step-ic {
+    width: 14px;
+    height: 14px;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+  .pair-step-ic.done {
+    color: var(--ok);
+  }
+  .pair-step-ic.error {
+    color: var(--red);
+  }
+  .pair-step-ic.done svg,
+  .pair-step-ic.error svg,
+  .pair-step-ic.clock svg {
+    width: 14px;
+    height: 14px;
+  }
+  .pair-step-ic.done svg,
+  .pair-step-ic.error svg {
+    stroke-width: 2.2;
+  }
+  .pair-step-ic.clock {
+    color: var(--fg-3);
+  }
+  .pair-step-ic.clock svg {
+    stroke-width: 1.9;
+  }
+  .pair-step-ic.queued {
+    width: 8px;
+    height: 8px;
+    box-sizing: border-box;
+    margin: 0;
+    border-radius: 50%;
+    border: 1.5px solid var(--fg-3);
+  }
+}

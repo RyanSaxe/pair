@@ -1,7 +1,8 @@
-import type {
-  RoundProgressSummary,
-  ShellClientBootstrap,
-} from "../shared/work-copy.ts";
+import type { ParsedSessionRoute } from "../shared/routes.ts";
+import type { RoundProgressSummary } from "../shared/work-copy.ts";
+
+/** Highest revision seen, by page ID. */
+export type SeenPages = Readonly<Record<string, number>>;
 
 export type NavMode = "push" | "popstate" | "refresh";
 
@@ -12,11 +13,17 @@ export type NavigateModeOrOptions =
       readonly trustedGesture?: boolean;
     };
 
+export type NavigateFn = (
+  href: string,
+  parsed: ParsedSessionRoute,
+  mode?: NavigateModeOrOptions,
+) => Promise<boolean>;
+
 export interface MutableShellBoot {
   readonly sessionId: string;
   round: number;
   latestRound: number;
-  readonly seenPages: Readonly<Record<string, number>>;
+  readonly seenPages: SeenPages;
   readonly pageRevision: number | null;
   readonly tsxModuleUrl: string | null;
   readonly roundProgress: RoundProgressSummary | null;
@@ -30,12 +37,11 @@ export interface OverlayOutlinePayload {
 }
 
 export interface PairViewFragmentPayload {
-  readonly title?: string;
   readonly documentTitle?: string;
   readonly route: string;
   readonly round: number;
   readonly latestRound: number;
-  readonly seenPages?: Readonly<Record<string, number>>;
+  readonly seenPages?: SeenPages;
   readonly roundLabel?: string;
   readonly pageId?: string | null;
   readonly pageRevision?: number | null;
@@ -46,7 +52,7 @@ export interface PairViewFragmentPayload {
   readonly tsxModuleUrl?: string | null;
   readonly tsxCompileError?: string | null;
   readonly tailwindCss?: string;
-  readonly isSnapshot?: boolean;
+  readonly isSnapshot: boolean;
   readonly snapshotInputs?: Record<string, unknown> | null;
   readonly roundProgress?: RoundProgressSummary | null;
   readonly shellVersion?: string;
@@ -157,15 +163,6 @@ function parsePositiveRevNumber(raw: unknown): number | null {
 export function parseSeenPagesPayload(
   raw: unknown,
 ): Record<string, number> | undefined {
-  if (Array.isArray(raw)) {
-    const out: Record<string, number> = {};
-    for (const item of raw) {
-      if (typeof item === "string" && item.trim().length > 0) {
-        out[item.trim()] = 1;
-      }
-    }
-    return out;
-  }
   if (!isRecord(raw)) return undefined;
   const out: Record<string, number> = {};
   for (const [key, val] of Object.entries(raw)) {
@@ -203,7 +200,6 @@ export function parseViewFragment(
     return null;
   }
   return {
-    title: optStr(raw, "title"),
     documentTitle: optStr(raw, "documentTitle"),
     route,
     round: raw.round,
@@ -231,4 +227,4 @@ export function parseViewFragment(
   };
 }
 
-export type { RoundProgressSummary, ShellClientBootstrap };
+export type { RoundProgressSummary };

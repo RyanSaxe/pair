@@ -4,13 +4,6 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAIR_CLIENT_DIST_DIR = path.resolve(HERE, "..", "dist", "client");
-const PAIR_CARDS_SRC_PATH = path.resolve(
-  HERE,
-  "..",
-  "src",
-  "styles",
-  "cards.css",
-);
 
 let cachedManifest: Readonly<Record<string, string>> | null = null;
 
@@ -58,14 +51,3 @@ export function getPairShellVersion(): string {
   const cssHash = manifest["shell.css"] ?? "dev";
   return `${jsHash}-${cssHash}`;
 }
-
-function loadPairCardsCss(): string {
-  const built = readPairClientAsset("cards.css");
-  if (built) return built.toString("utf8");
-  if (existsSync(PAIR_CARDS_SRC_PATH)) {
-    return readFileSync(PAIR_CARDS_SRC_PATH, "utf8");
-  }
-  return "";
-}
-
-export const PAIR_CARDS_CSS = loadPairCardsCss();

@@ -1,0 +1,232 @@
+import { existsSync, readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import path from "node:path";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
+import { compileTailwindCss, sendJson } from "@ryansaxe/pair-server";
+import type { PluginRouteContext } from "@ryansaxe/pair-server";
+import { getPairClientManifest, readPairClientAsset } from "./client-assets.ts";
+import { parsePositiveRevisionParam } from "./page-revisions.ts";
+import type { PairRoute, PluginState } from "./plugin-context.ts";
+import { renderPlanSnapshotHtml } from "./shell-export.ts";
+import { renderPairShellPage } from "./shell.ts";
+import {
+  buildViewContext,
+  compilePageModule,
+  requirePage,
+  requireRound,
+} from "./view-context.ts";
+import type { ViewTarget } from "./view-context.ts";
+
+const SHELL_ASSET_TYPES: Readonly<Record<string, string>> = {
+  "shell.js": "application/javascript; charset=utf-8",
+  "shell.js.map": "application/json; charset=utf-8",
+  "shell.css": "text/css; charset=utf-8",
+};
+
+function handleShellAsset(
+  _state: PluginState,
+  { res, url }: PluginRouteContext,
+  [name = ""]: readonly string[],
+): void {
+  const contentType = SHELL_ASSET_TYPES[name];
+  const bytes = contentType ? readPairClientAsset(name) : null;
+  if (!contentType || !bytes) {
+    const reason = contentType ? "not built" : "not found";
+    sendJson(res, 404, { error: `Pair shell asset ${reason}.` });
+    return;
+  }
+  const hash = getPairClientManifest()[name];
+  const pinned = hash !== undefined && url.searchParams.get("v") === hash;
+  res.writeHead(200, {
+    "Access-Control-Allow-Origin": "*",
+    "Content-Type": contentType,
+    "Content-Length": bytes.length,
+    "Cache-Control": pinned
+      ? "public, max-age=31536000, immutable"
+      : "no-cache",
+  });
+  res.end(bytes);
+}
+
+function sendSessionHtml(
+  res: ServerResponse,
+  sessionId: string,
+  html: string,
+): void {
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+    "Cache-Control": "no-store",
+    "Set-Cookie": `pair-last=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`,
+  });
+  res.end(html);
+}
+
+function readOptionalCss(filePath: string): string {
+  if (!existsSync(filePath)) return "";
+  try {
+    return readFileSync(filePath, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** The reviewer's `theme.css`, then the file their theme config names. */
+function readUserThemeCss(
+  configDir: string | undefined,
+  theme: Partial<ThemeConfig> | undefined,
+): string {
+  if (!configDir) return "";
+  const root = path.resolve(configDir);
+  const files = new Set([path.join(root, "theme.css")]);
+  const custom = theme?.cssFile?.trim();
+  if (custom && !path.isAbsolute(custom)) {
+    const resolved = path.resolve(root, custom);
+    if (resolved.startsWith(`${root}${path.sep}`)) files.add(resolved);
+  }
+  return [...files]
+    .map(readOptionalCss)
+    .filter((css) => css.length > 0)
+    .join("\n\n");
+}
+
+async function sendShell(
+  state: PluginState,
+  { res, url }: PluginRouteContext,
+  target: ViewTarget,
+): Promise<void> {
+  const theme = state.getTheme();
+  const context = await buildViewContext(state, {
+    ...target,
+    requestedRevision: parsePositiveRevisionParam(url.searchParams.get("rev")),
+  });
+  const html = renderPairShellPage({
+    ...context,
+    allSessions: state.sessions.listSessions(),
+    theme,
+    userThemeCss: readUserThemeCss(state.configDir, theme),
+    overlayScriptUrl: state.overlayScriptUrl,
+    overlayPrefs: state.getOverlayPrefs(),
+  });
+  sendSessionHtml(res, target.session.id, html);
+}
+
+async function handleAgreedOrWork(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  [sessionId = "", view]: readonly string[],
+): Promise<boolean> {
+  const session = state.sessions.getSession(sessionId);
+  if (!session) return false;
+  const kind = view === "work" ? "work" : "agreed";
+  const round = requireRound(session, null);
+  await sendShell(state, ctx, { session, round, view: { kind } });
+  return true;
+}
+
+async function handleRoundAgreed(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  [sessionId = "", rawRound = ""]: readonly string[],
+): Promise<boolean> {
+  const session = state.sessions.getSession(sessionId);
+  if (!session) return false;
+  const round = requireRound(session, rawRound);
+  await sendShell(state, ctx, { session, round, view: { kind: "agreed" } });
+  return true;
+}
+
+async function handlePage(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  [sessionId = "", rawRound = "", pageId = ""]: readonly string[],
+): Promise<boolean> {
+  const session = state.sessions.getSession(sessionId);
+  if (!session) return false;
+  const { round, page } = requirePage(session, pageId, rawRound || null);
+  await sendShell(state, ctx, { session, round, view: { kind: "page", page } });
+  return true;
+}
+
+async function handlePageModule(
+  state: PluginState,
+  { res, url }: PluginRouteContext,
+  [sessionId = "", rawRound = "", pageId = ""]: readonly string[],
+): Promise<boolean> {
+  const session = state.sessions.getSession(sessionId);
+  if (!session) return false;
+  const { round, page } = requirePage(session, pageId, rawRound || null);
+  const code = await compilePageModule(state, {
+    session,
+    round,
+    page,
+    view: { kind: "page", page },
+    requestedRevision: parsePositiveRevisionParam(url.searchParams.get("rev")),
+  });
+  res.writeHead(200, {
+    "Access-Control-Allow-Origin": "*",
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Content-Length": Buffer.byteLength(code),
+    "Cache-Control": "no-store",
+  });
+  res.end(code);
+  return true;
+}
+
+async function handlePlan(
+  state: PluginState,
+  { req, res, url }: PluginRouteContext,
+  [sessionId = ""]: readonly string[],
+): Promise<boolean> {
+  const session = state.sessions.getSession(sessionId);
+  if (!session) return false;
+  const plan = state.sessions.buildPlanBundle(session.id);
+  if (
+    url.searchParams.get("format") === "json" ||
+    req.headers.accept?.includes("application/json")
+  ) {
+    sendJson(res, 200, plan);
+    return true;
+  }
+  const sources = plan.bundle.pages
+    .filter((p) => p.kind === "html")
+    .map((p) => p.content)
+    .join("\n");
+  const html = renderPlanSnapshotHtml({
+    session,
+    plan,
+    theme: state.getTheme(),
+    tailwindCss: sources ? await compileTailwindCss(sources) : "",
+  });
+  sendSessionHtml(res, session.id, html);
+  return true;
+}
+
+export const BROWSER_ROUTES: readonly PairRoute[] = [
+  {
+    method: "GET",
+    pattern: /^\/__pair\/pair-shell\/(.+)$/,
+    handle: handleShellAsset,
+  },
+  {
+    method: "GET",
+    pattern: /^\/s\/([^/]+)(?:\/(agreed|work))?$/,
+    handle: handleAgreedOrWork,
+  },
+  { method: "GET", pattern: /^\/s\/([^/]+)\/plan$/, handle: handlePlan },
+  {
+    method: "GET",
+    pattern: /^\/s\/([^/]+)\/r\/(\d+)\/agreed$/,
+    handle: handleRoundAgreed,
+  },
+  {
+    method: "GET",
+    pattern: /^\/s\/([^/]+)(?:\/r\/(\d+))?\/p\/([^/]+)$/,
+    handle: handlePage,
+  },
+  {
+    method: "GET",
+    pattern: /^\/s\/([^/]+)(?:\/r\/(\d+))?\/p\/([^/]+)\/module\.js$/,
+    handle: handlePageModule,
+  },
+];

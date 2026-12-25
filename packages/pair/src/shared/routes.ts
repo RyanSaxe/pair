@@ -80,6 +80,21 @@ export function buildSessionRoute(
     : `/s/${sid}/r/${route.round}/agreed`;
 }
 
+/** Links to Agreed, or to one page, as it stood in the given round. */
+export function roundRoute(
+  session: { readonly id: string; readonly round: number },
+  roundNumber: number,
+  page?: string,
+): string {
+  const round = roundNumber === session.round ? undefined : roundNumber;
+  return buildSessionRoute(
+    session.id,
+    page === undefined
+      ? { view: "agreed", round }
+      : { view: "page", page, round },
+  );
+}
+
 const PREVIEW_QUERY_KEYS = ["pair_preview", "__pair_preview"] as const;
 
 export function hasPreviewQueryParam(search: string): boolean {

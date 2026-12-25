@@ -1,17 +1,7 @@
-import { SearchDocumentSchema } from "@ryansaxe/pair-protocol";
-import type {
-  ArtifactKind,
-  CollectionPage,
-  LivenessState,
-  SearchDocument,
-  SearchTier,
-} from "@ryansaxe/pair-protocol";
-import { extractIndexableText } from "@ryansaxe/pair-server";
-import { renderAgreedCard } from "./cards/pair-cards.ts";
+import type { ArtifactKind, CollectionPage } from "@ryansaxe/pair-protocol";
 import { scanOpenDecisions } from "./decision-scan.ts";
 import { PairPageSchema, UpsertPageInputSchema } from "./session-types.ts";
 import type {
-  PairAgreed,
   PairPage,
   PairPageStatus,
   PairProposalState,
@@ -21,9 +11,8 @@ import type {
   ProposalActionInput,
   UpsertPageInput,
 } from "./session-types.ts";
-import type { PlanBundle } from "./workflow.ts";
 
-function toExtractKind(kind: ArtifactKind): "html" | "tsx" {
+export function toIndexableKind(kind: ArtifactKind): "html" | "tsx" {
   return kind === "tsx" ? "tsx" : "html";
 }
 
@@ -42,13 +31,6 @@ export function countRoundOpenDecisions(round: PairRound): number {
   return total;
 }
 
-export function renderAgreedStaticHtml(agreed: PairAgreed): string {
-  return renderAgreedCard({
-    task: agreed.task,
-    items: agreed.items,
-  });
-}
-
 export function buildOfflineHandoffPrompt(session: PairSession): string {
   const lines = [
     `Continue the pair session "${session.title}".`,
@@ -63,53 +45,6 @@ export function buildOfflineHandoffPrompt(session: PairSession): string {
   }
   lines.push("Read Agreed and all pending reviewer notes before acting.");
   return lines.join("\n");
-}
-
-export function buildPlanHandoffPrompt(
-  session: PairSession,
-  bundle: PlanBundle,
-): string {
-  const lines = [
-    `Build from the approved pair Plan snapshot for "${bundle.title}" (Round ${bundle.round}).`,
-    `Session ID: ${bundle.collectionId}`,
-    `Open decisions: ${bundle.openDecisionCount} (all decisions are settled).`,
-    "",
-  ];
-  if (session.agreed.task) {
-    lines.push(`Task: ${session.agreed.task.title}`);
-    if (session.agreed.task.summary) {
-      lines.push(session.agreed.task.summary);
-    }
-    lines.push("");
-  }
-  if (session.agreed.items.length > 0) {
-    lines.push("Agreed alignments:");
-    for (const item of session.agreed.items) {
-      const detail = item.detail ? `: ${item.detail}` : "";
-      lines.push(`- ${item.title}${detail}`);
-    }
-    lines.push("");
-  }
-  lines.push("Plan pages:");
-  for (const page of bundle.pages) {
-    const preview = extractIndexableText(
-      page.content,
-      toExtractKind(page.kind),
-    ).slice(0, 600);
-    lines.push(`## ${page.title} (${page.id})`);
-    lines.push(preview || "(empty)");
-    lines.push("");
-  }
-  lines.push(
-    "You have zero prior session context. Follow the settled plan above and verify every change before publishing a Build review round.",
-  );
-  return lines.join("\n");
-}
-
-export function livenessToSearchTier(liveness: LivenessState): SearchTier {
-  if (liveness === "live") return "live";
-  if (liveness === "archived") return "archived";
-  return "recent";
 }
 
 export function toCollectionPages(session: PairSession): CollectionPage[] {
@@ -127,60 +62,6 @@ export function toCollectionPages(session: PairSession): CollectionPage[] {
     });
   }
   return pages;
-}
-
-export function buildAgreedSearchDoc(
-  session: PairSession,
-  tier: SearchTier,
-): SearchDocument {
-  const parts = [
-    session.agreed.task?.title.trim() ?? "",
-    session.agreed.task?.summary?.trim() ?? "",
-    ...session.agreed.items.map((item) => {
-      const title = item.title.trim();
-      const detail = item.detail?.trim() ?? "";
-      return detail ? `${title}: ${detail}` : title;
-    }),
-  ].filter((part) => part.length > 0);
-
-  return SearchDocumentSchema.parse({
-    id: `pair:${session.id}:agreed`,
-    providerId: "pair",
-    namespace: session.namespace,
-    targetId: session.id,
-    title: `${session.title}: Agreed`,
-    subtitle: `Round ${session.round}`,
-    body: parts.join(" · "),
-    href: `/s/${session.id}/agreed`,
-    tier,
-    tags: ["pair", "agreed", session.phase],
-    updatedAt: session.agreed.updatedAt,
-  });
-}
-
-export function buildPageSearchDoc(options: {
-  readonly session: PairSession;
-  readonly page: PairPage;
-  readonly tier: SearchTier;
-}): SearchDocument {
-  const { session, page, tier } = options;
-  const extracted = extractIndexableText(
-    page.content,
-    toExtractKind(page.kind),
-  );
-  return SearchDocumentSchema.parse({
-    id: `pair:${session.id}:page:${page.id}`,
-    providerId: "pair",
-    namespace: session.namespace,
-    targetId: session.id,
-    title: page.title,
-    subtitle: `${session.title} · Round ${session.round}`,
-    body: extracted || page.progressNote || page.title,
-    href: `/s/${session.id}/p/${page.id}`,
-    tier,
-    tags: ["pair", "page", session.phase, page.status],
-    updatedAt: page.updatedAt,
-  });
 }
 
 export function normalizeSteps(
@@ -229,38 +110,6 @@ export function buildUpdatedProposalSteps(
       return { ...step, status: "running" };
     }
     return { ...step, status: "queued" };
-  });
-}
-
-export function buildWorkSearchDoc(
-  session: PairSession,
-  tier: SearchTier,
-): SearchDocument {
-  const visible = session.proposals.filter((prop) => !prop.savedDraft);
-  const body = visible
-    .map((prop) =>
-      [
-        prop.title.trim(),
-        prop.delivers.trim(),
-        ...prop.steps.map((s) => s.label.trim()),
-      ]
-        .filter((part) => part.length > 0)
-        .join(" · "),
-    )
-    .filter((part) => part.length > 0)
-    .join(" · ");
-  return SearchDocumentSchema.parse({
-    id: `pair:${session.id}:work`,
-    providerId: "pair",
-    namespace: session.namespace,
-    targetId: session.id,
-    title: `${session.title}: Work`,
-    subtitle: `${visible.length} ${visible.length === 1 ? "proposal" : "proposals"}`,
-    body: body || "Work and proposals",
-    href: `/s/${session.id}/work`,
-    tier,
-    tags: ["pair", "work", session.phase],
-    updatedAt: session.updatedAt,
   });
 }
 

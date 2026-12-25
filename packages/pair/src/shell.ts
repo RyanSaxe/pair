@@ -1,110 +1,78 @@
-import {
-  deriveLiveness,
-  escapeInlineStyleCss,
-  formatFullThemeCss,
-  formatInlineStyleTag,
-  resolveThemePalettes,
-} from "@ryansaxe/pair-protocol";
-import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
+import { formatInlineStyleTag } from "@ryansaxe/pair-protocol";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type {
-  OverlayConfig,
   OverlayOutlineConfig,
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  DEFAULT_OVERLAY_SCRIPT_URL,
   SUBRESOURCE_RETRY_JS,
   buildOverlayInjectionHtml,
+  escapeJsonForScript,
 } from "@ryansaxe/pair-server";
-import {
-  renderAgreedCard,
-  renderInProgressPageCard,
-} from "./cards/pair-cards.ts";
+import { renderAgreedCard } from "./cards/pair-cards.ts";
+import { renderInProgressPageCard } from "./cards/round-cards.ts";
 import { getPairShellVersion, pairClientAssetUrl } from "./client-assets.ts";
-import type { PageRevisionHistory } from "./page-revisions.ts";
-import { resolvePairSendDisabledReason } from "./plugin-collection.ts";
-import { buildOfflineHandoffPrompt } from "./session-store.ts";
-import type { PairPage, PairRound, PairSession } from "./session-types.ts";
-import { buildSessionRoute } from "./shared/routes.ts";
+import { resolvePairSendDisabledReason } from "./round-guards.ts";
+import type { PairPage, PairSession } from "./session-types.ts";
+import { buildSessionRoute, roundRoute } from "./shared/routes.ts";
 import type {
   RoundProgressSummary,
   ShellClientBootstrap,
 } from "./shared/work-copy.ts";
 import {
-  countUnseenLatestPages,
+  buildHtmlThemeAttrs,
+  buildPairThemeCss,
+  renderSnapshotInputsTag,
+  renderTailwindTag,
+} from "./shell-export.ts";
+import { renderNavList, wrapInPageStrips } from "./shell-nav.ts";
+import type { NavContext, ShellView } from "./shell-nav.ts";
+import {
+  buildClearanceStyle,
+  buildOverlayConfig,
+  buildSendIntents,
+  isReadOnlyView,
+} from "./shell-overlay.ts";
+import type { OverlayContext } from "./shell-overlay.ts";
+import {
   formatRoundMeta,
-  formatRoundPopoverMeta,
-  renderOutlineNavList,
-} from "./shell-nav.ts";
+  renderRail,
+  renderRoundPopover,
+} from "./shell-rail.ts";
 import {
   computeRoundProgressSummary,
   renderWorkProgressSection,
   resolveLivePageCardInput,
 } from "./shell-work.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
-import { renderWorkPageContent } from "./work-tabs.ts";
 import {
-  EXPORT_DOC_CSS,
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
-  readExportKitCss,
-  renderTsxPageForOfflineExport,
 } from "./tsx-mount.ts";
-import { getPhaseSendIntents } from "./workflow.ts";
+import { renderWorkPageContent } from "./work-tabs.ts";
 
-export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
-  return formatFullThemeCss(theme, {
-    zeroSpecificity: true,
-    surfaceToken: "raise",
-    includeLayerOrder: true,
-  });
-}
+export type { ShellView };
 
-export interface RenderPairRoundExportOptions {
-  readonly session: PairSession;
-  readonly round: PairRound;
-  readonly theme?: Partial<ThemeConfig>;
+export interface RenderPairViewFragmentOptions extends Omit<
+  OverlayContext,
+  "overlayThemeCss"
+> {
+  readonly tsxModuleUrl?: string;
+  readonly tsxCompileError?: string;
   readonly tailwindCss?: string;
   readonly snapshotInputs?: Record<string, unknown>;
+  readonly live?: ShellLiveContext;
 }
 
-export type ShellView =
-  | { readonly kind: "agreed" }
-  | { readonly kind: "work" }
-  | { readonly kind: "page"; readonly page: PairPage };
-
-export interface RenderPairShellOptions {
-  readonly session: PairSession;
+export interface RenderPairShellOptions extends RenderPairViewFragmentOptions {
   readonly allSessions: readonly PairSession[];
-  readonly round: PairRound;
-  readonly view: ShellView;
   readonly theme?: Partial<ThemeConfig>;
   readonly userThemeCss?: string;
-  readonly tailwindCss?: string;
   readonly overlayThemeCss?: string;
   readonly overlayScriptUrl?: string;
-  readonly tsxModuleUrl?: string;
-  readonly tsxCompileError?: string;
-  readonly snapshotInputs?: Record<string, unknown>;
-  readonly live?: ShellLiveContext;
-  readonly outline?: OverlayOutlineConfig;
-  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
-  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
-}
-
-export interface RenderPairViewFragmentOptions {
-  readonly session: PairSession;
-  readonly round: PairRound;
-  readonly view: ShellView;
-  readonly tsxModuleUrl?: string;
-  readonly tsxCompileError?: string;
-  readonly tailwindCss?: string;
-  readonly snapshotInputs?: Record<string, unknown>;
-  readonly live?: ShellLiveContext;
-  readonly outline?: OverlayOutlineConfig;
-  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
-  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
 export interface PairViewFragment {
@@ -134,18 +102,6 @@ export interface PairViewFragment {
   readonly outline?: OverlayOutlineConfig;
 }
 
-const ICONS = {
-  down: '<path d="m6 9 6 6 6-6"/>',
-  updown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
-  chevronRight: '<path d="m9 18 6-6-6-6"/>',
-  download:
-    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
-} as const;
-
-type IconName = keyof typeof ICONS;
-
 const PRE_PAINT_SCRIPT = `<script>
 try {
   const root = document.documentElement;
@@ -160,197 +116,24 @@ try {
 } catch {}
 </script>`;
 
-function safeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replaceAll("<", "\\u003c");
-}
+const FAVICON = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg transform='translate(-66.05 -24.56) scale(1.3416)'%3E%3Cpath fill='%234d6ef2' transform='translate(55.92 104) scale(0.07 -0.07)' d='M224 -11Q170 -11 127.0 10.0Q84 31 60.0 67.0Q36 103 36 148Q36 202 64.0 233.5Q92 265 155.0 278.5Q218 292 322 292H375V214H323Q272 214 240.5 208.5Q209 203 195.5 190.0Q182 177 182 154Q182 126 201.5 108.0Q221 90 258 90Q287 90 309.5 103.5Q332 117 345.0 140.5Q358 164 358 194V309Q358 353 338.0 371.5Q318 390 270 390Q243 390 211.5 383.5Q180 377 142 362Q120 352 103.0 357.5Q86 363 77.0 377.5Q68 392 68.0 409.5Q68 427 78.0 443.5Q88 460 111 468Q158 487 199.5 494.0Q241 501 276 501Q353 501 402.5 478.5Q452 456 477.0 409.5Q502 363 502 290V68Q502 31 484.0 11.0Q466 -9 432 -9Q398 -9 379.5 11.0Q361 31 361 68V105L368 99Q362 65 342.5 40.5Q323 16 293.0 2.5Q263 -11 224 -11Z'/%3E%3Cpath fill='%234d6ef2' transform='translate(96.02 104) scale(0.07 -0.07)' d='M134 -8Q97 -8 77.5 13.5Q58 35 58 74V416Q58 456 77.5 477.5Q97 499 134 499Q170 499 189.5 477.5Q209 456 209 416V74Q209 35 190.0 13.5Q171 -8 134 -8Z'/%3E%3Cg transform='rotate(-10 105.64 64.07)'%3E%3Cpath d='M99.3 24.9H121.19A8.64 8.64 0 0 1 129.83 33.54V45.06A8.64 8.64 0 0 1 121.19 53.7H111.11L105.64 64.07L101.89 53.7H99.3A8.64 8.64 0 0 1 90.66 45.06V33.54A8.64 8.64 0 0 1 99.3 24.9Z' fill='%234d6ef2'/%3E%3Cpath d='M106.36 34.81L101.43 39.3L106.36 43.8M114.13 34.81L119.06 39.3L114.13 43.8M111.97 33.6L108.52 45.01' stroke='%23ffffff' fill='none' stroke-width='2.02' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />`;
 
-function renderIcon(name: IconName, extraClass?: string): string {
-  const cls = extraClass ? `pair-ic ${extraClass}` : "pair-ic";
-  return `<span class="${cls}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[name]}</svg></span>`;
-}
-
-function sessionLiveness(session: PairSession): LivenessState {
-  return deriveLiveness({ archived: session.archived, lease: session.lease });
-}
-
-function buildHtmlThemeAttrs(config?: Partial<ThemeConfig>): string {
-  const palettes = resolveThemePalettes(config);
-  const attrs = [
-    `data-theme-preset="${escapeHtml(palettes.preset)}"`,
-    `data-theme-mode="${escapeHtml(palettes.mode)}"`,
-  ];
-  if (palettes.mode === "light" || palettes.mode === "dark") {
-    attrs.push(`data-theme="${palettes.mode}"`);
-  }
-  return attrs.join(" ");
-}
-
-function renderSessionGroup(options: {
-  readonly label: string;
-  readonly items: readonly PairSession[];
-  readonly currentId: string;
-  readonly isLive: boolean;
-}): string {
-  if (options.items.length === 0) return "";
-  const rows = options.items
-    .map((item) => {
-      const dot = options.isLive ? "" : '<span class="pair-dot"></span>';
-      const sub = options.isLive
-        ? ""
-        : `<div class="pair-s">Round ${item.round}</div>`;
-      const chk =
-        item.id === options.currentId ? renderIcon("check", "chk") : "";
-      return `<a class="pair-pop-row" href="/s/${encodeURIComponent(item.id)}">${dot}<span class="pair-grow"><div class="pair-t">${escapeHtml(item.title)}</div>${sub}</span>${chk}</a>`;
-    })
-    .join("");
-  return `<div class="pair-pop-h">${escapeHtml(options.label)}</div>${rows}`;
-}
-
-function renderSessionPopover(
-  sessions: readonly PairSession[],
-  currentId: string,
-): string {
-  const live: PairSession[] = [];
-  const offline: PairSession[] = [];
-  const archived: PairSession[] = [];
-
-  for (const s of sessions) {
-    const state = sessionLiveness(s);
-    if (state === "live") {
-      live.push(s);
-    } else if (state === "archived") {
-      archived.push(s);
-    } else {
-      offline.push(s);
-    }
-  }
-
-  const parts = [
-    renderSessionGroup({ label: "Live", items: live, currentId, isLive: true }),
-    renderSessionGroup({
-      label: "Offline",
-      items: offline,
-      currentId,
-      isLive: false,
-    }),
-    renderSessionGroup({
-      label: "Archived",
-      items: archived,
-      currentId,
-      isLive: false,
-    }),
-  ].filter((part) => part.length > 0);
-
-  return parts.join("");
-}
-
-function resolveRoundHref(session: PairSession, round: PairRound): string {
-  const sid = encodeURIComponent(session.id);
-  const firstPage = round.pages[0];
-  if (round.number !== session.round) {
-    return firstPage
-      ? `/s/${sid}/r/${round.number}/p/${encodeURIComponent(firstPage.id)}`
-      : `/s/${sid}/r/${round.number}/agreed`;
-  }
-  return `/s/${sid}/agreed`;
-}
-
-function renderRoundPopover(session: PairSession, activeRound: number): string {
-  const sid = encodeURIComponent(session.id);
-  const isSnapshot = activeRound !== session.round;
-  const latestHidden = isSnapshot ? "" : " hidden";
-  const latestRow = `<a class="pair-pop-row pair-pop-latest" id="pairGoLatest" href="/s/${sid}/agreed"${latestHidden}><span class="pair-grow"><div class="pair-t">Go to Latest (Round ${session.round})</div></span></a><div class="pair-pop-sep" id="pairGoLatestSep"${latestHidden}></div>`;
-  const ordered = session.rounds.toSorted((a, b) => b.number - a.number);
-  const rows = ordered
-    .map((r) => {
-      const href = resolveRoundHref(session, r);
-      const meta = formatRoundPopoverMeta(session, r);
-      const chkHidden = r.number === activeRound ? "" : " hidden";
-      const chk = `<span class="pair-ic chk" aria-hidden="true"${chkHidden}><svg viewBox="0 0 24 24">${ICONS.check}</svg></span>`;
-      return `<a class="pair-pop-row" data-round="${r.number}" href="${href}"><span class="pair-grow"><div class="pair-t">Round ${r.number}</div></span><span class="pair-s">${escapeHtml(meta)}</span>${chk}</a>`;
-    })
-    .join("");
-  const exportHref = `/api/pair/sessions/${sid}/export?round=${activeRound}`;
-  const exportFile = `${session.id}-round-${activeRound}.html`;
-  const exportRow = `<div class="pair-pop-sep"></div><a class="pair-pop-row pair-pop-export" id="pairExportRound" href="${exportHref}" download="${escapeHtml(exportFile)}"><span class="pair-grow"><div class="pair-t">Export round</div></span>${renderIcon("download")}</a>`;
-  return `${latestRow}${rows}${exportRow}`;
-}
-
-function renderNavList(options: {
-  readonly session: PairSession;
-  readonly round: PairRound;
-  readonly view: ShellView;
-  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
-}): string {
-  return renderOutlineNavList({
-    session: options.session,
-    round: options.round,
-    activeView: options.view,
-    pageRevisions: options.pageRevisions,
-    deps: {
-      escapeHtml,
-      renderDownIcon: () => renderIcon("down"),
-    },
-  });
-}
-
-function renderWorkView(
-  session: PairSession,
-  round: PairRound,
-  live?: ShellLiveContext,
-): string {
-  const progressSection = renderWorkProgressSection(session, round, live);
-  return renderWorkPageContent({ session, progressSection, live });
-}
-
-function renderAgreedPreparingStrip(
-  session: PairSession,
-  round: PairRound,
-): string {
-  if (
-    round.number !== session.round ||
-    round.pages.length > 0 ||
-    round.number <= 1
-  ) {
-    return "";
-  }
-  const sid = encodeURIComponent(session.id);
-  return `<a class="pair-card pair-agreed-preparing" data-agreed-preparing="1" href="/s/${sid}/work">
+function renderAgreedView({ session, round }: NavContext): string {
+  const isSnapshot = round.number !== session.round;
+  const agreed = (isSnapshot && round.agreed) || session.agreed;
+  const lede = isSnapshot
+    ? `<p class="pair-lede">Round ${round.number} snapshot</p>`
+    : "";
+  const isPreparing =
+    !isSnapshot && round.pages.length === 0 && round.number > 1;
+  const preparing = isPreparing
+    ? `<a class="pair-card pair-agreed-preparing" data-agreed-preparing="1" href="${buildSessionRoute(session.id, { view: "work" })}">
   <span class="pk-pulse" aria-hidden="true"></span>
   <span class="pair-agreed-preparing-label">Preparing Round ${round.number}</span>
   <span class="pair-agreed-preparing-cta">View activity →</span>
-</a>\n`;
-}
-
-function renderAgreedView(session: PairSession, round: PairRound): string {
-  const isSnapshot = round.number !== session.round;
-  const effectiveAgreed = isSnapshot
-    ? (round.agreed ?? session.agreed)
-    : session.agreed;
-  const card = renderAgreedCard({
-    task: effectiveAgreed.task,
-    items: effectiveAgreed.items,
-  });
-  const lede = isSnapshot
-    ? `<p class="pair-lede">Round ${round.number} snapshot</p>\n`
+</a>`
     : "";
-  const preparing = renderAgreedPreparingStrip(session, round);
-  return `<h1>Agreed</h1>
-${lede}${preparing}${card}`;
-}
-
-function readPageData(page: PairPage): unknown {
-  return page.data === undefined ? {} : page.data;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readRoundSnapshotInputs(
-  explicit?: Record<string, unknown>,
-): Record<string, unknown> {
-  return isPlainRecord(explicit) ? { ...explicit } : {};
+  return `<h1>Agreed</h1>\n${lede}${preparing}${renderAgreedCard(agreed)}`;
 }
 
 function scopeFragmentBodyStyles(html: string): string {
@@ -361,605 +144,167 @@ function scopeFragmentBodyStyles(html: string): string {
   );
 }
 
-function renderPageView(options: {
-  readonly page: PairPage;
-  readonly tsxModuleUrl?: string;
-  readonly tsxCompileError?: string;
-  readonly fragmentOnly?: boolean;
-  readonly live?: ShellLiveContext;
-}): string {
-  const { page } = options;
-  if (page.status === "started" || page.status === "pending") {
-    return renderInProgressPageCard(
-      resolveLivePageCardInput(page, options.live),
-    );
-  }
-  if (page.kind === "tsx") {
-    if (options.tsxCompileError) {
-      return buildTsxCompileErrorMarkup(options.tsxCompileError);
-    }
-    if (options.tsxModuleUrl) {
-      return options.fragmentOnly
-        ? `<div id="__pair_tsx_root__" data-tsx-page="1" data-pair-page-id="${escapeHtml(page.id)}"></div>`
-        : buildTsxMountMarkup(options.tsxModuleUrl, {
-            pageId: page.id,
-            data: readPageData(page),
-          });
-    }
-  }
-  return scopeFragmentBodyStyles(page.content);
-}
-
-function buildSendIntents(session: PairSession): SendIntentOption[] {
-  return getPhaseSendIntents(session.phase).map((intent) => ({
-    id: intent.id,
-    label: intent.label,
-    description: intent.description,
-    isDefault: intent.isDefault,
-  }));
-}
-
-function buildOverlayConfig(options: {
-  readonly session: PairSession;
-  readonly round: PairRound;
-  readonly view: ShellView;
-  readonly liveness: LivenessState;
-  readonly handoff: string;
-  readonly overlayThemeCss?: string;
-  readonly outline?: OverlayOutlineConfig;
-  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
-  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
-}): OverlayConfig {
-  const {
-    session,
-    round,
-    liveness,
-    handoff,
-    overlayThemeCss,
-    outline,
-    overlayPrefs,
-    pageRevisions,
-  } = options;
-  const isPastPageRevision = Boolean(
-    outline && outline.currentRevision < outline.latestRevision,
-  );
-  const sendDisabledReason = resolvePairSendDisabledReason(session);
-  const unseenCount = countUnseenLatestPages({
-    session,
-    round,
-    activeView: options.view,
-    pageRevisions,
-  });
-  return {
-    artifactId: session.id,
-    title: session.title,
-    apiBase: `/__pair/api/artifacts/${encodeURIComponent(session.id)}`,
-    hubBase: "",
-    revision: round.number,
-    hasPrevious: round.number > 1,
-    hideRevisionFooter: false,
-    hostOwnsNavigation: true,
-    frameSelector: ".pair-app",
-    readOnlyNotes: round.number !== session.round || isPastPageRevision,
-    ...(sendDisabledReason ? { sendDisabledReason } : {}),
-    scopeCommentsByRevision: options.view.kind === "agreed",
-    suppressStatusPill: false,
-    ignoreSelectors: ["[data-pair-ignore]"],
-    dockActions: [
-      {
-        id: "pair-sidebar",
-        label: "Toggle sidebar",
-        icon: "sidebar",
-        position: "start",
-        eventName: "pair:toggle-sidebar",
-        shortcut: "\\",
-        priority: 90,
-        ...(unseenCount > 0 ? { badge: unseenCount } : {}),
-      },
-    ],
-    settingsSections: [
-      {
-        id: "pair-layout",
-        label: "Session",
-        eventName: "pair:setting-action",
-        fields: [
-          {
-            id: "reset-frame-width",
-            kind: "action",
-            label: "Reset frame and sidebar width",
-            actionLabel: "Reset",
-          },
-          {
-            id: "export-round",
-            kind: "action",
-            label: "Export current round HTML",
-            actionLabel: "Export",
-          },
-        ],
-      },
-    ],
-    sendIntents: buildSendIntents(session),
-    liveness,
-    handoffPrompt: handoff,
-    namespace: session.namespace,
-    scopeLabel: "session",
-    ...(outline ? { outline } : {}),
-    ...(overlayPrefs ? { overlayPrefs } : {}),
-    ...(overlayThemeCss ? { themeCss: overlayThemeCss } : {}),
-  };
-}
-
-function resolveCompactStatusHeight(
-  vis: "visible" | "active" | "tucked" | "hidden" | undefined,
-): number {
-  if (vis === "hidden" || vis === "active") return 0;
-  if (vis === "tucked") return 22;
-  return 44;
-}
-
-function buildCompactClearanceStyleAttr(
-  overlayPrefs?: OverlayConfig["overlayPrefs"],
+function renderPageView(
+  page: PairPage,
+  options: RenderPairViewFragmentOptions,
+  isFragment: boolean,
 ): string {
-  const compact = overlayPrefs?.compact;
-  const dockTop = compact?.dockSlot === "tc" ? 48 : 0;
-  const dockBottom = dockTop > 0 ? 0 : 48;
-  const statusH = resolveCompactStatusHeight(compact?.statusVisibility);
-  const statusOnTop = dockTop === 0;
-  const statusTop = statusOnTop ? statusH : 0;
-  const statusBottom = statusOnTop ? 0 : statusH;
-  return ` style="--pair-ssr-dock-top:${dockTop}px;--pair-ssr-dock-bottom:${dockBottom}px;--pair-ssr-status-top:${statusTop}px;--pair-ssr-status-bottom:${statusBottom}px;"`;
-}
-
-interface PageNavEntry {
-  readonly key: string;
-  readonly title: string;
-  readonly href: string;
-}
-
-function buildPageNavSequence(
-  session: PairSession,
-  round: PairRound,
-): readonly PageNavEntry[] {
-  const isLatest = round.number === session.round;
-  const sid = encodeURIComponent(session.id);
-  const pages: PageNavEntry[] = round.pages.map((page) => ({
-    key: `page:${page.id}`,
-    title: page.title,
-    href: isLatest
-      ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
-      : `/s/${sid}/r/${round.number}/p/${encodeURIComponent(page.id)}`,
-  }));
-  const agreedHref = isLatest
-    ? `/s/${sid}/agreed`
-    : `/s/${sid}/r/${round.number}/agreed`;
-  const entries: PageNavEntry[] = [
-    { key: "agreed", title: "Agreed", href: agreedHref },
-    ...pages,
-  ];
-  if (isLatest) {
-    entries.push({ key: "work", title: "Work", href: `/s/${sid}/work` });
+  const { tsxModuleUrl, tsxCompileError, live } = options;
+  if (page.status !== "published") {
+    return renderInProgressPageCard(resolveLivePageCardInput(page, live));
   }
-  return entries;
+  if (page.kind !== "tsx") return scopeFragmentBodyStyles(page.content);
+  if (tsxCompileError) return buildTsxCompileErrorMarkup(tsxCompileError);
+  if (!tsxModuleUrl) return scopeFragmentBodyStyles(page.content);
+  // The client mounts a fragment's module itself, so it needs only the root.
+  return isFragment
+    ? `<div id="__pair_tsx_root__" data-tsx-page="1" data-pair-page-id="${escapeHtml(page.id)}"></div>`
+    : buildTsxMountMarkup(tsxModuleUrl, { pageId: page.id, data: page.data });
 }
 
-function viewNavKey(view: ShellView): string {
-  if (view.kind === "agreed") return "agreed";
-  if (view.kind === "work") return "work";
-  return `page:${view.page.id}`;
-}
-
-function renderPageNavLink(
-  direction: "prev" | "next",
-  target: PageNavEntry | undefined,
+function renderCanvasBody(
+  options: RenderPairViewFragmentOptions,
+  isFragment: boolean,
 ): string {
-  if (!target) return `<span class="pg-foot-spacer"></span>`;
-  const isPrev = direction === "prev";
-  const path = isPrev ? ICONS.chevronLeft : ICONS.chevronRight;
-  const icon = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-  const label = escapeHtml(
-    isPrev ? `Previous: ${target.title} ([)` : `Next: ${target.title} (])`,
-  );
-  const title = `<span>${escapeHtml(target.title)}</span>`;
-  const inner = isPrev ? `${icon}${title}` : `${title}${icon}`;
-  return `<a class="pg-foot-link ${direction}" href="${target.href}" data-pg-nav="${direction}" title="${label}" aria-label="${label}">${inner}</a>`;
-}
-
-function renderPageStrip(
-  entries: readonly PageNavEntry[],
-  currentIndex: number,
-  end: boolean,
-): string {
-  const current = entries[currentIndex];
-  if (entries.length <= 1 || !current) return "";
-  const prevTarget = entries[currentIndex - 1];
-  const nextTarget = entries[currentIndex + 1];
-  const cls = end ? "pg-strip end" : "pg-strip";
-  return `<nav class="${cls}" data-pair-ignore="1" aria-label="Page navigation">${renderPageNavLink("prev", prevTarget)}${renderPageNavLink("next", nextTarget)}</nav>`;
-}
-
-function renderCanvasBody(options: {
-  readonly session: PairSession;
-  readonly round: PairRound;
-  readonly view: ShellView;
-  readonly tsxModuleUrl?: string;
-  readonly tsxCompileError?: string;
-  readonly fragmentOnly?: boolean;
-  readonly live?: ShellLiveContext;
-}): string {
-  const { session, round, view } = options;
+  const { session, round, view, live } = options;
   let body: string;
-  if (view.kind === "agreed") {
-    body = renderAgreedView(session, round);
-  } else if (view.kind === "work") {
-    body = renderWorkView(session, round, options.live);
-  } else {
-    body = renderPageView({
-      page: view.page,
-      tsxModuleUrl: options.tsxModuleUrl,
-      tsxCompileError: options.tsxCompileError,
-      fragmentOnly: options.fragmentOnly,
-      live: options.live,
-    });
-  }
-  const entries = buildPageNavSequence(session, round);
-  const currentIndex = entries.findIndex(
-    (entry) => entry.key === viewNavKey(view),
-  );
-  const topStrip = renderPageStrip(entries, currentIndex, false);
-  const bottomStrip = renderPageStrip(entries, currentIndex, true);
-  return `${topStrip}${body}${bottomStrip}`;
+  if (view.kind === "agreed") body = renderAgreedView(options);
+  else if (view.kind === "work") {
+    const progressSection = renderWorkProgressSection(session, round, live);
+    body = renderWorkPageContent({ session, progressSection, live });
+  } else body = renderPageView(view.page, options, isFragment);
+  return wrapInPageStrips(options, body);
 }
 
-function viewShortTitle(view: ShellView): string {
-  if (view.kind === "agreed") return "Agreed";
-  if (view.kind === "work") return "Work";
-  return view.page.title;
+function viewTitle(view: ShellView): string {
+  if (view.kind === "page") return view.page.title;
+  return view.kind === "work" ? "Work" : "Agreed";
 }
 
-function pageDocumentTitle(session: PairSession, view: ShellView): string {
-  return `${viewShortTitle(view)} · ${session.title}`;
+function documentTitle({ session, view }: NavContext): string {
+  return `${viewTitle(view)} · ${session.title}`;
 }
 
-function resolveViewRoute(
-  session: PairSession,
-  round: PairRound,
-  view: ShellView,
-): string {
-  const roundNum = round.number === session.round ? undefined : round.number;
-  if (view.kind === "agreed") {
-    return buildSessionRoute(session.id, { view: "agreed", round: roundNum });
-  }
+function viewRoute({ session, round, view }: NavContext): string {
   if (view.kind === "work") {
     return buildSessionRoute(session.id, { view: "work" });
   }
-  return buildSessionRoute(session.id, {
-    view: "page",
-    page: view.page.id,
-    round: roundNum,
-  });
+  const pageId = view.kind === "page" ? view.page.id : undefined;
+  return roundRoute(session, round.number, pageId);
 }
 
-function isPastOutlineRevision(
-  outline: OverlayOutlineConfig | undefined,
-): boolean {
-  return Boolean(outline && outline.currentRevision < outline.latestRevision);
+function activePageRevision(
+  options: RenderPairViewFragmentOptions,
+): number | null {
+  const { view, outline, pageRevisions } = options;
+  if (view.kind !== "page") return null;
+  return (
+    outline?.currentRevision ??
+    pageRevisions?.get(view.page.id)?.currentRevision ??
+    view.page.revision ??
+    1
+  );
 }
 
-function resolveFragmentPagePayload(view: ShellView): {
-  readonly pageId: string | null;
-  readonly data: unknown;
-} {
-  return view.kind === "page"
-    ? { pageId: view.page.id, data: readPageData(view.page) }
-    : { pageId: null, data: {} };
-}
-
-function resolveActivePageRevision(options: {
-  readonly view: ShellView;
-  readonly outline?: OverlayOutlineConfig;
-  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
-}): number | null {
-  if (options.view.kind !== "page") return null;
-  if (options.outline) return options.outline.currentRevision;
-  const hist = options.pageRevisions?.get(options.view.page.id);
-  return hist?.currentRevision ?? options.view.page.revision ?? 1;
+function pageModuleFields(
+  options: RenderPairViewFragmentOptions,
+): Pick<PairViewFragment, "tsxModuleUrl" | "tsxCompileError" | "tailwindCss"> {
+  const { tsxModuleUrl, tsxCompileError, tailwindCss } = options;
+  return {
+    tsxModuleUrl: tsxModuleUrl ?? null,
+    tsxCompileError: tsxCompileError ?? null,
+    tailwindCss: tailwindCss ?? "",
+  };
 }
 
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
-  const { session, round, view } = options;
-  const isSnapshot = round.number !== session.round;
-  const freezeInputs = isSnapshot || isPastOutlineRevision(options.outline);
-  const { pageId, data } = resolveFragmentPagePayload(view);
+  const { session, round, view, outline } = options;
+  const page = view.kind === "page" ? view.page : null;
   return {
-    title: viewShortTitle(view),
-    documentTitle: pageDocumentTitle(session, view),
-    route: resolveViewRoute(session, round, view),
+    title: viewTitle(view),
+    documentTitle: documentTitle(options),
+    route: viewRoute(options),
     round: round.number,
     latestRound: session.round,
     seenPages: session.seenPages[String(session.round)] ?? {},
     roundLabel: formatRoundMeta(session, round),
     view: view.kind,
-    pageId,
-    pageRevision: resolveActivePageRevision({
-      view,
-      outline: options.outline,
-      pageRevisions: options.pageRevisions,
-    }),
-    data,
-    html: renderCanvasBody({
-      session,
-      round,
-      view,
-      tsxModuleUrl: options.tsxModuleUrl,
-      tsxCompileError: options.tsxCompileError,
-      fragmentOnly: true,
-      live: options.live,
-    }),
-    navHtml: renderNavList({
-      session,
-      round,
-      view,
-      pageRevisions: options.pageRevisions,
-    }),
+    pageId: page?.id ?? null,
+    pageRevision: activePageRevision(options),
+    data: view.kind === "page" ? (view.page.data ?? {}) : {},
+    html: renderCanvasBody(options, true),
+    navHtml: renderNavList(options),
     roundPopHtml: renderRoundPopover(session, round.number),
-    tsxModuleUrl: options.tsxModuleUrl ?? null,
-    tsxCompileError: options.tsxCompileError ?? null,
-    tailwindCss: options.tailwindCss ?? "",
-    isSnapshot,
-    snapshotInputs: freezeInputs
-      ? readRoundSnapshotInputs(options.snapshotInputs)
+    ...pageModuleFields(options),
+    isSnapshot: round.number !== session.round,
+    snapshotInputs: isReadOnlyView(options)
+      ? (options.snapshotInputs ?? {})
       : null,
-    roundProgress: computeRoundProgressSummary(session, round, options.live),
+    roundProgress: computeRoundProgressSummary(round, options.live),
     shellVersion: getPairShellVersion(),
     sendIntents: buildSendIntents(session),
-    sendDisabledReason: resolvePairSendDisabledReason(session) ?? null,
-    ...(options.outline ? { outline: options.outline } : {}),
-  };
-}
-
-function renderExportPageSection(options: {
-  readonly page: PairPage;
-  readonly showLabel: boolean;
-}): string {
-  const { page, showLabel } = options;
-  const label = showLabel
-    ? `<div class="pair-export-page-label">${escapeHtml(page.title)}</div>`
-    : "";
-  const body =
-    page.kind === "tsx"
-      ? renderTsxPageForOfflineExport({
-          title: page.title,
-          source: page.content,
-          pageId: page.id,
-          data: readPageData(page),
-        })
-      : page.content;
-  return `<section class="pair-export-page" id="page-${escapeHtml(page.id)}" data-page-id="${escapeHtml(page.id)}">
-${label}${body}
-</section>`;
-}
-
-export function renderPairRoundExportHtml(
-  options: RenderPairRoundExportOptions,
-): string {
-  const { session, round, theme } = options;
-  const publishedPages = round.pages.filter((p) => p.status === "published");
-  const hasTsxPages = publishedPages.some((p) => p.kind === "tsx");
-  const snapshotInputs = readRoundSnapshotInputs(options.snapshotInputs);
-  const themeStyle = formatInlineStyleTag(buildPairThemeCss(theme));
-  const kitCss = hasTsxPages ? readExportKitCss() : null;
-  const kitStyle = kitCss
-    ? `\n<style id="__pair_kit__">${escapeInlineStyleCss(kitCss)}</style>`
-    : "";
-  const snapshotScript = hasTsxPages
-    ? `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(snapshotInputs)}</script>`
-    : "";
-  const exportStyle = formatInlineStyleTag(EXPORT_DOC_CSS);
-  const twStyle = options.tailwindCss
-    ? `\n<style id="__pair_tw__">${escapeInlineStyleCss(options.tailwindCss)}</style>`
-    : "";
-  const toc =
-    publishedPages.length > 1
-      ? `<nav class="pair-export-toc" aria-label="Pages">${publishedPages
-          .map(
-            (p) =>
-              `<a href="#page-${escapeHtml(p.id)}">${escapeHtml(p.title)}</a>`,
-          )
-          .join("")}</nav>`
-      : "";
-  const sections =
-    publishedPages.length > 0
-      ? publishedPages
-          .map((p) =>
-            renderExportPageSection({
-              page: p,
-              showLabel: publishedPages.length > 1,
-            }),
-          )
-          .join("\n")
-      : `<p class="pair-export-empty">No published pages in Round ${round.number}.</p>`;
-
-  return `<!doctype html>
-<html lang="en" ${buildHtmlThemeAttrs(theme)} data-pair-readonly="1">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(session.title)} · Round ${round.number}</title>
-${themeStyle}${kitStyle}
-${exportStyle}${twStyle}
-</head>
-<body>${snapshotScript}
-<main class="pair-export-wrap">
-  <header class="pair-export-header">
-    <p class="pair-export-eyebrow">Round ${round.number}</p>
-    <h1>${escapeHtml(session.title)}</h1>
-    ${toc}
-  </header>
-  ${sections}
-</main>
-</body>
-</html>`;
-}
-
-function buildShellSnapshotAttrs(options: {
-  readonly round: PairRound;
-  readonly session: PairSession;
-  readonly view: ShellView;
-  readonly snapshotInputs?: Record<string, unknown>;
-  readonly outline?: OverlayOutlineConfig;
-}): {
-  readonly isSnapshot: boolean;
-  readonly readonlyAttr: string;
-  readonly snapshotInputsTag: string;
-  readonly pageIdAttr: string;
-} {
-  const isSnapshot = options.round.number !== options.session.round;
-  const isPastRev = Boolean(
-    options.outline &&
-    options.outline.currentRevision < options.outline.latestRevision,
-  );
-  const readonlyAttr = isSnapshot || isPastRev ? ' data-pair-readonly="1"' : "";
-  const pageIdAttr =
-    options.view.kind === "page"
-      ? ` data-pair-page-id="${escapeHtml(options.view.page.id)}"`
-      : "";
-  if (!isSnapshot && !isPastRev) {
-    return {
-      isSnapshot: false,
-      readonlyAttr,
-      snapshotInputsTag: "",
-      pageIdAttr,
-    };
-  }
-  const frozen = readRoundSnapshotInputs(options.snapshotInputs);
-  return {
-    isSnapshot,
-    readonlyAttr,
-    snapshotInputsTag: `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(frozen)}</script>`,
-    pageIdAttr,
+    sendDisabledReason: resolvePairSendDisabledReason(session),
+    ...(outline ? { outline } : {}),
   };
 }
 
 export function renderPairShellPage(options: RenderPairShellOptions): string {
-  const { session, allSessions, round, view } = options;
-  const liveness = sessionLiveness(session);
-  const isLive = liveness === "live";
-  const roundLabel = formatRoundMeta(session, round);
-  const { isSnapshot, readonlyAttr, snapshotInputsTag, pageIdAttr } =
-    buildShellSnapshotAttrs({
-      round,
-      session,
-      view,
-      snapshotInputs: options.snapshotInputs,
-      outline: options.outline,
-    });
-  const handoff = buildOfflineHandoffPrompt(session);
-
-  const themeStyle = formatInlineStyleTag(buildPairThemeCss(options.theme));
-  const shellCssHref = escapeHtml(pairClientAssetUrl("shell.css"));
-  const shellJsSrc = escapeHtml(pairClientAssetUrl("shell.js"));
-  const userStyle = options.userThemeCss
-    ? formatInlineStyleTag(options.userThemeCss)
-    : "";
-  const tailwindStyle = `<style id="__pair_tw__">${escapeInlineStyleCss(options.tailwindCss ?? "")}</style>`;
-  const importMapTag = buildPairImportMapTag();
-
-  const overlayConfig = buildOverlayConfig({
-    session,
-    round,
-    view,
-    liveness,
-    handoff,
-    overlayThemeCss: options.overlayThemeCss,
-    outline: options.outline,
-    overlayPrefs: options.overlayPrefs,
-    pageRevisions: options.pageRevisions,
-  });
-  const overlayInjectionHtml = buildOverlayInjectionHtml(overlayConfig, {
-    scriptUrl: options.overlayScriptUrl ?? "/__pair/overlay/overlay.js",
-    overlayPrefs: options.overlayPrefs,
-  });
+  const { session, round, view, theme, overlayPrefs } = options;
+  const isReadOnly = isReadOnlyView(options);
+  const readOnlyAttr = isReadOnly ? ' data-pair-readonly="1"' : "";
+  const pageIdAttr =
+    view.kind === "page"
+      ? ` data-pair-page-id="${escapeHtml(view.page.id)}"`
+      : "";
   const shellBoot: ShellClientBootstrap = {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
     seenPages: session.seenPages[String(session.round)] ?? {},
-    pageRevision: resolveActivePageRevision({
-      view,
-      outline: options.outline,
-      pageRevisions: options.pageRevisions,
-    }),
+    pageRevision: activePageRevision(options),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
-    roundProgress: computeRoundProgressSummary(session, round, options.live),
+    roundProgress: computeRoundProgressSummary(round, options.live),
     shellVersion: getPairShellVersion(),
   };
-  const shellBootTags = `<script id="__pair_shell_boot__" type="application/json">${safeJsonForScript(shellBoot)}</script>
-<script type="module" src="${shellJsSrc}"></script>`;
-  const canvasBody = renderCanvasBody({
-    session,
-    round,
-    view,
-    tsxModuleUrl: options.tsxModuleUrl,
-    tsxCompileError: options.tsxCompileError,
-    live: options.live,
-  });
-
-  const compactClearanceStyle = buildCompactClearanceStyleAttr(
-    options.overlayPrefs,
-  );
 
   return `<!doctype html>
-<html lang="en" ${buildHtmlThemeAttrs(options.theme)}${readonlyAttr}${compactClearanceStyle}>
+<html lang="en" ${buildHtmlThemeAttrs(theme)}${readOnlyAttr} style="${buildClearanceStyle(overlayPrefs)}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>${escapeHtml(pageDocumentTitle(session, view))}</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cg transform='translate(-66.05 -24.56) scale(1.3416)'%3E%3Cpath fill='%234d6ef2' transform='translate(55.92 104) scale(0.07 -0.07)' d='M224 -11Q170 -11 127.0 10.0Q84 31 60.0 67.0Q36 103 36 148Q36 202 64.0 233.5Q92 265 155.0 278.5Q218 292 322 292H375V214H323Q272 214 240.5 208.5Q209 203 195.5 190.0Q182 177 182 154Q182 126 201.5 108.0Q221 90 258 90Q287 90 309.5 103.5Q332 117 345.0 140.5Q358 164 358 194V309Q358 353 338.0 371.5Q318 390 270 390Q243 390 211.5 383.5Q180 377 142 362Q120 352 103.0 357.5Q86 363 77.0 377.5Q68 392 68.0 409.5Q68 427 78.0 443.5Q88 460 111 468Q158 487 199.5 494.0Q241 501 276 501Q353 501 402.5 478.5Q452 456 477.0 409.5Q502 363 502 290V68Q502 31 484.0 11.0Q466 -9 432 -9Q398 -9 379.5 11.0Q361 31 361 68V105L368 99Q362 65 342.5 40.5Q323 16 293.0 2.5Q263 -11 224 -11Z'/%3E%3Cpath fill='%234d6ef2' transform='translate(96.02 104) scale(0.07 -0.07)' d='M134 -8Q97 -8 77.5 13.5Q58 35 58 74V416Q58 456 77.5 477.5Q97 499 134 499Q170 499 189.5 477.5Q209 456 209 416V74Q209 35 190.0 13.5Q171 -8 134 -8Z'/%3E%3Cg transform='rotate(-10 105.64 64.07)'%3E%3Cpath d='M99.3 24.9H121.19A8.64 8.64 0 0 1 129.83 33.54V45.06A8.64 8.64 0 0 1 121.19 53.7H111.11L105.64 64.07L101.89 53.7H99.3A8.64 8.64 0 0 1 90.66 45.06V33.54A8.64 8.64 0 0 1 99.3 24.9Z' fill='%234d6ef2'/%3E%3Cpath d='M106.36 34.81L101.43 39.3L106.36 43.8M114.13 34.81L119.06 39.3L114.13 43.8M111.97 33.6L108.52 45.01' stroke='%23ffffff' fill='none' stroke-width='2.02' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />
+<title>${escapeHtml(documentTitle(options))}</title>
+${FAVICON}
 <script>${SUBRESOURCE_RETRY_JS}</script>
 <link rel="stylesheet" href="/__pair/vendor/kit.css" />
-${themeStyle}
-<link rel="stylesheet" href="${shellCssHref}" />
-${userStyle}
-${tailwindStyle}
+${formatInlineStyleTag(buildPairThemeCss(theme))}
+<link rel="stylesheet" href="${escapeHtml(pairClientAssetUrl("shell.css"))}" />
+${options.userThemeCss ? formatInlineStyleTag(options.userThemeCss) : ""}
+${renderTailwindTag(options.tailwindCss)}
 ${PRE_PAINT_SCRIPT}
-${importMapTag}
+${buildPairImportMapTag()}
 </head>
 <body class="pair-shell-body">
 <div class="pair-app" id="pairApp">
   <div class="pair-grip left" data-pair-ignore="1" aria-hidden="true"></div>
   <div class="pair-grip right" data-pair-ignore="1" aria-hidden="true"></div>
   <div class="pair-app-body" id="pairAppBody">
-    <aside class="pair-rail" data-pair-ignore="1" aria-label="Session navigation">
-      <div class="pair-rail-top">
-        <button type="button" class="pair-ses-btn" data-open="session" aria-haspopup="true">
-          ${isLive ? "" : '<span class="pair-dot" title="Offline"></span>'}
-          <span class="pair-ses-name">${escapeHtml(session.title)}</span>
-          ${renderIcon("updown")}
-        </button>
-        <div class="pair-pop" id="pairSessionPop" hidden>${renderSessionPopover(allSessions, session.id)}</div>
-      </div>
-      <div class="pair-round-wrap">
-        <button type="button" class="pair-round-btn${isSnapshot ? " is-snapshot" : ""}" id="pairRoundBtn" data-open="round" aria-haspopup="true">
-          <span class="pair-round-text"><span id="pairRoundNum">Round ${round.number}</span><small class="pair-round-meta" id="pairRoundMeta"${roundLabel ? "" : " hidden"}>${escapeHtml(roundLabel)}</small></span>
-          <span class="pair-snapshot-badge" id="pairSnapshotBadge"${isSnapshot ? "" : " hidden"}>Snapshot</span>
-          ${renderIcon("down")}
-        </button>
-        <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
-      </div>
-      <div class="pair-rail-label">Pages</div>
-      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, pageRevisions: options.pageRevisions })}</nav>
-    </aside>
+    ${renderRail(options, options.allSessions)}
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>
-    <main class="pair-main pair-canvas"${readonlyAttr}>
-      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1"${pageIdAttr}>${canvasBody}</article></div>
+    <main class="pair-main pair-canvas"${readOnlyAttr}>
+      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1"${pageIdAttr}>${renderCanvasBody(options, false)}</article></div>
     </main>
   </div>
-</div>${snapshotInputsTag}
-${overlayInjectionHtml}
-${shellBootTags}
+</div>
+${isReadOnly ? renderSnapshotInputsTag(options.snapshotInputs) : ""}
+${buildOverlayInjectionHtml(buildOverlayConfig(options), {
+  scriptUrl: options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL,
+  overlayPrefs,
+})}
+<script id="__pair_shell_boot__" type="application/json">${escapeJsonForScript(shellBoot)}</script>
+<script type="module" src="${escapeHtml(pairClientAssetUrl("shell.js"))}"></script>
 </body>
 </html>`;
 }

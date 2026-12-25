@@ -106,7 +106,7 @@
   .pair-work-tabs[data-ink-ready="1"] .pair-work-tab-ink {
     opacity: 1;
   }
-  .pair-work-tabs[data-ink-snap="1"] .pair-work-tab-ink {
+  .pair-work-tabs[data-ink-snap] .pair-work-tab-ink {
     transition: none;
   }
   .pair-work-tabs[data-ink-ready="1"] .pair-work-tab[aria-selected="true"] {
@@ -178,12 +178,6 @@
     line-height: 1.4;
     color: var(--fg);
     overflow-wrap: anywhere;
-  }
-  .pair-work-live-elapsed {
-    font: 400 12px/1 var(--mono);
-    color: var(--fg-3);
-    font-variant-numeric: tabular-nums;
-    flex: none;
   }
   .pair-work-activity {
     margin-top: 10px;

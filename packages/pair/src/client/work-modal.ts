@@ -1,3 +1,4 @@
+import { isProposalPrimaryAction } from "../shared/work-copy.ts";
 import type { ProposalPrimaryAction, WorkTabId } from "../shared/work-copy.ts";
 import { closeOverlayModal, openOverlayModal } from "./overlay-bridge.ts";
 import type { OverlayModalState, OverlayModalSubmitResult } from "./types.ts";
@@ -24,12 +25,6 @@ export interface NewWorkModalController {
   readonly isOpen: () => boolean;
   readonly setOpen: (open: boolean) => void;
   readonly syncToggleExpanded: () => void;
-}
-
-export function isPrimaryAction(
-  value: unknown,
-): value is ProposalPrimaryAction {
-  return value === "here" || value === "sub" || value === "agent";
 }
 
 function defaultNewWorkDraft(): NewWorkDraft {
@@ -109,7 +104,7 @@ function modalStateToDraft(
   return {
     title: typeof vals.title === "string" ? vals.title : "",
     delivers: typeof vals.delivers === "string" ? vals.delivers : "",
-    place: isPrimaryAction(vals.place) ? vals.place : "here",
+    place: isProposalPrimaryAction(vals.place) ? vals.place : "here",
     planItFirst: vals.planItFirst === true,
     images: modalAttachmentsToDraftImages(state?.attachments),
   };
@@ -263,7 +258,7 @@ export function createNewWorkModalController(deps: {
       return {
         title: typeof parsed.title === "string" ? parsed.title : "",
         delivers: typeof parsed.delivers === "string" ? parsed.delivers : "",
-        place: isPrimaryAction(parsed.place) ? parsed.place : "here",
+        place: isProposalPrimaryAction(parsed.place) ? parsed.place : "here",
         planItFirst: parsed.planItFirst === true,
         images: sanitizeDraftImages(parsed.images),
       };

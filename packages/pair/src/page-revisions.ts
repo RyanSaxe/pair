@@ -3,10 +3,7 @@ import type {
   OverlayOutlineConfig,
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  buildArtifactRevisionEntries,
-  readOverlaySidecar,
-} from "@ryansaxe/pair-server";
+import { buildArtifactRevisionEntries } from "@ryansaxe/pair-server";
 import type { PairStore } from "@ryansaxe/pair-server";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 
@@ -134,22 +131,6 @@ function resolvePastRoundPageRevisionNumber(
   return backing.revisions[0]?.number ?? 1;
 }
 
-function readLegacyRoundSubmissionInputs(
-  pairStore: PairStore,
-  sessionId: string,
-  roundNumber: number,
-): Record<string, unknown> {
-  const sidecar = readOverlaySidecar(pairStore, sessionId);
-  const batches = pairStore.listFeedback(sessionId);
-  for (let i = batches.length - 1; i >= 0; i -= 1) {
-    const batch = batches[i];
-    if (!batch || batch.revision > roundNumber) continue;
-    const extra = sidecar.submissionExtras[batch.id];
-    if (extra) return { ...extra.inputs };
-  }
-  return {};
-}
-
 export function resolvePairSnapshotInputs(options: {
   readonly pairStore: PairStore | null;
   readonly session: PairSession;
@@ -165,11 +146,7 @@ export function resolvePairSnapshotInputs(options: {
     if (stored !== null) return stored;
     if (!isPastRound) return {};
   }
-  if (!isPastRound) return undefined;
-  if (round.snapshotInputs) return { ...round.snapshotInputs };
-  return pairStore
-    ? readLegacyRoundSubmissionInputs(pairStore, session.id, round.number)
-    : {};
+  return isPastRound ? { ...round.snapshotInputs } : undefined;
 }
 
 export function buildSessionPageRevisions(options: {
