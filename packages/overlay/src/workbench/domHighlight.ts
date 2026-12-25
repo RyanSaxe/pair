@@ -24,6 +24,18 @@ export function buildSearchPattern(query: string): RegExp | null {
   return new RegExp(`(${escaped.join("|")})`, "gi");
 }
 
+export interface SnippetSegment {
+  readonly text: string;
+  readonly match: boolean;
+}
+
+/** Splitting on a pattern with one group puts the matches at odd positions. */
+const splitMatches = (text: string, pattern: RegExp): SnippetSegment[] =>
+  text
+    .split(pattern)
+    .map((part, idx) => ({ text: part, match: idx % 2 === 1 }))
+    .filter((seg) => seg.text);
+
 function snapExcerptStart(
   text: string,
   start: number,
@@ -86,35 +98,18 @@ function clearDomSearchHighlights(container: HTMLElement): void {
   }
 }
 
-function wrapTextNodeMatches(
-  textNode: Text,
-  pattern: RegExp,
-  created: HTMLElement[],
-): void {
-  const val = textNode.nodeValue ?? "";
-  if (!val) return;
-  pattern.lastIndex = 0;
-  const matches = Array.from(val.matchAll(pattern));
-  if (matches.length === 0) return;
-  const frag = document.createDocumentFragment();
-  let cursor = 0;
-  for (const match of matches) {
-    const matched = match[0];
-    if (!matched) continue;
-    if (match.index > cursor) {
-      frag.appendChild(document.createTextNode(val.slice(cursor, match.index)));
-    }
+function wrapTextNodeMatches(textNode: Text, pattern: RegExp): number {
+  const segments = splitMatches(textNode.data, pattern);
+  const nodes = segments.map(({ text, match }) => {
+    if (!match) return document.createTextNode(text);
     const mark = document.createElement("mark");
     mark.className = "pair-hit";
-    mark.textContent = matched;
-    created.push(mark);
-    frag.appendChild(mark);
-    cursor = match.index + matched.length;
-  }
-  if (cursor < val.length) {
-    frag.appendChild(document.createTextNode(val.slice(cursor)));
-  }
-  textNode.parentNode?.replaceChild(frag, textNode);
+    mark.textContent = text;
+    return mark;
+  });
+  const total = segments.filter((seg) => seg.match).length;
+  if (total > 0) textNode.replaceWith(...nodes);
+  return total;
 }
 
 export function setActiveDomHighlight(
@@ -154,12 +149,12 @@ export function applyDomSearchHighlights(
     const cur = walker.currentNode;
     if (cur instanceof Text && !shouldSkipTextNode(cur)) textNodes.push(cur);
   }
-  const created: HTMLElement[] = [];
+  let total = 0;
   for (const textNode of textNodes) {
-    wrapTextNodeMatches(textNode, pattern, created);
+    total += wrapTextNodeMatches(textNode, pattern);
   }
   return {
-    total: created.length,
+    total,
     activeEl: setActiveDomHighlight(container, activeIndex),
     cleanup: () => clearDomSearchHighlights(container),
   };
@@ -176,21 +171,9 @@ export function centerMatchInsideScroll(
   container.scrollTop = Math.max(0, container.scrollTop + delta);
 }
 
-const CTRL_STEP_KEYS: Readonly<Record<string, -1 | 1>> = {
-  n: 1,
-  p: -1,
-  g: 1,
-};
+const CTRL_STEP_KEYS: Readonly<Record<string, -1 | 1>> = { n: 1, p: -1 };
 
-function isFindRepeatKey(ev: {
-  readonly key: string;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-}): boolean {
-  if (ev.key === "F3") return !ev.ctrlKey && !ev.metaKey;
-  return ev.key.toLowerCase() === "g" && (ev.metaKey || ev.ctrlKey);
-}
-
+/** Ctrl+N and Ctrl+P, or the browser's own find keys: F3 and Ctrl/Cmd+G. */
 export function matchStepDeltaForKey(ev: {
   readonly key: string;
   readonly ctrlKey: boolean;
@@ -199,71 +182,26 @@ export function matchStepDeltaForKey(ev: {
   readonly shiftKey: boolean;
 }): -1 | 1 | 0 {
   if (ev.altKey) return 0;
-  if (isFindRepeatKey(ev)) return ev.shiftKey ? -1 : 1;
+  const key = ev.key.toLowerCase();
+  const hasCommand = ev.metaKey || ev.ctrlKey;
+  if (hasCommand ? key === "g" : key === "f3") return ev.shiftKey ? -1 : 1;
   return ev.ctrlKey && !ev.metaKey && !ev.shiftKey
-    ? (CTRL_STEP_KEYS[ev.key.toLowerCase()] ?? 0)
+    ? (CTRL_STEP_KEYS[key] ?? 0)
     : 0;
 }
 
-export interface SnippetSegment {
-  readonly text: string;
-  readonly match: boolean;
-}
-
-function highlightQueryTerms(text: string, query: string): SnippetSegment[] {
-  const pattern = buildSearchPattern(query);
-  if (!pattern) return [{ text, match: false }];
-  const segments: SnippetSegment[] = [];
-  let cursor = 0;
-  for (const hit of text.matchAll(pattern)) {
-    const matched = hit[0];
-    if (!matched) continue;
-    if (hit.index > cursor) {
-      segments.push({ text: text.slice(cursor, hit.index), match: false });
-    }
-    segments.push({ text: matched, match: true });
-    cursor = hit.index + matched.length;
-  }
-  if (cursor < text.length) {
-    segments.push({ text: text.slice(cursor), match: false });
-  }
-  return segments;
-}
-
-function parseBracketHighlights(snippet: string): SnippetSegment[] {
-  const segments: SnippetSegment[] = [];
-  let cursor = 0;
-  while (cursor < snippet.length) {
-    const open = snippet.indexOf("[", cursor);
-    if (open === -1) {
-      segments.push({ text: snippet.slice(cursor), match: false });
-      break;
-    }
-    const close = snippet.indexOf("]", open + 1);
-    if (close === -1) {
-      const rest = snippet
-        .slice(cursor)
-        .replaceAll("[", "")
-        .replaceAll("]", "");
-      if (rest) segments.push({ text: rest, match: false });
-      break;
-    }
-    if (open > cursor) {
-      segments.push({ text: snippet.slice(cursor, open), match: false });
-    }
-    const inner = snippet.slice(open + 1, close);
-    if (inner) segments.push({ text: inner, match: true });
-    cursor = close + 1;
-  }
-  return segments;
-}
-
+/** Uses the server's `[match]` marks, or finds the query when there are none. */
 export function parseSnippetHighlights(
   snippet: string,
-  query?: string,
+  query = "",
 ): SnippetSegment[] {
-  if (!snippet) return [];
-  const bracketed = parseBracketHighlights(snippet);
-  if (bracketed.some((seg) => seg.match) || !query?.trim()) return bracketed;
-  return highlightQueryTerms(snippet, query);
+  const marked = splitMatches(snippet, /\[([^\]]*)\]/);
+  const pattern = buildSearchPattern(query);
+  if (pattern && !marked.some((seg) => seg.match)) {
+    return splitMatches(snippet, pattern);
+  }
+  return marked.map(({ text, match }) => ({
+    text: match ? text : text.replaceAll("[", ""),
+    match,
+  }));
 }

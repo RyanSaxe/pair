@@ -1,38 +1,15 @@
 /**
- * Right live reading & reply pane of the Split Command Workbench (`.cw-pane`,
- * the ONLY `--raise` surface): editorial Ask/Thread view with bare numbered
- * quick-picks, conversation history, per-thread draft Composer, and warm
- * 3-frame 1:1 live page preview. Pure UI — zero `useEffect`.
+ * The Workbench reading pane: a thread, note, update, or live page preview, with
+ * the reply composer for open threads.
  */
 import type { ReactElement, RefObject } from "react";
 import { useRef } from "react";
 import { Sparkles } from "lucide-react";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import type {
-  Attachment,
-  DeliveryReceipt,
-  FeedbackState,
-  Thread,
-  ThreadOption,
-} from "@ryansaxe/pair-protocol/overlay-types";
 import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
 import { Composer } from "../components/Composer.tsx";
-import { HighlightedText } from "../components/OverlayControls.tsx";
-import {
-  isPureAckMessage,
-  isWakeDeliveryFailed,
-  MessageAckBadge,
-  resolveVisibleStatusText,
-  ThreadMessageRow,
-  ThreadNewReplyPill,
-  ThreadQuickPicks,
-  ThreadWorkingRow,
-  WakeDeliveryBanner,
-} from "../components/ThreadMessages.tsx";
-import {
-  useThreadLiveMotion,
-  type ThreadMotionEntry,
-} from "../hooks/surfaceMotion.ts";
+import { ThreadNewReplyPill } from "../components/ThreadMessages.tsx";
+import { useThreadLiveMotion } from "../hooks/surfaceMotion.ts";
 import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
@@ -40,308 +17,56 @@ import {
   usePaneReturnKey,
 } from "../hooks/useWorkbenchLifecycle.ts";
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
-import { isOriginRelativeHref } from "../state/notifications.ts";
-import { stableItemKey } from "../store/overlayStore.ts";
-import { activeThreadStatus } from "../store/reviewHelpers.ts";
-import { resolveTargetApiBase, type WakeRetryRequest } from "../transport.ts";
+import { resolveTargetApiBase } from "../transport.ts";
 import {
-  buildDrawOrigin,
-  buildLightboxRequest,
   useWorkbenchContext,
   type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
 import {
   cleanPagePreviewSnippet,
-  type PendingWorkbenchReply,
-  type WorkbenchMessage,
   type WorkbenchNoteItem,
-  type WorkbenchNotificationItem,
   type WorkbenchPageItem,
-  type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 import { WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
-
-function toThreadMessageModel(msg: WorkbenchMessage) {
-  return {
-    id: msg.id,
-    author: msg.author,
-    markdown: msg.text,
-    html: msg.html,
-    tsx: msg.tsx,
-    reactions: msg.reactions,
-    attachments: msg.attachments,
-    sources: msg.sources,
-    steps: msg.steps,
-    delivery: msg.delivery,
-    createdAt: msg.createdAt,
-  };
-}
-
-function isPendingAlreadyDelivered(
-  messages: readonly WorkbenchMessage[],
-  entry: PendingWorkbenchReply,
-): boolean {
-  if (entry.status !== "sending") return false;
-  const entryTs = Date.parse(entry.createdAt);
-  const needle = entry.text.trim();
-  for (
-    let i = messages.length - 1;
-    i >= Math.max(0, messages.length - 4);
-    i -= 1
-  ) {
-    const msg = messages[i];
-    if (!msg || msg.author !== "reviewer" || msg.text.trim() !== needle) {
-      continue;
-    }
-    const msgTs = Date.parse(msg.createdAt);
-    if (
-      !Number.isFinite(entryTs) ||
-      !Number.isFinite(msgTs) ||
-      Math.abs(msgTs - entryTs) <= 15_000
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function filterUndeliveredPending(
-  messages: readonly WorkbenchMessage[],
-  pending: readonly PendingWorkbenchReply[],
-): readonly PendingWorkbenchReply[] {
-  if (pending.length === 0) return pending;
-  const filtered = pending.filter(
-    (e) => !isPendingAlreadyDelivered(messages, e),
-  );
-  return filtered.length === pending.length ? pending : filtered;
-}
-
-function resolveThreadLiveMeta(props: {
-  readonly item: WorkbenchThreadItem;
-  readonly artifactId?: string;
-  readonly feedbackStatus?: FeedbackState["status"];
-  readonly feedbackRuns?: FeedbackState["runs"];
-  readonly localThreads?: readonly Thread[];
-}): { readonly statusText?: string; readonly acknowledgedMessageId?: string } {
-  const local = props.localThreads?.find((t) => t.id === props.item.threadId);
-  const localStatus =
-    local && props.artifactId
-      ? activeThreadStatus(
-          { kind: "thread", thread: local },
-          props.feedbackStatus,
-          {
-            artifactId: props.artifactId,
-            runs: props.feedbackRuns,
-          },
-        )
-      : undefined;
-  return {
-    statusText: resolveVisibleStatusText(
-      props.item.messages,
-      local ? localStatus : props.item.activeStatusText,
-    ),
-    acknowledgedMessageId:
-      local?.acknowledgedMessageId ?? props.item.acknowledgedMessageId,
-  };
-}
-
-const isMessageAcknowledged = (
-  msg: WorkbenchMessage | undefined,
-  acknowledgedMessageId: string | undefined,
-): boolean =>
-  msg?.author === "reviewer" &&
-  acknowledgedMessageId !== undefined &&
-  acknowledgedMessageId === msg.id;
-
-function ThreadLiveFooter(props: {
-  readonly item: WorkbenchThreadItem;
-  readonly pendingCount: number;
-  readonly statusText?: string;
-  readonly acknowledgedMessageId?: string;
-  readonly onRetryWake?: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement | null {
-  const lastMsg = props.item.messages.at(-1);
-  const acked = isMessageAcknowledged(lastMsg, props.acknowledgedMessageId);
-  const failedDelivery =
-    props.pendingCount === 0 && !acked && isWakeDeliveryFailed(lastMsg)
-      ? lastMsg?.delivery
-      : undefined;
-  if (failedDelivery && lastMsg) {
-    return (
-      <WakeDeliveryBanner
-        receipt={failedDelivery}
-        retryTarget={{
-          targetKind: "thread",
-          targetId: props.item.threadId,
-          messageId: lastMsg.id,
-          artifactId: props.item.targetId,
-        }}
-        onRetryWake={props.onRetryWake}
-      />
-    );
-  }
-  if (props.statusText) {
-    return (
-      <ThreadWorkingRow
-        statusText={props.statusText}
-        rowClassName="cw-msg is-agent"
-        whoClassName="cw-msg-who"
-        iconClassName="cw-agent-ic"
-      />
-    );
-  }
-  if (props.pendingCount > 0 || !acked) return null;
-  return (
-    <div className="msg-foot">
-      <MessageAckBadge label="Sent to agent" />
-    </div>
-  );
-}
-
-function findOpeningAskMsg(item: WorkbenchThreadItem): WorkbenchMessage | null {
-  const first = item.messages[0];
-  if (!item.isAsk || !first) return null;
-  const text = first.text.trim();
-  return text.length > 0 && text !== item.title.trim() ? first : null;
-}
-
-function findAnsweredOptionId(
-  item: WorkbenchThreadItem,
-  pending: readonly PendingWorkbenchReply[],
-): string | null {
-  return (
-    pending.toReversed().find((e) => e.selectedOptionId)?.selectedOptionId ??
-    item.messages.toReversed().find((m) => m.selectedOptionId)
-      ?.selectedOptionId ??
-    null
-  );
-}
-
-function ThreadReadingDoc(props: {
-  readonly item: WorkbenchThreadItem;
-  readonly targetApiBase: string;
-  readonly theme: PageTheme;
-  readonly pending: readonly PendingWorkbenchReply[];
-  readonly statusText?: string;
-  readonly acknowledgedMessageId?: string;
-  readonly onPickOption: (option: ThreadOption) => void;
-  readonly onReaction: (messageId: string, emoji: string) => void;
-  readonly onRetrySend: (entryId: string) => void;
-  readonly onRetryWake?: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-  readonly onPreviewAttachment: (att: Attachment) => void;
-}): ReactElement {
-  const { item } = props;
-  const openingMsg = findOpeningAskMsg(item);
-  const restMessages = openingMsg ? item.messages.slice(1) : item.messages;
-  const answeredOptionId = findAnsweredOptionId(item, props.pending);
-  const visiblePending = filterUndeliveredPending(item.messages, props.pending);
-
-  const renderMessage = (msg: WorkbenchMessage): ReactElement => (
-    <ThreadMessageRow
-      key={stableItemKey(msg.id)}
-      variant="workbench"
-      threadId={item.threadId}
-      msg={toThreadMessageModel(msg)}
-      opening={msg === openingMsg}
-      apiBase={props.targetApiBase}
-      theme={props.theme}
-      onReaction={props.onReaction}
-      onPreviewAttachment={props.onPreviewAttachment}
-    />
-  );
-
-  return (
-    <article className="cw-doc">
-      {item.isAsk && <h2 className="cw-h">{item.title}</h2>}
-      {item.anchorQuote && (
-        <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
-      )}
-      {openingMsg && renderMessage(openingMsg)}
-      <ThreadQuickPicks
-        options={item.resolved ? [] : item.options}
-        answeredOptionId={answeredOptionId}
-        className="cw-picks"
-        onPick={props.onPickOption}
-      />
-      <div className="cw-thread">
-        {restMessages.map((msg) =>
-          isPureAckMessage(toThreadMessageModel(msg)) ? (
-            <MessageAckBadge key={stableItemKey(msg.id)} />
-          ) : (
-            renderMessage(msg)
-          ),
-        )}
-        {visiblePending.map((entry) => (
-          <ThreadMessageRow
-            key={entry.id}
-            variant="workbench"
-            msg={{
-              author: "reviewer",
-              markdown: entry.text,
-              attachments: entry.attachments ?? [],
-              createdAt: entry.createdAt,
-            }}
-            apiBase={props.targetApiBase}
-            theme={props.theme}
-            pending={entry.status !== "failed"}
-            onRetrySend={
-              entry.status === "failed"
-                ? () => props.onRetrySend(entry.id)
-                : undefined
-            }
-            onPreviewAttachment={props.onPreviewAttachment}
-          />
-        ))}
-        <ThreadLiveFooter
-          item={item}
-          pendingCount={visiblePending.length}
-          statusText={props.statusText}
-          acknowledgedMessageId={props.acknowledgedMessageId}
-          onRetryWake={props.onRetryWake}
-        />
-      </div>
-    </article>
-  );
-}
+import { UndoToast } from "./WorkbenchRow.tsx";
+import {
+  deriveThreadLiveState,
+  ThreadReadingDoc,
+  type ThreadLiveState,
+} from "./WorkbenchThreadDoc.tsx";
 
 function NoteReadingDoc(props: {
   readonly item: WorkbenchNoteItem;
-  readonly targetApiBase: string;
-  readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
+  const { props: sheet, handlers } = useWorkbenchContext();
+  const { note, outcome, anchorQuote } = item;
   let heading: string | null = null;
-  if (item.note.text.trim().length === 0) heading = item.title;
-  else if (item.note.anchor.kind === "page") heading = "General note";
+  if (!note.text.trim()) heading = item.title;
+  else if (note.anchor.kind === "page") heading = "General note";
   return (
     <article className="cw-doc">
       {heading && <h2 className="cw-h">{heading}</h2>}
-      {item.anchorQuote && (
-        <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
+      {anchorQuote && (
+        <blockquote className="cw-quote">{anchorQuote}</blockquote>
       )}
-      <div className="cw-prose">{renderBlockMarkdown(item.note.text)}</div>
+      <div className="cw-prose">{renderBlockMarkdown(note.text)}</div>
       <AttachmentStrip
-        attachments={item.note.attachments}
-        apiBase={props.targetApiBase}
+        attachments={note.attachments}
+        apiBase={sheet.apiBase}
         className="atts cw-msg-atts"
         itemClassName="att att-open"
         fileIconSize={12}
-        onPreviewAttachment={props.onPreviewAttachment}
+        onPreviewAttachment={handlers.previewAttachment}
       />
-      {item.outcome && (
+      {outcome && (
         <div className="cw-msg is-agent">
           <div className="cw-msg-who">
             <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
             <b>Agent</b>
           </div>
           <div className="cw-msg-body">
-            <div className="cw-prose">
-              {renderBlockMarkdown(item.outcome.text)}
-            </div>
+            <div className="cw-prose">{renderBlockMarkdown(outcome.text)}</div>
           </div>
         </div>
       )}
@@ -350,20 +75,22 @@ function NoteReadingDoc(props: {
 }
 
 function PageLivePreview(props: {
-  readonly href: string;
-  readonly title: string;
+  readonly item: WorkbenchPageItem;
   readonly theme: PageTheme;
-  readonly searchText: string;
-  readonly snippet: string;
-  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
-  readonly onMatchStateChange?: (state: {
-    readonly total: number;
-    readonly active: number;
-  }) => void;
-  readonly onMoveList?: (delta: -1 | 1) => void;
-  readonly onReturnToSearch?: () => void;
 }): ReactElement {
-  const preview = useLivePagePreview(props);
+  const { item, theme } = props;
+  const { model, handlers } = useWorkbenchContext();
+  const preview = useLivePagePreview({
+    href: model.active.pageVersion?.href ?? item.href,
+    title: item.title,
+    theme,
+    searchText: model.data.parsedQuery.searchText,
+    snippet: cleanPagePreviewSnippet(item.snippet, item.title),
+    matchStep: model.state.matchStep,
+    onMatchStateChange: handlers.reportMatches,
+    onMoveList: handlers.moveList,
+    onReturnToSearch: handlers.focusSearch,
+  });
   return (
     <div
       className="cw-live-preview"
@@ -390,260 +117,114 @@ function PageLivePreview(props: {
   );
 }
 
-function PageReadingFallback(props: {
-  readonly item: WorkbenchPageItem;
-  readonly searchText: string;
-}): ReactElement {
-  const { item } = props;
-  const cleanedSnippet = cleanPagePreviewSnippet(item.snippet, item.title);
-  const subtitle = item.subtitle?.trim() ?? "";
-  const showSubtitle =
-    subtitle.length > 0 &&
-    subtitle.toLowerCase() !== item.title.trim().toLowerCase() &&
-    subtitle.toLowerCase() !== cleanedSnippet.toLowerCase();
-  const body = cleanedSnippet || (showSubtitle ? "" : subtitle);
-  return (
-    <article className="cw-doc">
-      <h2 className="cw-h">{item.title}</h2>
-      {showSubtitle && <p className="cw-meta">{subtitle}</p>}
-      {body && (
-        <p className="cw-prose">
-          <HighlightedText text={body} query={props.searchText} />
-        </p>
-      )}
-    </article>
-  );
-}
-
-function previewAttachment(
-  ctx: WorkbenchContextValue,
-  att: Attachment,
-  editable: boolean,
-): void {
-  const { props, model, active } = ctx;
-  const req = buildLightboxRequest({
-    selected: model.selected,
-    att,
-    editable,
-    initialTab: model.state.view === "inbox" ? "updates" : "all",
-    artifactId: props.artifactId,
-    draft: active.currentDraft,
-    attachments: active.currentAttachments,
-  });
-  if (req) props.onPreviewAttachment(req);
-}
-
-function retryPendingSend(ctx: WorkbenchContextValue, id: string): void {
-  const target = ctx.model.state.pendingReplies.find(
-    (r) => r.id === id && r.status === "failed",
-  );
-  if (!target) return;
-  ctx.props.workbenchStore.dispatch({
-    type: "set_reply_status",
-    id,
-    status: "sending",
-  });
-  ctx.handlers.commitEntry({ ...target, status: "sending" });
-}
-
-function PaneReadingContent(opts: {
-  readonly targetApiBase: string;
+function PaneContent(props: {
+  readonly live: ThreadLiveState | null;
+  readonly apiBase: string;
   readonly theme: PageTheme;
 }): ReactElement | null {
-  const ctx = useWorkbenchContext();
-  const { props, model, handlers, active } = ctx;
-  const { state, data, visibleItems, selected: item } = model;
+  const { live, apiBase, theme } = props;
+  const { selected: item, visibleItems } = useWorkbenchContext().model;
   if (!item) {
     return visibleItems.length === 0 ? null : (
       <div className="cw-pane-empty">Select an item to read or reply.</div>
     );
   }
-  if (item.kind === "thread") {
-    const live = resolveThreadLiveMeta({
-      item,
-      artifactId: props.artifactId,
-      feedbackStatus: props.feedback.status,
-      feedbackRuns: props.feedback.runs,
-      localThreads: props.feedback.threads,
-    });
-    return (
-      <ThreadReadingDoc
-        item={item}
-        targetApiBase={opts.targetApiBase}
-        theme={opts.theme}
-        pending={active.pendingForSelected}
-        statusText={live.statusText}
-        acknowledgedMessageId={live.acknowledgedMessageId}
-        onPickOption={(opt) =>
-          handlers.sendThreadReply(item, opt.label, { selectedOption: opt })
-        }
-        onReaction={(id, emoji) => handlers.toggleReaction(item, id, emoji)}
-        onRetrySend={(id) => retryPendingSend(ctx, id)}
-        onRetryWake={props.onRetryWake}
-        onPreviewAttachment={(att) => previewAttachment(ctx, att, false)}
-      />
-    );
-  }
-  if (item.kind === "note") {
-    return (
-      <NoteReadingDoc
-        item={item}
-        targetApiBase={opts.targetApiBase}
-        onPreviewAttachment={(att) => previewAttachment(ctx, att, false)}
-      />
-    );
-  }
-  if (item.kind === "page") {
-    const effectiveHref = active.activePageVersion?.href ?? item.href;
-    if (isOriginRelativeHref(effectiveHref)) {
+  switch (item.kind) {
+    case "thread":
       return (
-        <PageLivePreview
-          href={effectiveHref}
-          title={item.title}
-          theme={opts.theme}
-          searchText={data.parsedQuery.searchText}
-          snippet={cleanPagePreviewSnippet(item.snippet, item.title)}
-          matchStep={{ seq: state.matchStepSeq, delta: state.matchStepDelta }}
-          onMatchStateChange={({ total, active: idx }) =>
-            props.workbenchStore.patch({ matchTotal: total, matchIndex: idx })
-          }
-          onMoveList={handlers.moveList}
-          onReturnToSearch={handlers.focusSearchNow}
-        />
+        live && (
+          <ThreadReadingDoc
+            item={item}
+            live={live}
+            apiBase={apiBase}
+            theme={theme}
+          />
+        )
       );
-    }
-    return (
-      <PageReadingFallback
-        item={item}
-        searchText={data.parsedQuery.searchText}
-      />
-    );
+    case "note":
+      return <NoteReadingDoc item={item} />;
+    case "page":
+      return <PageLivePreview item={item} theme={theme} />;
+    case "notification":
+      return (
+        <article className="cw-doc">
+          <h2 className="cw-h">{item.title}</h2>
+          <p className="cw-prose">{item.notification.summary}</p>
+        </article>
+      );
+    default:
+      return null;
   }
-  const notifItem: WorkbenchNotificationItem = item;
-  return (
-    <article className="cw-doc">
-      <h2 className="cw-h">{notifItem.title}</h2>
-      <p className="cw-prose">{notifItem.notification.summary}</p>
-    </article>
-  );
 }
 
-function PaneReplyBox(opts: {
+function PaneReplyBox(props: {
+  readonly itemKey: string;
+  readonly apiBase: string;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
-  readonly targetApiBase: string;
 }): ReactElement {
-  const ctx = useWorkbenchContext();
-  const { props, model, handlers, active } = ctx;
-  const { state, selected } = model;
-  const { workbenchStore: store } = props;
-  const tab = state.view === "inbox" ? "updates" : "all";
-  const makeOrigin = () =>
-    buildDrawOrigin({
-      selected,
-      tab,
-      draft: active.currentDraft,
-      attachments: active.currentAttachments,
-    });
+  const { itemKey: key } = props;
+  const { props: sheet, model, handlers } = useWorkbenchContext();
+  const { uploadingCount, uploadError } = model.state;
+  const { draft, attachments } = model.active;
+  const { dispatch } = sheet.workbenchStore;
   return (
     <div className="cw-reply">
-      {(state.uploadingCount > 0 || state.uploadError) && (
+      {(uploadingCount > 0 || uploadError) && (
         <div
-          className={
-            state.uploadError ? "cw-reply-status is-err" : "cw-reply-status"
-          }
+          className={uploadError ? "cw-reply-status is-err" : "cw-reply-status"}
         >
-          {state.uploadError ?? "Uploading…"}
+          {uploadError ?? "Uploading…"}
         </div>
       )}
       <Composer
         mode="ask"
-        value={active.currentDraft}
+        value={draft}
         placeholder="Reply…"
         submitLabel="Send reply"
-        attachments={active.currentAttachments}
-        apiBase={opts.targetApiBase}
-        textareaRef={opts.composerRef}
-        disabled={state.uploadingCount > 0}
+        attachments={attachments}
+        apiBase={props.apiBase}
+        textareaRef={props.composerRef}
+        disabled={uploadingCount > 0}
         focusOnOpen={false}
-        onChange={(text) => {
-          if (active.selectedKey) {
-            store.dispatch({
-              type: "set_draft",
-              key: active.selectedKey,
-              text,
-            });
-          }
-        }}
-        onSubmit={() => {
-          if (selected?.kind !== "thread") return;
-          const trimmed = active.currentDraft.trim();
-          if (!trimmed && active.currentAttachments.length === 0) return;
-          handlers.sendThreadReply(selected, trimmed, {
-            attachments: active.currentAttachments,
-          });
-        }}
+        onChange={(text) => dispatch({ type: "set_draft", key, text })}
+        onSubmit={handlers.sendDraft}
         onUploadFiles={handlers.uploadFiles}
-        onRemoveAttachment={(attachmentId) => {
-          if (active.selectedKey) {
-            store.dispatch({
-              type: "remove_attachment",
-              key: active.selectedKey,
-              attachmentId,
-            });
-          }
-        }}
-        onPreviewAttachment={(att) => previewAttachment(ctx, att, true)}
-        onEditDrawing={(att) => {
-          const origin = makeOrigin();
-          if (origin) props.onEditDrawing(att, origin);
-        }}
-        onOpenDraw={() => {
-          const origin = makeOrigin();
-          if (origin) props.onOpenDraw(origin);
-        }}
+        onRemoveAttachment={(attachmentId) =>
+          dispatch({ type: "remove_attachment", key, attachmentId })
+        }
+        onPreviewAttachment={(att) => handlers.previewAttachment(att, true)}
+        onEditDrawing={handlers.editDrawing}
+        onOpenDraw={handlers.openDraw}
       />
     </div>
   );
 }
 
-const EMPTY_MOTION_MESSAGES: readonly ThreadMotionEntry[] = [];
-
-function derivePaneState(ctx: WorkbenchContextValue) {
-  const { props, model, active } = ctx;
-  const item = model.selected;
-  if (item?.kind !== "thread") {
-    return {
-      itemKey: item?.key ?? "",
-      scrollToBottom: active.pendingForSelected.length > 0,
-      showComposer: false,
-      targetApiBase: props.apiBase,
-      messages: EMPTY_MOTION_MESSAGES,
-      pendingCount: 0,
-      statusText: undefined,
-    };
-  }
-  const live = resolveThreadLiveMeta({
-    item,
-    artifactId: props.artifactId,
-    feedbackStatus: props.feedback.status,
-    feedbackRuns: props.feedback.runs,
-    localThreads: props.feedback.threads,
-  });
+/** What the pane shows, scrolls to, and searches for the selected item. */
+function derivePane({ props, model }: WorkbenchContextValue) {
+  const { selected: item, active } = model;
+  const base = {
+    itemKey: item?.key ?? "",
+    isPreview: item?.kind === "page",
+    thread: null,
+    live: null,
+    messages: [],
+    unsentCount: 0,
+    opensAtLatest: false,
+    apiBase: props.apiBase,
+  };
+  if (item?.kind !== "thread") return base;
+  const { messages } = item;
+  const live = deriveThreadLiveState(item, props.feedback, active.pending);
+  const hasActivity = active.pending.length > 0 || Boolean(live.statusText);
   return {
-    itemKey: item.key,
-    scrollToBottom:
-      model.data.parsedQuery.searchText.trim().length === 0 &&
-      (active.pendingForSelected.length > 0 ||
-        Boolean(live.statusText) ||
-        item.messages.length > 1),
-    showComposer: !item.resolved,
-    targetApiBase: resolveTargetApiBase(props.apiBase, item.targetId),
-    messages: item.messages,
-    pendingCount: filterUndeliveredPending(
-      item.messages,
-      active.pendingForSelected,
-    ).length,
-    statusText: live.statusText,
+    ...base,
+    thread: item,
+    live,
+    messages,
+    unsentCount: live.unsent.length,
+    opensAtLatest: hasActivity || messages.length > 1,
+    apiBase: resolveTargetApiBase(props.apiBase, item.targetId),
   };
 }
 
@@ -652,36 +233,34 @@ export function WorkbenchDetailPane(refs: {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
   const ctx = useWorkbenchContext();
-  const { props, model, handlers, active, paneVisible } = ctx;
-  const { client, state, data, selected: item } = model;
+  const { props, model, handlers } = ctx;
+  const { selected: item } = model;
+  const { undoDelete } = props;
+  const { searchText } = model.data.parsedQuery;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const theme = useDocumentThemeState();
-  const pane = derivePaneState(ctx);
-  const isLivePagePreview =
-    item?.kind === "page" && isOriginRelativeHref(item.href);
+  const pane = derivePane(ctx);
+  const { itemKey, isPreview, thread, live, messages, apiBase } = pane;
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
-    threadKey: pane.itemKey,
-    messages: pane.messages,
-    pendingCount: pane.pendingCount,
-    statusText: pane.statusText,
-    visible: paneVisible,
-    scrollToBottomOnOpen: pane.scrollToBottom,
+    threadKey: itemKey,
+    messages,
+    pendingCount: pane.unsentCount,
+    statusText: live?.statusText,
+    visible: ctx.paneVisible,
+    scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
   });
-
   useDomSearchMatchStepper({
     scrollRef,
-    enabled: !isLivePagePreview && item !== null,
-    itemKey: pane.itemKey,
-    query: data.parsedQuery.searchText,
-    contentVersion: pane.messages.length + pane.pendingCount,
-    matchStep: { seq: state.matchStepSeq, delta: state.matchStepDelta },
-    onMatchStateChange: ({ total, active: idx }) =>
-      props.workbenchStore.patch({ matchTotal: total, matchIndex: idx }),
+    enabled: !isPreview && item !== null,
+    itemKey,
+    query: searchText,
+    contentVersion: messages.length + pane.unsentCount,
+    matchStep: model.state.matchStep,
+    onMatchStateChange: handlers.reportMatches,
   });
-
-  usePaneReturnKey(refs.paneRef, handlers.focusSearchNow);
+  usePaneReturnKey(refs.paneRef, handlers.focusSearch);
 
   return (
     <section
@@ -690,57 +269,31 @@ export function WorkbenchDetailPane(refs: {
       aria-label="Reading pane"
       tabIndex={-1}
     >
-      {item && (
-        <WorkbenchPaneHeader
-          item={item}
-          scopedNamespace={data.parsedQuery.activeNamespace}
-          apiBase={props.apiBase}
-          revision={props.revision}
-          hasPrevious={props.hasPrevious}
-          selectedVersion={active.activePageVersion}
-          onSelectVersion={(version) => {
-            props.workbenchStore.patch({
-              selectedPageVersion: { itemKey: item.key, version },
-            });
-            handlers.focusSearchHome();
-          }}
-          onReturnFocus={handlers.focusSearchHome}
-          onOpenItem={handlers.openItem}
-          onResolveThread={handlers.resolveThread}
-          onDeleteNote={handlers.deleteNote}
-          onTogglePin={client.togglePinByDocId}
-        />
-      )}
+      {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}
-        className={
-          isLivePagePreview ? "cw-scroll is-live-preview" : "cw-scroll"
-        }
+        className={isPreview ? "cw-scroll is-live-preview" : "cw-scroll"}
       >
-        <PaneReadingContent targetApiBase={pane.targetApiBase} theme={theme} />
+        <PaneContent live={live} apiBase={apiBase} theme={theme} />
       </div>
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}
         onClick={threadMotion.jumpToLatest}
       />
-      {props.undoDelete && (
-        <output className="cw-toast">
-          <span>Note {props.undoDelete.noteNumber} deleted</span>
-          <button
-            type="button"
-            onClick={() => {
-              props.undoDelete?.undo();
-              handlers.focusSearchHome();
-            }}
-          >
-            Undo
-          </button>
-        </output>
+      {undoDelete && (
+        <UndoToast
+          label={`Note ${undoDelete.noteNumber} deleted`}
+          onUndo={() => {
+            undoDelete.undo();
+            handlers.focusSearchHome();
+          }}
+        />
       )}
-      {pane.showComposer && (
+      {thread && !thread.resolved && (
         <PaneReplyBox
+          itemKey={thread.key}
+          apiBase={apiBase}
           composerRef={refs.composerRef}
-          targetApiBase={pane.targetApiBase}
         />
       )}
     </section>

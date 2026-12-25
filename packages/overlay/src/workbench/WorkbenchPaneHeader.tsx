@@ -1,9 +1,8 @@
 /**
- * Reading pane header bar: metadata line (`PaneMetaBar`), primary actions
- * (`Pin`, `Resolve`/`Reopen`, `Delete`), and split `Open` + page version
- * selector (`PageOpenControl`). Pure UI — zero `useEffect`.
+ * Reading pane header: what the item is, its pin, resolve, and delete actions,
+ * and Open, which for a page with history also picks the version.
  */
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
+import type { KeyboardEvent, ReactElement } from "react";
 import { useCallback, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -19,183 +18,101 @@ import {
 } from "../hooks/useWorkbenchLifecycle.ts";
 import { formatRelativeAge, formatShortAge } from "../state/timeFormat.ts";
 import { resolveTargetApiBase } from "../transport.ts";
-import {
-  getWorkbenchItemPinDocId,
-  isWorkbenchItemPinned,
-  type PageVersionEntry,
-  type WorkbenchItem,
-  type WorkbenchNotificationItem,
-  type WorkbenchPageItem,
-  type WorkbenchThreadItem,
+import { useWorkbenchContext } from "./useCommandSheet.ts";
+import type {
+  PageVersionEntry,
+  WorkbenchItem,
+  WorkbenchPageItem,
+  WorkbenchThreadItem,
 } from "./workbenchModel.ts";
-
-function shouldIncludeTargetTitle(
-  item: WorkbenchThreadItem,
-  scopedNamespace: string | null,
-): boolean {
-  if (!item.targetTitle) return false;
-  if (
-    item.isAsk &&
-    item.sourceHref === null &&
-    item.targetTitle === "Question"
-  ) {
-    return false;
-  }
-  if (item.sourceHref !== null && item.sourceLabel === item.targetTitle) {
-    return false;
-  }
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  return !hideNs || item.targetTitle !== item.namespace;
-}
+import { consumeKey, stepThrough } from "./workbenchNav.ts";
 
 function formatThreadMeta(
   item: WorkbenchThreadItem,
-  scopedNamespace: string | null,
-): string | null {
-  const parts: string[] = [];
-  if (shouldIncludeTargetTitle(item, scopedNamespace)) {
-    parts.push(item.targetTitle);
-  }
-  if (item.sourceLabel && !parts.includes(item.sourceLabel)) {
-    parts.push(item.sourceLabel);
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
+  isScopedNamespace: boolean,
+): string {
+  const { targetTitle, sourceLabel, sourceHref } = item;
+  const isGenericAsk =
+    item.typeLabel === "Ask" && !sourceHref && targetTitle === "Question";
+  const repeatsScope = isScopedNamespace && targetTitle === item.namespace;
+  const title = isGenericAsk || repeatsScope ? null : targetTitle;
+  return Array.from(new Set([title, sourceLabel]))
+    .filter(Boolean)
+    .join(" · ");
 }
 
-function formatNotificationMeta(
-  item: WorkbenchNotificationItem,
+function formatItemMeta(
+  item: WorkbenchItem,
   scopedNamespace: string | null,
-): string | null {
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  const bits: string[] = [];
-  if (!hideNs && item.namespace && item.namespace !== "artifact") {
-    bits.push(item.namespace);
-  }
-  const age = formatShortAge(item.updatedAt);
-  if (age) bits.push(age);
-  return bits.length > 0 ? bits.join(" · ") : null;
-}
-
-function PaneMetaBar(props: {
-  readonly item: WorkbenchItem;
-  readonly scopedNamespace: string | null;
-  readonly updatedAtOverride?: string;
-}): ReactElement | null {
-  const { item, scopedNamespace } = props;
-  if (item.kind === "thread") {
-    const label = formatThreadMeta(item, scopedNamespace);
-    return label ? (
-      <p className="cw-meta">
-        <span>{label}</span>
-      </p>
-    ) : null;
-  }
-  if (item.kind === "note") {
-    const age = formatShortAge(item.updatedAt);
-    return <p className="cw-meta">{age ? `Note · ${age}` : "Note"}</p>;
-  }
+  version: PageVersionEntry | null,
+): string {
+  const isScopedNamespace =
+    item.namespace.toLowerCase() === scopedNamespace?.toLowerCase();
+  if (item.kind === "thread") return formatThreadMeta(item, isScopedNamespace);
   if (item.kind === "page") {
-    const age = formatRelativeAge(props.updatedAtOverride || item.updatedAt);
-    if (!age) return null;
-    return (
-      <p className="cw-meta">
-        {age === "just now" ? "Updated just now" : `Updated ${age}`}
-      </p>
-    );
+    const age = formatRelativeAge(version?.updatedAt || item.updatedAt);
+    return age && `Updated ${age}`;
   }
-  const meta = formatNotificationMeta(item, scopedNamespace);
-  return meta ? <p className="cw-meta">{meta}</p> : null;
+  const showNamespace = !isScopedNamespace && item.namespace !== "artifact";
+  const lead = showNamespace ? item.namespace : "";
+  return [item.kind === "note" ? "Note" : lead, formatShortAge(item.updatedAt)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-function findActiveButtonIndex(
-  menu: HTMLElement,
-  items: readonly HTMLButtonElement[],
-): number {
-  const root = menu.getRootNode();
-  const active =
-    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-  return active instanceof HTMLButtonElement ? items.indexOf(active) : -1;
-}
-
-function stepSplitMenuFocus(
-  menu: HTMLElement,
-  target: "first" | "last" | -1 | 1,
-): void {
-  const items = Array.from(
-    menu.querySelectorAll<HTMLButtonElement>("button.cw-split-item"),
-  );
-  if (items.length === 0) return;
-  if (target === "first" || target === "last") {
-    (target === "first" ? items[0] : items.at(-1))?.focus();
-    return;
-  }
-  const cur = findActiveButtonIndex(menu, items);
-  let next: number;
-  if (cur < 0) next = target > 0 ? 0 : items.length - 1;
-  else next = (cur + target + items.length) % items.length;
-  items[next]?.focus();
-}
-
-function handleSplitMenuKeyDown(
-  ev: ReactKeyboardEvent<HTMLDivElement>,
+function handleVersionMenuKey(
+  ev: KeyboardEvent<HTMLDivElement>,
   onClose: () => void,
 ): void {
   if (ev.key === "Escape") {
-    ev.preventDefault();
-    ev.stopPropagation();
+    consumeKey(ev);
     onClose();
     return;
   }
-  if (ev.key === "Home" || ev.key === "End") {
-    ev.preventDefault();
-    ev.stopPropagation();
-    stepSplitMenuFocus(ev.currentTarget, ev.key === "Home" ? "first" : "last");
-    return;
-  }
-  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-    ev.preventDefault();
-    ev.stopPropagation();
-    stepSplitMenuFocus(ev.currentTarget, ev.key === "ArrowDown" ? 1 : -1);
-  }
+  const items = Array.from(
+    ev.currentTarget.querySelectorAll<HTMLButtonElement>(".cw-split-item"),
+  );
+  const focused = items.find((el) => el.matches(":focus")) ?? null;
+  const last = items.at(-1) ?? null;
+  const targets: Readonly<Record<string, HTMLButtonElement | null>> = {
+    Home: items[0] ?? null,
+    End: last,
+    ArrowDown: stepThrough(items, focused, 1),
+    ArrowUp: focused ? stepThrough(items, focused, -1) : last,
+  };
+  if (!(ev.key in targets)) return;
+  consumeKey(ev);
+  targets[ev.key]?.focus();
 }
 
-function formatVersionItemLabel(entry: PageVersionEntry): string {
-  if (entry.summary) return `v${entry.revision} · ${entry.summary}`;
-  return entry.isLatest ? `v${entry.revision} · Latest` : `v${entry.revision}`;
+function formatVersionLabel(entry: PageVersionEntry): string {
+  const detail = entry.summary || (entry.isLatest ? "Latest" : "");
+  return detail ? `v${entry.revision} · ${detail}` : `v${entry.revision}`;
 }
 
 function SplitOpenButton(props: {
   readonly versions: readonly PageVersionEntry[];
   readonly activeVersion: PageVersionEntry;
-  readonly onSelectVersion: (version: PageVersionEntry) => void;
-  readonly onReturnFocus?: () => void;
-  readonly onOpen: (version: PageVersionEntry) => void;
+  readonly onSelect: (version: PageVersionEntry) => void;
+  readonly onReturnFocus: () => void;
+  readonly onOpen: () => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const { onReturnFocus } = props;
+  const { versions, activeVersion, onReturnFocus } = props;
   const dismiss = useCallback(
-    (viaKeyboard = false) => {
+    (viaKeyboard: boolean): void => {
       setOpen(false);
-      if (viaKeyboard) onReturnFocus?.();
+      if (viaKeyboard) onReturnFocus();
     },
     [onReturnFocus],
   );
   useMenuDismiss(open, wrapRef, dismiss);
 
-  const { versions, activeVersion } = props;
-  const totalRevs = Math.max(versions.length, versions[0]?.revision ?? 1);
+  const total = Math.max(versions.length, versions[0]?.revision ?? 1);
   return (
     <div ref={wrapRef} className="cw-split-open">
-      <button
-        type="button"
-        className="cw-split-main"
-        onClick={() => props.onOpen(activeVersion)}
-      >
+      <button type="button" className="cw-split-main" onClick={props.onOpen}>
         <span>Open</span>
         <ArrowUpRight size={13} aria-hidden="true" />
       </button>
@@ -203,16 +120,16 @@ function SplitOpenButton(props: {
       <button
         type="button"
         className="cw-split-rev"
-        aria-label={`Choose version (v${activeVersion.revision} of ${totalRevs})`}
+        aria-label={`Choose version (v${activeVersion.revision} of ${total})`}
         aria-expanded={open}
         aria-haspopup="menu"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => setOpen(!open)}
       >
         <span>
           v{activeVersion.revision}
           <span className="cw-rev-of"> of </span>
           <span className="cw-rev-slash">/</span>
-          {totalRevs}
+          {total}
         </span>
         <ChevronDown size={12} className="cw-split-chev" aria-hidden="true" />
       </button>
@@ -222,10 +139,10 @@ function SplitOpenButton(props: {
           role="menu"
           tabIndex={-1}
           aria-label="Page versions"
-          onKeyDown={(ev) => handleSplitMenuKeyDown(ev, () => dismiss(true))}
+          onKeyDown={(ev) => handleVersionMenuKey(ev, () => dismiss(true))}
         >
           {versions.map((entry) => {
-            const isCur = entry.revision === activeVersion.revision;
+            const isActive = entry === activeVersion;
             const age = formatRelativeAge(entry.updatedAt);
             return (
               <button
@@ -233,15 +150,15 @@ function SplitOpenButton(props: {
                 type="button"
                 className="cw-split-item"
                 role="menuitemradio"
-                aria-checked={isCur}
-                data-selected={isCur ? "" : undefined}
+                aria-checked={isActive}
+                data-selected={isActive ? "" : undefined}
                 onClick={() => {
-                  props.onSelectVersion(entry);
                   setOpen(false);
+                  props.onSelect(entry);
                 }}
               >
                 <span className="cw-split-item-label">
-                  {formatVersionItemLabel(entry)}
+                  {formatVersionLabel(entry)}
                 </span>
                 {age && <span className="cw-split-item-age">{age}</span>}
               </button>
@@ -253,7 +170,9 @@ function SplitOpenButton(props: {
   );
 }
 
-function SolidOpenButton(props: { readonly onOpen: () => void }): ReactElement {
+export function SolidOpenButton(props: {
+  readonly onOpen: () => void;
+}): ReactElement {
   return (
     <button type="button" className="cw-open-solid" onClick={props.onOpen}>
       <span>Open</span>
@@ -262,127 +181,125 @@ function SolidOpenButton(props: { readonly onOpen: () => void }): ReactElement {
   );
 }
 
-function PageOpenControl(props: {
-  readonly item: WorkbenchPageItem;
-  readonly apiBase: string;
-  readonly revision: number;
-  readonly hasPrevious: boolean;
-  readonly selectedVersion: PageVersionEntry | null;
-  readonly onSelectVersion: (version: PageVersionEntry) => void;
-  readonly onReturnFocus?: () => void;
-  readonly onOpen: (href?: string) => void;
-}): ReactElement {
-  const { item } = props;
-  const targetBase = item.isCurrent
-    ? props.apiBase
-    : resolveTargetApiBase(props.apiBase, item.targetId);
-  const latestRev = Math.max(
-    item.isCurrent ? props.revision : 1,
-    item.revision ?? 1,
-  );
+interface ItemProps<T extends WorkbenchItem = WorkbenchItem> {
+  readonly item: T;
+}
+
+function PageOpenControl({ item }: ItemProps<WorkbenchPageItem>): ReactElement {
+  const { props: sheet, model, handlers } = useWorkbenchContext();
   const versions = usePageVersions({
     item,
-    targetBase,
-    latestRev,
-    hasPrevious: props.hasPrevious,
-    proxy: Boolean(item.hubHit?.document.tags.includes("proxy")),
+    targetBase: item.isCurrent
+      ? sheet.apiBase
+      : resolveTargetApiBase(sheet.apiBase, item.targetId),
+    latestRev: Math.max(item.isCurrent ? sheet.revision : 1, item.revision),
+    hasPrevious: sheet.hasPrevious,
+    proxy: item.hubHit?.document.tags.includes("proxy") ?? false,
   });
+  const chosen = model.active.pageVersion?.revision;
   const activeVersion =
-    (props.selectedVersion &&
-      versions.find((v) => v.revision === props.selectedVersion?.revision)) ??
-    versions[0];
-
-  if (versions.length > 1 && activeVersion) {
-    return (
-      <SplitOpenButton
-        versions={versions}
-        activeVersion={activeVersion}
-        onSelectVersion={props.onSelectVersion}
-        onReturnFocus={props.onReturnFocus}
-        onOpen={(version) => props.onOpen(version.href)}
-      />
-    );
+    versions.find((v) => v.revision === chosen) ?? versions[0];
+  if (versions.length <= 1 || !activeVersion) {
+    return <SolidOpenButton onOpen={() => handlers.openItem(item)} />;
   }
-  return <SolidOpenButton onOpen={() => props.onOpen()} />;
+  return (
+    <SplitOpenButton
+      versions={versions}
+      activeVersion={activeVersion}
+      onSelect={(version) => {
+        sheet.workbenchStore.patch({
+          selectedPageVersion: { itemKey: item.key, version },
+        });
+        handlers.focusSearchHome();
+      }}
+      onReturnFocus={handlers.focusSearchHome}
+      onOpen={() => handlers.openItem({ ...item, href: activeVersion.href })}
+    />
+  );
 }
 
-function SecondaryItemButton(props: {
-  readonly item: WorkbenchItem;
-  readonly onResolveThread: (item: WorkbenchThreadItem) => void;
-  readonly onDeleteNote?: (noteId: string) => void;
-}): ReactElement | null {
-  const { item } = props;
-  if (item.kind === "thread") {
-    const label = item.resolved ? "Reopen" : "Resolve";
-    return (
-      <button
-        type="button"
-        className="icon-btn cw-resolve"
-        aria-label={label}
-        data-tip={label}
-        onClick={() => props.onResolveThread(item)}
-      >
-        {item.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
-      </button>
-    );
-  }
-  if (item.kind === "note" && props.onDeleteNote) {
-    return (
-      <button
-        type="button"
-        className="icon-btn danger cw-delete"
-        aria-label="Delete"
-        data-tip="Delete"
-        onClick={() => props.onDeleteNote?.(item.note.id)}
-      >
-        <Trash2 size={14} />
-      </button>
-    );
-  }
-  return null;
-}
-
-function PinButton(props: {
-  readonly docId: string;
-  readonly isPinned: boolean;
-  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
+function IconAction(props: {
+  readonly label: string;
+  readonly className: string;
+  readonly pressed?: boolean;
+  readonly icon: ReactElement;
+  readonly onClick: () => void;
 }): ReactElement {
-  const label = props.isPinned ? "Unpin" : "Pin";
+  const { label, pressed } = props;
   return (
     <button
       type="button"
-      className="icon-btn cw-pin-btn"
-      aria-pressed={props.isPinned}
+      className={`icon-btn ${props.className}`}
+      aria-pressed={pressed}
       aria-label={label}
       data-tip={label}
-      data-pinned={props.isPinned ? "" : undefined}
-      onClick={() => props.onTogglePin(props.docId, props.isPinned)}
+      data-pinned={pressed ? "" : undefined}
+      onClick={props.onClick}
     >
-      <Pin size={14} />
+      {props.icon}
     </button>
   );
 }
 
-export function WorkbenchPaneHeader(props: {
-  readonly item: WorkbenchItem;
-  readonly scopedNamespace: string | null;
-  readonly apiBase: string;
-  readonly revision: number;
-  readonly hasPrevious: boolean;
-  readonly selectedVersion: PageVersionEntry | null;
-  readonly onSelectVersion: (version: PageVersionEntry) => void;
-  readonly onReturnFocus?: () => void;
-  readonly onOpenItem: (item: WorkbenchItem) => void;
-  readonly onResolveThread: (item: WorkbenchThreadItem) => void;
-  readonly onDeleteNote?: (noteId: string) => void;
-  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
-}): ReactElement {
-  const { item } = props;
-  const canOpen =
-    item.kind !== "thread" || item.canLocateOnPage || item.sourceHref !== null;
-  const pinDocId = getWorkbenchItemPinDocId(item);
-  const isPinned = isWorkbenchItemPinned(item);
+function ItemActions({ item }: ItemProps): ReactElement {
+  const { props: sheet, model, handlers } = useWorkbenchContext();
+  const { isPinned } = item;
+  const { onDeleteNote } = sheet;
+  return (
+    <>
+      <IconAction
+        label={isPinned ? "Unpin" : "Pin"}
+        className="cw-pin-btn"
+        pressed={isPinned}
+        icon={<Pin size={14} />}
+        onClick={() =>
+          model.client.togglePinByDocId(
+            item.kind === "page" ? item.docId : item.key,
+            isPinned,
+          )
+        }
+      />
+      {item.kind === "thread" && (
+        <IconAction
+          label={item.resolved ? "Reopen" : "Resolve"}
+          className="cw-resolve"
+          icon={item.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
+          onClick={() => handlers.resolveThread(item)}
+        />
+      )}
+      {item.kind === "note" && onDeleteNote && (
+        <IconAction
+          label="Delete"
+          className="danger cw-delete"
+          icon={<Trash2 size={14} />}
+          onClick={() => {
+            onDeleteNote(item.note.id);
+            handlers.focusSearchHome();
+          }}
+        />
+      )}
+    </>
+  );
+}
 
+function ItemOpenControl({ item }: ItemProps): ReactElement | null {
+  const { handlers } = useWorkbenchContext();
+  if (item.kind === "page") {
+    return <PageOpenControl key={item.key} item={item} />;
+  }
+  const isAnswerOnly =
+    item.kind === "thread" &&
+    item.sourceHref === null &&
+    (item.isExternal || !item.isOnCurrentRoute);
+  return isAnswerOnly ? null : (
+    <SolidOpenButton onOpen={() => handlers.openItem(item)} />
+  );
+}
+
+export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
+  const { data, active } = useWorkbenchContext().model;
+  const { activeNamespace } = data.parsedQuery;
+  const meta = formatItemMeta(item, activeNamespace, active.pageVersion);
   return (
     <div className="cw-pane-bar">
       {item.kind === "thread" && item.resolved && (
@@ -391,42 +308,10 @@ export function WorkbenchPaneHeader(props: {
           Resolved
         </span>
       )}
-      <PaneMetaBar
-        item={item}
-        scopedNamespace={props.scopedNamespace}
-        updatedAtOverride={props.selectedVersion?.updatedAt}
-      />
+      {meta && <p className="cw-meta">{meta}</p>}
       <div className="cw-open">
-        {pinDocId && (
-          <PinButton
-            docId={pinDocId}
-            isPinned={isPinned}
-            onTogglePin={props.onTogglePin}
-          />
-        )}
-        <SecondaryItemButton
-          item={item}
-          onResolveThread={props.onResolveThread}
-          onDeleteNote={props.onDeleteNote}
-        />
-        {canOpen &&
-          (item.kind === "page" && props.apiBase ? (
-            <PageOpenControl
-              key={item.key}
-              item={item}
-              apiBase={props.apiBase}
-              revision={props.revision}
-              hasPrevious={props.hasPrevious}
-              selectedVersion={props.selectedVersion}
-              onSelectVersion={props.onSelectVersion}
-              onReturnFocus={props.onReturnFocus}
-              onOpen={(href) =>
-                props.onOpenItem(href ? { ...item, href } : item)
-              }
-            />
-          ) : (
-            <SolidOpenButton onOpen={() => props.onOpenItem(item)} />
-          ))}
+        <ItemActions item={item} />
+        <ItemOpenControl item={item} />
       </div>
     </div>
   );
