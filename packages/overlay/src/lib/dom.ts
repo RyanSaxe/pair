@@ -1,13 +1,22 @@
 /**
  * Shared DOM foundation utilities: overlay host exclusion, window-capture
- * isolation guard, HTTP-safe clipboard copy, permanent non-shifting item
- * numbering, plain-click detection, and sticky-header visibility geometry.
+ * isolation guard, plain-click detection, ancestor walks, scroll containers,
+ * box chrome, and sticky-header visibility geometry.
  */
-import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import { readLayoutViewportSize } from "../viewport.ts";
+
+export { copyTextSafely } from "./clipboard.ts";
+export { computeItemNumbers } from "./itemNumbers.ts";
 
 export const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const STICKY_POSITIONS = new Set(["sticky", "fixed"]);
+
+/** `"true"` or absent, for data and ARIA attributes. */
+export const flagAttr = (on: boolean | undefined): "true" | undefined =>
+  on ? "true" : undefined;
+
+export const collapseSpace = (text: string): string =>
+  text.trim().replaceAll(/\s+/g, " ");
 
 export function isPlainPrimaryClick(event: MouseEvent): boolean {
   return (
@@ -149,167 +158,80 @@ export function ensureWindowGuard(hostId: string): PairOverlayGuard {
   return guard;
 }
 
-// ── HTTP-safe clipboard copy ──
+// ── Ancestor walks, scroll containers, & box chrome ──
 
-const OFFSCREEN_COPY_CSS =
-  "position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;opacity:0.01;font-size:16px;user-select:text;";
+const SCROLLABLE_VALUES = new Set(["auto", "scroll", "overlay"]);
 
-function runExecCopy(text: string): boolean {
-  let intercepted = false;
-  const onCopy = (event: ClipboardEvent): void => {
-    if (!event.clipboardData) return;
-    event.clipboardData.setData("text/plain", text);
-    event.preventDefault();
-    intercepted = true;
-  };
-  document.addEventListener("copy", onCopy, true);
-  try {
-    return document.execCommand("copy") || intercepted;
-  } finally {
-    document.removeEventListener("copy", onCopy, true);
+export const isDocumentEdge = (el: Element | null): boolean =>
+  !el || el === document.body || el === document.documentElement;
+
+/** Yields `start` and its ancestors, stopping before `<body>`. */
+export function* pageAncestors(start: Element | null): Generator<Element> {
+  for (let cur = start; cur && !isDocumentEdge(cur); cur = cur.parentElement) {
+    yield cur;
   }
 }
 
-function buildCopyElement(
-  text: string,
-  mode: "ios" | "textarea" | "span",
-): HTMLElement {
-  const el = document.createElement(mode === "span" ? "span" : "textarea");
-  el.style.cssText =
-    mode === "span"
-      ? `${OFFSCREEN_COPY_CSS}white-space:pre;`
-      : OFFSCREEN_COPY_CSS;
-  if (el instanceof HTMLTextAreaElement) {
-    el.value = text;
-    if (mode === "ios") {
-      el.textContent = text;
-      el.setAttribute("readonly", "");
-      el.contentEditable = "true";
-    }
-  } else {
-    el.textContent = text;
-    el.contentEditable = "true";
-  }
-  return el;
-}
+export const hasScrollableOverflow = (cs: CSSStyleDeclaration): boolean =>
+  SCROLLABLE_VALUES.has(cs.overflowY) || SCROLLABLE_VALUES.has(cs.overflowX);
 
-function copyViaOffscreen(
-  text: string,
-  container: ParentNode,
-  mode: "ios" | "textarea" | "span",
-): boolean {
-  const el = buildCopyElement(text, mode);
-  container.append(el);
-  const sel = mode === "textarea" ? null : window.getSelection();
-  try {
-    if (el instanceof HTMLTextAreaElement) el.focus({ preventScroll: true });
-    if (sel) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
-    if (el instanceof HTMLTextAreaElement) {
-      if (mode === "textarea") el.select();
-      el.setSelectionRange(0, text.length);
-    }
-    return runExecCopy(text);
-  } catch {
-    return false;
-  } finally {
-    sel?.removeAllRanges();
-    el.remove();
-  }
-}
-
-function execCommandCopy(text: string): boolean {
-  if (typeof document === "undefined" || !document.body) return false;
-  const prev = document.activeElement;
-  const shadow = prev instanceof HTMLElement ? prev.shadowRoot : null;
-  const ok =
-    copyViaOffscreen(text, document.body, "ios") ||
-    copyViaOffscreen(text, document.body, "textarea") ||
-    (shadow !== null && copyViaOffscreen(text, shadow, "textarea")) ||
-    copyViaOffscreen(text, document.body, "span");
-  if (prev instanceof HTMLElement && prev.isConnected) {
-    prev.focus({ preventScroll: true });
-  }
-  return ok;
-}
-
-export async function copyTextSafely(text: string): Promise<boolean> {
-  if (!text) return false;
-  if (
-    typeof window !== "undefined" &&
-    window.isSecureContext &&
-    typeof navigator !== "undefined" &&
-    typeof navigator.clipboard?.writeText === "function"
-  ) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback
-    }
-  }
-  return execCommandCopy(text);
-}
-
-// ── Permanent non-shifting item numbering ──
-
-const fallbackByArtifact = new Map<string, Map<string, number>>();
-
-function isPositiveInt(val: number | undefined): val is number {
-  return typeof val === "number" && Number.isInteger(val) && val > 0;
-}
-
-export function computeItemNumbers(
-  notes: readonly Note[],
-  threads: readonly Thread[],
-  artifactId = "",
-): ReadonlyMap<string, number> {
-  let cache: Map<string, number> | null = null;
-  if (artifactId) {
-    cache = fallbackByArtifact.get(artifactId) ?? new Map();
-    fallbackByArtifact.set(artifactId, cache);
-  }
-  const items = [...notes, ...threads].map((it, order) => ({
-    id: it.id,
-    seq: it.seq,
-    createdAt: it.createdAt,
-    order,
-  }));
-  const numbers = new Map<string, number>();
-  const used = new Set<number>();
-  for (const it of items) {
-    if (isPositiveInt(it.seq)) {
-      numbers.set(it.id, it.seq);
-      used.add(it.seq);
-      cache?.set(it.id, it.seq);
-    }
-  }
-  const remaining = items.filter((it) => {
-    if (numbers.has(it.id)) return false;
-    const prev = cache?.get(it.id);
-    if (prev !== undefined && !used.has(prev)) {
-      numbers.set(it.id, prev);
-      used.add(prev);
-      return false;
-    }
-    return true;
-  });
-  remaining.sort(
-    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.order - b.order,
+function isScrollableElement(el: Element, axis: "y" | "any"): boolean {
+  const cs = window.getComputedStyle(el);
+  return (
+    (SCROLLABLE_VALUES.has(cs.overflowY) &&
+      el.scrollHeight > el.clientHeight + 1) ||
+    (axis === "any" &&
+      SCROLLABLE_VALUES.has(cs.overflowX) &&
+      el.scrollWidth > el.clientWidth + 1)
   );
-  let next = 1;
-  for (const it of remaining) {
-    while (used.has(next)) next += 1;
-    used.add(next);
-    numbers.set(it.id, next);
-    cache?.set(it.id, next);
-    next += 1;
+}
+
+/** Nearest element at or above `start` that scrolls, excluding `<body>`. */
+export function findScrollableAncestor(
+  start: Element | null,
+  axis: "y" | "any" = "any",
+): Element | null {
+  for (const el of pageAncestors(start)) {
+    if (isScrollableElement(el, axis)) return el;
   }
-  return numbers;
+  return null;
+}
+
+function isBodyScrollContainer(): boolean {
+  if (
+    document.scrollingElement === document.body ||
+    !isScrollableElement(document.body, "any")
+  ) {
+    return false;
+  }
+  const root = window.getComputedStyle(document.documentElement);
+  return root.overflowY !== "visible" || root.overflowX !== "visible";
+}
+
+/** Like `findScrollableAncestor`, but `<body>` counts when it scrolls itself. */
+export const findScrollContainer = (start: Element | null): Element | null =>
+  findScrollableAncestor(start) ??
+  (start && isBodyScrollContainer() ? document.body : null);
+
+/** Alpha of a computed CSS color, from 0 (transparent or unset) to 1. */
+export function colorAlpha(color: string): number {
+  const css = color.trim().toLowerCase();
+  if (!css || css === "transparent") return 0;
+  const alpha = /(?:^rgba\([^)]*,|\/)\s*([0-9.]+)(%?)\s*\)$/.exec(css);
+  if (!alpha) return 1;
+  return Number.parseFloat(alpha[1] ?? "1") / (alpha[2] ? 100 : 1);
+}
+
+export function hasVisibleBoxChrome(cs: CSSStyleDeclaration): boolean {
+  return (
+    colorAlpha(cs.backgroundColor) > 0 ||
+    [
+      cs.borderTopWidth,
+      cs.borderRightWidth,
+      cs.borderBottomWidth,
+      cs.borderLeftWidth,
+    ].some((width) => Number.parseFloat(width) >= 1)
+  );
 }
 
 // ── Visibility & top sticky/fixed bar geometry ──
@@ -341,11 +263,7 @@ export function isElementVisible(el: Element): boolean {
 }
 
 export function findStickyOrFixedAncestor(el: Element | null): Element | null {
-  for (
-    let cur: Element | null = el;
-    cur && cur !== document.body && cur !== document.documentElement;
-    cur = cur.parentElement
-  ) {
+  for (const cur of pageAncestors(el)) {
     if (STICKY_POSITIONS.has(window.getComputedStyle(cur).position)) return cur;
   }
   return null;
@@ -362,13 +280,7 @@ function fitsTopBar(r: DOMRect, vw: number, vh: number): boolean {
 }
 
 function isTopStickyBar(el: Element, vw: number, vh: number): DOMRect | null {
-  if (
-    el === document.body ||
-    el === document.documentElement ||
-    el.id === OVERLAY_HOST_ID
-  ) {
-    return null;
-  }
+  if (isDocumentEdge(el) || el.id === OVERLAY_HOST_ID) return null;
   const cs = window.getComputedStyle(el);
   if (
     !STICKY_POSITIONS.has(cs.position) ||

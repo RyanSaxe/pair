@@ -6,57 +6,54 @@
 import type { ReactElement } from "react";
 import { useMemo, useRef } from "react";
 import { ChevronDown, Minus } from "lucide-react";
-import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import {
   useConsoleLifecycle,
   useShownConsole,
   useSyncStatusClearanceVars,
 } from "../hooks/useConsoleLifecycle.ts";
+import { flagAttr } from "../lib/dom.ts";
 import {
   readActiveStatusSlot,
   readActiveStatusVisibility,
   type ActivityBarMode,
 } from "../state/overlayPrefs.ts";
+import { useReducerStore } from "../state/reducerStore.ts";
 import { useOverlayStore } from "../store/overlayStore.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
-import type { WakeRetryRequest } from "../transport.ts";
 import { useVisualViewport } from "../viewport.ts";
 import {
   deriveConsoleModel,
-  hasInlineChips,
   resolveRunAction,
   resolveStatusSlotAttrs,
   resolveUnsuppressedStatus,
-  useConsoleStore,
+  type ConsoleState,
   type ConsoleStore,
 } from "./consoleMachine.ts";
 import {
-  ConsoleShelves,
   CopyFallbackPanel,
+  DrainRail,
   FoldShelf,
-  RunDrawer,
+  hasInlineChips,
+  readPillLabel,
   StatusActionButtons,
   StatusPips,
   type ConsoleItemActions,
-} from "./RunDrawer.tsx";
-import type {
-  CalmRunSummary,
-  StatusPillAction,
-  StatusPillModel,
-} from "./statusModel.ts";
+} from "./consoleParts.tsx";
+import { ConsoleShelves } from "./ConsoleShelves.tsx";
+import { RunDrawer } from "./RunDrawer.tsx";
+import type { CalmRunSummary } from "./statusRuns.ts";
+import type { StatusPillModel } from "./statusTypes.ts";
 
-export interface TopEdgeConsoleProps {
+interface TopEdgeConsoleProps extends Omit<
+  ConsoleItemActions,
+  "onCopyFallback"
+> {
   readonly consoleStore: ConsoleStore;
   readonly status: StatusPillModel | null;
   readonly idleStatus?: StatusPillModel | null;
   readonly pastRevision?: PastRevisionConsoleInfo | null;
   readonly hidden?: boolean;
-  readonly onStatusAction: (action: StatusPillAction) => void;
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
 }
 
@@ -64,11 +61,10 @@ function PrimaryLabel(props: {
   readonly status: StatusPillModel;
 }): ReactElement {
   const { status } = props;
-  const title = status.calmLabel ?? status.shortText ?? status.text;
-  const meta = status.calmLabel ? status.elapsedText : undefined;
+  const { label, meta } = readPillLabel(status);
   return (
     <span className="tec-label-wrap">
-      <span className="tec-title">{title}</span>
+      <span className="tec-title">{label}</span>
       {meta && (
         <span
           className="tec-meta"
@@ -86,31 +82,21 @@ function ConsoleHairline(props: {
   readonly activityBar: ActivityBarMode;
 }): ReactElement {
   const { status, activityBar } = props;
-  const draining = Boolean(status.drainDurationMs);
+  if (status.drainDurationMs) {
+    return <DrainRail item={status} />;
+  }
   const active =
-    draining ||
-    (activityBar !== "off" && (status.busy || status.tone === "danger"));
-  const railClass = draining
-    ? "tec-rail is-draining is-active"
-    : "tec-rail" + (active ? " is-active" : "");
-  let fillClass = "tec-fill";
-  if (draining) fillClass = "tec-fill is-draining";
-  else if (status.busy) fillClass = `tec-fill is-busy is-${activityBar}`;
+    activityBar !== "off" && (status.busy || status.tone === "danger");
   return (
-    <div className={railClass} aria-hidden="true">
+    <div
+      className={active ? "tec-rail is-active" : "tec-rail"}
+      aria-hidden="true"
+    >
       <div
-        key={
-          draining
-            ? `${status.tone}:${status.text}:${status.drainDurationMs}`
-            : undefined
+        className={
+          status.busy ? `tec-fill is-busy is-${activityBar}` : "tec-fill"
         }
-        className={fillClass}
         data-tone={status.tone}
-        style={
-          draining
-            ? { animationDuration: `${status.drainDurationMs}ms` }
-            : undefined
-        }
       />
     </div>
   );
@@ -120,7 +106,7 @@ function primaryRowKey(status: StatusPillModel): string {
   return [
     status.tone,
     status.busy ? "1" : "0",
-    status.calmLabel ?? status.shortText ?? status.text,
+    readPillLabel(status).label,
     status.action?.kind ?? "",
     status.dismissKey ?? "",
   ].join("|");
@@ -137,6 +123,12 @@ function PrimaryRow(props: {
 }): ReactElement {
   const { status, hasDrawer, drawerOpen, retractable } = props;
   const showSep = hasInlineChips(status) && (hasDrawer || retractable);
+  const label = (
+    <>
+      <StatusPips busy={status.busy} tone={status.tone} />
+      <PrimaryLabel status={status} />
+    </>
+  );
   return (
     <div
       key={primaryRowKey(status)}
@@ -150,14 +142,10 @@ function PrimaryRow(props: {
           aria-expanded={drawerOpen}
           onClick={props.onToggleDrawer}
         >
-          <StatusPips busy={status.busy} tone={status.tone} />
-          <PrimaryLabel status={status} />
+          {label}
         </button>
       ) : (
-        <div className="tec-left">
-          <StatusPips busy={status.busy} tone={status.tone} />
-          <PrimaryLabel status={status} />
-        </div>
+        <div className="tec-left">{label}</div>
       )}
       <div className="tec-actions">
         <StatusActionButtons item={status} actions={props.actions} />
@@ -196,9 +184,7 @@ function ConsoleTuckedContent(props: {
   readonly edge: "top" | "bottom";
   readonly onExpand: () => void;
 }): ReactElement {
-  const label =
-    props.status.calmLabel ?? props.status.shortText ?? props.status.text;
-  const meta = props.status.calmLabel ? props.status.elapsedText : undefined;
+  const { label, meta } = readPillLabel(props.status);
   return (
     <button
       type="button"
@@ -231,7 +217,7 @@ function ConsoleTuckedContent(props: {
 
 function ConsoleExpandedBody(props: {
   readonly model: ReturnType<typeof deriveConsoleModel>;
-  readonly state: ReturnType<typeof useConsoleStore>;
+  readonly state: ConsoleState;
   readonly consoleStore: ConsoleStore;
   readonly openThreadId: string | null;
   readonly staleRunMinutes: number;
@@ -311,9 +297,6 @@ function ConsoleExpandedBody(props: {
   );
 }
 
-const flag = (v: boolean | undefined): "true" | undefined =>
-  v ? "true" : undefined;
-
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -322,7 +305,7 @@ export function TopEdgeConsole(
   const hidden = Boolean(props.hidden);
 
   const overlay = useOverlayStore();
-  const state = useConsoleStore(consoleStore);
+  const state = useReducerStore(consoleStore);
   const prefs = useOverlayPrefsLive();
   const vp = useVisualViewport();
 
@@ -391,7 +374,7 @@ export function TopEdgeConsole(
       data-pair-ignore="1"
       data-edge={edge}
       data-align={align}
-      aria-hidden={flag(!visible)}
+      aria-hidden={flagAttr(!visible)}
       inert={!visible}
     >
       <output
@@ -401,8 +384,8 @@ export function TopEdgeConsole(
         data-tone={model.shellTone}
         data-edge={edge}
         data-activity-bar={prefs.activityBar}
-        data-busy={flag(model.primary?.busy)}
-        data-idle={flag(model.primary?.idle)}
+        data-busy={flagAttr(model.primary?.busy)}
+        data-idle={flagAttr(model.primary?.idle)}
       >
         {tuckedPrimary ? (
           <ConsoleTuckedContent

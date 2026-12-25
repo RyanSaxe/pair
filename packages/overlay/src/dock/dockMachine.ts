@@ -16,20 +16,32 @@ import {
   toggleDockSlotEdge,
   type LayoutBucket,
 } from "../state/overlayPrefs.ts";
+import {
+  createReducerStore,
+  useReducerStore,
+  type ActionHandlers,
+  type ActionOf,
+  type ReducerStore,
+} from "../state/reducerStore.ts";
 import { readStorageJson, writeStorageJson } from "../state/storage.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
-  frameSeamEdgeToSlot,
   nextSettledExpandedSizes,
+  sameSize,
+  type SettledExpandedSizes,
+} from "./dockGeometry.ts";
+import {
   resolveEffectiveDockSlot,
   type DockCoord,
   type DockOrientation,
   type DockSize,
   type DockSlot,
+} from "./dockSlots.ts";
+import {
+  frameSeamEdgeToSlot,
   type FrameSeamEdge,
   type FrameSeamSnapshot,
-  type SettledExpandedSizes,
-} from "./dockGeometry.ts";
+} from "./frameSeam.ts";
 
 export interface DockDragSession {
   readonly active: boolean;
@@ -54,44 +66,30 @@ export interface DockState {
   readonly settledSizes: SettledExpandedSizes;
 }
 
-export type DockAction =
-  | { readonly type: "toggle_folded" }
-  | { readonly type: "set_folded"; readonly folded: boolean }
-  | {
-      readonly type: "finish_fold_anim";
-      readonly orientation: DockOrientation;
-      readonly compact: boolean;
-    }
-  | { readonly type: "clear_tip_suppress" }
-  | { readonly type: "mount_settled" }
-  | {
-      readonly type: "drag_move";
-      readonly offset: DockCoord;
-      readonly previewSlot: DockSlot | null;
-      readonly previewSeamEdge: FrameSeamEdge | null;
-    }
-  | { readonly type: "drag_end" }
-  | { readonly type: "toggle_overflow" }
-  | { readonly type: "close_overflow" }
-  | { readonly type: "set_peeking"; readonly peeking: boolean }
-  | { readonly type: "set_popup_overlap"; readonly overlap: boolean }
-  | {
-      readonly type: "seam_snapshot";
-      readonly snapshot: FrameSeamSnapshot | null;
-      readonly attachedEdge: FrameSeamEdge | null;
-    }
-  | {
-      readonly type: "dock_measured";
-      readonly size: DockSize;
-      readonly orientation: DockOrientation;
-      readonly compact: boolean;
-    };
-
-export interface DockStore {
-  readonly getState: () => DockState;
-  readonly dispatch: (action: DockAction) => void;
-  readonly subscribe: (listener: () => void) => () => void;
+interface DockMode {
+  readonly orientation: DockOrientation;
+  readonly compact: boolean;
 }
+
+interface DockActions {
+  readonly toggle_folded: object;
+  readonly finish_fold_anim: DockMode;
+  readonly clear_tip_suppress: object;
+  readonly mount_settled: object;
+  readonly drag_move: Omit<DockDragSession, "active">;
+  readonly drag_end: object;
+  readonly toggle_overflow: object;
+  readonly close_overflow: object;
+  readonly set_peeking: { readonly peeking: boolean };
+  readonly set_popup_overlap: { readonly overlap: boolean };
+  readonly seam_snapshot: {
+    readonly snapshot: FrameSeamSnapshot | null;
+    readonly attachedEdge: FrameSeamEdge | null;
+  };
+  readonly dock_measured: DockMode & { readonly size: DockSize };
+}
+
+export type DockStore = ReducerStore<DockState, ActionOf<DockActions>>;
 
 const IDLE_DRAG: DockDragSession = {
   active: false,
@@ -113,7 +111,7 @@ const SNAPSHOT_KEYS = [
   "surfaceBorder",
 ] as const;
 
-export function sameFrameSeamSnapshot(
+function sameFrameSeamSnapshot(
   a: FrameSeamSnapshot | null,
   b: FrameSeamSnapshot | null,
 ): boolean {
@@ -145,166 +143,87 @@ export function createInitialDockState(
   };
 }
 
-function reduceFolded(state: DockState, folded: boolean): DockState {
-  if (state.folded === folded) return state;
-  return {
+/** Sets one field, keeping the same state object when nothing changes. */
+function setField<K extends keyof DockState>(
+  state: DockState,
+  key: K,
+  value: DockState[K],
+): DockState {
+  return state[key] === value ? state : { ...state, [key]: value };
+}
+
+function settleSizes(
+  state: DockState,
+  mode: DockMode,
+  measured: DockSize,
+): SettledExpandedSizes {
+  const { folded, animatingFold, settledSizes } = state;
+  return nextSettledExpandedSizes(
+    settledSizes,
+    { ...mode, folded, animatingFold },
+    measured,
+  );
+}
+
+const HANDLERS: ActionHandlers<DockState, DockActions> = {
+  toggle_folded: (state) => ({
     ...state,
-    folded,
+    folded: !state.folded,
     animatingFold: true,
     suppressTips: true,
     overflowOpen: false,
     foldSeq: state.foldSeq + 1,
-  };
-}
-
-function reduceMeasured(
-  state: DockState,
-  action: Extract<DockAction, { readonly type: "dock_measured" }>,
-): DockState {
-  const nextSettled = nextSettledExpandedSizes(
-    state.settledSizes,
-    {
-      orientation: action.orientation,
-      folded: state.folded,
-      animatingFold: state.animatingFold,
-      compact: action.compact,
-    },
-    action.size,
-  );
-  const sameSize =
-    state.measuredSize?.w === action.size.w &&
-    state.measuredSize.h === action.size.h;
-  if (sameSize && nextSettled === null) return state;
-  return {
+  }),
+  finish_fold_anim: (state, mode) => {
+    if (!state.animatingFold) return state;
+    const next = { ...state, animatingFold: false };
+    return next.measuredSize
+      ? { ...next, settledSizes: settleSizes(next, mode, next.measuredSize) }
+      : next;
+  },
+  clear_tip_suppress: (state) => setField(state, "suppressTips", false),
+  mount_settled: (state) => setField(state, "still", false),
+  drag_move: (state, { offset, previewSlot, previewSeamEdge }) => ({
     ...state,
-    measuredSize: action.size,
-    settledSizes: nextSettled ?? state.settledSizes,
-  };
-}
-
-function finishFoldAnim(
-  state: DockState,
-  action: Extract<DockAction, { readonly type: "finish_fold_anim" }>,
-): DockState {
-  if (!state.animatingFold) return state;
-  const nextSettled = state.measuredSize
-    ? nextSettledExpandedSizes(
-        state.settledSizes,
-        {
-          orientation: action.orientation,
-          folded: state.folded,
-          animatingFold: false,
-          compact: action.compact,
-        },
-        state.measuredSize,
-      )
-    : null;
-  return {
-    ...state,
-    animatingFold: false,
-    settledSizes: nextSettled ?? state.settledSizes,
-  };
-}
-
-function reduceMotionAction(
-  state: DockState,
-  action: DockAction,
-): DockState | null {
-  if (action.type === "toggle_folded") {
-    return reduceFolded(state, !state.folded);
-  }
-  if (action.type === "set_folded") return reduceFolded(state, action.folded);
-  if (action.type === "finish_fold_anim") return finishFoldAnim(state, action);
-  if (action.type === "clear_tip_suppress") {
-    return state.suppressTips ? { ...state, suppressTips: false } : state;
-  }
-  if (action.type === "mount_settled") {
-    return state.still ? { ...state, still: false } : state;
-  }
-  return null;
-}
-
-function reduceSessionAction(
-  state: DockState,
-  action: DockAction,
-): DockState | null {
-  if (action.type === "drag_move") {
-    return {
-      ...state,
-      overflowOpen: false,
-      drag: {
-        active: true,
-        offset: action.offset,
-        previewSlot: action.previewSlot,
-        previewSeamEdge: action.previewSeamEdge,
-      },
-    };
-  }
-  if (action.type === "drag_end") {
-    return state.drag === IDLE_DRAG ? state : { ...state, drag: IDLE_DRAG };
-  }
-  if (action.type === "seam_snapshot") {
-    if (
-      sameFrameSeamSnapshot(state.seamSnapshot, action.snapshot) &&
-      state.attachedSeamEdge === action.attachedEdge
-    ) {
+    overflowOpen: false,
+    drag: { active: true, offset, previewSlot, previewSeamEdge },
+  }),
+  drag_end: (state) => setField(state, "drag", IDLE_DRAG),
+  toggle_overflow: (state) =>
+    setField(
+      state,
+      "overflowOpen",
+      !state.folded && !state.drag.active && !state.overflowOpen,
+    ),
+  close_overflow: (state) => setField(state, "overflowOpen", false),
+  set_peeking: (state, { peeking }) => setField(state, "peeking", peeking),
+  set_popup_overlap: (state, { overlap }) =>
+    setField(state, "popupOverlap", overlap),
+  seam_snapshot: (state, { snapshot, attachedEdge }) => {
+    const sameEdge = state.attachedSeamEdge === attachedEdge;
+    if (sameEdge && sameFrameSeamSnapshot(state.seamSnapshot, snapshot)) {
       return state;
     }
     return {
       ...state,
-      seamSnapshot: action.snapshot,
-      attachedSeamEdge: action.attachedEdge,
-      overflowOpen:
-        state.attachedSeamEdge === action.attachedEdge
-          ? state.overflowOpen
-          : false,
+      seamSnapshot: snapshot,
+      attachedSeamEdge: attachedEdge,
+      overflowOpen: sameEdge && state.overflowOpen,
     };
-  }
-  if (action.type === "dock_measured") return reduceMeasured(state, action);
-  return null;
-}
+  },
+  dock_measured: (state, { size, orientation, compact }) => {
+    const settledSizes = settleSizes(state, { orientation, compact }, size);
+    return sameSize(state.measuredSize, size) &&
+      settledSizes === state.settledSizes
+      ? state
+      : { ...state, measuredSize: size, settledSizes };
+  },
+};
 
-function reduceOverflowAction(
+export const reduceDockState = <K extends keyof DockActions>(
   state: DockState,
-  action: DockAction,
-): DockState | null {
-  if (action.type === "toggle_overflow") {
-    const nextOpen = !state.folded && !state.drag.active && !state.overflowOpen;
-    return state.overflowOpen === nextOpen
-      ? state
-      : { ...state, overflowOpen: nextOpen };
-  }
-  if (action.type === "close_overflow") {
-    return state.overflowOpen ? { ...state, overflowOpen: false } : state;
-  }
-  return null;
-}
-
-function reduceUiAction(state: DockState, action: DockAction): DockState {
-  if (action.type === "set_peeking") {
-    return state.peeking === action.peeking
-      ? state
-      : { ...state, peeking: action.peeking };
-  }
-  if (action.type === "set_popup_overlap") {
-    return state.popupOverlap === action.overlap
-      ? state
-      : { ...state, popupOverlap: action.overlap };
-  }
-  return state;
-}
-
-export function reduceDockState(
-  state: DockState,
-  action: DockAction,
-): DockState {
-  return (
-    reduceMotionAction(state, action) ??
-    reduceSessionAction(state, action) ??
-    reduceOverflowAction(state, action) ??
-    reduceUiAction(state, action)
-  );
-}
+  action: ActionOf<DockActions, K>,
+): DockState => HANDLERS[action.type](state, action);
 
 function readStoredFolded(artifactId: string): boolean {
   const parsed = readStorageJson("local", `pair-mcp:dock:${artifactId}`);
@@ -313,33 +232,19 @@ function readStoredFolded(artifactId: string): boolean {
     : false;
 }
 
-export function createDockStore(artifactId: string): DockStore {
-  let state = createInitialDockState({ folded: readStoredFolded(artifactId) });
-  const listeners = new Set<() => void>();
-  return {
-    getState: () => state,
-    dispatch(action: DockAction): void {
-      const next = reduceDockState(state, action);
-      if (next === state) return;
-      if (next.folded !== state.folded) {
-        writeStorageJson("local", `pair-mcp:dock:${artifactId}`, {
-          folded: next.folded,
-        });
-      }
-      state = next;
-      for (const listener of listeners) listener();
+export const createDockStore = (artifactId: string): DockStore =>
+  createReducerStore(
+    createInitialDockState({ folded: readStoredFolded(artifactId) }),
+    reduceDockState,
+    (next, prev) => {
+      if (next.folded === prev.folded) return;
+      writeStorageJson("local", `pair-mcp:dock:${artifactId}`, {
+        folded: next.folded,
+      });
     },
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
+  );
 
-export const useDockStore = (store: DockStore): DockState =>
-  useSyncExternalStore(store.subscribe, store.getState, store.getState);
+export const useDockStore: (store: DockStore) => DockState = useReducerStore;
 
 export const useOverlayPrefsLive = () =>
   useSyncExternalStore(

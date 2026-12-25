@@ -6,8 +6,14 @@
  * `env(safe-area-inset-*)`, using ONE shared observer subscription.
  */
 import { useSyncExternalStore } from "react";
-import { OVERLAY_HOST_ID } from "../lib/dom.ts";
+import {
+  hasScrollableOverflow,
+  isDocumentEdge,
+  OVERLAY_HOST_ID,
+  pageAncestors,
+} from "../lib/dom.ts";
 import { subscribeHostMutations } from "../lib/hostObserver.ts";
+import { createListenerSet } from "../state/reducerStore.ts";
 import {
   readLayoutViewportSize,
   readSafeInsets,
@@ -21,19 +27,11 @@ interface VpSize {
   readonly height: number;
 }
 
-const SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
 const LOCKED = new Set(["hidden", "clip"]);
 
 function isInsideScrollablePane(el: Element): boolean {
-  for (
-    let cur = el.parentElement;
-    cur && cur !== document.body && cur !== document.documentElement;
-    cur = cur.parentElement
-  ) {
-    const cs = window.getComputedStyle(cur);
-    if (SCROLLABLE.has(cs.overflowY) || SCROLLABLE.has(cs.overflowX)) {
-      return true;
-    }
+  for (const cur of pageAncestors(el.parentElement)) {
+    if (hasScrollableOverflow(window.getComputedStyle(cur))) return true;
   }
   return false;
 }
@@ -64,8 +62,7 @@ function qualifiesAsEdgeBar(
     cs.visibility === "hidden" ||
     cs.visibility === "collapse" ||
     cs.opacity === "0" ||
-    SCROLLABLE.has(cs.overflowY) ||
-    SCROLLABLE.has(cs.overflowX)
+    hasScrollableOverflow(cs)
   ) {
     return false;
   }
@@ -123,8 +120,7 @@ function measureEdgeInset(
   },
 ): number {
   if (
-    el === document.body ||
-    el === document.documentElement ||
+    isDocumentEdge(el) ||
     el.id === OVERLAY_HOST_ID ||
     (ctx.host && (el === ctx.host || ctx.host.contains(el)))
   ) {
@@ -153,11 +149,7 @@ function collectEdgeInset(edge: Edge, vp: VpSize, envInset: number): number {
   for (let i = 1; i <= 9; i += 1) {
     const pt = sampleEdgePoint(edge, vp, i / 10);
     for (const hit of document.elementsFromPoint(pt.x, pt.y)) {
-      for (
-        let cur: Element | null = hit;
-        cur && cur !== document.body && cur !== document.documentElement;
-        cur = cur.parentElement
-      ) {
+      for (const cur of pageAncestors(hit)) {
         if (seen.has(cur)) break;
         seen.add(cur);
         maxInset = Math.max(
@@ -215,14 +207,14 @@ const sameSafeInsets = (a: SafeInsets, b: SafeInsets): boolean =>
 let snapshot: SafeInsets = ZERO_INSETS;
 let initialized = false;
 let teardownObservers: (() => void) | null = null;
-const subscribers = new Set<() => void>();
+const subscribers = createListenerSet();
 
 function refreshSafeRect(notify: boolean): void {
   const next = measureSafeRect();
   initialized = true;
   if (sameSafeInsets(snapshot, next)) return;
   snapshot = next;
-  if (notify) for (const listener of subscribers) listener();
+  if (notify) subscribers.emit();
 }
 
 const updateSafeRect = (): void => {
@@ -270,24 +262,24 @@ function attachSafeRectObservers(): () => void {
   };
 }
 
-export function getSafeRectSnapshot(): SafeInsets {
+function getSafeRectSnapshot(): SafeInsets {
   if (!initialized && typeof window !== "undefined") refreshSafeRect(false);
   return snapshot;
 }
 
-export function subscribeSafeRect(listener: () => void): () => void {
+function subscribeSafeRect(listener: () => void): () => void {
   if (
-    subscribers.size === 0 &&
+    subscribers.size() === 0 &&
     typeof window !== "undefined" &&
     typeof document !== "undefined"
   ) {
     refreshSafeRect(false);
     teardownObservers = attachSafeRectObservers();
   }
-  subscribers.add(listener);
+  const unsubscribe = subscribers.subscribe(listener);
   return (): void => {
-    subscribers.delete(listener);
-    if (subscribers.size === 0 && teardownObservers) {
+    unsubscribe();
+    if (subscribers.size() === 0 && teardownObservers) {
       teardownObservers();
       teardownObservers = null;
       initialized = false;

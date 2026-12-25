@@ -3,8 +3,13 @@
  * speech-bubble corner triggers showing comment counts, and compositor-locked
  * inner-scroll clipping — with zero host-page DOM mutations.
  */
-import type { MouseEvent, PointerEvent, ReactElement } from "react";
-import { useRef } from "react";
+import {
+  useRef,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   useHostDrawerOpen,
@@ -12,17 +17,19 @@ import {
   useScrollContainerSync,
 } from "../hooks/usePinLifecycle.ts";
 import {
-  collectMarkItems,
-  computeMarksLayout,
   computeScrollClipRect,
   readMarkViewport,
-  type MarkCluster,
   type MarkItem,
   type MarkViewport,
-  type PinEngine,
-} from "./pinEngine.ts";
+} from "./markGeometry.ts";
+import {
+  collectMarkItems,
+  computeMarksLayout,
+  type MarkCluster,
+} from "./markLayout.ts";
+import type { PinEngine } from "./pinEngine.ts";
 
-export interface PinsLayerProps {
+interface PinsLayerProps {
   readonly engine: PinEngine;
   readonly notes: Note[];
   readonly threads: Thread[];
@@ -39,7 +46,7 @@ export interface PinsLayerProps {
   readonly onHoverItem?: (id: string | null) => void;
 }
 
-export function swallowTrailingPinClick(): void {
+function swallowTrailingPinClick(): void {
   const clear = (): void => {
     window.clearTimeout(timerId);
     window.removeEventListener("click", onClick, true);
@@ -109,7 +116,7 @@ function CornerTrigger(props: {
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
   const { cluster, active, hovered, onActivate, onHoverItem } = props;
-  const primary = cluster.primary.item;
+  const [primary] = cluster.items;
   const count = cluster.items.length;
   const ariaLabel =
     count > 1
@@ -162,10 +169,7 @@ function MarksLayerContent(
   return (
     <>
       {props.clusters.map((cluster) => {
-        const primary = cluster.primary.item;
-        const keyId = props.keyForId
-          ? props.keyForId(cluster.key)
-          : cluster.key;
+        const [primary] = cluster.items;
         const active = cluster.items.some((item) => item.id === props.activeId);
         const hovered = cluster.items.some(
           (item) => item.id === props.hoveredId,
@@ -173,7 +177,7 @@ function MarksLayerContent(
         const kind = primary.anchor.kind === "region" ? "region" : "element";
         return (
           <div
-            key={keyId}
+            key={props.keyForId?.(primary.id) ?? primary.id}
             className={`mark-frame mark-${kind}`}
             data-mark-id={primary.id}
             data-mark-ids={
@@ -219,126 +223,61 @@ function scrollContainerKey(container: Element): string {
   return `sc-${id}`;
 }
 
-function partitionDocGroups(docMarks: readonly MarkCluster[]): {
-  readonly windowMarks: MarkCluster[];
-  readonly containerGroups: Array<{
-    readonly container: Element;
-    readonly clusters: MarkCluster[];
-  }>;
-} {
-  const windowMarks: MarkCluster[] = [];
-  const byContainer = new Map<
-    Element,
-    { readonly container: Element; readonly clusters: MarkCluster[] }
-  >();
-  for (const cluster of docMarks) {
-    if (!cluster.scrollContainer) {
-      windowMarks.push(cluster);
-      continue;
-    }
-    const group = byContainer.get(cluster.scrollContainer) ?? {
-      container: cluster.scrollContainer,
-      clusters: [],
-    };
-    group.clusters.push(cluster);
-    byContainer.set(cluster.scrollContainer, group);
-  }
-  return { windowMarks, containerGroups: Array.from(byContainer.values()) };
+/** Clips marks to a scroller and moves them with it on the compositor. */
+function ScrollClip(
+  props: MarksSharedProps & {
+    readonly source: Element | null;
+    readonly className: string;
+    readonly style: CSSProperties;
+    readonly fadeOnFallback: boolean;
+    readonly clusters: readonly MarkCluster[];
+    readonly offsetLeft: number;
+    readonly offsetTop: number;
+  },
+): ReactElement {
+  const { source, className, style, fadeOnFallback, ...marks } = props;
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  const groupYRef = useRef<HTMLDivElement | null>(null);
+  const groupXRef = useRef<HTMLDivElement | null>(null);
+  useScrollContainerSync({
+    source,
+    clipRef,
+    groupYRef,
+    groupXRef,
+    fadeOnFallback,
+  });
+  return (
+    <div ref={clipRef} className={className} style={style}>
+      <div ref={groupYRef} className="pins-scroll-group">
+        <div ref={groupXRef} className="pins-scroll-group-x">
+          <MarksLayerContent {...marks} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
-function ScrollSyncedGroup(
+function ContainerMarks(
   props: MarksSharedProps & {
     readonly container: Element;
     readonly viewport: MarkViewport;
     readonly clusters: readonly MarkCluster[];
   },
 ): ReactElement {
-  const clipRef = useRef<HTMLDivElement | null>(null);
-  const groupYRef = useRef<HTMLDivElement | null>(null);
-  const groupXRef = useRef<HTMLDivElement | null>(null);
-  useScrollContainerSync({
-    source: props.container,
-    clipRef,
-    groupYRef,
-    groupXRef,
-    fadeOnFallback: true,
-  });
-  const clip = computeScrollClipRect(
-    props.container,
-    props.viewport.stickyBars,
-  );
-  const clipDocLeft = clip.left + props.viewport.scrollX;
-  const clipDocTop = clip.top + props.viewport.scrollY;
+  const { container, viewport, ...marks } = props;
+  const clip = computeScrollClipRect(container, viewport.stickyBars);
+  const left = clip.left + viewport.scrollX;
+  const top = clip.top + viewport.scrollY;
   return (
-    <div
-      ref={clipRef}
+    <ScrollClip
+      {...marks}
+      source={container}
       className="pins-scroll-clip"
-      style={{
-        left: `${clipDocLeft}px`,
-        top: `${clipDocTop}px`,
-        width: `${clip.width}px`,
-        height: `${clip.height}px`,
-      }}
-    >
-      <div ref={groupYRef} className="pins-scroll-group">
-        <div ref={groupXRef} className="pins-scroll-group-x">
-          <MarksLayerContent
-            activeId={props.activeId}
-            hoveredId={props.hoveredId}
-            keyForId={props.keyForId}
-            onActivate={props.onActivate}
-            onHoverItem={props.onHoverItem}
-            clusters={props.clusters}
-            offsetLeft={clipDocLeft - props.container.scrollLeft}
-            offsetTop={clipDocTop - props.container.scrollTop}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function WindowStickyClipGroup(
-  props: MarksSharedProps & {
-    readonly stickyTop: number;
-    readonly clusters: readonly MarkCluster[];
-  },
-): ReactElement {
-  const clipRef = useRef<HTMLDivElement | null>(null);
-  const groupYRef = useRef<HTMLDivElement | null>(null);
-  const groupXRef = useRef<HTMLDivElement | null>(null);
-  const scroller =
-    typeof document === "undefined"
-      ? null
-      : (document.scrollingElement ?? document.documentElement);
-  useScrollContainerSync({
-    source: scroller,
-    clipRef,
-    groupYRef,
-    groupXRef,
-    fadeOnFallback: false,
-  });
-  return (
-    <div
-      ref={clipRef}
-      className="pins-window-clip"
-      style={{ top: `${props.stickyTop}px` }}
-    >
-      <div ref={groupYRef} className="pins-scroll-group">
-        <div ref={groupXRef} className="pins-scroll-group-x">
-          <MarksLayerContent
-            activeId={props.activeId}
-            hoveredId={props.hoveredId}
-            keyForId={props.keyForId}
-            onActivate={props.onActivate}
-            onHoverItem={props.onHoverItem}
-            clusters={props.clusters}
-            offsetLeft={0}
-            offsetTop={props.stickyTop}
-          />
-        </div>
-      </div>
-    </div>
+      style={{ left, top, width: clip.width, height: clip.height }}
+      fadeOnFallback
+      offsetLeft={left - container.scrollLeft}
+      offsetTop={top - container.scrollTop}
+    />
   );
 }
 
@@ -350,22 +289,16 @@ function ActivePinsLayer(props: {
   usePinEngineTick(layerProps.engine);
   const viewport = readMarkViewport(layerProps.safeBottom);
   const layout = computeMarksLayout(items, viewport);
-  const docGroups = partitionDocGroups(layout.docMarks);
-  let windowStickyTop = 0;
-  for (const bar of viewport.stickyBars) {
-    windowStickyTop = Math.max(windowStickyTop, bar.bottom);
-  }
-  const useWindowStickyClip =
-    windowStickyTop > 0 && docGroups.windowMarks.length > 0;
+  const windowMarks = layout.docMarks.get(null) ?? [];
+  const stickyTop = Math.max(0, ...viewport.stickyBars.map((b) => b.bottom));
+  const clipUnderSticky = stickyTop > 0 && windowMarks.length > 0;
   const onActivate = (cluster: MarkCluster): void => {
-    if (cluster.items.length <= 1 || !layerProps.onOpenGroup) {
-      layerProps.onSelect(
-        cluster.primary.item.itemType,
-        cluster.primary.item.id,
-      );
-      return;
+    const { items: marked } = cluster;
+    if (marked.length > 1 && layerProps.onOpenGroup) {
+      layerProps.onOpenGroup(marked.map((item) => item.id));
+    } else {
+      layerProps.onSelect(marked[0].itemType, marked[0].id);
     }
-    layerProps.onOpenGroup(cluster.items.map((item) => item.id));
   };
   const shared: MarksSharedProps = {
     activeId: layerProps.activeId,
@@ -377,24 +310,32 @@ function ActivePinsLayer(props: {
   return (
     <>
       <div className="pins-layer">
-        {!useWindowStickyClip && (
-          <MarksLayerContent {...shared} clusters={docGroups.windowMarks} />
+        {!clipUnderSticky && (
+          <MarksLayerContent {...shared} clusters={windowMarks} />
         )}
-        {docGroups.containerGroups.map((group) => (
-          <ScrollSyncedGroup
-            {...shared}
-            key={scrollContainerKey(group.container)}
-            container={group.container}
-            viewport={viewport}
-            clusters={group.clusters}
-          />
-        ))}
+        {[...layout.docMarks].map(
+          ([container, clusters]) =>
+            container && (
+              <ContainerMarks
+                {...shared}
+                key={scrollContainerKey(container)}
+                container={container}
+                viewport={viewport}
+                clusters={clusters}
+              />
+            ),
+        )}
       </div>
-      {useWindowStickyClip && (
-        <WindowStickyClipGroup
+      {clipUnderSticky && (
+        <ScrollClip
           {...shared}
-          stickyTop={windowStickyTop}
-          clusters={docGroups.windowMarks}
+          source={document.scrollingElement ?? document.documentElement}
+          className="pins-window-clip"
+          style={{ top: stickyTop }}
+          fadeOnFallback={false}
+          clusters={windowMarks}
+          offsetLeft={0}
+          offsetTop={stickyTop}
         />
       )}
       {layout.fixedMarks.length > 0 && (

@@ -2,27 +2,25 @@
  * Shared relative-age and message timestamp formatters for overlay surfaces.
  */
 
+const MINUTE_MS = 60_000;
+const HOUR_MIN = 60;
+const DAY_MIN = 24 * HOUR_MIN;
+
+const parseDate = (iso: string): Date | null => {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms) : null;
+};
+
 export function formatMessageTimestamp(
   iso: string,
   now: Date = new Date(),
 ): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const date = new Date(ms);
+  const date = parseDate(iso);
+  if (!date) return "";
   const sameYear = date.getFullYear() === now.getFullYear();
-  const sameDay =
-    sameYear &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  if (sameDay) {
-    return new Intl.DateTimeFormat(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(date);
-  }
+  const sameDay = date.toDateString() === now.toDateString();
   return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
     ...(sameYear ? {} : { year: "numeric" }),
     hour: "numeric",
     minute: "2-digit",
@@ -30,58 +28,50 @@ export function formatMessageTimestamp(
 }
 
 export function formatFullTimestamp(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
+  const date = parseDate(iso);
+  if (!date) return "";
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(ms));
+  }).format(date);
 }
 
-function formatAgeUnits(iso: string, justNowLabel: string): string {
+/** Whole minutes from `iso` to `nowMs`, or null when `iso` isn't a date. */
+function minutesSince(iso: string, nowMs: number): number | null {
+  const date = parseDate(iso);
+  return date && Math.max(0, Math.floor((nowMs - date.getTime()) / MINUTE_MS));
+}
+
+function formatMinutes(mins: number): string {
+  if (mins < HOUR_MIN) return `${mins}m`;
+  if (mins < DAY_MIN) return `${Math.floor(mins / HOUR_MIN)}h`;
+  return `${Math.floor(mins / DAY_MIN)}d`;
+}
+
+function formatAge(iso: string, justNow: string): string {
   if (!iso) return "";
-  const diffMs = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(diffMs) || diffMs < 60_000) return justNowLabel;
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  return `${Math.floor(hrs / 24)}d`;
+  const mins = minutesSince(iso, Date.now());
+  return mins ? formatMinutes(mins) : justNow;
 }
 
-export function formatShortAge(iso: string): string {
-  return formatAgeUnits(iso, "just now");
-}
-
-export function formatCompactAge(iso: string): string {
-  return formatAgeUnits(iso, "now");
-}
+export const formatShortAge = (iso: string): string =>
+  formatAge(iso, "just now");
+export const formatCompactAge = (iso: string): string => formatAge(iso, "now");
 
 export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return "";
-  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-  if (diffSec < 45) return "just now";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 30) return `${days}d ago`;
-  return `${Math.floor(days / 30)}mo ago`;
+  const mins = minutesSince(iso, nowMs);
+  if (mins === null) return "";
+  if (mins < 1) return "just now";
+  const months = Math.floor(mins / (30 * DAY_MIN));
+  return `${months > 0 ? `${months}mo` : formatMinutes(mins)} ago`;
 }
 
-export function formatUpdatedAgo(updatedAt: string, nowMs?: number): string {
-  const updatedMs = Date.parse(updatedAt);
-  if (!Number.isFinite(updatedMs)) return "";
-  const totalMin = Math.floor(
-    Math.max(0, (nowMs ?? updatedMs) - updatedMs) / 60_000,
-  );
-  if (totalMin < 1) return "Updated just now";
-  if (totalMin < 60) return `Updated ${totalMin} min ago`;
-  const hours = Math.floor(totalMin / 60);
-  const remMin = totalMin % 60;
-  return remMin > 0
-    ? `Updated ${hours} h ${remMin} min ago`
-    : `Updated ${hours} h ago`;
+export function formatUpdatedAgo(updatedAt: string, nowMs: number): string {
+  const mins = minutesSince(updatedAt, nowMs);
+  if (mins === null) return "";
+  if (mins < 1) return "Updated just now";
+  if (mins < HOUR_MIN) return `Updated ${mins} min ago`;
+  const rest = mins % HOUR_MIN;
+  const hours = `${Math.floor(mins / HOUR_MIN)} h`;
+  return `Updated ${rest > 0 ? `${hours} ${rest} min` : hours} ago`;
 }

@@ -40,39 +40,7 @@ export async function requestDesktopNotifPermission(): Promise<DesktopNotifPermi
   }
 }
 
-interface ChimeAudioContext {
-  readonly currentTime: number;
-  readonly state?: string;
-  readonly destination: AudioNode;
-  createOscillator(): OscillatorNode;
-  createGain(): GainNode;
-  resume?: () => Promise<void>;
-  close(): Promise<void>;
-}
-
-function isChimeAudioContext(val: unknown): val is ChimeAudioContext {
-  return (
-    typeof val === "object" &&
-    val !== null &&
-    "createOscillator" in val &&
-    "createGain" in val &&
-    "destination" in val &&
-    "close" in val
-  );
-}
-
-function createAudioContext(): ChimeAudioContext | null {
-  if (typeof window === "undefined") return null;
-  if (typeof window.AudioContext === "function") {
-    return new window.AudioContext();
-  }
-  const webkitCtor: unknown = Reflect.get(window, "webkitAudioContext");
-  if (typeof webkitCtor !== "function") return null;
-  const constructed: unknown = Reflect.construct(webkitCtor, []);
-  return isChimeAudioContext(constructed) ? constructed : null;
-}
-
-function scheduleChimeTones(ctx: ChimeAudioContext): void {
+function scheduleChimeTones(ctx: AudioContext): void {
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -82,36 +50,19 @@ function scheduleChimeTones(ctx: ChimeAudioContext): void {
   gain.gain.setValueAtTime(0.0001, now);
   gain.gain.exponentialRampToValueAtTime(0.06, now + 0.015);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
+  osc.connect(gain).connect(ctx.destination);
+  osc.addEventListener("ended", () => void ctx.close(), { once: true });
   osc.start(now);
   osc.stop(now + 0.25);
-  const closeOnce = (): void => {
-    void ctx.close().catch(() => undefined);
-  };
-  osc.addEventListener("ended", closeOnce, { once: true });
-  window.setTimeout(closeOnce, 1000);
 }
 
 function playNotificationChime(): void {
-  const ctx = createAudioContext();
-  if (!ctx) return;
-  try {
-    if (ctx.state === "suspended") {
-      if (typeof ctx.resume === "function") {
-        void ctx
-          .resume()
-          .then(() => scheduleChimeTones(ctx))
-          .catch(() => void ctx.close().catch(() => undefined));
-      } else {
-        void ctx.close().catch(() => undefined);
-      }
-      return;
-    }
-    scheduleChimeTones(ctx);
-  } catch {
-    void ctx.close().catch(() => undefined);
-  }
+  const ctx = new AudioContext();
+  // Autoplay policy keeps the context suspended until the page has been used.
+  void ctx
+    .resume()
+    .then(() => scheduleChimeTones(ctx))
+    .catch(() => ctx.close());
 }
 
 export function notifyBackgroundAgentReply(options: {

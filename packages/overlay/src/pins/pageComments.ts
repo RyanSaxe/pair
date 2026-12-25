@@ -11,13 +11,14 @@ import {
   formatAnchorLabel,
   resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
+import { collapseSpace } from "../lib/dom.ts";
 import { anchorMatchesRoute } from "../route.ts";
 import {
   buildMatchExcerpt,
   extractSearchTerms,
 } from "../workbench/domHighlight.ts";
 
-export type PageCommentStatus = "draft" | "unread" | "open" | "sent";
+type PageCommentStatus = "draft" | "unread" | "open" | "sent";
 
 export interface PageCommentEntry {
   readonly id: string;
@@ -36,13 +37,22 @@ export interface PageCommentEntry {
   readonly createdAt: string;
 }
 
-const matchesRoute = (
+interface RouteScope {
+  readonly currentRoute?: string;
+  readonly artifactId?: string;
+}
+
+export const matchesRoute = (
   anchor: Anchor,
-  currentRoute?: string,
-  artifactId?: string,
+  { currentRoute, artifactId }: RouteScope,
 ): boolean =>
   currentRoute === undefined ||
   anchorMatchesRoute(anchor, currentRoute, artifactId);
+
+export function noteVariant(note: Note): "note" | "done" | "draft" {
+  if (note.draft) return "draft";
+  return note.submittedIn ? "done" : "note";
+}
 
 function measureDocumentPos(anchor: Anchor): { top: number; left: number } {
   if (anchor.kind === "page") return { top: -1, left: 0 };
@@ -70,7 +80,7 @@ function summarizeThreadSnippet(thread: Thread, isUnread: boolean): string {
   const last = thread.messages.at(-1);
   const msg = isUnread && last ? last : (first ?? last);
   if (!msg) return "Open thread";
-  const raw = msg.markdown.replaceAll(/\s+/g, " ").trim();
+  const raw = collapseSpace(msg.markdown);
   if (raw.length > 0) {
     const isAgentReply =
       isUnread && msg === last && last !== first && last.author === "agent";
@@ -81,18 +91,15 @@ function summarizeThreadSnippet(thread: Thread, isUnread: boolean): string {
 
 function buildNoteCommentEntry(note: Note): PageCommentEntry {
   const pos = measureDocumentPos(note.anchor);
-  const fullText = note.text.replaceAll(/\s+/g, " ").trim();
+  const fullText = collapseSpace(note.text);
   const snippet =
     fullText || attachmentFallback(note.attachments.length, "Note");
-  let variant: "note" | "done" | "draft" = "note";
-  if (note.draft) variant = "draft";
-  else if (note.submittedIn) variant = "done";
   return {
     id: note.id,
     itemType: "note",
     anchor: note.anchor,
     anchorKind: note.anchor.kind,
-    variant,
+    variant: noteVariant(note),
     status: note.submittedIn ? "sent" : "draft",
     isUnread: false,
     label: formatAnchorLabel(note.anchor),
@@ -114,7 +121,7 @@ function buildThreadCommentEntry(
   const snippet = summarizeThreadSnippet(thread, isUnread);
   const searchTexts = thread.messages
     .map((msg, idx) => {
-      const cleaned = msg.markdown.replaceAll(/\s+/g, " ").trim();
+      const cleaned = collapseSpace(msg.markdown);
       if (!cleaned) return "";
       return idx > 0 && msg.author === "agent" ? `Agent: ${cleaned}` : cleaned;
     })
@@ -137,61 +144,63 @@ function buildThreadCommentEntry(
   };
 }
 
-export function countCurrentRouteComments(opts: {
+interface CommentSource extends RouteScope {
   readonly notes: readonly Note[];
   readonly threads: readonly Thread[];
-  readonly currentRoute?: string;
-  readonly artifactId?: string;
-}): number {
-  let count = 0;
-  for (const note of opts.notes) {
-    if (matchesRoute(note.anchor, opts.currentRoute, opts.artifactId)) {
-      count += 1;
-    }
-  }
-  for (const thread of opts.threads) {
-    if (
-      !thread.resolved &&
-      matchesRoute(thread.anchor, opts.currentRoute, opts.artifactId)
-    ) {
-      count += 1;
-    }
-  }
-  return count;
 }
 
-export function collectPageComments(opts: {
-  readonly notes: readonly Note[];
-  readonly threads: readonly Thread[];
-  readonly unreadThreadIds: ReadonlySet<string>;
-  readonly currentRoute?: string;
-  readonly artifactId?: string;
-}): PageCommentEntry[] {
-  const entries: PageCommentEntry[] = [];
-  for (const note of opts.notes) {
-    if (matchesRoute(note.anchor, opts.currentRoute, opts.artifactId)) {
-      entries.push(buildNoteCommentEntry(note));
-    }
-  }
-  for (const thread of opts.threads) {
-    if (
-      !thread.resolved &&
-      matchesRoute(thread.anchor, opts.currentRoute, opts.artifactId)
-    ) {
-      entries.push(buildThreadCommentEntry(thread, opts.unreadThreadIds));
-    }
-  }
-  entries.sort((a, b) => {
-    const ap = a.anchorKind === "page" ? 0 : 1;
-    const bp = b.anchorKind === "page" ? 0 : 1;
-    return (
-      ap - bp ||
+function onCurrentRoute(source: CommentSource) {
+  return {
+    notes: source.notes.filter((n) => matchesRoute(n.anchor, source)),
+    threads: source.threads.filter(
+      (t) => !t.resolved && matchesRoute(t.anchor, source),
+    ),
+  };
+}
+
+export function countCurrentRouteComments(source: CommentSource): number {
+  const { notes, threads } = onCurrentRoute(source);
+  return notes.length + threads.length;
+}
+
+const pageFirst = (entry: PageCommentEntry): number =>
+  entry.anchorKind === "page" ? 0 : 1;
+
+export function collectPageComments(
+  source: CommentSource & { readonly unreadThreadIds: ReadonlySet<string> },
+): PageCommentEntry[] {
+  const { notes, threads } = onCurrentRoute(source);
+  return [
+    ...notes.map(buildNoteCommentEntry),
+    ...threads.map((t) => buildThreadCommentEntry(t, source.unreadThreadIds)),
+  ].toSorted(
+    (a, b) =>
+      pageFirst(a) - pageFirst(b) ||
       a.docTop - b.docTop ||
       a.docLeft - b.docLeft ||
-      a.createdAt.localeCompare(b.createdAt)
-    );
-  });
-  return entries;
+      a.createdAt.localeCompare(b.createdAt),
+  );
+}
+
+const has = (text: string, term: string): boolean =>
+  text.toLowerCase().includes(term);
+
+/** The excerpt that shows why an entry matched, best matches ranked first. */
+function rankMatch(
+  entry: PageCommentEntry,
+  query: string,
+  terms: readonly string[],
+): { readonly entry: PageCommentEntry; readonly rank: number } | null {
+  const hasAny = (text: string): boolean => terms.some((t) => has(text, t));
+  const combined = [entry.label, entry.snippet, ...entry.searchTexts].join(" ");
+  if (!terms.every((t) => has(combined, t))) return null;
+  const inSnippet = hasAny(entry.snippet);
+  const matched = inSnippet ? entry.snippet : entry.searchTexts.find(hasAny);
+  if (matched === undefined) {
+    return { entry, rank: hasAny(entry.label) ? 0 : 2 };
+  }
+  const snippet = buildMatchExcerpt(matched, query, 46);
+  return { entry: { ...entry, snippet }, rank: inSnippet ? 0 : 1 };
 }
 
 export function filterPageComments(
@@ -199,39 +208,11 @@ export function filterPageComments(
   rawQuery: string,
 ): PageCommentEntry[] {
   const query = rawQuery.trim();
-  const terms = extractSearchTerms(query);
+  const terms = extractSearchTerms(query).map((t) => t.toLowerCase());
   if (terms.length === 0) return [...entries];
-  const lowerTerms = terms.map((t) => t.toLowerCase());
-  const matched: Array<{ entry: PageCommentEntry; rank: number; idx: number }> =
-    [];
-  entries.forEach((entry, idx) => {
-    const combined =
-      `${entry.label} ${entry.snippet} ${entry.searchTexts.join(" ")}`.toLowerCase();
-    if (!lowerTerms.every((t) => combined.includes(t))) return;
-    let snippet = entry.snippet;
-    let rank = 2;
-    if (lowerTerms.some((t) => entry.snippet.toLowerCase().includes(t))) {
-      snippet = buildMatchExcerpt(entry.snippet, query, 46);
-      rank = 0;
-    } else {
-      const deeper = entry.searchTexts.find((txt) =>
-        lowerTerms.some((t) => txt.toLowerCase().includes(t)),
-      );
-      if (deeper) {
-        snippet = buildMatchExcerpt(deeper, query, 46);
-        rank = 1;
-      } else if (
-        lowerTerms.some((t) => entry.label.toLowerCase().includes(t))
-      ) {
-        rank = 0;
-      }
-    }
-    matched.push({
-      entry: snippet === entry.snippet ? entry : { ...entry, snippet },
-      rank,
-      idx,
-    });
-  });
-  matched.sort((a, b) => a.rank - b.rank || a.idx - b.idx);
-  return matched.map((m) => m.entry);
+  return entries
+    .map((entry) => rankMatch(entry, query, terms))
+    .filter((match) => match !== null)
+    .toSorted((a, b) => a.rank - b.rank)
+    .map((match) => match.entry);
 }

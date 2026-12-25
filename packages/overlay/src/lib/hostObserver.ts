@@ -7,7 +7,7 @@
  */
 import { OVERLAY_HOST_ID } from "./dom.ts";
 
-export interface HostMutationFilter {
+interface HostMutationFilter {
   readonly scope?: "document" | "root" | "body";
   readonly types?: ReadonlyArray<MutationRecord["type"]>;
   readonly attributes?: readonly string[];
@@ -25,53 +25,37 @@ interface Subscription {
 const subscriptions = new Set<Subscription>();
 let sharedObserver: MutationObserver | null = null;
 
-export function isOverlayOrProbeNode(
-  node: Node,
-  host: Element | null,
-): boolean {
+function isOverlayOrProbeNode(node: Node, host: Element | null): boolean {
   if (host && (node === host || host.contains(node))) return true;
   return node instanceof Element && node.hasAttribute("data-pair-safe-probe");
 }
 
-function hasExternalChildChange(
+/** False for no-op writes and for changes the overlay made itself. */
+export function isExternalRecord(
   rec: MutationRecord,
   host: Element | null,
 ): boolean {
-  for (const node of rec.addedNodes) {
-    if (!isOverlayOrProbeNode(node, host)) return true;
-  }
-  for (const node of rec.removedNodes) {
-    if (!isOverlayOrProbeNode(node, host)) return true;
-  }
-  return false;
-}
-
-function isExternalRecord(rec: MutationRecord, host: Element | null): boolean {
-  if (isOverlayOrProbeNode(rec.target, host)) return false;
-  if (rec.type === "attributes") {
-    const attr = rec.attributeName;
-    return (
-      Boolean(attr) &&
-      (!(rec.target instanceof Element) ||
-        rec.target.getAttribute(attr ?? "") !== rec.oldValue)
+  const { target } = rec;
+  if (isOverlayOrProbeNode(target, host)) return false;
+  if (rec.type === "childList") {
+    return [...rec.addedNodes, ...rec.removedNodes].some(
+      (node) => !isOverlayOrProbeNode(node, host),
     );
   }
-  if (rec.type === "characterData") {
-    return rec.target.textContent !== rec.oldValue;
-  }
-  return rec.type === "childList" ? hasExternalChildChange(rec, host) : true;
+  if (rec.type === "characterData") return target.textContent !== rec.oldValue;
+  const attr = rec.attributeName;
+  return (
+    attr !== null &&
+    (!(target instanceof Element) || target.getAttribute(attr) !== rec.oldValue)
+  );
 }
 
 function matchesScope(rec: MutationRecord, sub: Subscription): boolean {
   if (sub.scope === "root") return rec.target === document.documentElement;
-  if (sub.scope === "body") {
-    const body = document.body;
-    if (!body) return false;
-    return sub.directTargetOnly
-      ? rec.target === body
-      : rec.target === body || body.contains(rec.target);
-  }
-  return true;
+  if (sub.scope === "document") return true;
+  return sub.directTargetOnly
+    ? rec.target === document.body
+    : document.body?.contains(rec.target);
 }
 
 function matchesSubscription(rec: MutationRecord, sub: Subscription): boolean {

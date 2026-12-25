@@ -1,10 +1,10 @@
 /**
- * Pure Dock floating menus: anchored `…` overflow action menu and dock-aware
- * mobile selection pill. Zero `useEffect` / `useLayoutEffect` (all DOM
- * measurement and dismissal listeners live in `hooks/useDockLifecycle.ts`).
+ * Pure floating pieces around the dock: the `…` overflow menu, the mobile
+ * selection pill, and the drag landing preview. DOM measurement and dismissal
+ * listeners live in `hooks/useDockLifecycle.ts`.
  */
 import type {
-  CSSProperties,
+  MouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactElement,
   RefObject,
@@ -12,19 +12,29 @@ import type {
 import { useRef } from "react";
 import { MessageSquare, Sparkles, X } from "lucide-react";
 import { useOverflowMenuLifecycle } from "../hooks/useDockLifecycle.ts";
-import { useVisualViewport } from "../viewport.ts";
-import { computeDockSelectionPillPlacement } from "./dockAnchor.ts";
+import { useVisualViewport, type SafeInsets } from "../viewport.ts";
+import {
+  resolveDockEdgeFlushState,
+  resolveDockPlacement,
+  resolveDockTargetCoord,
+  settledDockSize,
+  type SettledExpandedSizes,
+} from "./dockGeometry.ts";
+import type { DockOverflowItem } from "./dockItems.tsx";
+import type { DockDragSession } from "./dockMachine.ts";
 import {
   computeOverflowMenuPosition,
+  formatShortcutBadge,
+} from "./dockPacking.ts";
+import {
   dockEdgeMargin,
   edgeOfSlot,
-  formatShortcutBadge,
   type DockCoord,
   type DockSize,
   type DockSlot,
-  type SafeInsets,
-} from "./dockGeometry.ts";
-import type { DockOverflowItem } from "./dockItems.tsx";
+} from "./dockSlots.ts";
+import type { FrameSeamSnapshot } from "./frameSeam.ts";
+import { computeDockSelectionPillPlacement } from "./selectionPlacement.ts";
 
 export function DockOverflowMenu(props: {
   readonly items: readonly DockOverflowItem[];
@@ -52,11 +62,6 @@ export function DockOverflowMenu(props: {
     edge: dockEdgeMargin(measured.vw),
     triggerTop: measured.triggerTop,
   });
-  const style: CSSProperties = {};
-  if (typeof pos.left === "number") style.left = `${pos.left}px`;
-  if (typeof pos.right === "number") style.right = `${pos.right}px`;
-  if (typeof pos.top === "number") style.top = `${pos.top}px`;
-  if (typeof pos.bottom === "number") style.bottom = `${pos.bottom}px`;
 
   return (
     <div
@@ -65,7 +70,7 @@ export function DockOverflowMenu(props: {
       data-side={edgeOfSlot(props.slot)}
       role="menu"
       aria-label="More dock actions"
-      style={style}
+      style={pos}
     >
       {props.items.map((item) => (
         <button
@@ -75,7 +80,7 @@ export function DockOverflowMenu(props: {
           className={
             item.active ? "dock-overflow-item on" : "dock-overflow-item"
           }
-          data-act={item.dataAct}
+          data-act={item.id}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             props.onClose();
@@ -102,11 +107,13 @@ export function DockOverflowMenu(props: {
   );
 }
 
-function preventMousePointerDown(
-  event: ReactPointerEvent<HTMLButtonElement>,
-): void {
-  if (event.pointerType === "mouse") event.preventDefault();
-}
+const keepSelection = {
+  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (event.pointerType === "mouse") event.preventDefault();
+  },
+  onMouseDown: (event: MouseEvent<HTMLButtonElement>): void =>
+    event.preventDefault(),
+};
 
 export function DockSelectionPill(props: {
   readonly slot: DockSlot;
@@ -125,11 +132,28 @@ export function DockSelectionPill(props: {
     coord: props.coord,
     size: props.size,
     safe: props.safe,
-    viewportWidth: vp.width,
-    viewportHeight: vp.height,
-    keyboardOpen: vp.keyboardOpen,
-    kb: vp.kb,
+    viewport: { w: vp.width, h: vp.height },
+    kb: vp.keyboardOpen ? vp.kb : 0,
   });
+  const choice = (
+    mode: "note" | "ask",
+    label: string,
+    icon: ReactElement,
+  ): ReactElement => (
+    <>
+      <button
+        type="button"
+        className="sel-dock-btn"
+        data-act={`sel-${mode}`}
+        {...keepSelection}
+        onClick={() => props.onChoose(mode)}
+      >
+        <span className="ic">{icon}</span>
+        <span className="lb">{label}</span>
+      </button>
+      <span className="sel-dock-sep" aria-hidden="true" />
+    </>
+  );
 
   return (
     <div
@@ -139,48 +163,54 @@ export function DockSelectionPill(props: {
       data-direction={direction}
       style={style}
     >
-      {!props.readOnlyNotes && (
-        <>
-          <button
-            type="button"
-            className="sel-dock-btn"
-            data-act="sel-note"
-            onPointerDown={preventMousePointerDown}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => props.onChoose("note")}
-          >
-            <span className="ic">
-              <MessageSquare size={14} />
-            </span>
-            <span className="lb">Note</span>
-          </button>
-          <span className="sel-dock-sep" aria-hidden="true" />
-        </>
-      )}
-      <button
-        type="button"
-        className="sel-dock-btn"
-        data-act="sel-ask"
-        onPointerDown={preventMousePointerDown}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => props.onChoose("ask")}
-      >
-        <span className="ic">
-          <Sparkles size={14} />
-        </span>
-        <span className="lb">Ask</span>
-      </button>
-      <span className="sel-dock-sep" aria-hidden="true" />
+      {!props.readOnlyNotes &&
+        choice("note", "Note", <MessageSquare size={14} />)}
+      {choice("ask", "Ask", <Sparkles size={14} />)}
       <button
         type="button"
         className="sel-dock-x"
         aria-label="Clear selection"
-        onPointerDown={preventMousePointerDown}
-        onMouseDown={(e) => e.preventDefault()}
+        {...keepSelection}
         onClick={props.onCancel}
       >
         <X size={15} />
       </button>
     </div>
+  );
+}
+
+/** Outline of where the dock lands if the drag ends now. */
+export function DockDragPreviewGhost(props: {
+  readonly drag: DockDragSession;
+  readonly seamSnapshot: FrameSeamSnapshot | null;
+  readonly folded: boolean;
+  readonly compact: boolean;
+  readonly viewport: DockSize;
+  readonly safe: SafeInsets;
+  readonly settled: SettledExpandedSizes;
+}): ReactElement | null {
+  const { drag, folded, compact, seamSnapshot } = props;
+  const seamEdge = seamSnapshot ? drag.previewSeamEdge : null;
+  if (!drag.active || (!seamEdge && !drag.previewSlot)) return null;
+  const target = { seamEdge, effectiveSlot: drag.previewSlot ?? "rm" };
+  const { orientation } = resolveDockPlacement(target);
+  const size = settledDockSize({ orientation, folded, compact }, props.settled);
+  const pos = resolveDockTargetCoord({
+    ...target,
+    seamSnapshot,
+    size,
+    viewport: props.viewport,
+    safe: props.safe,
+  });
+  return (
+    <div
+      className={folded ? "dock-snap-ghost is-min" : "dock-snap-ghost"}
+      data-edge-flush={resolveDockEdgeFlushState({
+        ...target,
+        dragging: false,
+      })}
+      aria-hidden="true"
+      style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}
+    />
   );
 }

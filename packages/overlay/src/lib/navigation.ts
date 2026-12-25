@@ -1,16 +1,13 @@
 /**
- * Shared route navigation, notification filtering, hash-target resolution,
- * and page/iframe image lightbox helpers (pure functions + `useRoutePath` via
- * `useSyncExternalStore`).
+ * Route navigation, hash-target resolution, page and iframe image lightbox
+ * helpers, and hub visit history.
  */
 import { useCallback, useSyncExternalStore } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Anchor,
   FeedbackState,
-  Note,
   OverlayOutlineConfig,
-  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { invalidateAnchorTextCache } from "../anchors.ts";
 import {
@@ -23,6 +20,7 @@ import {
   resolveAnchorRoute,
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
+import { createListenerSet } from "../state/reducerStore.ts";
 import { readStorageJson, writeStorageJson } from "../state/storage.ts";
 import type {
   LightboxImage,
@@ -34,10 +32,11 @@ import { isPlainPrimaryClick, OVERLAY_HOST_ID } from "./dom.ts";
 
 // ── Notification route filtering & navigation ──
 
+/** True when a notification has no thread, note, or page section to open. */
 export function isSummaryOnlyNotification(item: NotificationItem): boolean {
-  const href = item.href || "";
-  if (href.includes("#proposal=")) return false;
-  const target = parseOverlayHashTarget(href);
+  const target = parseOverlayHashTarget(item.href || "");
+  // `#name=value` is the host page's own deep link, so the page handles it.
+  if (target?.kind === "element") return !target.id.includes("=");
   return target?.kind !== "thread" && target?.kind !== "note";
 }
 
@@ -60,57 +59,10 @@ export function isDifferentNotificationRoute(
   );
 }
 
-function notificationTargetExistsOnRoute(
-  item: NotificationItem,
-  opts: {
-    artifactId: string;
-    currentRoute: string;
-    notes: readonly Note[];
-    threads: readonly Thread[];
-  },
-): boolean {
-  const target = parseOverlayHashTarget(item.href);
-  if (!target || target.kind === "element" || target.kind === "find") {
-    return true;
-  }
-  const found =
-    target.kind === "thread"
-      ? opts.threads.find((t) => t.id === target.id)
-      : opts.notes.find((n) => n.id === target.id);
-  return (
-    found !== undefined &&
-    anchorMatchesRoute(found.anchor, opts.currentRoute, opts.artifactId)
-  );
-}
-
-export function filterCurrentPageNotifications(
-  notifications: readonly NotificationItem[],
-  opts: {
-    artifactId: string;
-    currentRoute: string;
-    notes: readonly Note[];
-    threads: readonly Thread[];
-  },
-): NotificationItem[] {
-  const curPath = normalizeRoutePath(opts.currentRoute, opts.artifactId);
-  return notifications.filter((item) => {
-    if (item.targetId !== opts.artifactId) return false;
-    const itemPath = item.href.split(/[?#]/, 1)[0] ?? "";
-    if (itemPath && normalizeRoutePath(itemPath, opts.artifactId) !== curPath) {
-      return false;
-    }
-    return notificationTargetExistsOnRoute(item, opts);
-  });
-}
-
 // ── Route path store (history.pushState / replaceState / popstate) ──
 
-const routeListeners = new Set<() => void>();
+const routeListeners = createListenerSet();
 let historyPatched = false;
-
-function notifyRouteListeners(): void {
-  for (const listener of routeListeners) listener();
-}
 
 function ensureHistoryPatched(): void {
   if (historyPatched || typeof window === "undefined") return;
@@ -119,11 +71,11 @@ function ensureHistoryPatched(): void {
   const origReplace = window.history.replaceState.bind(window.history);
   window.history.pushState = (data, unused, url): void => {
     origPush(data, unused, url);
-    notifyRouteListeners();
+    routeListeners.emit();
   };
   window.history.replaceState = (data, unused, url): void => {
     origReplace(data, unused, url);
-    notifyRouteListeners();
+    routeListeners.emit();
   };
 }
 
@@ -136,12 +88,12 @@ function subscribeRoute(onChange: () => void): () => void {
       window.dispatchEvent(new Event("resize"));
     });
   };
-  routeListeners.add(onChange);
+  const unsubscribe = routeListeners.subscribe(onChange);
   window.addEventListener("popstate", onRouteChanged);
   window.addEventListener("hashchange", onChange);
   window.addEventListener("pair-overlay:route-changed", onRouteChanged);
   return (): void => {
-    routeListeners.delete(onChange);
+    unsubscribe();
     window.removeEventListener("popstate", onRouteChanged);
     window.removeEventListener("hashchange", onChange);
     window.removeEventListener("pair-overlay:route-changed", onRouteChanged);
@@ -206,16 +158,8 @@ const MIN_IMAGE_RENDERED_W = 100;
 const INTERACTIVE_ANCESTOR =
   'a, button, [role="button"], [data-no-zoom], [data-pair-ignore]';
 
-function isSafeImageSrc(raw: string): boolean {
-  const src = raw.trim();
-  return (
-    src.startsWith("/") ||
-    src.startsWith("http://") ||
-    src.startsWith("https://") ||
-    src.startsWith("data:image/") ||
-    src.startsWith("blob:")
-  );
-}
+const isSafeImageSrc = (src: string): boolean =>
+  /^(?:\/|https?:\/\/|data:image\/|blob:)/.test(src.trim());
 
 function isLargeEnoughImage(img: HTMLImageElement): boolean {
   if (!img.complete) return false;
@@ -258,22 +202,22 @@ export function resolveZoomablePageImage(
 export function buildLightboxReturnSurface(
   surface: OverlaySurface,
 ): LightboxReturn {
+  const editable = false;
   if (surface.kind === "popover") {
-    return { kind: "popover", popover: surface, editable: false };
+    return { kind: "popover", popover: surface, editable };
   }
   if (surface.kind === "host-modal") {
-    return { kind: "host-modal", modal: surface, editable: false };
+    return { kind: "host-modal", modal: surface, editable };
   }
-  if (surface.kind === "sheet") {
-    return {
-      kind: "sheet",
-      initialTab: surface.initialTab,
-      initialThreadId: surface.initialThreadId,
-      pendingReplyDraft: surface.pendingReplyDraft,
-      editable: false,
-    };
-  }
-  return { kind: "idle" };
+  if (surface.kind !== "sheet") return { kind: "idle" };
+  const { initialTab, initialThreadId, pendingReplyDraft } = surface;
+  return {
+    kind: "sheet",
+    initialTab,
+    initialThreadId,
+    pendingReplyDraft,
+    editable,
+  };
 }
 
 export function parseReplyZoomMessage(data: unknown): LightboxImage | null {
@@ -333,9 +277,10 @@ export function notifyLiveOutlineUpdate(
   );
 }
 
+/** Whether an event for `pageId` belongs on the collection page being viewed. */
 export function matchesActiveCollectionPage(pageId?: string): boolean {
   if (!pageId || typeof window === "undefined") return true;
-  const match = /^\/s\/[^/]+\/p\/([^/?#]+)/.exec(window.location.pathname);
+  const match = /^\/s\/[^/]+\/p\/([^/]+)/.exec(window.location.pathname);
   if (!match?.[1]) return true;
   try {
     return decodeURIComponent(match[1]) === pageId;

@@ -6,7 +6,6 @@ import type {
   FeedbackState,
   LiveRun,
   LiveRunStep,
-  StatusLine,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
@@ -25,13 +24,9 @@ export const RUN_FALLBACK_STEP: Readonly<Record<LiveRun["state"], string>> = {
   error: "Stopped with an error",
   running: "Working",
 };
+/** Harness names that title-casing their id gets wrong. */
 const HARNESS_LABELS: Readonly<Record<string, string>> = {
-  codex: "Codex",
-  "claude-code": "Claude Code",
-  antigravity: "Antigravity",
-  copilot: "Copilot",
   opencode: "OpenCode",
-  pi: "Pi",
   mcp: "MCP",
 };
 
@@ -59,7 +54,7 @@ export function parseTs(iso: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-export function formatCalmElapsed(elapsedMs: number): CalmElapsed {
+function formatCalmElapsed(elapsedMs: number): CalmElapsed {
   const safeMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
   const mins = Math.floor(safeMs / MINUTE_MS);
   if (mins < 1) return { text: "just now", isJustNow: true };
@@ -70,16 +65,6 @@ export function formatCalmElapsed(elapsedMs: number): CalmElapsed {
     text: rem === 0 ? `${hours} h` : `${hours} h ${rem} min`,
     isJustNow: false,
   };
-}
-
-function elapsedFromIso(
-  startedAt: string | undefined,
-  endMs: number,
-): CalmElapsed {
-  const startMs = parseTs(startedAt);
-  return startMs === null || !Number.isFinite(endMs)
-    ? formatCalmElapsed(0)
-    : formatCalmElapsed(Math.max(0, endMs - startMs));
 }
 
 export function extractThreadIdFromRunId(
@@ -96,18 +81,21 @@ export function extractThreadIdFromRunId(
     : tail;
 }
 
-function resolveRunNav(run: LiveRun, threads?: readonly Thread[]) {
-  const rec = toRecord(run);
+type RunSource = LiveRun & { readonly threadId?: string };
+
+function resolveRunNav(run: RunSource, threads?: readonly Thread[]) {
   const threadId =
-    readOptionalTrimmed(rec?.threadId) ??
+    readOptionalTrimmed(run.threadId) ??
     extractThreadIdFromRunId(run.runId, threads);
-  const rawHref = readOptionalTrimmed(rec?.href);
-  const href = rawHref && isOriginRelativeHref(rawHref) ? rawHref : undefined;
-  return { ...(threadId ? { threadId } : {}), ...(href ? { href } : {}) };
+  const href = readOptionalTrimmed(toRecord(run)?.href);
+  return {
+    ...(threadId ? { threadId } : {}),
+    ...(href && isOriginRelativeHref(href) ? { href } : {}),
+  };
 }
 
-function summarizeLiveRun(
-  run: LiveRun,
+function summarizeRun(
+  run: RunSource,
   nowMs: number,
   threads?: readonly Thread[],
 ): CalmRunSummary {
@@ -122,75 +110,60 @@ function summarizeLiveRun(
     updatedAt: run.updatedAt,
     currentStep:
       recentSteps.at(-1)?.text.trim() || RUN_FALLBACK_STEP[run.state],
-    elapsed: elapsedFromIso(run.startedAt, endMs),
+    elapsed: formatCalmElapsed(endMs - (parseTs(run.startedAt) ?? endMs)),
     recentSteps,
     ...resolveRunNav(run, threads),
   };
 }
 
-function summarizeStatusLine(
-  status: StatusLine,
-  nowMs: number,
-  threads?: readonly Thread[],
-): CalmRunSummary {
+/** The target's single status line, shown as a run when no runs are reported. */
+function statusLineAsRun(feedback: FeedbackState): RunSource | null {
+  const { status, threads } = feedback;
+  if (!status?.text) return null;
   const state = status.state ?? "running";
-  const startedAt = status.startedAt ?? status.updatedAt;
-  const endMs =
-    state === "running" ? nowMs : (parseTs(status.updatedAt) ?? nowMs);
-  const runId = status.targetId || "agent";
-  const threadId =
-    extractThreadIdFromRunId(runId, threads) ??
-    (threads?.some((t) => t.id === runId) ? runId : undefined);
   return {
-    runId,
+    runId: status.targetId,
     label: "Agent",
     state,
-    startedAt,
+    startedAt: status.startedAt ?? status.updatedAt,
     updatedAt: status.updatedAt,
-    currentStep: status.text,
-    elapsed: elapsedFromIso(startedAt, endMs),
-    recentSteps: [{ text: status.text, at: status.updatedAt, status: state }],
-    ...(threadId ? { threadId } : {}),
+    steps: [{ text: status.text, at: status.updatedAt, status: state }],
+    threadId: threads.find((t) => t.id === status.targetId)?.id,
   };
 }
+
+const byDrawerOrder = (a: LiveRun, b: LiveRun): number =>
+  RUN_STATE_ORDER[a.state] - RUN_STATE_ORDER[b.state] ||
+  (a.state === "running"
+    ? a.startedAt.localeCompare(b.startedAt)
+    : b.updatedAt.localeCompare(a.updatedAt));
 
 export function groupRunsForDrawer(
   feedback: FeedbackState,
   nowMs: number,
 ): CalmRunSummary[] {
-  const entries = feedback.runs ? Object.values(feedback.runs) : [];
-  if (entries.length > 0) {
-    return entries
-      .toSorted(
-        (a, b) =>
-          RUN_STATE_ORDER[a.state] - RUN_STATE_ORDER[b.state] ||
-          (a.state === "running"
-            ? a.startedAt.localeCompare(b.startedAt)
-            : b.updatedAt.localeCompare(a.updatedAt)),
-      )
-      .map((run) => summarizeLiveRun(run, nowMs, feedback.threads));
-  }
-  return feedback.status?.text
-    ? [summarizeStatusLine(feedback.status, nowMs, feedback.threads)]
-    : [];
+  const live: RunSource[] = Object.values(feedback.runs ?? {}).toSorted(
+    byDrawerOrder,
+  );
+  const fallback = live.length > 0 ? null : statusLineAsRun(feedback);
+  return (fallback ? [fallback] : live).map((run) =>
+    summarizeRun(run, nowMs, feedback.threads),
+  );
 }
 
-export function extremaTimestamp(
+const readTimestamps = (
   runs: readonly CalmRunSummary[],
   field: "startedAt" | "updatedAt",
-  mode: "min" | "max",
-): number | null {
-  let acc: number | null = null;
-  for (const run of runs) {
-    const ms = parseTs(run[field]);
-    if (
-      ms !== null &&
-      (acc === null || (mode === "min" ? ms < acc : ms > acc))
-    ) {
-      acc = ms;
-    }
-  }
-  return acc;
+): number[] =>
+  runs.map((run) => parseTs(run[field])).filter((ms) => ms !== null);
+
+export function elapsedSinceFirstStart(
+  runs: readonly CalmRunSummary[],
+  endMs: number,
+): CalmElapsed {
+  return formatCalmElapsed(
+    endMs - Math.min(endMs, ...readTimestamps(runs, "startedAt")),
+  );
 }
 
 export function isWaitingForYouStatus(feedback: FeedbackState): boolean {
@@ -204,58 +177,41 @@ export function isWaitingForYouStatus(feedback: FeedbackState): boolean {
   );
 }
 
+/** Runs that finished together, while their "Done" pill still drains. */
 export function deriveDoneWave(runs: readonly CalmRunSummary[], nowMs: number) {
-  const completedAtMs = extremaTimestamp(runs, "updatedAt", "max");
-  if (completedAtMs === null) return null;
+  const updated = readTimestamps(runs, "updatedAt");
+  if (updated.length === 0) return null;
+  const completedAtMs = Math.max(...updated);
   const sinceDone = Math.max(0, nowMs - completedAtMs);
   if (sinceDone >= DONE_PILL_DRAIN_MS) return null;
-  const recent = runs.filter((r) => {
-    const updated = parseTs(r.updatedAt);
-    return updated !== null && completedAtMs - updated <= DONE_PILL_DRAIN_MS;
+  const wave = runs.filter((run) => {
+    const ms = parseTs(run.updatedAt);
+    return ms !== null && completedAtMs - ms <= DONE_PILL_DRAIN_MS;
   });
-  const wave = recent.length > 0 ? recent : runs.slice(0, 1);
   if (wave.every((run) => Boolean(run.threadId))) return null;
-  const startMs = extremaTimestamp(wave, "startedAt", "min") ?? completedAtMs;
   return {
     wave,
-    elapsed: formatCalmElapsed(Math.max(0, completedAtMs - startMs)),
+    elapsed: elapsedSinceFirstStart(wave, completedAtMs),
     drainRemainingMs: DONE_PILL_DRAIN_MS - sinceDone,
   };
-}
-
-function runningStatusStartMs(feedback: FeedbackState): number | null {
-  if (isWaitingForYouStatus(feedback)) return null;
-  const st = feedback.status;
-  if (!st?.text || (st.state ?? "running") !== "running") return null;
-  return parseTs(st.startedAt ?? st.updatedAt);
-}
-
-function collectRunningStartMs(feedback: FeedbackState): number[] {
-  const starts: number[] = [];
-  for (const run of Object.values(feedback.runs ?? {})) {
-    const ms = run.state === "running" ? parseTs(run.startedAt) : null;
-    if (ms !== null) starts.push(ms);
-  }
-  if (starts.length > 0) return starts;
-  const fallback = runningStatusStartMs(feedback);
-  return fallback === null ? [] : [fallback];
 }
 
 export function nextCalmClockDelayMs(
   feedback: FeedbackState,
   nowMs: number,
 ): number | null {
-  const starts = collectRunningStartMs(feedback);
-  if (starts.length > 0) {
-    return starts.reduce((min, startMs) => {
-      if (!Number.isFinite(startMs) || !Number.isFinite(nowMs)) return min;
-      const rem = Math.max(0, nowMs - startMs) % MINUTE_MS;
-      return Math.min(min, rem === 0 ? MINUTE_MS : MINUTE_MS - rem);
-    }, MINUTE_MS);
-  }
   if (isWaitingForYouStatus(feedback)) return null;
   const runs = groupRunsForDrawer(feedback, nowMs);
-  if (runs.length === 0 || runs.some((r) => r.state === "error")) return null;
+  const running = runs.filter((run) => run.state === "running");
+  if (running.length > 0) {
+    return Math.min(
+      MINUTE_MS,
+      ...readTimestamps(running, "startedAt").map(
+        (startMs) => MINUTE_MS - (Math.max(0, nowMs - startMs) % MINUTE_MS),
+      ),
+    );
+  }
+  if (runs.some((run) => run.state === "error")) return null;
   return deriveDoneWave(runs, nowMs)?.drainRemainingMs ?? null;
 }
 

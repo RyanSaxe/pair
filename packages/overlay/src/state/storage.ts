@@ -7,11 +7,7 @@ type StorageKind = "local" | "session";
 
 function getStorage(kind: StorageKind): Storage | null {
   if (typeof window === "undefined") return null;
-  try {
-    return kind === "local" ? window.localStorage : window.sessionStorage;
-  } catch {
-    return null;
-  }
+  return kind === "local" ? window.localStorage : window.sessionStorage;
 }
 
 export function readStorageString(
@@ -44,8 +40,7 @@ export function removeStorageKey(kind: StorageKind, key: string): void {
   writeStorageString(kind, key, null);
 }
 
-export function readStorageJson(kind: StorageKind, key: string): unknown {
-  const raw = readStorageString(kind, key);
+function parseJson(raw: string | null): unknown {
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -54,25 +49,17 @@ export function readStorageJson(kind: StorageKind, key: string): unknown {
   }
 }
 
-export function writeStorageJson(
+export const readStorageJson = (kind: StorageKind, key: string): unknown =>
+  parseJson(readStorageString(kind, key));
+
+export const writeStorageJson = (
   kind: StorageKind,
   key: string,
   value: unknown,
-): void {
-  try {
-    writeStorageString(kind, key, JSON.stringify(value));
-  } catch {
-    // Ignore unserializable values or restricted storage frames.
-  }
-}
+): void => writeStorageString(kind, key, JSON.stringify(value));
 
 export function consumeStorageJson(kind: StorageKind, key: string): unknown {
-  const raw = readStorageString(kind, key);
-  if (!raw) return null;
+  const value = readStorageJson(kind, key);
   removeStorageKey(kind, key);
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+  return value;
 }

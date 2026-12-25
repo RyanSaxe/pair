@@ -4,10 +4,9 @@
  * `useSafeRect`, with all external DOM/browser subscriptions in
  * `hooks/useDockLifecycle.ts`.
  */
-import type { MouseEvent, ReactElement, RefObject } from "react";
-import { Fragment, useRef } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { useRef, type MouseEvent, type ReactElement } from "react";
 import { useDockLifecycle } from "../hooks/useDockLifecycle.ts";
+import { flagAttr } from "../lib/dom.ts";
 import {
   isDesktopDockExplicit,
   readActiveDockSlot,
@@ -18,36 +17,15 @@ import {
   isCoarsePointer,
   isCompactViewport,
   useVisualViewport,
+  type SafeInsets,
 } from "../viewport.ts";
 import {
-  computeDockVisibleLimit,
-  DEFAULT_FRAME_SEAM_EDGES,
-  dockEdgeMargin,
-  estimateDockSize,
-  isCoarseOrNarrowHorizontalOnly,
-  partitionByPriority,
   resolveDockEdgeFlushState,
   resolveDockPlacement,
   resolveDockTargetCoord,
   resolvedDockSize,
-  resolveEffectiveDockSlot,
-  resolveSeamDerived,
-  slotToFrameSeamEdge,
-  type DockSize,
-  type FrameSeamEdge,
-  type SafeInsets,
 } from "./dockGeometry.ts";
-import {
-  buildDockIconItems,
-  buildDockSummaryChips,
-  buildDockSummaryKey,
-  DockDragPreviewGhost,
-  DockGripButton,
-  DockIconButton,
-  DockSendButton,
-  type DockItemsSource,
-  type DockOverflowItem,
-} from "./dockItems.tsx";
+import { buildDockIconItems, type DockItemsSource } from "./dockItems.tsx";
 import {
   toggleDockPlacementWithSeam,
   useDockStore,
@@ -55,10 +33,34 @@ import {
   type DockState,
   type DockStore,
 } from "./dockMachine.ts";
-import { DockOverflowMenu, DockSelectionPill } from "./DockMenus.tsx";
+import {
+  DockDragPreviewGhost,
+  DockOverflowMenu,
+  DockSelectionPill,
+} from "./DockMenus.tsx";
+import { computeDockVisibleLimit, partitionByPriority } from "./dockPacking.ts";
+import {
+  dockEdgeMargin,
+  estimateDockSize,
+  isCoarseOrNarrowHorizontalOnly,
+  resolveEffectiveDockSlot,
+  type DockSize,
+} from "./dockSlots.ts";
+import {
+  buildDockSummaryChips,
+  buildDockSummaryKey,
+  DockGripButton,
+} from "./dockSummary.tsx";
+import {
+  DEFAULT_FRAME_SEAM_EDGES,
+  resolveSeamDerived,
+  slotToFrameSeamEdge,
+  type FrameSeamEdge,
+} from "./frameSeam.ts";
+import { DockItemsStrip } from "./DockItemsStrip.tsx";
 import { useSafeRect } from "./safeRect.ts";
 
-export interface DockProps extends DockItemsSource {
+interface DockProps extends DockItemsSource {
   readonly dockStore: DockStore;
   readonly dockHidden?: boolean;
   readonly frameSelector?: string;
@@ -71,33 +73,6 @@ export interface DockProps extends DockItemsSource {
   readonly onOpenOverflow?: () => void;
   readonly onChooseSelection?: (mode: "note" | "ask") => void;
   readonly onCancelSelection?: () => void;
-}
-
-function buildDockClass(opts: {
-  readonly props: DockProps;
-  readonly state: DockState;
-  readonly rail: boolean;
-  readonly showOverflowMenu: boolean;
-}): string {
-  const { props, state, rail, showOverflowMenu } = opts;
-  const flags: readonly [boolean, string][] = [
-    [rail, "rail"],
-    [state.folded, "min"],
-    [state.animatingFold, "folding"],
-    [state.still, "still"],
-    [props.reviewCount > 0 && !props.readOnlyNotes, "has"],
-    [props.bellUnreadCount > 0, "unread"],
-    [
-      Boolean(props.hideTooltips) || state.suppressTips || showOverflowMenu,
-      "no-tips",
-    ],
-    [state.drag.active, "dragging"],
-  ];
-  return [
-    "dock",
-    "ink",
-    ...flags.filter(([on]) => on).map(([, cls]) => cls),
-  ].join(" ");
 }
 
 function deriveLayout(
@@ -131,176 +106,101 @@ function deriveLayout(
     targetEnabled: allowVertical && attachToFrame,
     preferredEdge: slotToFrameSeamEdge(effectiveSlot, isDesktopDockExplicit()),
   });
-  const seamEdge =
-    seam.attachedEdge && seam.resolved ? seam.attachedEdge : null;
+  const seamEdge = seam.attachedEdge;
   const placement = resolveDockPlacement({ seamEdge, effectiveSlot });
+  const mode = {
+    orientation: placement.orientation,
+    folded: state.folded,
+    compact,
+    animatingFold: state.animatingFold,
+  };
   const measured =
     state.measuredSize ??
-    estimateDockSize(placement.orientation, state.folded, compact);
-  const size = resolvedDockSize(
-    {
-      orientation: placement.orientation,
-      folded: state.folded,
-      compact,
-      animatingFold: state.animatingFold,
-    },
-    measured,
-    state.settledSizes,
-  );
-  const coord = resolveDockTargetCoord({
-    seamEdge: placement.seamEdge,
-    seamSnapshot: seam.resolved,
-    effectiveSlot,
-    size,
-    viewport,
-    safe,
-  });
-  const edgeFlush = resolveDockEdgeFlushState({
-    dragging: state.drag.active,
-    seamEdge: placement.seamEdge,
-    effectiveSlot,
-  });
+    estimateDockSize(mode.orientation, mode.folded, compact);
+  const size = resolvedDockSize(mode, measured, state.settledSizes);
   return {
+    viewport,
+    compact,
+    safe,
     bucket,
     allowVertical,
     effectiveSlot,
     placement,
-    seam,
+    seamSnapshot: seam.resolved,
+    seamTarget: seam.target,
+    seamAvailableEdges: seam.availableEdges,
+    attachedSeamEdge: seamEdge,
     size,
-    coord,
-    edgeFlush,
+    coord: resolveDockTargetCoord({
+      seamEdge,
+      seamSnapshot: seam.resolved,
+      effectiveSlot,
+      size,
+      viewport,
+      safe,
+    }),
+    edgeFlush: resolveDockEdgeFlushState({
+      dragging: state.drag.active,
+      seamEdge,
+      effectiveSlot,
+    }),
   };
 }
 
-function isOverflowVisible(opts: {
-  readonly hidden: boolean;
-  readonly state: DockState;
-  readonly choosingSelection: boolean;
-  readonly overflowCount: number;
-}): boolean {
-  return (
-    !opts.hidden &&
-    opts.state.overflowOpen &&
-    !opts.state.folded &&
-    !opts.choosingSelection &&
-    !opts.state.drag.active &&
-    opts.overflowCount > 0
-  );
+function buildDockClass(
+  props: DockProps,
+  state: DockState,
+  ctx: { readonly rail: boolean; readonly showOverflowMenu: boolean },
+): string {
+  const { rail, showOverflowMenu } = ctx;
+  const classFlags: Readonly<Record<string, boolean>> = {
+    rail: rail,
+    min: state.folded,
+    folding: state.animatingFold,
+    still: state.still,
+    has: props.reviewCount > 0 && !props.readOnlyNotes,
+    unread: props.bellUnreadCount > 0,
+    "no-tips":
+      Boolean(props.hideTooltips) || state.suppressTips || showOverflowMenu,
+    dragging: state.drag.active,
+  };
+  const activeClasses = Object.keys(classFlags).filter((k) => classFlags[k]);
+  return ["dock", "ink", ...activeClasses].join(" ");
 }
 
-const toTrueAttr = (on: boolean): "true" | undefined =>
-  on ? "true" : undefined;
+const isShieldActive = (overlay: OverlayState): boolean =>
+  overlay.pickMode || overlay.captureMode;
 
 function deriveChrome(
   props: DockProps,
   overlay: OverlayState,
   ctx: {
     readonly state: DockState;
-    readonly layout: ReturnType<typeof deriveLayout>;
+    readonly rail: boolean;
     readonly overflowCount: number;
   },
 ) {
-  const { state, layout, overflowCount } = ctx;
+  const { state } = ctx;
+  const dragging = state.drag.active;
   const hidden = !overlay.surfaceFlags.dockVisible || Boolean(props.dockHidden);
-  const canSelect =
-    !hidden && !state.drag.active && Boolean(props.selectionMode);
-  const chooseSelection = canSelect ? props.onChooseSelection : undefined;
-  const shieldActive = overlay.pickMode || overlay.captureMode;
-  const showOverflowMenu = isOverflowVisible({
-    hidden,
-    state,
-    choosingSelection: Boolean(chooseSelection),
-    overflowCount,
-  });
-  const className = buildDockClass({
-    props,
-    state,
-    rail: layout.placement.orientation === "vertical",
-    showOverflowMenu,
-  });
+  const idle = !hidden && !dragging;
+  const chooseSelection =
+    idle && props.selectionMode ? props.onChooseSelection : undefined;
+  const shieldActive = isShieldActive(overlay);
+  // Folding the dock already closes the menu in the dock store.
+  const showOverflowMenu =
+    idle && state.overflowOpen && !chooseSelection && ctx.overflowCount > 0;
   return {
     hidden,
-    chooseSelection,
     shieldActive,
+    popupOverlap: state.popupOverlap && !shieldActive && !dragging,
+    chooseSelection,
     showOverflowMenu,
-    className,
-    hiddenAttr: toTrueAttr(hidden),
-    overlapAttr: toTrueAttr(
-      !shieldActive && !state.drag.active && state.popupOverlap,
-    ),
+    className: buildDockClass(props, state, {
+      rail: ctx.rail,
+      showOverflowMenu,
+    }),
   };
-}
-
-function DockItemsStrip(props: {
-  readonly folded: boolean;
-  readonly visibleItems: readonly DockOverflowItem[];
-  readonly hasOverflow: boolean;
-  readonly showOverflowMenu: boolean;
-  readonly overflowTriggerRef: RefObject<HTMLButtonElement | null>;
-  readonly reviewCount: number;
-  readonly readOnlyNotes?: boolean;
-  readonly onToggleOverflow: () => void;
-  readonly onOpenSend: () => void;
-}): ReactElement {
-  const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
-  const endItems = props.visibleItems.filter((item) => item.slot === "end");
-  return (
-    <div
-      className="dock-items"
-      aria-hidden={props.folded || undefined}
-      inert={props.folded || undefined}
-    >
-      <div className="dock-items-inner">
-        {startAndCore.map((item, idx) => {
-          const prev = idx > 0 ? startAndCore[idx - 1] : undefined;
-          const showSep =
-            prev?.group !== undefined &&
-            item.group !== undefined &&
-            prev.group !== item.group;
-          return (
-            <Fragment key={item.id}>
-              {showSep && (
-                <span className="dock-group-sep" aria-hidden="true" />
-              )}
-              <DockIconButton item={item} folded={props.folded} />
-            </Fragment>
-          );
-        })}
-        {props.hasOverflow && (
-          <button
-            ref={props.overflowTriggerRef}
-            type="button"
-            className={
-              props.showOverflowMenu
-                ? "pill overflow-btn on"
-                : "pill overflow-btn"
-            }
-            data-act="more"
-            data-tip="More actions"
-            aria-label="More dock actions"
-            aria-haspopup="menu"
-            aria-expanded={props.showOverflowMenu}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={props.onToggleOverflow}
-          >
-            <span className="ic">
-              <MoreHorizontal size={16} />
-            </span>
-          </button>
-        )}
-        <span className="dock-sep" aria-hidden="true" />
-        <DockSendButton
-          reviewCount={props.reviewCount}
-          folded={props.folded}
-          readOnlyNotes={props.readOnlyNotes}
-          onOpenSend={props.onOpenSend}
-        />
-        {endItems.map((item) => (
-          <DockIconButton key={item.id} item={item} folded={props.folded} />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export function Dock(props: DockProps): ReactElement {
@@ -320,13 +220,13 @@ export function Dock(props: DockProps): ReactElement {
     attachToFrame: prefs.desktop.attachToFrame,
     safe,
   });
-  const { placement, seam } = layout;
+  const { placement } = layout;
 
   const allIcons = buildDockIconItems(props, overlay);
   const { visible: visibleItems, overflow: overflowItems } =
     partitionByPriority(
       allIcons,
-      computeDockVisibleLimit(allIcons, {
+      computeDockVisibleLimit(allIcons.length, {
         slot: placement.slot,
         viewport,
         safe,
@@ -343,7 +243,7 @@ export function Dock(props: DockProps): ReactElement {
   });
   const chrome = deriveChrome(props, overlay, {
     state,
-    layout,
+    rail: placement.orientation === "vertical",
     overflowCount: overflowItems.length,
   });
   const morphKey = state.folded
@@ -355,19 +255,7 @@ export function Dock(props: DockProps): ReactElement {
     dockStore: props.dockStore,
     state,
     frameSelector: props.frameSelector,
-    viewport,
-    compact,
-    bucket: layout.bucket,
-    allowVertical: layout.allowVertical,
-    effectiveSlot: layout.effectiveSlot,
-    placement,
-    seamSnapshot: seam.resolved,
-    seamTarget: seam.target,
-    attachedSeamEdge: seam.attachedEdge,
-    safe,
-    size: layout.size,
-    coord: layout.coord,
-    edgeFlush: layout.edgeFlush,
+    ...layout,
     morphKey,
     hidden: chrome.hidden,
     shieldActive: chrome.shieldActive,
@@ -384,8 +272,8 @@ export function Dock(props: DockProps): ReactElement {
     lifecycle.captureRect();
     toggleDockPlacementWithSeam({
       bucket: layout.bucket,
-      seamAttached: placement.seamEdge !== null && seam.resolved !== null,
-      seamAvailableEdges: seam.availableEdges,
+      seamAttached: placement.seamEdge !== null,
+      seamAvailableEdges: layout.seamAvailableEdges,
       attachToFrame: prefs.desktop.attachToFrame,
       orientation: placement.orientation,
       viewport,
@@ -395,10 +283,8 @@ export function Dock(props: DockProps): ReactElement {
   return (
     <>
       <DockDragPreviewGhost
-        dragging={state.drag.active}
-        previewSeamEdge={state.drag.previewSeamEdge}
-        previewSlot={state.drag.previewSlot}
-        seamSnapshot={seam.resolved}
+        drag={state.drag}
+        seamSnapshot={layout.seamSnapshot}
         folded={state.folded}
         compact={compact}
         viewport={viewport}
@@ -437,9 +323,9 @@ export function Dock(props: DockProps): ReactElement {
         data-edge-flush={layout.edgeFlush}
         data-frame-seam={placement.seamEdge ?? undefined}
         data-folded={String(state.folded)}
-        data-popup-overlap={chrome.overlapAttr}
-        data-dock-hidden={chrome.hiddenAttr}
-        aria-hidden={chrome.hiddenAttr}
+        data-popup-overlap={flagAttr(chrome.popupOverlap)}
+        data-dock-hidden={flagAttr(chrome.hidden)}
+        aria-hidden={flagAttr(chrome.hidden)}
         role="toolbar"
         aria-label="Review toolbar"
         tabIndex={-1}
