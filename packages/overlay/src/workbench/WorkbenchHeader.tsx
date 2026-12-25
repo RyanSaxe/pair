@@ -59,7 +59,7 @@ function WorkbenchTab(props: {
     <button
       type="button"
       role="tab"
-      className="cw-tab"
+      className="cw-tab ov-inline ov-fixed ov-nowrap ov-fg-3 ov-gap-4"
       data-tab={view}
       aria-selected={active}
       data-active={active ? "" : undefined}
@@ -68,8 +68,10 @@ function WorkbenchTab(props: {
     >
       {props.icon}
       <span>{VIEWS[view].label}</span>
-      {count !== undefined && <span className="cw-tab-n">({count})</span>}
-      {props.showDot && <span className="cw-dot" aria-hidden="true" />}
+      {count !== undefined && (
+        <span className="cw-tab-n ov-num ov-fg-3">({count})</span>
+      )}
+      {props.showDot && <span className="cw-dot ov-fixed" aria-hidden="true" />}
     </button>
   );
 }
@@ -78,8 +80,12 @@ function WorkbenchTabs(): ReactElement {
   const { data, hubs, state, visibleItems } = useWorkbenchContext().model;
   const showMatchCount = state.view === "search" && state.query.trim() !== "";
   return (
-    <div className="cw-tabs" role="tablist" aria-label="Workbench view">
-      <div className="cw-tabs-list">
+    <div
+      className="cw-tabs ov-split ov-min0"
+      role="tablist"
+      aria-label="Workbench view"
+    >
+      <div className="cw-tabs-list ov-min0">
         <WorkbenchTab view="inbox" count={data.inboxCount} />
         <WorkbenchTab view="waiting" count={data.waitingCount} />
         <WorkbenchTab
@@ -87,14 +93,23 @@ function WorkbenchTabs(): ReactElement {
           count={hubs.activeCount}
           showDot={hubs.unseenCount > 0}
         />
-        <span className="cw-tabs-sep" aria-hidden="true" />
+        <span className="cw-tabs-sep ov-fixed" aria-hidden="true" />
         <WorkbenchTab
           view="search"
           count={showMatchCount ? visibleItems.length : undefined}
-          icon={<Search size={13} className="cw-tab-ic" aria-hidden="true" />}
+          icon={
+            <Search
+              size={13}
+              className="cw-tab-ic ov-fixed"
+              aria-hidden="true"
+            />
+          }
         />
       </div>
-      <span className="cw-tabs-hint" aria-hidden="true">
+      <span
+        className="cw-tabs-hint ov-fixed ov-nowrap ov-fg-3"
+        aria-hidden="true"
+      >
         [ ] or Ctrl+1–4
       </span>
     </div>
@@ -184,7 +199,7 @@ function NamespaceMenu(props: {
           key={ns}
           id={`cw-opt-${ns}`}
           type="button"
-          className="cw-opt"
+          className="cw-opt ov-row ov-block ov-fg ov-gap-8"
           role="menuitem"
           data-active={idx === props.activeIdx ? "" : undefined}
           onMouseEnter={() => props.onHover(idx)}
@@ -195,7 +210,10 @@ function NamespaceMenu(props: {
         </button>
       ))}
       {matches.length === 0 && (
-        <div className="cw-opt" aria-disabled="true">
+        <div
+          className="cw-opt ov-row ov-block ov-fg ov-gap-8"
+          aria-disabled="true"
+        >
           {unknownPrefix ? `No namespace “${unknownPrefix}”` : "No namespaces"}
         </div>
       )}
@@ -246,7 +264,7 @@ function WorkbenchMatchNav(): ReactElement | null {
     return (
       <button
         type="button"
-        className="cw-match-btn"
+        className="cw-match-btn ov-glyph ov-fg-2"
         aria-label={label}
         data-tip={`${label} (Ctrl+${delta < 0 ? "P" : "N"})`}
         onMouseDown={keepSearchFocus}
@@ -257,13 +275,16 @@ function WorkbenchMatchNav(): ReactElement | null {
     );
   };
   return (
-    <div className="cw-match-nav" aria-label="Search matches">
-      <span className="cw-match-count">
-        <span className="cw-match-cur">{matchIndex + 1}</span>
+    <div
+      className="cw-match-nav ov-inline ov-fixed ov-fg-2"
+      aria-label="Search matches"
+    >
+      <span className="cw-match-count ov-num ov-nowrap ov-fg-3">
+        <span className="ov-fg">{matchIndex + 1}</span>
         <span className="cw-match-sep-ch">/</span>
         <span>{matchTotal}</span>
       </span>
-      <span className="cw-match-div" aria-hidden="true" />
+      <span className="cw-match-div ov-fixed" aria-hidden="true" />
       {stepButton(-1)}
       {stepButton(1)}
     </div>
@@ -311,7 +332,7 @@ function SearchInput(props: {
   });
 
   return (
-    <div ref={wrapRef} className="cw-q">
+    <div ref={wrapRef} className="cw-q ov-fill">
       <QueryMirror
         segments={segments}
         scrollLeft={scrollLeft}
@@ -367,14 +388,14 @@ export function WorkbenchSearchBar(props: {
   const { state, data, isHubsView } = ctx.model;
   const showsResults = data.isSearching && !isHubsView;
   return (
-    <div className="cw-top">
+    <div className="cw-top ov-col ov-min0">
       <SurfaceHeader
         className="cw-hd"
         closeLabel="Close"
         closeTip="Close"
         onClose={ctx.props.onClose}
       >
-        <div className="cw-hd-search">
+        <div className="cw-hd-search ov-row ov-min0 ov-gap-8">
           <button
             type="button"
             className="cw-back"
@@ -385,10 +406,14 @@ export function WorkbenchSearchBar(props: {
             <ChevronLeft size={16} aria-hidden="true" />
             <span>{showsResults ? "Results" : VIEWS[state.view].back}</span>
           </button>
-          <span className="ic cw-grip" aria-hidden="true" title="Drag to move">
+          <span
+            className="ic cw-grip ov-fixed ov-fg-3"
+            aria-hidden="true"
+            title="Drag to move"
+          >
             <GripVertical size={14} />
           </span>
-          <span className="ic cw-hd-ic" aria-hidden="true">
+          <span className="ic cw-hd-ic ov-fg-3" aria-hidden="true">
             <Search size={15} />
           </span>
           <SearchInput inputRef={props.inputRef} />

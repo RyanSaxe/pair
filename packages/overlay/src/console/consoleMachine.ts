@@ -379,8 +379,8 @@ const readCopyFallback = (
   copyFallback?.key === attentionKey ? copyFallback.text : null;
 
 function resolveShellClass(tucked: boolean, isCard: boolean): string {
-  if (tucked) return "tec is-tucked";
-  return isCard ? "tec is-card" : "tec";
+  if (tucked) return "tec ov-min0 ov-fg is-tucked";
+  return isCard ? "tec ov-min0 ov-fg is-card" : "tec ov-min0 ov-fg";
 }
 
 export function deriveConsoleModel(opts: {

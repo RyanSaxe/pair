@@ -1,105 +1,25 @@
-/* Attachments, unified scroll composer card (shared across Popover, Workbench, HostModal),
- * and message reactions / emoji picker. */
+/* Composer card shared by the popover, Workbench, and host modal. */
 
-.atts,
-.sh-atts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.ov-root[data-vv-short="true"] {
+  --composer-scroll-max-h: 84px;
+  --composer-pad: 7px 10px 4px;
 }
-.atts {
-  gap: 8px;
-  padding: 8px 8px 0;
+.ov-root[data-vv-kb="true"] {
+  --composer-scroll-max-h: max(36px, calc(var(--vv-h, 100dvh) - 168px));
 }
-.att {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  border-radius: 6px;
-  flex: none;
+.ov-root[data-vv-coarse="true"] {
+  --enter-size: 40px;
 }
-.att img,
-.sh-att img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.composer textarea:focus-visible {
+  outline: 0;
 }
-.att img {
-  background: var(--card);
-  border-radius: 6px;
-  box-shadow: 0 0 0 1px var(--line-2);
-}
-.att :is(.rm, .ed) {
-  position: absolute;
-  right: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--fg);
-  color: var(--raise);
-  box-shadow: 0 0 0 1.5px var(--raise);
-}
-.att .rm {
-  top: 3px;
-}
-.att .ed {
-  bottom: 3px;
-}
-.sh-atts {
-  gap: 6px;
-  margin-top: 6px;
-}
-.sh-att {
-  width: 52px;
-  height: 36px;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--line-2);
-  cursor: pointer;
-}
-.att-file-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 220px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: var(--wash-2);
-  color: var(--fg);
-  font-size: 12px;
-  text-decoration: none;
-}
-.att-file-rm {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: var(--fg-3);
-}
-.att-file-rm:hover {
-  background: var(--wash-2);
-  color: var(--fg);
-}
-
 .composer-wrap {
-  display: flex;
-  flex-direction: column;
   flex: 0 0 auto;
   min-height: 0;
 }
-.composer-wrap[data-fill] {
-  flex: 1 1 auto;
-}
+.composer-wrap[data-fill],
 .composer-wrap[data-fill] .composer {
   flex: 1 1 auto;
-}
-.composer-wrap[data-fill] .composer-scroll {
-  max-height: none;
 }
 .composer-wrap[data-fill] .composer textarea {
   flex: 1 1 auto;
@@ -125,18 +45,7 @@
   transition: border-color 0.15s;
   min-height: 0;
   max-height: 100%;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
-}
-:is(.thread, .inline-error) + .composer-wrap .composer {
-  margin-top: 8px;
-}
-.popover[data-has-thread="true"]
-  :is(.thread, .inline-error)
-  + .composer-wrap
-  .composer {
-  margin-top: 0;
 }
 .composer:focus-within {
   border-color: color-mix(
@@ -152,85 +61,14 @@
 }
 .composer-footer {
   flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
   background: var(--page);
   border-top: 1px solid var(--line);
-}
-.composer-atts-shelf {
-  flex: none;
-  padding: 8px 10px 4px;
-  background: transparent;
-}
-.composer > .composer-atts-shelf {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--page);
-}
-.composer-atts-shelf .atts {
-  padding: 0;
-  margin: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-.composer-atts-shelf .att {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 0;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-}
-.composer-atts-shelf .att::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  pointer-events: none;
-}
-.composer-atts-shelf .att img {
-  border-radius: 8px;
-  box-shadow: none;
-}
-.composer-atts-shelf .att :is(.rm, .ed) {
-  background: var(--thumb-btn-bg);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  color: var(--thumb-btn-fg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-}
-.composer-atts-shelf .att-file-chip {
-  gap: 7px;
-  height: 44px;
-  padding: 0 10px 0 12px;
-  border-radius: 8px;
-  background: var(--raise);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font: 500 12.5px/1 var(--sans);
-  flex: none;
-}
-.composer-atts-shelf .att-file-chip > svg {
-  color: var(--fg-3);
-  flex: none;
-}
-.composer-atts-shelf .att-file-rm {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  margin-left: 2px;
 }
 .composer-scroll {
   flex: 1 1 auto;
   min-height: 36px;
   overflow: hidden auto;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.composer-scroll .atts {
-  padding: 0;
+  max-height: var(--composer-scroll-max-h, none);
 }
 .composer textarea {
   display: block;
@@ -239,7 +77,7 @@
   min-width: 0;
   min-height: 42px;
   max-height: 168px;
-  padding: 10px 12px;
+  padding: var(--composer-pad, 10px 12px);
   border: 0;
   outline: 0;
   resize: none;
@@ -255,9 +93,6 @@
 }
 .composer-bar {
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
   padding: 6px;
   border-top: 1px solid var(--line);
   background: var(--page);
@@ -273,18 +108,16 @@
   flex: 1;
 }
 .composer-bar .icon-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: var(--ov-ctl-h);
+  height: var(--ov-ctl-h);
 }
 .enter {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: var(--enter-size, 28px);
+  height: var(--enter-size, 28px);
   border-radius: 8px;
   display: grid;
   place-items: center;
-  flex: none;
   color: var(--on-accent);
   background: var(--note);
   transition:
@@ -304,144 +137,20 @@
   opacity: 0.55;
   pointer-events: none;
 }
-.enter[data-tip]::after {
-  left: auto;
-  right: 0;
-  translate: 0 3px;
-}
 .enter[data-tip]:hover::after,
 .enter[data-tip]:focus-visible::after {
   translate: 0 0;
 }
+.enter[data-tip]::after,
+.cw-reply .composer-bar [data-tip]::after {
+  left: auto;
+  right: 0;
+  translate: 0 3px;
+}
 .composer-meta {
-  display: flex;
-  align-items: center;
   min-height: 26px;
   padding: 5px 2px 0;
   flex-shrink: 0;
-}
-
-/* Message reactions & emoji picker */
-.msg-reactions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px;
-  min-width: 0;
-  margin-left: auto;
-  justify-content: flex-end;
-}
-.msg-reactions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  min-height: 24px;
-  border-radius: 7px;
-  font-size: 15px;
-  color: var(--fg-3);
-}
-.msg-reactions button:hover,
-.msg-reactions button:focus-visible {
-  background: var(--wash-2);
-  color: var(--fg);
-}
-.reaction-chip,
-.reaction-picker [aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-.msg-reactions .reaction-quick {
-  opacity: 0.56;
-  filter: grayscale(1);
-  transition:
-    opacity 120ms ease,
-    filter 120ms ease,
-    background 120ms ease;
-}
-.msg-reactions .reaction-quick:hover,
-.msg-reactions .reaction-quick:focus-visible {
-  opacity: 1;
-  filter: grayscale(0);
-}
-.reaction-picker {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  padding: 8px 12px 0;
-  width: min(272px, calc(var(--vv-w, 100vw) - 16px));
-  height: auto;
-  max-height: min(296px, calc(var(--vv-h, 100dvh) - 16px));
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: var(--raise);
-  color: var(--fg);
-  border: 1px solid var(--line-2);
-  border-radius: 16px;
-  box-shadow: var(--shadow-pop);
-  text-align: left;
-  font-weight: 400;
-}
-.reaction-picker:popover-open {
-  display: flex;
-  flex-direction: column;
-}
-.reaction-picker fieldset {
-  min-width: 0;
-}
-.reaction-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 2px;
-}
-.reaction-picker .reaction-grid button {
-  min-width: 0;
-  height: 38px;
-  font: 400 21px/1 var(--sans);
-}
-.reaction-label {
-  padding: 6px 6px 4px;
-  color: var(--fg-2);
-  font: 600 12px/16px var(--sans);
-}
-.reaction-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 10px;
-  margin: 8px 0 4px;
-  color: var(--fg-3);
-  background: var(--wash);
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-}
-.reaction-search:focus-within {
-  border-color: var(--accent);
-}
-.reaction-search input {
-  min-width: 0;
-  width: 100%;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  font-size: 16px;
-}
-.reaction-results {
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  padding-bottom: 8px;
-}
-
-/* Hover, pointer, and responsive composer rules (Bug 5 bounds & 40px coarse .enter) */
-@media (hover: hover) {
-  .composer-atts-shelf .att :is(.rm, .ed):hover {
-    background: var(--thumb-btn-bg-hover);
-  }
-  .composer-atts-shelf .att-file-rm:hover {
-    background: var(--wash-2);
-    color: var(--fg);
-  }
 }
 @media (pointer: coarse) {
   .composer textarea {
@@ -450,28 +159,11 @@
     min-height: 22px;
   }
 }
-@media (pointer: coarse), (hover: none) {
-  .msg-reactions button {
-    min-width: 36px;
-    min-height: 36px;
-    font-size: 17px;
-  }
-}
 .ov-root[data-vv-short="true"] .composer {
   margin-top: 4px;
 }
-.ov-root[data-vv-short="true"] .composer-scroll {
-  max-height: 84px;
-  padding: 0;
-}
-.ov-root[data-vv-short="true"] .composer textarea {
-  padding: 7px 10px 4px;
-}
 .ov-root[data-vv-short="true"] .composer-bar {
   padding: 3px 5px 4px 6px;
-}
-.ov-root[data-vv-kb="true"] .composer-scroll {
-  max-height: max(36px, calc(var(--vv-h, 100dvh) - 168px));
 }
 .ov-root[data-vv-kb="true"] .composer textarea {
   max-height: min(120px, max(36px, calc(var(--vv-h, 100dvh) - 204px)));
@@ -482,75 +174,61 @@
 .ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) .composer-atts-shelf {
   padding: 6px 8px 2px;
 }
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"])
-  .composer-atts-shelf
-  .att {
-  width: 38px;
-  height: 38px;
+.ov-root[data-vv-coarse="true"] .cw-reply .composer-bar .icon-btn {
+  min-width: 38px;
+  min-height: 38px;
 }
-.ov-root[data-vv-coarse="true"]:is([data-vv-short="true"], [data-vv-kb="true"])
-  .composer-atts-shelf
-  .att {
-  width: 44px;
-  height: 44px;
+.ov-root[data-vv-kb="true"] .cw-reply .composer-bar {
+  padding: 3px 6px;
 }
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"])
-  .composer-atts-shelf
-  .att-file-chip {
-  height: 38px;
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply .composer {
+  margin-top: 0;
 }
-.ov-root[data-vv-coarse="true"] .enter {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf)) {
+  flex-direction: row;
+  align-items: flex-end;
+  border-radius: 12px;
+}
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf))
+  .composer-scroll {
+  min-width: 0;
   min-height: 40px;
+  max-height: 44px;
 }
-.ov-root[data-vv-coarse="true"] .composer-bar .icon-btn {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf))
+  textarea {
+  min-height: 40px;
+  max-height: 44px;
+  padding: 9px 10px;
 }
-.ov-root[data-vv-coarse="true"] .att-file-chip {
-  min-height: 36px;
-  padding: 0 2px 0 10px;
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf))
+  .composer-footer {
+  border-top: 0;
+  background: transparent;
 }
-.ov-root[data-vv-coarse="true"] .att-file-rm {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
-  flex: none;
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf))
+  .composer-bar {
+  padding: 2px 3px 2px 2px;
+  gap: 2px;
 }
-.ov-root[data-vv-coarse="true"] .atts .att {
-  overflow: hidden;
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer:not(:has(.composer-atts-shelf))
+  .composer-bar
+  .grow {
+  display: none;
 }
-.ov-root[data-vv-coarse="true"] .atts .att :is(.rm, .ed)::before {
-  content: "";
-  position: absolute;
-}
-.ov-root[data-vv-coarse="true"] .atts .att:not(:has(.ed)) .rm::before {
-  inset: -3px -3px -11px -11px;
-}
-.ov-root[data-vv-coarse="true"] .atts .att:has(.ed) .rm::before {
-  inset: -3px -3px -2px -10px;
-}
-.ov-root[data-vv-coarse="true"] .atts .att:has(.ed) .ed::before {
-  inset: -2px -3px -3px -10px;
-}
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att {
-  width: 52px;
-  height: 52px;
-}
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att :is(.rm, .ed) {
-  width: 20px;
-  height: 20px;
-}
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att-file-chip {
-  padding: 0 4px 0 12px;
-}
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att-file-rm {
-  width: 36px;
-  height: 36px;
-  margin-left: 0;
+.composer .hm-textarea {
+  min-height: 84px;
+  max-height: 220px;
 }

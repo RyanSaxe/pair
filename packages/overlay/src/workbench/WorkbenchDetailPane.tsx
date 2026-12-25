@@ -45,28 +45,30 @@ function NoteReadingDoc(props: {
   if (!note.text.trim()) heading = item.title;
   else if (note.anchor.kind === "page") heading = "General note";
   return (
-    <article className="cw-doc">
-      {heading && <h2 className="cw-h">{heading}</h2>}
+    <article className="">
+      {heading && <h2 className="cw-h ov-fg">{heading}</h2>}
       {anchorQuote && (
-        <blockquote className="cw-quote">{anchorQuote}</blockquote>
+        <blockquote className="cw-quote ov-fg-2">{anchorQuote}</blockquote>
       )}
-      <div className="cw-prose">{renderBlockMarkdown(note.text)}</div>
+      <div className="cw-prose ov-fg">{renderBlockMarkdown(note.text)}</div>
       <AttachmentStrip
         attachments={note.attachments}
         apiBase={sheet.apiBase}
-        className="atts cw-msg-atts"
-        itemClassName="att att-open"
+        className="atts ov-row ov-gap-8 cw-msg-atts"
+        itemClassName="att ov-fixed att-open"
         fileIconSize={12}
         onPreviewAttachment={handlers.previewAttachment}
       />
       {outcome && (
-        <div className="cw-msg is-agent">
-          <div className="cw-msg-who">
+        <div className="cw-msg ov-msg is-agent">
+          <div className="cw-msg-who ov-who">
             <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
             <b>Agent</b>
           </div>
           <div className="cw-msg-body">
-            <div className="cw-prose">{renderBlockMarkdown(outcome.text)}</div>
+            <div className="cw-prose ov-fg">
+              {renderBlockMarkdown(outcome.text)}
+            </div>
           </div>
         </div>
       )}
@@ -126,7 +128,9 @@ function PaneContent(props: {
   const { selected: item, visibleItems } = useWorkbenchContext().model;
   if (!item) {
     return visibleItems.length === 0 ? null : (
-      <div className="cw-pane-empty">Select an item to read or reply.</div>
+      <div className="cw-pane-empty ov-fg-3">
+        Select an item to read or reply.
+      </div>
     );
   }
   switch (item.kind) {
@@ -147,9 +151,9 @@ function PaneContent(props: {
       return <PageLivePreview item={item} theme={theme} />;
     case "notification":
       return (
-        <article className="cw-doc">
-          <h2 className="cw-h">{item.title}</h2>
-          <p className="cw-prose">{item.notification.summary}</p>
+        <article className="">
+          <h2 className="cw-h ov-fg">{item.title}</h2>
+          <p className="cw-prose ov-fg">{item.notification.summary}</p>
         </article>
       );
     default:
@@ -168,10 +172,14 @@ function PaneReplyBox(props: {
   const { draft, attachments } = model.active;
   const { dispatch } = sheet.workbenchStore;
   return (
-    <div className="cw-reply">
+    <div className="cw-reply ov-col ov-fixed ov-gap-6">
       {(uploadingCount > 0 || uploadError) && (
         <div
-          className={uploadError ? "cw-reply-status is-err" : "cw-reply-status"}
+          className={
+            uploadError
+              ? "cw-reply-status ov-fg-3 is-err"
+              : "cw-reply-status ov-fg-3"
+          }
         >
           {uploadError ?? "Uploading…"}
         </div>
@@ -265,14 +273,18 @@ export function WorkbenchDetailPane(refs: {
   return (
     <section
       ref={refs.paneRef}
-      className="cw-pane"
+      className="cw-pane ov-col ov-min0"
       aria-label="Reading pane"
       tabIndex={-1}
     >
       {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}
-        className={isPreview ? "cw-scroll is-live-preview" : "cw-scroll"}
+        className={
+          isPreview
+            ? "cw-scroll ov-scroll is-live-preview"
+            : "cw-scroll ov-scroll"
+        }
       >
         <PaneContent live={live} apiBase={apiBase} theme={theme} />
       </div>

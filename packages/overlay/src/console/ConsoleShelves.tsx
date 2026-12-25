@@ -20,16 +20,18 @@ function ShelfRow(props: {
 }): ReactElement {
   const { item } = props;
   return (
-    <div className="tec-shelf" data-tone={item.tone}>
-      <div className="tec-left">
+    <div className="tec-shelf ov-split ov-fixed ov-gap-8" data-tone={item.tone}>
+      <div className="tec-left ov-row ov-min0 ov-gap-8">
         <span
-          className={item.busy ? "tec-dot is-busy" : "tec-dot"}
+          className={
+            item.busy ? "tec-dot ov-fixed is-busy" : "tec-dot ov-fixed"
+          }
           data-tone={item.tone}
           aria-hidden="true"
         />
-        <span className="tec-shelf-title">{item.text}</span>
+        <span className="tec-shelf-title ov-truncate ov-fg">{item.text}</span>
       </div>
-      <div className="tec-actions">
+      <div className="tec-actions ov-inline ov-fixed">
         <StatusActionButtons item={item} actions={props.actions} />
       </div>
       {item.drainDurationMs ? <DrainRail item={item} /> : null}
@@ -47,7 +49,7 @@ function RevisionStep(props: {
   return (
     <button
       type="button"
-      className="tec-rev-step"
+      className="tec-rev-step ov-glyph ov-fg-2"
       aria-label={props.label}
       disabled={!href}
       onClick={() => href && onStatusAction({ kind: "navigate_href", href })}
@@ -65,20 +67,24 @@ function PastRevisionShelf(props: {
   const { info, solo, onStatusAction } = props;
   return (
     <div
-      className={solo ? "tec-shelf is-solo" : "tec-shelf"}
+      className={`tec-shelf ov-split ov-fixed ov-gap-8${solo ? " is-solo" : ""}`}
       data-tone="warn"
       data-past-revision="true"
     >
-      <div className="tec-left tec-rev-left">
-        <span className="tec-dot" data-tone="warn" aria-hidden="true" />
-        <div className="tec-rev-stepper">
+      <div className="tec-left ov-row ov-min0 ov-gap-6">
+        <span
+          className="tec-dot ov-fixed"
+          data-tone="warn"
+          aria-hidden="true"
+        />
+        <div className="ov-inline ov-fixed ov-gap-2">
           <RevisionStep
             label="Older version"
             href={info.prevHref}
             icon={<ChevronLeft size={14} aria-hidden="true" />}
             onStatusAction={onStatusAction}
           />
-          <span className="tec-rev-label">
+          <span className="tec-rev-label ov-num ov-nowrap ov-fg">
             v{info.currentRevision} of {info.latestRevision}
           </span>
           <RevisionStep
@@ -88,12 +94,12 @@ function PastRevisionShelf(props: {
             onStatusAction={onStatusAction}
           />
         </div>
-        <span className="tec-rev-ro">· Read only</span>
+        <span className="tec-rev-ro ov-truncate ov-fg-2">· Read only</span>
       </div>
-      <div className="tec-actions">
+      <div className="tec-actions ov-inline ov-fixed">
         <button
           type="button"
-          className="tec-chip is-warn tec-rev-latest"
+          className="tec-chip ov-center ov-fixed ov-nowrap ov-fg ov-gap-4 is-warn tec-rev-latest ov-num"
           aria-label={`Open latest v${info.latestRevision}`}
           onClick={() =>
             onStatusAction({ kind: "navigate_href", href: info.latestHref })
@@ -114,25 +120,33 @@ function SecondaryReplyShelf(props: {
 }): ReactElement {
   const cleanLabel = props.reply.label.replace(/\s*↗\s*$/, "").trim();
   return (
-    <div className="tec-shelf" data-tone="accent" data-reply-shelf="true">
-      <div className="tec-left">
-        <span className="tec-dot" data-tone="accent" aria-hidden="true" />
-        <span className="tec-shelf-title">Agent replied</span>
+    <div
+      className="tec-shelf ov-split ov-fixed ov-gap-8"
+      data-tone="accent"
+      data-reply-shelf="true"
+    >
+      <div className="tec-left ov-row ov-min0 ov-gap-8">
+        <span
+          className="tec-dot ov-fixed"
+          data-tone="accent"
+          aria-hidden="true"
+        />
+        <span className="tec-shelf-title ov-truncate ov-fg">Agent replied</span>
       </div>
-      <div className="tec-actions">
-        <div className="tec-fused-pill" data-tone="accent">
+      <div className="tec-actions ov-inline ov-fixed">
+        <div className="tec-fused-pill ov-inline" data-tone="accent">
           <button
             type="button"
-            className="tec-fused-main"
+            className="tec-fused-main ov-inline ov-nowrap ov-gap-4"
             onClick={() => props.onStatusAction(props.reply.action)}
           >
             <span>{cleanLabel}</span>
             <ArrowUpRight size={12} aria-hidden="true" />
           </button>
-          <span className="tec-fused-sep" aria-hidden="true" />
+          <span className="tec-fused-sep ov-fixed" aria-hidden="true" />
           <button
             type="button"
-            className="tec-fused-close"
+            className="tec-fused-close ov-glyph"
             aria-label="Dismiss reply notice"
             onClick={props.onDismiss}
           >

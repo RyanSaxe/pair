@@ -61,10 +61,13 @@ function ComparePane(props: {
   const sideLabel = props.side === "left" ? "Left" : "Right";
 
   return (
-    <section className="compare-pane" aria-label={`${sideLabel} revision`}>
-      <div className="compare-pane-hd">
+    <section
+      className="compare-pane ov-col ov-min0"
+      aria-label={`${sideLabel} revision`}
+    >
+      <div className="compare-pane-hd ov-split ov-fixed ov-gap-8">
         <select
-          className="compare-rev-select"
+          className="compare-rev-select ov-num ov-fg"
           aria-label={`${sideLabel} revision`}
           value={props.rev}
           onChange={(event) =>
@@ -78,7 +81,7 @@ function ComparePane(props: {
           ))}
         </select>
         <a
-          className="compare-open-link"
+          className="compare-open-link ov-inline ov-num ov-nowrap ov-gap-4"
           href={openHref}
           onClick={(event) => {
             event.preventDefault();
@@ -166,12 +169,12 @@ export function CompareModal(props: {
       onDismiss={onClose}
     >
       <SurfaceHeader
-        title={<span className="compare-title">Compare revisions</span>}
+        title={<span className="ov-truncate">Compare revisions</span>}
         actions={
-          <div className="compare-hd-controls">
+          <div className="compare-hd-controls ov-inline ov-gap-6">
             <button
               type="button"
-              className="compare-ctl-btn"
+              className="compare-ctl-btn ov-inline ov-nowrap ov-fg-2 ov-gap-5"
               onClick={() => {
                 setLeftRev(rightRev);
                 setRightRev(leftRev);
@@ -182,9 +185,7 @@ export function CompareModal(props: {
             </button>
             <button
               type="button"
-              className={
-                syncScroll ? "compare-ctl-btn is-active" : "compare-ctl-btn"
-              }
+              className={`compare-ctl-btn ov-inline ov-nowrap ov-fg-2 ov-gap-5${syncScroll ? " is-active" : ""}`}
               aria-pressed={syncScroll}
               onClick={() => setSyncScroll((prev) => !prev)}
             >

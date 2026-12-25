@@ -65,7 +65,7 @@ export function StageTextInput(props: {
             : document.activeElement;
         if (active !== el) el.focus({ preventScroll: true });
       }}
-      className="stage-text-input"
+      className="stage-text-input ov-fg"
       style={{ left, top, width, maxWidth: maxW }}
       value={props.value}
       placeholder="Label…"

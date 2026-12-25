@@ -45,9 +45,8 @@ export function CopyActionButton(props: CopyActionButtonProps): ReactElement {
 export function HighlightedText(props: {
   readonly text: string;
   readonly query: string;
-  readonly markClassName?: string;
 }): ReactElement {
-  const { text, query, markClassName } = props;
+  const { text, query } = props;
   if (!query.trim()) return <>{text}</>;
   const segments = parseSnippetHighlights(text, query);
   const keyed: Array<{
@@ -68,7 +67,7 @@ export function HighlightedText(props: {
     <>
       {keyed.map((seg) =>
         seg.match ? (
-          <mark key={seg.key} className={markClassName}>
+          <mark key={seg.key} className="pair-hit">
             {seg.text}
           </mark>
         ) : (
@@ -113,7 +112,7 @@ export function OverlaySwitch(props: OverlaySwitchProps): ReactElement {
       aria-label={props.label}
       aria-checked={props.checked}
       disabled={props.disabled}
-      className={props.className ?? "settings-switch"}
+      className={props.className ?? "settings-switch ov-fixed"}
       {...props.dataAttr}
       onClick={() => props.onChange(!props.checked)}
     >
@@ -133,14 +132,14 @@ interface OverlayCheckboxProps {
 export function OverlayCheckbox(props: OverlayCheckboxProps): ReactElement {
   if (props.variant === "host-modal") {
     return (
-      <label className="hm-check">
+      <label className="hm-check ov-inline ov-fg ov-gap-8">
         <input
           type="checkbox"
           checked={props.checked}
           data-hm-field={props.fieldId}
           onChange={(e) => props.onChange(e.currentTarget.checked)}
         />
-        <span className="hm-check-box" aria-hidden="true">
+        <span className="hm-check-box ov-glyph" aria-hidden="true">
           {props.checked && <Check size={11} strokeWidth={3} />}
         </span>
         <span>{props.label}</span>
@@ -148,7 +147,10 @@ export function OverlayCheckbox(props: OverlayCheckboxProps): ReactElement {
     );
   }
   return (
-    <label className="check" data-checked={props.checked ? "true" : "false"}>
+    <label
+      className="check ov-inline ov-fg-2"
+      data-checked={props.checked ? "true" : "false"}
+    >
       <input
         type="checkbox"
         checked={props.checked}
@@ -212,7 +214,11 @@ export function InlineError(props: {
   readonly elRef?: RefObject<HTMLDivElement | null>;
 }): ReactElement {
   return (
-    <div ref={props.elRef} className="inline-error" role="alert">
+    <div
+      ref={props.elRef}
+      className="inline-error ov-split ov-fg ov-gap-8"
+      role="alert"
+    >
       <span>{props.message}</span>
       <button
         type="button"

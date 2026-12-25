@@ -317,7 +317,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       <dialog
         ref={dialogRef}
         open
-        className="stage-wrap"
+        className="stage-wrap ov-row"
         aria-modal="true"
         aria-label={formatStageTitle(stageMode, props.title)}
         tabIndex={-1}

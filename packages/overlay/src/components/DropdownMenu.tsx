@@ -111,10 +111,10 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
     : undefined;
 
   return (
-    <div ref={anchorRef} className="cw-fanchor">
+    <div ref={anchorRef} className="cw-fanchor ov-min0">
       <button
         type="button"
-        className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
+        className={`cw-fbtn ov-inline ov-min0 ov-nowrap ov-fg-2 ov-gap-5${props.isSet ? " is-set" : ""}`}
         aria-expanded={props.open}
         aria-haspopup="menu"
         onMouseDown={onMouseDown}
@@ -134,7 +134,11 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
         {...props.triggerDataAttrs}
       >
         <span>{props.label}</span>
-        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
+        <ChevronDown
+          size={12}
+          className="cw-fchev ov-fixed"
+          aria-hidden="true"
+        />
       </button>
       {props.open && (
         <div
@@ -152,13 +156,17 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
                 type="button"
                 role={opt.role ?? "menuitemradio"}
                 aria-checked={opt.selected}
-                className="cw-fm-row"
+                className="cw-fm-row ov-split ov-block ov-fg"
                 data-selected={opt.selected ? "" : undefined}
                 onMouseDown={onMouseDown}
                 onClick={opt.onSelect}
               >
-                <span className="cw-fm-lbl">
-                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
+                <span className="cw-fm-lbl ov-inline ov-min0 ov-gap-6">
+                  <Check
+                    size={12}
+                    className="cw-fm-chk ov-fixed"
+                    aria-hidden="true"
+                  />
                   <span>{opt.label}</span>
                 </span>
                 {opt.count !== undefined && <b>{opt.count}</b>}

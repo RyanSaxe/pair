@@ -49,19 +49,19 @@ function HubSection(props: {
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <section className="cw-hub-section" aria-label={props.title}>
-      <div className="cw-hub-section-hd">
+    <section className="ov-col ov-gap-2" aria-label={props.title}>
+      <div className="cw-hub-section-hd ov-split ov-fg-3 ov-gap-8">
         <span>{props.title}</span>
-        <span className="cw-hub-sec-n">{props.count}</span>
+        <span className="cw-hub-sec-n ov-num">{props.count}</span>
       </div>
-      <div className="cw-hub-flat-list">{props.children}</div>
+      <div className="ov-col">{props.children}</div>
     </section>
   );
 }
 
 function RowAge(props: { readonly at: string }): ReactElement | null {
   const age = formatRelativeAge(props.at);
-  return age ? <span className="cw-row-age">{age}</span> : null;
+  return age ? <span className="cw-row-age ov-num ov-fg-3">{age}</span> : null;
 }
 
 function HubPages({ item }: HubProps): ReactElement {
@@ -78,17 +78,17 @@ function HubPages({ item }: HubProps): ReactElement {
         <button
           key={page.id}
           type="button"
-          className="cw-hub-page-row"
+          className="cw-hub-page-row ov-row ov-block ov-fg"
           onClick={() => openHref(page.href)}
         >
           <FileText size={13} className="cw-hub-item-ic" aria-hidden="true" />
-          <span className="cw-hub-page-title">{page.title}</span>
+          <span className="ov-truncate ov-fill">{page.title}</span>
           {unseenPageIds.has(page.id) && (
-            <span className="outline-new-pill">new</span>
+            <span className="outline-new-pill ov-fixed">new</span>
           )}
           <ArrowUpRight
             size={13}
-            className="cw-hub-page-go"
+            className="cw-hub-page-go ov-fixed ov-fg-3"
             aria-hidden="true"
           />
         </button>
@@ -100,7 +100,7 @@ function HubPages({ item }: HubProps): ReactElement {
 function ThreadMark(props: {
   readonly state: ArtifactIndexThreadSummary["state"];
 }): ReactElement {
-  if (props.state === "unread") return <span className="cw-dot" />;
+  if (props.state === "unread") return <span className="cw-dot ov-fixed" />;
   if (props.state === "resolved") return <Check size={12} />;
   return <MessageSquare size={12} />;
 }
@@ -114,21 +114,26 @@ function HubThreads({ item }: HubProps): ReactElement | null {
         <button
           key={thread.id}
           type="button"
-          className="cw-hub-thread-row"
+          className="cw-hub-thread-row ov-col ov-block"
           data-unread={thread.state === "unread" ? "" : undefined}
           onClick={() =>
             openHref(`${item.url}#thread=${encodeURIComponent(thread.id)}`)
           }
         >
-          <span className="cw-hub-thread-top">
-            <span className="cw-hub-thread-mark" aria-hidden="true">
+          <span className="cw-hub-thread-top ov-row ov-min0 ov-gap-8">
+            <span
+              className="cw-hub-thread-mark ov-glyph ov-fg-3"
+              aria-hidden="true"
+            >
               <ThreadMark state={thread.state} />
             </span>
-            <span className="cw-hub-thread-title">{thread.title}</span>
+            <span className="cw-hub-thread-title ov-truncate ov-fill ov-fg-2">
+              {thread.title}
+            </span>
             <RowAge at={thread.updatedAt} />
           </span>
           {thread.excerpt && (
-            <span className="cw-hub-thread-sub">
+            <span className="cw-hub-thread-sub ov-truncate ov-fg-3">
               {thread.author === "agent" ? "Agent: " : "You: "}
               {thread.excerpt}
             </span>
@@ -149,15 +154,17 @@ function HubDrafts({ item }: HubProps): ReactElement | null {
         <button
           key={draft.id}
           type="button"
-          className="cw-hub-draft-row"
+          className="cw-hub-draft-row ov-block ov-row"
           onClick={() => handlers.openHub(item)}
         >
           <StickyNote
             size={13}
-            className="cw-hub-draft-ic"
+            className="cw-hub-draft-ic ov-fixed"
             aria-hidden="true"
           />
-          <span className="cw-hub-draft-text">{draft.text}</span>
+          <span className="cw-hub-draft-text ov-truncate ov-fill ov-fg-2">
+            {draft.text}
+          </span>
           <RowAge at={draft.updatedAt} />
         </button>
       ))}
@@ -171,7 +178,7 @@ function HubLivePreview({ item }: HubProps): ReactElement {
   const previewSrc = buildCanonicalPreviewSrc(item.url, detectDocumentTheme());
   if (item.format === "proxy" && failedSrc === previewSrc) {
     return (
-      <p className="cw-hub-muted-note">
+      <p className="cw-hub-muted-note ov-fg-3">
         Proxied app at{" "}
         <code>{formatProxyHost(item.proxyTarget) || "upstream"}</code> is
         unreachable.
@@ -181,7 +188,7 @@ function HubLivePreview({ item }: HubProps): ReactElement {
   return (
     <button
       type="button"
-      className="cw-hub-preview-btn"
+      className="cw-hub-preview-btn ov-block"
       aria-label={`Open ${item.title}`}
       onClick={() => handlers.openHub(item)}
     >
@@ -197,7 +204,10 @@ function HubLivePreview({ item }: HubProps): ReactElement {
           onError={() => setFailedSrc(previewSrc)}
         />
       </span>
-      <span className="cw-hub-preview-badge" aria-hidden="true">
+      <span
+        className="cw-hub-preview-badge ov-inline ov-fg ov-gap-4"
+        aria-hidden="true"
+      >
         <span>Open</span>
         <ArrowUpRight size={12} />
       </span>
@@ -243,9 +253,9 @@ function HubBar({ item }: HubProps): ReactElement {
   const label = isArchived ? "Restore" : "Archive";
   const ActionIcon = isArchived ? RotateCcw : Archive;
   return (
-    <div className="cw-pane-bar">
+    <div className="cw-pane-bar ov-split ov-fixed ov-min0">
       <HubStatus item={item} isCurrent={isCurrent} />
-      <p className="cw-meta">
+      <p className="cw-meta ov-truncate ov-fill ov-fg-3">
         {[
           formatHubKind(item),
           formatHubContext(item),
@@ -255,7 +265,7 @@ function HubBar({ item }: HubProps): ReactElement {
           .join(" · ")}
       </p>
       {(!isCurrent || isArchived) && (
-        <div className="cw-open">
+        <div className="cw-open ov-inline ov-fixed ov-gap-4">
           <button
             type="button"
             className="icon-btn"
@@ -280,27 +290,27 @@ function HubHeading(
 ): ReactElement {
   const { item } = props;
   return (
-    <div className="cw-hub-head-group">
+    <div className="ov-col ov-gap-6">
       <div className="cw-hub-title-row">
-        <h2 className="cw-h">{item.title}</h2>
+        <h2 className="cw-h ov-fg">{item.title}</h2>
         {props.showLastVisited && (
-          <span className="cw-hub-last-note">Last visited</span>
+          <span className="cw-hub-last-note ov-fg-3">Last visited</span>
         )}
       </div>
       {isHubWorking(item) && (
-        <p className="cw-hub-working">
+        <p className="cw-hub-working ov-row ov-gap-6">
           <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
           <span className="working">{item.statusText ?? "Agent working…"}</span>
         </p>
       )}
       {item.format === "proxy" && item.proxyTarget && (
-        <p className="cw-hub-origin">
+        <p className="cw-hub-origin ov-inline ov-truncate ov-fg-3 ov-gap-6">
           <Globe size={12} aria-hidden="true" />
           <span>{item.proxyTarget}</span>
         </p>
       )}
       {item.revisionSummary && (
-        <p className="cw-hub-summary">{item.revisionSummary}</p>
+        <p className="cw-hub-summary ov-fg-2">{item.revisionSummary}</p>
       )}
     </div>
   );
@@ -311,7 +321,7 @@ function HubArticle({ item }: HubProps): ReactElement {
   const { artifactId, pages = [] } = item;
   const isLastVisited = artifactId === model.hubs.lastVisitedId;
   return (
-    <article className="cw-doc cw-hub-doc">
+    <article className="cw-hub-doc ov-col ov-min0">
       <HubHeading
         item={item}
         showLastVisited={isLastVisited && artifactId !== props.artifactId}
@@ -336,17 +346,21 @@ export function WorkbenchHubPane(props: {
   return (
     <section
       ref={props.paneRef}
-      className="cw-pane"
+      className="cw-pane ov-col ov-min0"
       tabIndex={-1}
       aria-label={item ? `Hub details for ${item.title}` : "Hub details"}
     >
       {item && <HubBar item={item} />}
-      <div className={item ? "cw-scroll cw-hub-scroll" : "cw-scroll"}>
+      <div
+        className={
+          item ? "cw-scroll ov-scroll cw-hub-scroll" : "cw-scroll ov-scroll"
+        }
+      >
         {item && <HubArticle item={item} />}
       </div>
       {toast && (
         <UndoToast
-          className="cw-toast cw-hub-toast"
+          className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-hub-toast"
           label={toast.archived ? "Hub archived" : "Hub restored"}
           onUndo={handlers.undoArchive}
         />

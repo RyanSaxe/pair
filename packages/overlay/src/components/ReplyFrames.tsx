@@ -27,7 +27,7 @@ function ReplyFrame(props: {
   return (
     <iframe
       ref={iframeRef}
-      className="reply-frame"
+      className="reply-frame ov-min0"
       data-reply-kind={props.kind}
       data-measured={measured ? "true" : "false"}
       data-revealed={revealed ? "true" : "false"}

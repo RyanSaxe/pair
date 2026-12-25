@@ -1,0 +1,254 @@
+/* Page annotations: inspect box, capture marquee, target highlight, pins, and comment marks. */
+
+.inspect-box {
+  position: fixed;
+  z-index: var(--z-inspect, 2147482980);
+  pointer-events: none;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
+  animation: ov-fade-in 0.14s ease-out both;
+}
+.pick-shield {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-pick-shield, 2147482975);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.pick-shield[data-mode="capture"] {
+  cursor: crosshair;
+}
+.capture-box {
+  position: fixed;
+  z-index: var(--z-capture, 2147482985);
+  pointer-events: none;
+  touch-action: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.target-box {
+  --target-c: var(--note);
+  position: absolute;
+  z-index: var(--z-target, 2147482982);
+  pointer-events: none;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--target-c);
+  background: color-mix(in srgb, var(--target-c) 14%, transparent);
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+}
+.target-box[data-mode="ask"] {
+  --target-c: var(--accent);
+}
+.pins-layer .target-box {
+  transform: none;
+}
+.target-box[data-kind="element"] {
+  border-radius: 11px;
+}
+.target-box[data-kind="text"] {
+  border-radius: 2px;
+  box-shadow: none;
+  border-bottom: 2px solid var(--target-c);
+  background: color-mix(in srgb, var(--target-c) 22%, transparent);
+}
+.pins-scroll-group,
+.pins-scroll-group-x {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.pins-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: var(--z-pins, 2147482970);
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+}
+.pins-scroll-clip {
+  position: absolute;
+  overflow: clip;
+  pointer-events: none;
+  transition: opacity 140ms ease-in;
+}
+.pins-scroll-clip[data-scrolling="true"] {
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+.pins-window-clip {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: var(--z-pins, 2147482970);
+  overflow: clip;
+  pointer-events: none;
+}
+.pins-fixed-layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-pins-fixed, 2147482971);
+  pointer-events: none;
+}
+.ov-root[data-host-drawer-open="true"]
+  :is(.pins-layer, .pins-window-clip, .pins-fixed-layer) {
+  opacity: 0;
+  visibility: hidden;
+}
+.mark-frame {
+  --mark-tone: var(--note);
+  position: absolute;
+  border-radius: 12px;
+  pointer-events: none;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.mark-frame[data-compact="true"] {
+  border-radius: 7px;
+}
+.mark-element {
+  pointer-events: none;
+  background: transparent;
+}
+.mark-region {
+  pointer-events: none;
+  background: transparent;
+  border-radius: 10px;
+}
+.mark-element[data-hovered="true"] {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 88%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 9.5%, transparent);
+}
+.mark-region[data-hovered="true"] {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 92%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 10.5%, transparent);
+}
+.mark-corner-trigger {
+  --mark-tone: var(--note);
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--mark-tone);
+  filter: var(--mark-drop-shadow);
+  transition:
+    transform 140ms var(--ease),
+    filter 140ms ease,
+    color 140ms ease;
+}
+:is(.mark-frame, .mark-corner-trigger)[data-variant="ask"] {
+  --mark-tone: var(--accent);
+}
+:is(.mark-frame, .mark-corner-trigger)[data-variant="done"] {
+  --mark-tone: var(--fg-3);
+}
+.mark-corner-trigger .mark-bubble-svg {
+  grid-area: 1 / 1;
+  width: 24px;
+  height: 24px;
+  fill: var(--raise);
+  stroke: color-mix(in srgb, var(--mark-tone) 72%, var(--line-2));
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    fill 140ms ease,
+    stroke 140ms ease;
+}
+.ov-root[data-theme="light"]
+  .mark-corner-trigger:is([data-variant="note"], [data-variant="draft"])
+  .mark-bubble-svg {
+  fill: color-mix(in srgb, var(--note) 16%, var(--raise));
+  stroke: color-mix(in srgb, var(--note) 84%, var(--fg));
+}
+.mark-corner-trigger .mark-bubble-count {
+  position: relative;
+  z-index: 1;
+  grid-area: 1 / 1;
+  font: 700 10.5px/1 var(--sans);
+  letter-spacing: -0.02em;
+  color: var(--mark-tone);
+  transform: translate(0.5px, -0.5px);
+  pointer-events: none;
+}
+.ov-root[data-theme="light"]
+  .mark-corner-trigger:is([data-variant="note"], [data-variant="draft"])
+  .mark-bubble-count {
+  color: color-mix(in srgb, var(--note) 82%, var(--fg));
+}
+.mark-corner-trigger:is([data-hovered="true"], [data-active="true"]) {
+  z-index: 3;
+  transform: scale(1.1);
+}
+.mark-corner-trigger:is([data-hovered="true"], [data-active="true"])
+  .mark-bubble-svg {
+  fill: var(--mark-tone);
+  stroke: var(--mark-tone);
+}
+.mark-corner-trigger:is([data-hovered="true"], [data-active="true"])
+  .mark-bubble-count {
+  color: var(--on-accent);
+}
+.mark-corner-trigger:active {
+  transform: scale(0.95);
+}
+.mark-corner-trigger:focus-visible {
+  outline: 2px solid var(--mark-tone);
+  outline-offset: 2px;
+}
+.mark-corner-trigger .mark-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--raise);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .mark-corner-trigger:hover {
+    z-index: 3;
+    transform: scale(1.1);
+  }
+  .mark-corner-trigger:hover .mark-bubble-svg {
+    fill: var(--mark-tone);
+    stroke: var(--mark-tone);
+  }
+  .mark-corner-trigger:hover .mark-bubble-count {
+    color: var(--on-accent);
+  }
+}
+@media (pointer: coarse) {
+  .mark-corner-trigger::after {
+    content: "";
+    position: absolute;
+    inset: -10px -6px -10px -12px;
+    border-radius: 999px;
+  }
+}

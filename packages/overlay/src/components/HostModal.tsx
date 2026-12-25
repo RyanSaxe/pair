@@ -35,8 +35,8 @@ function TextFieldRow(props: {
   const inputId = `ov-hm-${props.modalId}-${props.field.id}`;
   useFocusOnOpen(inputRef, props.focusOnOpen);
   return (
-    <div className="hm-field">
-      <label className="hm-label" htmlFor={inputId}>
+    <div className="ov-col ov-min0 ov-gap-6">
+      <label className="hm-label ov-fg-2" htmlFor={inputId}>
         {props.field.label}
       </label>
       <input
@@ -66,7 +66,7 @@ function CharacterCounter(props: {
     return null;
   }
   return (
-    <span className="hm-counter" data-hm-counter="true">
+    <span className="hm-counter ov-num ov-fg-3" data-hm-counter="true">
       {props.length.toLocaleString()} / {maxLength.toLocaleString()}
     </span>
   );
@@ -89,9 +89,9 @@ function ComposerFieldRow(props: {
   const atAttachCap =
     attachments.length >= (field.maxAttachments ?? Number.POSITIVE_INFINITY);
   return (
-    <div className="hm-field">
-      <div className="hm-label-row">
-        <label className="hm-label" htmlFor={inputId}>
+    <div className="ov-col ov-min0 ov-gap-6">
+      <div className="hm-label-row ov-gap-8">
+        <label className="hm-label ov-fg-2" htmlFor={inputId}>
           {field.label}
         </label>
         <CharacterCounter field={field} length={value.length} />
@@ -148,15 +148,18 @@ function RadioCardsFieldRow(props: {
 }): ReactElement {
   const cols = Math.min(3, Math.max(1, props.field.options.length));
   return (
-    <fieldset className="hm-field hm-radios" data-hm-field={props.field.id}>
-      <legend className="hm-label">{props.field.label}</legend>
-      <div className="hm-radio-grid" data-cols={String(cols)}>
+    <fieldset
+      className="ov-col ov-min0 ov-gap-6 hm-radios"
+      data-hm-field={props.field.id}
+    >
+      <legend className="hm-label ov-fg-2">{props.field.label}</legend>
+      <div className="hm-radio-grid ov-gap-8" data-cols={String(cols)}>
         {props.field.options.map((opt) => {
           const checked = props.value === opt.value;
           return (
             <label
               key={opt.value}
-              className="hm-radio-card"
+              className="hm-radio-card ov-min0 ov-gap-8"
               data-checked={checked ? "true" : undefined}
             >
               <input
@@ -166,10 +169,12 @@ function RadioCardsFieldRow(props: {
                 checked={checked}
                 onChange={() => props.onChange(opt.value)}
               />
-              <span className="hm-radio-body">
-                <span className="hm-radio-title">{opt.title}</span>
+              <span className="ov-col ov-min0 ov-gap-2">
+                <span className="hm-radio-title ov-fg">{opt.title}</span>
                 {opt.description && (
-                  <span className="hm-radio-desc">{opt.description}</span>
+                  <span className="hm-radio-desc ov-fg-2">
+                    {opt.description}
+                  </span>
                 )}
               </span>
             </label>
@@ -191,7 +196,7 @@ function HostModalFooter(props: {
   const toggle = props.spec.footerToggle;
   const checked = toggle ? props.values[toggle.id] === true : false;
   return (
-    <div className="hm-ft">
+    <div className="hm-ft ov-split ov-fixed">
       {toggle ? (
         <OverlayCheckbox
           variant="host-modal"
@@ -203,7 +208,7 @@ function HostModalFooter(props: {
       ) : (
         <span />
       )}
-      <div className="hm-actions">
+      <div className="hm-actions ov-row ov-gap-8">
         {props.spec.actions.map((action) => (
           <button
             key={action.id}
@@ -366,14 +371,14 @@ export function HostModal(props: {
         onClose={close}
       />
       <form
-        className="hm-form"
+        className="hm-form ov-col"
         noValidate
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
           void runAction(primaryAction);
         }}
       >
-        <div className="hm-body">
+        <div className="hm-body ov-col ov-scroll">
           {spec.fields.map(renderField)}
           {error && (
             <p className="hm-error" role="alert">

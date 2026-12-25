@@ -102,14 +102,14 @@ function ThreadFooter(props: {
     return (
       <ThreadWorkingRow
         statusText={live.statusText}
-        rowClassName="cw-msg is-agent"
-        whoClassName="cw-msg-who"
+        rowClassName="cw-msg ov-msg is-agent"
+        whoClassName="cw-msg-who ov-who"
         iconClassName="cw-agent-ic"
       />
     );
   }
   return live.isAcknowledged ? (
-    <div className="msg-foot">
+    <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
       <MessageAckBadge label="Sent to agent" />
     </div>
   ) : null;
@@ -158,10 +158,10 @@ export function ThreadReadingDoc(props: {
   );
 
   return (
-    <article className="cw-doc">
-      {isAsk && <h2 className="cw-h">{item.title}</h2>}
+    <article className="">
+      {isAsk && <h2 className="cw-h ov-fg">{item.title}</h2>}
       {item.anchorQuote && (
-        <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
+        <blockquote className="cw-quote ov-fg-2">{item.anchorQuote}</blockquote>
       )}
       {opening && renderMessage(opening)}
       <ThreadQuickPicks
@@ -170,7 +170,7 @@ export function ThreadReadingDoc(props: {
         className="cw-picks"
         onPick={handlers.pickOption}
       />
-      <div className="cw-thread">
+      <div className="cw-thread ov-col ov-gap-4">
         {conversation.map((msg) =>
           isPureAckMessage(msg) ? (
             <MessageAckBadge key={stableItemKey(msg.id)} />

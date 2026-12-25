@@ -5,7 +5,8 @@
  * `.cw-q-mirror` / `.stage-text-input` / `.settings-select`. Any rule setting
  * font-size (or `font:` shorthand) < 16px outside `@media (hover: hover) and
  * (pointer: fine)` MUST be explicitly overridden to >= 16px inside
- * `@media (pointer: coarse)` in the same stylesheet.
+ * `@media (pointer: coarse)` in the same stylesheet, unless its size is
+ * `max(<size>, var(--ov-input-fs))`, the token that is 16px on touch.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -42,8 +43,21 @@ function parseLengthPx(raw) {
   return match[2].toLowerCase() === "rem" ? value * 16 : value;
 }
 
+/** Replaces `max(...)` with its px floor, or drops it when the touch token sets it. */
+function resolveMaxSizes(value) {
+  return value.replaceAll(
+    /max\(((?:[^()]|\([^()]*\))*)\)/gi,
+    (_match, args) => {
+      if (/var\(--ov-input-fs\)/.test(args)) return "inherit";
+      const sizes = args.split(",").map(parseLengthPx);
+      const known = sizes.filter((px) => px !== null);
+      return known.length > 0 ? `${Math.max(...known)}px` : "inherit";
+    },
+  );
+}
+
 function parseDeclarationFontSizePx(prop, val) {
-  const clean = val.replace(/!important$/i, "").trim();
+  const clean = resolveMaxSizes(val.replace(/!important$/i, "").trim());
   if (!clean || /^(inherit|initial|unset|revert)$/i.test(clean)) return null;
   if (prop === "font-size") return parseLengthPx(clean);
   if (prop !== "font") return null;

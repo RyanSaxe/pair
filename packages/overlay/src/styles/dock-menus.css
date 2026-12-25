@@ -1,0 +1,209 @@
+/* Dock overflow menu and the text-selection toolbars. */
+
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) {
+  --sel-dock-pill-h: 44px;
+  --sel-dock-pill-pad: 0 5px;
+  --sel-dock-btn-h: 36px;
+  --sel-dock-btn-pad: 0 13px;
+  --sel-dock-x-size: 36px;
+}
+.dock-snap-ghost {
+  --ghost-r: 14px;
+  position: fixed;
+  z-index: calc(var(--z-dock, 2147483000) - 1);
+  pointer-events: none;
+  border-radius: var(--ghost-r);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+  animation: dock-ghost-in 140ms var(--ease);
+}
+.dock-snap-ghost.is-min {
+  --ghost-r: 10px;
+}
+.dock-snap-ghost[data-edge-flush="right"] {
+  border-radius: var(--ghost-r) 0 0 var(--ghost-r);
+  border-right: 0;
+}
+.dock-snap-ghost[data-edge-flush="left"] {
+  border-radius: 0 var(--ghost-r) var(--ghost-r) 0;
+  border-left: 0;
+}
+.dock-snap-ghost[data-edge-flush="top"] {
+  border-radius: 0 0 var(--ghost-r) var(--ghost-r);
+  border-top: 0;
+}
+.dock-snap-ghost[data-edge-flush="bottom"] {
+  border-radius: var(--ghost-r) var(--ghost-r) 0 0;
+  border-bottom: 0;
+}
+@keyframes dock-ghost-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.dock-overflow-menu {
+  position: fixed;
+  z-index: var(--z-dock-overflow, 2147483018);
+  pointer-events: auto;
+  min-width: 204px;
+  max-width: min(264px, calc(var(--vv-w, 100vw) - 24px));
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+}
+.dock-overflow-menu[data-side] {
+  --dock-enter-x: 0px;
+  --dock-enter-y: 8px;
+  animation: dock-overflow-enter 170ms var(--ease);
+}
+.dock-overflow-menu[data-side="top"] {
+  --dock-enter-y: -8px;
+  animation-duration: 180ms;
+}
+.dock-overflow-menu[data-side="right"] {
+  --dock-enter-x: 8px;
+  --dock-enter-y: 0px;
+  animation-duration: 180ms;
+}
+.dock-overflow-menu[data-side="left"] {
+  --dock-enter-x: -8px;
+  --dock-enter-y: 0px;
+  animation-duration: 180ms;
+}
+@keyframes dock-overflow-enter {
+  from {
+    opacity: 0;
+    transform: translate(var(--dock-enter-x), var(--dock-enter-y)) scale(0.97);
+  }
+}
+.dock-overflow-item {
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font: 500 13px/1.4 var(--sans);
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.dock-overflow-item .ic {
+  color: var(--fg-2);
+}
+.dock-overflow-item.on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.dock-overflow-item.on .ic {
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .dock-overflow-item:not(.on):hover {
+    background: var(--wash-2);
+  }
+  .dock-overflow-item:not(.on):hover .ic {
+    color: var(--fg);
+  }
+}
+.dock-overflow-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 10.5px/1 var(--sans);
+}
+.dock-overflow-kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--wash-2);
+  font: 500 11px/1.2 var(--mono);
+}
+@media (pointer: coarse) {
+  .dock-overflow-kbd {
+    display: none;
+  }
+}
+.seltool {
+  position: fixed;
+  z-index: var(--z-seltool, 2147483010);
+  pointer-events: auto;
+  display: flex;
+  padding: 4px;
+  border-radius: 18px;
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: pop-in 0.14s var(--ease);
+}
+.sel-dock-pill {
+  --sel-rise-y: 6px;
+  position: fixed;
+  z-index: var(--z-sel-dock, 2147483015);
+  pointer-events: auto;
+  height: var(--sel-dock-pill-h, 36px);
+  padding: var(--sel-dock-pill-pad, 0 4px);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: sel-rise 170ms var(--ease);
+}
+.sel-dock-pill[data-direction="below"] {
+  --sel-rise-y: -6px;
+}
+@keyframes sel-rise {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 var(--sel-rise-y);
+  }
+}
+.sel-dock-btn {
+  height: var(--sel-dock-btn-h, 28px);
+  padding: var(--sel-dock-btn-pad, 0 11px);
+  border-radius: 8px;
+  font: 500 12.5px/1 var(--sans);
+  transition:
+    background 120ms ease,
+    transform 100ms ease;
+}
+.sel-dock-btn:active {
+  transform: scale(0.95);
+}
+.sel-dock-btn[data-act="sel-note"] .ic {
+  color: var(--note);
+}
+.sel-dock-btn[data-act="sel-ask"] .ic {
+  color: var(--accent);
+}
+.sel-dock-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+}
+.sel-dock-x {
+  width: var(--sel-dock-x-size, 28px);
+  height: var(--sel-dock-x-size, 28px);
+  border-radius: 8px;
+  transition: var(--ov-tint-120);
+}
+.sel-dock-x:hover {
+  color: var(--fg);
+}
+@media (hover: hover) {
+  .sel-dock-btn:hover,
+  .sel-dock-x:hover {
+    background: var(--wash-2);
+  }
+}

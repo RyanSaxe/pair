@@ -165,7 +165,7 @@ function buildDockClass(
     dragging: state.drag.active,
   };
   const activeClasses = Object.keys(classFlags).filter((k) => classFlags[k]);
-  return ["dock", "ink", ...activeClasses].join(" ");
+  return ["dock ov-row ov-gap-2", "ink", ...activeClasses].join(" ");
 }
 
 const isShieldActive = (overlay: OverlayState): boolean =>

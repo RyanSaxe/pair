@@ -25,10 +25,10 @@ export function PaneHeader(props: {
   readonly children?: ReactNode;
 }): ReactElement {
   return (
-    <div className="settings-pane-hd">
-      <div className="settings-pane-title">{props.title}</div>
+    <div className="settings-pane-hd ov-col">
+      <div className="settings-pane-title ov-fg">{props.title}</div>
       {props.children && (
-        <div className="settings-pane-desc">{props.children}</div>
+        <div className="settings-pane-desc ov-fg-3">{props.children}</div>
       )}
     </div>
   );
@@ -41,11 +41,11 @@ export function SettingsRow(props: {
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <div className="settings-row">
-      <div className="settings-row-copy">
-        <span className="settings-row-label">{props.label}</span>
+    <div className="settings-row ov-split">
+      <div className="ov-col ov-fill ov-gap-2">
+        <span className="settings-row-label ov-fg">{props.label}</span>
         {props.description && (
-          <span className="settings-row-desc">{props.description}</span>
+          <span className="settings-row-desc ov-fg-3">{props.description}</span>
         )}
         {props.warning && (
           <span className="settings-row-warn">{props.warning}</span>
@@ -71,7 +71,7 @@ export function SegmentedFieldset<T extends string | number>(props: {
 }): ReactElement {
   return (
     <fieldset
-      className="settings-seg"
+      className="settings-seg ov-gap-4"
       aria-label={props.ariaLabel}
       data-saving={props.saving ? "true" : undefined}
     >
@@ -79,7 +79,7 @@ export function SegmentedFieldset<T extends string | number>(props: {
         <button
           key={String(opt.id)}
           type="button"
-          className="settings-seg-btn"
+          className="settings-seg-btn ov-center ov-min0 ov-nowrap ov-fg-2 ov-gap-5"
           {...props.extraDataAttrs}
           {...(props.dataAttrName
             ? { [props.dataAttrName]: String(opt.id) }
@@ -227,7 +227,7 @@ const isAlternatives = (keys: readonly string[]): boolean =>
 function KeyGroup(props: { readonly keys: readonly string[] }): ReactElement {
   const isAlt = isAlternatives(props.keys);
   return (
-    <span className="settings-kbd-group">
+    <span className="settings-kbd-group ov-inline ov-fixed ov-gap-4">
       {props.keys.map((token, idx) => (
         <span
           key={token}
@@ -238,7 +238,7 @@ function KeyGroup(props: { readonly keys: readonly string[] }): ReactElement {
               {isAlt ? "or" : "+"}
             </span>
           )}
-          <kbd className="settings-kbd">{token}</kbd>
+          <kbd className="settings-kbd ov-center ov-nowrap ov-fg">{token}</kbd>
         </span>
       ))}
     </span>
@@ -254,17 +254,17 @@ export function ShortcutsTab(): ReactElement {
   return (
     <>
       <PaneHeader title="Shortcuts">
-        Press <kbd className="settings-kbd">?</kbd> anytime outside a text field
-        to open this list. On mounted apps, app shortcuts take priority
-        automatically.
+        Press <kbd className="settings-kbd ov-center ov-nowrap ov-fg">?</kbd>{" "}
+        anytime outside a text field to open this list. On mounted apps, app
+        shortcuts take priority automatically.
       </PaneHeader>
       {groups.map((group) => (
-        <div key={group.title} className="settings-group">
-          <div className="settings-group-label">{group.title}</div>
-          <div className="settings-kbd-list">
+        <div key={group.title} className="ov-col ov-gap-8">
+          <div className="settings-group-label ov-fg-2">{group.title}</div>
+          <div className="settings-kbd-list ov-col">
             {group.items.map((item) => (
-              <div key={item.label} className="settings-kbd-row">
-                <span className="settings-kbd-label">{item.label}</span>
+              <div key={item.label} className="settings-kbd-row ov-split ov-fg">
+                <span className="ov-min0 ov-fg">{item.label}</span>
                 <KeyGroup keys={item.keys} />
               </div>
             ))}
@@ -293,7 +293,7 @@ function ExtensionFieldControl(props: {
   if (field.kind === "select") {
     return (
       <select
-        className="settings-select"
+        className="settings-select ov-fixed ov-fg"
         aria-label={field.label}
         value={field.value}
         disabled={field.disabled}
@@ -322,7 +322,9 @@ function ExtensionFieldControl(props: {
       </button>
     );
   }
-  return <span className="settings-info-val">{field.value}</span>;
+  return (
+    <span className="settings-info-val ov-fixed ov-fg-2">{field.value}</span>
+  );
 }
 
 export function ExtensionTab(props: {

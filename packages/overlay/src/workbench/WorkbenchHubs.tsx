@@ -59,7 +59,7 @@ function HubRowSubline(props: {
     lead = <span className="cw-hub-delta">{deltaLabel}</span>;
   }
   return (
-    <span className="cw-row-sub">
+    <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
       {lead}
       {lead && detail && " · "}
       {detail && <span>{detail}</span>}
@@ -76,7 +76,7 @@ function HubRow({ item }: HubProps): ReactElement {
   const isLive = resolveHubLiveness(item) === "live";
   return (
     <ListRow
-      className="cw-row cw-hub-row"
+      className="cw-row ov-col ov-block ov-fg-2 ov-gap-2 cw-hub-row"
       rowKey={artifactId}
       title={item.title}
       selected={artifactId === hubs.selectedHub?.artifactId}
@@ -96,7 +96,11 @@ function HubRow({ item }: HubProps): ReactElement {
       onOpen={() => handlers.openHub(item)}
     >
       <HubRowSubline item={item} deltaLabel={delta.deltaLabel} />
-      {trail && <span className="cw-hub-trail">{trail}</span>}
+      {trail && (
+        <span className="cw-hub-trail ov-num ov-fixed ov-nowrap ov-fg-3">
+          {trail}
+        </span>
+      )}
     </ListRow>
   );
 }
@@ -124,7 +128,7 @@ export function WorkbenchHubList(): ReactElement {
   else if (isFiltered) emptyLabel = "No matching hubs.";
 
   return (
-    <nav className="cw-list" aria-label="Hubs list">
+    <nav className="cw-list ov-scroll" aria-label="Hubs list">
       <RowList
         listRef={listRef}
         label="Hubs"
@@ -134,9 +138,11 @@ export function WorkbenchHubList(): ReactElement {
         {sections.map(({ key, title }) => (
           <Fragment key={key}>
             {!onlyLive && (
-              <div className="cw-sec cw-hub-sec">
+              <div className="cw-sec ov-fg-3 ov-split">
                 <span>{title}</span>
-                <span className="cw-hub-sec-n">{groups[key].length}</span>
+                <span className="cw-hub-sec-n ov-num">
+                  {groups[key].length}
+                </span>
               </div>
             )}
             {groups[key].map((item) => (

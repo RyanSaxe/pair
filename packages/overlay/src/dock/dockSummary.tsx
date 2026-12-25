@@ -115,7 +115,7 @@ function QuietChevron(props: {
     Chevron = edgeFlush === "top" ? ChevronDown : ChevronUp;
   }
   return (
-    <span className="dock-quiet-chev" aria-hidden="true">
+    <span className="dock-quiet-chev ov-center ov-fg-3" aria-hidden="true">
       <Chevron size={13} aria-hidden="true" />
     </span>
   );
@@ -132,9 +132,16 @@ function TuckedSummary(props: {
   }
   if (orientation === "horizontal") {
     return (
-      <span className="dock-summary-row" aria-hidden="true">
+      <span
+        className="dock-summary-row ov-inline ov-min0 ov-nowrap ov-gap-8"
+        aria-hidden="true"
+      >
         {chips.map((chip) => (
-          <span key={chip.id} className="dock-sum-chip" data-tone={chip.tone}>
+          <span
+            key={chip.id}
+            className="dock-sum-chip ov-inline ov-num ov-fg-2"
+            data-tone={chip.tone}
+          >
             <SummaryIcon icon={chip.icon} />
             <span>{chip.badge}</span>
           </span>
@@ -148,7 +155,7 @@ function TuckedSummary(props: {
         <Fragment key={chip.id}>
           {idx > 0 && <span className="dock-v-sep" aria-hidden="true" />}
           <span
-            className="dock-v-chip"
+            className="dock-v-chip ov-row ov-num ov-fg-2 ov-gap-2"
             data-tone={chip.tone}
             aria-hidden="true"
           >

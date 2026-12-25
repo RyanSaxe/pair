@@ -93,7 +93,11 @@ export function WorkbenchFilterBar(): ReactElement {
   ];
 
   return (
-    <div className="cw-filters" role="toolbar" aria-label="Filters">
+    <div
+      className="cw-filters ov-row ov-min0 ov-gap-6"
+      role="toolbar"
+      aria-label="Filters"
+    >
       <FilterMenu
         menu="scope"
         label={scopeLabel}
@@ -150,7 +154,11 @@ export function WorkbenchHubFilterBar(): ReactElement {
   }));
 
   return (
-    <div className="cw-filters" role="toolbar" aria-label="Hub filters">
+    <div
+      className="cw-filters ov-row ov-min0 ov-gap-6"
+      role="toolbar"
+      aria-label="Hub filters"
+    >
       <FilterMenu
         menu="status"
         label={statusItems.find((item) => item.selected)?.label ?? ""}
@@ -180,7 +188,7 @@ export function WorkbenchHubFilterBar(): ReactElement {
       {unseenCount > 0 && (
         <button
           type="button"
-          className="cw-hub-mark-seen"
+          className="cw-hub-mark-seen ov-fixed ov-nowrap ov-fg-3"
           onMouseDown={keepSearchFocus}
           onClick={() => {
             markAllHubsSeen(all);

@@ -63,7 +63,7 @@ export function StageErrorBanner(props: {
   onSwitchToRegion: () => void;
 }): ReactElement {
   return (
-    <div className="stage-error ink" role="alert">
+    <div className="stage-error ov-row ov-gap-8 ink" role="alert">
       <span>{props.message}</span>
       {props.showRegionSwitch && (
         <button

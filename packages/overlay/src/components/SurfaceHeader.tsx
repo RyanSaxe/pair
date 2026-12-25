@@ -77,13 +77,20 @@ export function SurfaceHeader(props: {
   ) : null;
   return (
     <header
-      className={joinClass("ov-hd", props.className)}
+      className={joinClass("ov-hd ov-split ov-min0 ov-gap-8", props.className)}
       {...resolveHandleProps(chrome)}
     >
       {showPill && <span className="ov-hd-pill" aria-hidden="true" />}
-      {props.children ?? <div className="ov-hd-title">{props.title}</div>}
+      {props.children ?? (
+        <div className="ov-hd-title ov-inline ov-fill ov-fg">{props.title}</div>
+      )}
       {props.actions ? (
-        <span className={joinClass("ov-hd-actions", props.actionsClassName)}>
+        <span
+          className={joinClass(
+            "ov-inline ov-fixed ov-gap-2",
+            props.actionsClassName,
+          )}
+        >
           {props.actions}
           {closeButton}
         </span>

@@ -125,7 +125,7 @@ function CornerTrigger(props: {
   return (
     <button
       type="button"
-      className="mark-corner-trigger"
+      className="mark-corner-trigger ov-glyph"
       data-corner-id={primary.id}
       data-count={count}
       data-kind={primary.anchor.kind}
@@ -149,7 +149,7 @@ function CornerTrigger(props: {
       <svg viewBox="0 0 24 24" className="mark-bubble-svg" aria-hidden="true">
         <path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 20.5l1.6-4.7A8.5 8.5 0 1 1 21 11.5Z" />
       </svg>
-      <span className="mark-bubble-count" aria-hidden="true">
+      <span className="mark-bubble-count ov-num" aria-hidden="true">
         {count > 99 ? "99+" : String(count)}
       </span>
       {cluster.isUnread && <span className="mark-dot" aria-hidden="true" />}

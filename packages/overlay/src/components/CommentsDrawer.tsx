@@ -38,13 +38,13 @@ function CommentDrawerRow(props: {
   const { entry, selected, active } = props;
   const isGeneral = entry.anchorKind === "page";
   const highlight = (text: string): ReactElement => (
-    <HighlightedText text={text} query={props.query} markClassName="pair-hit" />
+    <HighlightedText text={text} query={props.query} />
   );
   const unreadDot = entry.isUnread && (
-    <span className="cd-unread-dot" aria-label="Unread reply" />
+    <span className="cd-unread-dot ov-fixed" aria-label="Unread reply" />
   );
   const cls = [
-    "cd-row",
+    "cd-row ov-block ov-fg",
     isGeneral ? "is-general" : "",
     selected ? "is-sel" : "",
     active ? "is-cur" : "",
@@ -53,7 +53,7 @@ function CommentDrawerRow(props: {
     .filter(Boolean)
     .join(" ");
   return (
-    <li className="cd-item">
+    <li>
       <button
         type="button"
         className={cls}
@@ -65,7 +65,7 @@ function CommentDrawerRow(props: {
         onFocus={props.onFocusRow}
         onClick={props.onSelect}
       >
-        <span className="cd-glyph" data-variant={entry.variant}>
+        <span className="cd-glyph ov-glyph" data-variant={entry.variant}>
           {entry.itemType === "thread" ? (
             <Sparkles size={13} aria-hidden="true" />
           ) : (
@@ -73,17 +73,23 @@ function CommentDrawerRow(props: {
           )}
         </span>
         {isGeneral ? (
-          <span className="cd-general-body">
-            <span className="cd-general-text">{highlight(entry.snippet)}</span>
+          <span className="cd-general-body ov-split ov-fill ov-gap-8">
+            <span className="cd-general-text ov-clamp ov-fill ov-fg-2">
+              {highlight(entry.snippet)}
+            </span>
             {unreadDot}
           </span>
         ) : (
-          <span className="cd-body">
-            <span className="cd-top">
-              <span className="cd-label">{highlight(entry.label)}</span>
+          <span className="ov-col ov-fill ov-gap-2">
+            <span className="ov-split ov-min0 ov-gap-8">
+              <span className="cd-label ov-truncate ov-fill ov-fg">
+                {highlight(entry.label)}
+              </span>
               {unreadDot}
             </span>
-            <span className="cd-snippet">{highlight(entry.snippet)}</span>
+            <span className="cd-snippet ov-clamp ov-fg-2">
+              {highlight(entry.snippet)}
+            </span>
           </span>
         )}
       </button>
@@ -114,16 +120,20 @@ function CommentsDrawerList(props: {
     />
   );
   if (!props.sectioned || firstInlineIdx <= 0) {
-    return <ul className="cd-list">{entries.map(renderRow)}</ul>;
+    return (
+      <ul className="cd-list ov-col ov-scroll ov-gap-2">
+        {entries.map(renderRow)}
+      </ul>
+    );
   }
   return (
-    <ul className="cd-list">
-      <li className="cd-sec-label" aria-hidden="true">
+    <ul className="cd-list ov-col ov-scroll ov-gap-2">
+      <li className="cd-sec-label ov-fg-3" aria-hidden="true">
         General
       </li>
       {entries.slice(0, firstInlineIdx).map(renderRow)}
       <li className="cd-sec-div" aria-hidden="true" />
-      <li className="cd-sec-label" aria-hidden="true">
+      <li className="cd-sec-label ov-fg-3" aria-hidden="true">
         Inline
       </li>
       {entries
@@ -152,12 +162,12 @@ function CommentsDrawerFilter(props: {
   if (hasQuery) countLabel = `${props.matchCount} / ${props.totalCount}`;
   else if (props.totalCount > 0) countLabel = `${props.totalCount}`;
   return (
-    <div className="cd-hd-filter">
-      <Search size={14} className="cd-hd-filter-ic" aria-hidden="true" />
+    <div className="cd-hd-filter ov-row ov-fill">
+      <Search size={14} className="ov-fixed ov-fg-3" aria-hidden="true" />
       <input
         ref={props.inputRef}
         type="text"
-        className="cd-hd-filter-in"
+        className="cd-hd-filter-in ov-fill ov-fg"
         style={
           props.surfaceMode === "sheet" ? { touchAction: "pan-x" } : undefined
         }
@@ -168,18 +178,22 @@ function CommentsDrawerFilter(props: {
         spellCheck={false}
         onChange={(ev) => props.onQueryChange(ev.currentTarget.value)}
       />
-      {countLabel && <span className="cd-count">{countLabel}</span>}
+      {countLabel && (
+        <span className="cd-count ov-glyph ov-num ov-nowrap ov-fg-2">
+          {countLabel}
+        </span>
+      )}
       {props.query.length > 0 && (
         <button
           type="button"
-          className="cd-hd-clear"
+          className="cd-hd-clear ov-fixed ov-fg-3"
           aria-label="Clear comment filter"
           onClick={props.onClear}
         >
           Clear
         </button>
       )}
-      <span className="cd-hd-div" aria-hidden="true" />
+      <span className="cd-hd-div ov-fixed" aria-hidden="true" />
     </div>
   );
 }
@@ -210,13 +224,13 @@ function EmptyList(props: {
   readonly onClear: () => void;
 }): ReactElement {
   return (
-    <div className="cd-empty">
+    <div className="cd-empty ov-row ov-fg-2 ov-gap-8">
       {props.query ? (
         <>
           <span>No comments match &ldquo;{props.query}&rdquo;.</span>
           <button
             type="button"
-            className="cd-empty-clear"
+            className="cd-empty-clear ov-fg"
             onClick={props.onClear}
           >
             Clear filter

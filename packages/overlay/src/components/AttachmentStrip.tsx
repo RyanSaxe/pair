@@ -63,7 +63,7 @@ function EditableFileChip(props: {
   const { att, strip, fileIconSize, sizeText } = props;
   const fileLabel = att.fileName || "Attachment";
   return (
-    <div className="att-file-chip">
+    <div className="att-file-chip ov-inline ov-fg ov-gap-5">
       <FileText size={fileIconSize} aria-hidden="true" />
       <span>
         {fileLabel}
@@ -72,7 +72,7 @@ function EditableFileChip(props: {
       {strip.onRemoveAttachment && (
         <button
           type="button"
-          className="att-file-rm"
+          className="att-file-rm ov-fg-3"
           aria-label={`Remove ${fileLabel}`}
           onClick={() => strip.onRemoveAttachment?.(att.id)}
         >
@@ -106,7 +106,7 @@ function EditableItem(props: {
   const preview = resolvePreviewAction(att, strip, label);
   return (
     <div
-      className="att"
+      className="att ov-fixed"
       data-hm-attachment={strip.itemDataAttr === "hm" ? att.id : undefined}
     >
       {preview ? (
@@ -155,10 +155,13 @@ export function AttachmentStrip(
 
   if (variant === "compact") {
     return (
-      <span className={props.className ?? "send-row-thumbs"}>
+      <span className={props.className ?? "send-row-thumbs ov-gap-4"}>
         {props.attachments.map((att) =>
           att.kind === "file" ? (
-            <span key={att.id} className="att-file-chip">
+            <span
+              key={att.id}
+              className="att-file-chip ov-inline ov-fg ov-gap-5"
+            >
               <FileText size={props.fileIconSize ?? 12} aria-hidden="true" />
               <span>{att.fileName}</span>
             </span>
@@ -175,9 +178,12 @@ export function AttachmentStrip(
     );
   }
 
-  const itemClass = props.itemClassName ?? "att";
+  const itemClass = props.itemClassName ?? "att ov-fixed";
   return (
-    <div className={props.className ?? "atts"} aria-label={props.ariaLabel}>
+    <div
+      className={props.className ?? "atts ov-row ov-gap-8"}
+      aria-label={props.ariaLabel}
+    >
       {props.attachments.map((att) => {
         if (variant === "editable") {
           return (
@@ -196,7 +202,7 @@ export function AttachmentStrip(
               href={attachmentUrl(att, props.apiBase)}
               target="_blank"
               rel="noopener noreferrer"
-              className="att-file-chip"
+              className="att-file-chip ov-inline ov-fg ov-gap-5"
             >
               <FileText size={fileIconSize} aria-hidden="true" />
               <span>{att.fileName}</span>

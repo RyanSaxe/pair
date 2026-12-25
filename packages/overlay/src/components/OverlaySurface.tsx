@@ -305,7 +305,7 @@ function SurfaceDialog(opts: {
       ref={dialogRef}
       open
       tabIndex={-1}
-      className={`ov-surface ${surface.className}`}
+      className={`ov-surface ov-col ov-fg ${surface.className}`}
       aria-label={surface.ariaLabel}
       aria-labelledby={surface.ariaLabelledBy}
       aria-modal={surface.ariaModal ? "true" : undefined}

@@ -1,0 +1,139 @@
+/* Console shelves, revision stepper, fused pill, and progress rail. */
+
+.ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"]) {
+  --tec-shelf-min-h: 40px;
+  --tec-shelf-pad: 6px 7px 6px 14px;
+}
+.tec-shelf {
+  position: relative;
+  min-height: var(--tec-shelf-min-h, 38px);
+  padding: var(--tec-shelf-pad, 5px 6px 5px 14px);
+  border-top: 1px solid var(--line);
+}
+.tec-shelf.is-solo {
+  border-top: 0;
+}
+.tec-shelf:is([data-tone="warn"], [data-tone="ok"], [data-tone="danger"]) {
+  background: color-mix(in srgb, var(--tec-tone) 7%, transparent);
+}
+.tec-shelf[data-tone="accent"] {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.tec-shelf-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.tec-rev-step {
+  width: 22px;
+  height: 24px;
+  border-radius: 6px;
+  transition: var(--ov-tint-120);
+}
+.tec-rev-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tec-rev-label {
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tec-rev-ro {
+  font-size: 12px;
+}
+.tec-rev-latest {
+  padding: 0 9px;
+}
+.tec-fused-pill {
+  height: var(--tec-chip-h);
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.tec-fused-main {
+  height: 100%;
+  padding: 0 8px 0 10px;
+  font: 600 12px/1 var(--sans);
+  transition: background 120ms ease;
+}
+.tec-fused-sep {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, currentColor 28%, transparent);
+}
+.tec-fused-close {
+  width: 26px;
+  height: 100%;
+  transition: background 120ms ease;
+}
+@media (hover: hover) {
+  .tec-fused-main:hover,
+  .tec-fused-close:hover {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+}
+.tec-rail {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2.5px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 380ms var(--ease);
+}
+.tec[data-edge="bottom"] .tec-rail {
+  inset: auto 0 0;
+}
+.tec-rail.is-active {
+  opacity: 1;
+}
+.tec-fill {
+  --tec-tone: var(--accent);
+  background: var(--tec-tone);
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+}
+.tec-fill.is-busy.is-sweep {
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--tec-tone) 18%,
+    var(--tec-tone) 82%,
+    transparent 100%
+  );
+  animation: tec-indeterminate 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.tec-fill.is-busy.is-pulse {
+  background: var(--tec-tone);
+  animation: tec-pulse 2.4s ease-in-out infinite;
+}
+.tec-fill.is-busy.is-calm {
+  background: color-mix(in srgb, var(--tec-tone) 62%, transparent);
+}
+.tec-fill.is-draining {
+  animation: ov-drain linear forwards;
+}
+.tec:hover .tec-fill.is-draining {
+  animation-play-state: paused;
+}
+@keyframes tec-indeterminate {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(235%);
+  }
+}
+@keyframes tec-pulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}

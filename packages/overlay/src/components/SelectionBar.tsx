@@ -35,7 +35,7 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
 
   return (
     <div
-      className="seltool ink"
+      className="seltool ov-gap-2 ink"
       role="toolbar"
       aria-label="Annotate selection"
       data-placement={pos.placement}

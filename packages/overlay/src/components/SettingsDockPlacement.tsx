@@ -33,22 +33,22 @@ const EDGE_SLOTS: ReadonlyArray<{
 }> = [
   {
     slots: ["tl", "tc", "tr"],
-    groupClass: "settings-slot-top",
+    groupClass: "settings-slot-top ov-gap-8",
     buttonClass: "settings-slot-btn is-horiz is-top",
   },
   {
     slots: ["lt", "lm", "lb"],
-    groupClass: "settings-slot-rail is-left",
+    groupClass: "settings-slot-rail ov-col ov-gap-6 is-left",
     buttonClass: "settings-slot-btn is-vert",
   },
   {
     slots: ["rt", "rm", "rb"],
-    groupClass: "settings-slot-rail is-right",
+    groupClass: "settings-slot-rail ov-col ov-gap-6 is-right",
     buttonClass: "settings-slot-btn is-vert",
   },
   {
     slots: ["bl", "bc", "br"],
-    groupClass: "settings-slot-bottom",
+    groupClass: "settings-slot-bottom ov-gap-8",
     buttonClass: "settings-slot-btn is-horiz",
   },
 ];
@@ -99,14 +99,17 @@ export function DockPlacementGroup(props: {
   };
 
   return (
-    <div className="settings-group">
-      <span className="settings-group-label">Bar placement</span>
+    <div className="ov-col ov-gap-8">
+      <span className="settings-group-label ov-fg-2">Bar placement</span>
       <div className="settings-slot-stage">
         <fieldset
           className="settings-slot-frame"
           aria-label={`${BAR_LABELS[target]} position on viewport edge`}
         >
-          <span className="settings-slot-preview-lines" aria-hidden="true">
+          <span
+            className="settings-slot-preview-lines ov-gap-6"
+            aria-hidden="true"
+          >
             <span />
             <span />
             <span />
@@ -117,22 +120,22 @@ export function DockPlacementGroup(props: {
             </div>
           ))}
         </fieldset>
-        <div className="settings-slot-side">
+        <div className="settings-slot-side ov-col ov-min0">
           <SegmentedFieldset
             ariaLabel="Bar to position"
             value={target}
             options={BAR_OPTIONS}
             onSelect={setTarget}
           />
-          <div className="settings-slot-meta">
+          <div className="settings-slot-meta ov-gap-4">
             {BAR_OPTIONS.map(({ id, label }) => (
               <div
                 key={id}
-                className="settings-slot-meta-row"
+                className="settings-slot-meta-row ov-split ov-fg-3 ov-gap-8"
                 data-active={target === id ? "true" : undefined}
               >
                 <span>{label}</span>
-                <span className="settings-slot-meta-v">
+                <span className="settings-slot-meta-v ov-fg-2">
                   {DOCK_SLOT_META[slotOf[id]].shortLabel}
                 </span>
               </div>

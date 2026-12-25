@@ -1,0 +1,248 @@
+/* Shadow DOM reset, scrollbars, focus ring, keyframes, folds, and reduced motion. */
+
+:host {
+  all: initial;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ov-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ov-motion-in: 450ms;
+  --ov-motion-out: 350ms;
+  --ov-float-in: 200ms;
+  --ov-float-out: 160ms;
+  font: 400 13px/1.45 var(--sans);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+:host([popover]) {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+.sr-only {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  pointer-events: none;
+}
+mark.pair-hit {
+  background: var(--cw-hit-bg);
+  color: var(--cw-hit-fg);
+  border-radius: 2px;
+  font: inherit;
+  border: 0;
+}
+mark.pair-hit[data-active="true"] {
+  background: var(--cw-hit-active-bg);
+  color: var(--cw-hit-active-fg);
+  box-shadow: 0 0 0 1.5px var(--cw-hit-active-ring);
+}
+.ov-root *,
+.ov-root *::before,
+.ov-root *::after {
+  box-sizing: border-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  :where(.ov-root *) {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--fg) 22%, transparent) transparent;
+  }
+}
+:where(.ov-root *)::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+:where(.ov-root *)::-webkit-scrollbar-track,
+:where(.ov-root *)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:where(.ov-root *)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg) 20%, transparent);
+  border-radius: 999px;
+}
+@media (hover: hover) {
+  :where(.ov-root *)::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 36%, transparent);
+  }
+}
+:where(.ov-root button, .ov-root textarea, .ov-root input, .ov-root select) {
+  font: inherit;
+  color: inherit;
+}
+:where(.ov-root button) {
+  appearance: none;
+  margin: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.ov-root a) {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.ov-root fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:where(.ov-root p) {
+  margin: 0;
+}
+.ov-root :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Catches inputs that set no size of their own, before the viewport attributes exist. */
+@media (pointer: coarse) {
+  .ov-root input,
+  .ov-root textarea,
+  .ov-root select {
+    font-size: 16px;
+  }
+}
+.ov-root[data-vv-compact-w="true"] input,
+.ov-root[data-vv-compact-w="true"] textarea,
+.ov-root[data-vv-compact-w="true"] select {
+  font-size: 16px;
+}
+.ov-nav-progress {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 2.5px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+  z-index: var(--z-nav-progress, 2147483645);
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ov-nav-progress {
+    animation: ov-nav-progress 3s ease-out forwards;
+  }
+  @keyframes ov-nav-progress {
+    from {
+      transform: scaleX(0.1);
+    }
+    to {
+      transform: scaleX(0.95);
+    }
+  }
+}
+@keyframes ov-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ov-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes st-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+:is(
+  .tec-fold-shelf,
+  .tec-timeline-fold,
+  .outline-revs-fold,
+  .pop-notice-fold,
+  .send-sec-fold,
+  .send-banner-fold
+) {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease,
+    visibility 0ms linear 190ms;
+}
+:is(.tec-fold-shelf, .tec-timeline-fold, .outline-revs-fold) {
+  visibility: hidden;
+}
+:is(.pop-notice-fold, .send-banner-fold) {
+  pointer-events: none;
+}
+:is(
+  .tec-fold-shelf[data-open="true"],
+  .tec-timeline-fold[data-open="true"],
+  .outline-revs-fold[data-open="true"],
+  .pop-notice-fold[data-open="true"],
+  .send-sec[data-open="true"] > .send-sec-fold,
+  .send-banner-fold[data-open="true"]
+) {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease,
+    visibility 0ms linear 0ms;
+}
+:is(
+  .tec-fold-shelf-inner,
+  .tec-timeline-fold-inner,
+  .outline-revs-fold-inner,
+  .pop-notice-fold-inner,
+  .send-sec-fold-inner,
+  .send-banner-fold-inner
+) {
+  overflow: hidden;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-root *,
+  .ov-root *::before,
+  .ov-root *::after,
+  .ov-root *::details-content {
+    animation: none !important;
+    transition: none !important;
+  }
+  .ov-root .pill:active,
+  .ov-root .sel-dock-btn:active,
+  .ov-root .dock.dragging,
+  .ov-root .dock.min .dock-items-inner {
+    transform: none !important;
+  }
+}

@@ -66,7 +66,7 @@ export function DockOverflowMenu(props: {
   return (
     <div
       ref={menuRef}
-      className="dock-overflow-menu ink"
+      className="dock-overflow-menu ov-col ov-gap-2 ink"
       data-side={edgeOfSlot(props.slot)}
       role="menu"
       aria-label="More dock actions"
@@ -77,9 +77,7 @@ export function DockOverflowMenu(props: {
           key={item.id}
           type="button"
           role="menuitem"
-          className={
-            item.active ? "dock-overflow-item on" : "dock-overflow-item"
-          }
+          className={`dock-overflow-item ov-row ov-block ov-fg${item.active ? " on" : ""}`}
           data-act={item.id}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
@@ -90,14 +88,17 @@ export function DockOverflowMenu(props: {
           <span className="ic" aria-hidden="true">
             {item.icon}
           </span>
-          <span className="dock-overflow-label">{item.label}</span>
+          <span className="ov-truncate ov-fill">{item.label}</span>
           {item.badge && (
-            <span className="dock-overflow-badge" aria-hidden="true">
+            <span
+              className="dock-overflow-badge ov-glyph ov-num"
+              aria-hidden="true"
+            >
               {item.badge}
             </span>
           )}
           {item.shortcut && (
-            <kbd className="dock-overflow-kbd">
+            <kbd className="dock-overflow-kbd ov-fixed ov-fg-3">
               {formatShortcutBadge(item.shortcut)}
             </kbd>
           )}
@@ -143,7 +144,7 @@ export function DockSelectionPill(props: {
     <>
       <button
         type="button"
-        className="sel-dock-btn"
+        className="sel-dock-btn ov-inline ov-nowrap ov-fg ov-gap-6"
         data-act={`sel-${mode}`}
         {...keepSelection}
         onClick={() => props.onChoose(mode)}
@@ -151,13 +152,13 @@ export function DockSelectionPill(props: {
         <span className="ic">{icon}</span>
         <span className="lb">{label}</span>
       </button>
-      <span className="sel-dock-sep" aria-hidden="true" />
+      <span className="sel-dock-sep ov-fixed" aria-hidden="true" />
     </>
   );
 
   return (
     <div
-      className="sel-dock-pill ink"
+      className="sel-dock-pill ov-inline ov-gap-2 ink"
       role="toolbar"
       aria-label="Annotate selection"
       data-direction={direction}
@@ -168,7 +169,7 @@ export function DockSelectionPill(props: {
       {choice("ask", "Ask", <Sparkles size={14} />)}
       <button
         type="button"
-        className="sel-dock-x"
+        className="sel-dock-x ov-glyph ov-fg-2"
         aria-label="Clear selection"
         {...keepSelection}
         onClick={props.onCancel}

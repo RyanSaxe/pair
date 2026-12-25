@@ -133,7 +133,7 @@ function WorkbenchRow(props: {
       onSelect={() => handlers.selectRow(item)}
       onOpen={() => handlers.activateItem(item)}
     >
-      <span className="cw-row-sub">
+      <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
         <HighlightedText
           text={buildSubline(item, activeNamespace)}
           query={searchText}
@@ -173,7 +173,7 @@ export function WorkbenchList(): ReactElement {
   return (
     <nav
       ref={inboxOrder.onListMount}
-      className="cw-list"
+      className="cw-list ov-scroll"
       aria-label="Workbench list"
       onScroll={(ev) => inboxOrder.onListScrollTop(ev.currentTarget.scrollTop)}
     >
@@ -181,7 +181,7 @@ export function WorkbenchList(): ReactElement {
         <button
           ref={pillRef}
           type="button"
-          className="cw-incoming-pill"
+          className="cw-incoming-pill ov-inline ov-num ov-gap-5"
           data-visible={incomingCount > 0 ? "true" : undefined}
           tabIndex={incomingCount > 0 ? 0 : -1}
           aria-hidden={incomingCount <= 0}
@@ -200,7 +200,9 @@ export function WorkbenchList(): ReactElement {
       >
         {inboxOrder.sections.map((section) => (
           <Fragment key={section.title ?? "__all__"}>
-            {section.title && <div className="cw-sec">{section.title}</div>}
+            {section.title && (
+              <div className="cw-sec ov-fg-3">{section.title}</div>
+            )}
             {section.items.map((item) => (
               <WorkbenchRow
                 key={item.key}

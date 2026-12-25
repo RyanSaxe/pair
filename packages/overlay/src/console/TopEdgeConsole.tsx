@@ -63,11 +63,11 @@ function PrimaryLabel(props: {
   const { status } = props;
   const { label, meta } = readPillLabel(status);
   return (
-    <span className="tec-label-wrap">
-      <span className="tec-title">{label}</span>
+    <span className="tec-label-wrap ov-min0">
+      <span className="tec-title ov-truncate ov-fg">{label}</span>
       {meta && (
         <span
-          className="tec-meta"
+          className="tec-meta ov-num ov-fixed ov-nowrap ov-fg-3"
           data-just-now={status.elapsedIsJustNow ? "true" : undefined}
         >
           {meta}
@@ -132,28 +132,28 @@ function PrimaryRow(props: {
   return (
     <div
       key={primaryRowKey(status)}
-      className="tec-row"
+      className="tec-row ov-split ov-fixed"
       data-tone={status.tone}
     >
       {hasDrawer ? (
         <button
           type="button"
-          className="tec-left tec-left-trigger"
+          className="tec-left ov-row ov-min0 ov-gap-8 tec-left-trigger"
           aria-expanded={drawerOpen}
           onClick={props.onToggleDrawer}
         >
           {label}
         </button>
       ) : (
-        <div className="tec-left">{label}</div>
+        <div className="tec-left ov-row ov-min0 ov-gap-8">{label}</div>
       )}
-      <div className="tec-actions">
+      <div className="tec-actions ov-inline ov-fixed">
         <StatusActionButtons item={status} actions={props.actions} />
-        {showSep && <span className="tec-sep" aria-hidden="true" />}
+        {showSep && <span className="tec-sep ov-fixed" aria-hidden="true" />}
         {hasDrawer && (
           <button
             type="button"
-            className="tec-ic-btn"
+            className="tec-ic-btn ov-glyph ov-fg-2"
             aria-label="Toggle run list"
             title="Toggle run list · W"
             aria-expanded={drawerOpen}
@@ -165,7 +165,7 @@ function PrimaryRow(props: {
         {retractable && (
           <button
             type="button"
-            className="tec-ic-btn"
+            className="tec-ic-btn ov-glyph ov-fg-2"
             aria-label="Retract status console"
             title="Minimize status bar · Shift+W"
             onClick={props.onTuck}
@@ -188,7 +188,7 @@ function ConsoleTuckedContent(props: {
   return (
     <button
       type="button"
-      className={props.narrow ? "tec-tuck-btn is-minimal" : "tec-tuck-btn"}
+      className={`tec-tuck-btn ov-center ov-nowrap ov-fg${props.narrow ? " is-minimal" : ""}`}
       aria-label={
         props.narrow
           ? `Expand status console (${label})`
@@ -206,9 +206,13 @@ function ConsoleTuckedContent(props: {
           aria-hidden="true"
         />
       ) : (
-        <span className="tec-label-wrap">
+        <span className="tec-label-wrap ov-min0">
           <span>{label}</span>
-          {meta && <span className="tec-tuck-meta">{meta}</span>}
+          {meta && (
+            <span className="tec-tuck-meta ov-nowrap ov-fg-3 ov-num">
+              {meta}
+            </span>
+          )}
         </span>
       )}
     </button>

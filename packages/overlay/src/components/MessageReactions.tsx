@@ -38,7 +38,7 @@ export function MessageReactions(props: ReactionProps): ReactElement {
   const activeSet = new Set(props.message.reactions ?? []);
   const availableQuick = quickReactions.filter((e) => !activeSet.has(e));
   return (
-    <div className="msg-reactions" ref={rootRef}>
+    <div className="msg-reactions ov-row ov-min0" ref={rootRef}>
       {props.message.reactions?.map((emoji) => (
         <button
           type="button"
@@ -118,16 +118,16 @@ export function EmojiPickerPopover(props: {
 
   return (
     <dialog
-      className="reaction-picker"
+      className="reaction-picker ov-fg"
       popover="manual"
       ref={picker}
       aria-label="Choose emoji"
     >
       <fieldset aria-label="Recent">
-        <div className="reaction-label">Recent</div>
-        <div className="reaction-grid">{recent.map(button)}</div>
+        <div className="reaction-label ov-fg-2">Recent</div>
+        <div className="reaction-grid ov-gap-2">{recent.map(button)}</div>
       </fieldset>
-      <label className="reaction-search">
+      <label className="reaction-search ov-row ov-fg-3">
         <Search size={15} aria-hidden="true" />
         <input
           type="search"
@@ -140,12 +140,12 @@ export function EmojiPickerPopover(props: {
       <div className="reaction-results" key={term}>
         {groups.map(({ name, emojis }) => (
           <div key={name}>
-            <div className="reaction-label">{name}</div>
-            <div className="reaction-grid">{emojis.map(button)}</div>
+            <div className="reaction-label ov-fg-2">{name}</div>
+            <div className="reaction-grid ov-gap-2">{emojis.map(button)}</div>
           </div>
         ))}
         {groups.length === 0 && (
-          <div className="reaction-label">No emoji found</div>
+          <div className="reaction-label ov-fg-2">No emoji found</div>
         )}
       </div>
     </dialog>

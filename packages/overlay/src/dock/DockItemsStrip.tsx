@@ -89,18 +89,18 @@ export function DockItemsStrip(props: {
   const endItems = props.visibleItems.filter((item) => item.slot === "end");
   return (
     <div
-      className="dock-items"
+      className="dock-items ov-row"
       aria-hidden={props.folded || undefined}
       inert={props.folded || undefined}
     >
-      <div className="dock-items-inner">
+      <div className="dock-items-inner ov-row ov-min0 ov-gap-2">
         {startAndCore.map((item, idx) => {
           const prev = idx > 0 ? startAndCore[idx - 1] : undefined;
           const showSep = prev !== undefined && prev.group !== item.group;
           return (
             <Fragment key={item.id}>
               {showSep && (
-                <span className="dock-group-sep" aria-hidden="true" />
+                <span className="dock-group-sep ov-fixed" aria-hidden="true" />
               )}
               <DockIconButton item={item} folded={props.folded} />
             </Fragment>

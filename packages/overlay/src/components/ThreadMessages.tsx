@@ -51,8 +51,11 @@ export function ThreadWorkingRow(props: {
   readonly iconClassName?: string;
 }): ReactElement {
   return (
-    <div className={props.rowClassName ?? "msg agent"} data-working-row="true">
-      <div className={props.whoClassName ?? "who"}>
+    <div
+      className={props.rowClassName ?? "msg ov-msg agent"}
+      data-working-row="true"
+    >
+      <div className={props.whoClassName ?? "who ov-who"}>
         <Sparkles
           size={13}
           className={props.iconClassName}
@@ -79,7 +82,7 @@ export function ThreadNewReplyPill(props: {
     >
       <button
         type="button"
-        className="thread-jump-pill"
+        className="thread-jump-pill ov-inline ov-fg ov-gap-5"
         onClick={props.onClick}
       >
         <ArrowDown size={12} aria-hidden="true" />
@@ -98,7 +101,7 @@ export function ThreadQuickPicks(props: {
   if (props.options.length === 0) return null;
   return (
     <div
-      className={props.className}
+      className={`${props.className} ov-col ov-gap-6`}
       role="radiogroup"
       aria-label="Options"
       data-answered={props.answeredOptionId ? "" : undefined}
@@ -112,13 +115,13 @@ export function ThreadQuickPicks(props: {
             type="button"
             aria-pressed={checked}
             data-checked={checked ? "" : undefined}
-            className="cw-pick"
+            className="cw-pick ov-block ov-fg"
             onClick={() => props.onPick(opt)}
           >
-            <span className="cw-pick-n">{idx + 1}</span>
-            <span className="cw-pick-body">
+            <span className="cw-pick-n ov-num ov-fg-3">{idx + 1}</span>
+            <span className="ov-col ov-min0 ov-gap-2">
               <span className="cw-pick-label">{opt.label}</span>
-              {desc && <span className="cw-pick-desc">{desc}</span>}
+              {desc && <span className="cw-pick-desc ov-fg-3">{desc}</span>}
             </span>
             <span className="ic" aria-hidden="true">
               <Check size={14} />
@@ -158,7 +161,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   useThreadSearchHighlight(scrollRef, highlightQuery, props.messages.length);
 
   return (
-    <div ref={scrollRef} className="thread">
+    <div ref={scrollRef} className="thread ov-col ov-scroll">
       {props.messages.map((msg, idx) => {
         const msgKey = stableItemKey(msg.id);
         if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;

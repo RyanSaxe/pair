@@ -98,15 +98,19 @@ export function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
     else clearPendingOpen(p.artifactId);
   };
   return (
-    <div className="pop-hidden-strip">
+    <div className="pop-hidden-strip ov-row ov-fg-3 ov-gap-6">
       <EyeOff size={11} aria-hidden="true" />
-      <span className="pop-hidden-text">
+      <span className="ov-truncate ov-fill">
         {origin
           ? `Hidden on this page · ${origin.label}`
           : "Quoted item is hidden in the current view"}
       </span>
       {origin && (
-        <a href={origin.href} className="pop-hidden-jump" onClick={handleJump}>
+        <a
+          href={origin.href}
+          className="pop-hidden-jump ov-fixed ov-nowrap"
+          onClick={handleJump}
+        >
           Go to page
         </a>
       )}
@@ -121,28 +125,33 @@ function SubmittedNoteView(props: {
   const { p, note } = props;
   const outcome = findNoteOutcome(note.id, p.submissions);
   const original = (
-    <div className="orig-note-content">{renderBlockMarkdown(note.text)}</div>
+    <div className="orig-note-content ov-fg">
+      {renderBlockMarkdown(note.text)}
+    </div>
   );
   let footerLabel = "Sent in review";
   if (outcome) footerLabel = "Addressed in latest update";
   else if (p.readOnlyNotes) footerLabel = "Read-only snapshot";
   return (
-    <div className="submitted-note-body">
+    <div className="submitted-note-body ov-col ov-gap-8">
       {outcome ? (
         <>
-          <div className="note-outcome-card" data-result={outcome.result}>
-            <div className="note-outcome-hd">
+          <div
+            className="note-outcome-card ov-col ov-gap-4"
+            data-result={outcome.result}
+          >
+            <div className="note-outcome-hd ov-row ov-gap-6">
               <span
                 className={OUTCOME_DOT_CLASS[outcome.result]}
                 aria-hidden="true"
               />
               <b>Agent · {OUTCOME_LABEL[outcome.result]}</b>
             </div>
-            <div className="note-outcome-text">
+            <div className="note-outcome-text ov-fg">
               {renderInlineMarkdown(outcome.text)}
             </div>
           </div>
-          <details className="orig-note-fold">
+          <details className="orig-note-fold ov-fg-2">
             <summary>Original note</summary>
             {original}
           </details>
@@ -153,16 +162,16 @@ function SubmittedNoteView(props: {
       <AttachmentStrip
         attachments={note.attachments}
         apiBase={p.apiBase}
-        className="sh-atts"
+        className="sh-atts ov-row ov-gap-6"
         itemClassName="sh-att"
         onPreviewAttachment={(att) => p.previewAttachment(att, false)}
       />
-      <div className="submitted-note-ft">
+      <div className="submitted-note-ft ov-split ov-fg-3 ov-gap-8">
         <span>{footerLabel}</span>
         {!p.readOnlyNotes && (
           <button
             type="button"
-            className="btn-link danger"
+            className="btn-link ov-inline ov-fg-2 ov-gap-4 danger"
             onClick={p.deleteNote}
           >
             Remove
@@ -205,12 +214,12 @@ export function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   return (
     <SurfaceHeader
       className="pop-whisper-hd"
-      actionsClassName="pop-whisper-actions"
+      actionsClassName="pop-whisper-actions ov-gap-2"
       actions={<HeaderActions p={p} />}
       closeLabel="Close"
       onClose={p.close}
     >
-      <span className="ctx pop-whisper-quote">
+      <span className="ctx ov-fg-2 pop-whisper-quote">
         {p.meta.mode === "ask" ? (
           <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
         ) : (
@@ -223,7 +232,9 @@ export function PopoverHeader(props: { p: PopoverModel }): ReactElement {
         <q>{formatAnchorLabel(p.meta.anchor, true)}</q>
       </span>
       {p.thread?.resolved && (
-        <span className="pop-resolved-badge">Resolved</span>
+        <span className="pop-resolved-badge ov-inline ov-fixed ov-nowrap">
+          Resolved
+        </span>
       )}
     </SurfaceHeader>
   );
@@ -236,7 +247,7 @@ function AskNowButton(props: { p: PopoverModel }): ReactElement {
   return (
     <button
       type="button"
-      className="pop-ask-now"
+      className="pop-ask-now ov-inline ov-nowrap ov-gap-5"
       disabled={p.submitting || isEmpty}
       data-tip="Ask the agent now"
       onMouseDown={(event) => event.preventDefault()}
@@ -326,7 +337,7 @@ export function PopoverBody(props: {
   const { p } = props;
   const { thread, submittedNote } = p;
   return (
-    <div className="pop-body">
+    <div className="pop-body ov-col">
       {thread && <ThreadConversation p={p} thread={thread} />}
       {submittedNote && <SubmittedNoteView p={p} note={submittedNote} />}
       <Fold
@@ -334,7 +345,10 @@ export function PopoverBody(props: {
         innerClassName="pop-notice-fold-inner"
         open={p.offlineAskNotice}
       >
-        <output className="pop-offline-note" aria-live="polite">
+        <output
+          className="pop-offline-note ov-row ov-fg-2 ov-gap-6"
+          aria-live="polite"
+        >
           <span className="status-dot" aria-hidden="true" />
           <span>No agent connected · Your question will be saved locally</span>
         </output>

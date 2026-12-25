@@ -57,7 +57,9 @@ function RevisionTimeline(props: {
   const { actions } = useOverlayContext();
   const revisions = page.revisions.toSorted((a, b) => b.revision - a.revision);
   return (
-    <ol className={props.solo ? "outline-vers is-solo" : "outline-vers"}>
+    <ol
+      className={`outline-vers ov-col ov-gap-2${props.solo ? " is-solo" : ""}`}
+    >
       {revisions.map((rev) => {
         const isCurrent =
           page.current === true && rev.revision === outline.currentRevision;
@@ -72,7 +74,7 @@ function RevisionTimeline(props: {
             }
           >
             <a
-              className="outline-ver-link"
+              className="outline-ver-link ov-col ov-fill ov-gap-2"
               href={revisionHref(rev, page.latestRevision)}
               aria-current={isCurrent ? "true" : undefined}
               onClick={(event) => {
@@ -81,12 +83,20 @@ function RevisionTimeline(props: {
                 actions.closeSurface();
               }}
             >
-              <span className="outline-ver-head">
-                <span className="outline-ver-num">v{rev.revision}</span>
-                {age && <span className="outline-ver-time">{age}</span>}
+              <span className="outline-ver-head ov-gap-8">
+                <span className="outline-ver-num ov-num ov-fg-2">
+                  v{rev.revision}
+                </span>
+                {age && (
+                  <span className="outline-ver-time ov-num ov-fixed ov-fg-3">
+                    {age}
+                  </span>
+                )}
               </span>
               {summary && (
-                <span className="outline-ver-summary">{summary}</span>
+                <span className="outline-ver-summary ov-clamp ov-fg-2">
+                  {summary}
+                </span>
               )}
             </a>
           </li>
@@ -102,7 +112,11 @@ function PageUnreadPill(props: {
   if (props.count <= 0) return null;
   const label = `${props.count} unread ${props.count === 1 ? "reply" : "replies"}`;
   return (
-    <span className="outline-unread-pill" title={label} aria-label={label}>
+    <span
+      className="outline-unread-pill ov-inline ov-num ov-fixed"
+      title={label}
+      aria-label={label}
+    >
       <MessageSquare size={12} aria-hidden="true" />
       <span>{props.count}</span>
     </span>
@@ -119,7 +133,7 @@ function PageHistoryToggle(props: {
   return (
     <button
       type="button"
-      className={isPast ? "outline-row-ver is-past" : "outline-row-ver"}
+      className={`outline-row-ver ov-inline ov-num ov-fixed ov-fg-2 ov-gap-4${isPast ? " is-past" : ""}`}
       aria-expanded={props.expanded}
       aria-label={`${page.title} history, ${page.latestRevision} revisions`}
       onClick={props.onToggle}
@@ -149,13 +163,13 @@ function CollectionPageRow(props: {
     page.current === true && outline.currentRevision === outline.latestRevision;
   return (
     <li className="outline-page-item">
-      <div className={page.current ? "outline-row is-cur" : "outline-row"}>
+      <div
+        className={
+          page.current ? "outline-row ov-row is-cur" : "outline-row ov-row"
+        }
+      >
         <a
-          className={
-            isNew || unreadCount > 0
-              ? "outline-row-title has-attn"
-              : "outline-row-title"
-          }
+          className={`outline-row-title ov-row ov-fill ov-fg-2 ov-gap-8${isNew || unreadCount > 0 ? " has-attn" : ""}`}
           href={stripRevisionQuery(page.href)}
           aria-current={page.current ? "page" : undefined}
           onClick={(event) => {
@@ -164,9 +178,9 @@ function CollectionPageRow(props: {
             actions.closeSurface();
           }}
         >
-          <span className="outline-row-label">{page.title}</span>
+          <span className="ov-truncate ov-fill">{page.title}</span>
           <PageUnreadPill count={unreadCount} />
-          {isNew && <span className="outline-new-pill">new</span>}
+          {isNew && <span className="outline-new-pill ov-fixed">new</span>}
         </a>
         {hasHistory(page) && (
           <PageHistoryToggle
@@ -231,7 +245,7 @@ function StepButton(props: {
   return (
     <button
       type="button"
-      className="outline-ft-arrow"
+      className="outline-ft-arrow ov-glyph ov-fg-2"
       aria-label={label}
       title={`${label} · ${props.shortcut}`}
       disabled={!href}
@@ -259,8 +273,8 @@ function OutlineFooter(props: {
   const canCompare =
     vpWidth >= COMPARE_MIN_VIEWPORT_WIDTH && props.latestRevision > 1;
   return (
-    <footer className="outline-ft">
-      <div className="outline-ft-nav">
+    <footer className="outline-ft ov-split ov-fixed ov-gap-8">
+      <div className="ov-inline ov-gap-2">
         <StepButton
           step={prev}
           shortcut="["
@@ -274,11 +288,11 @@ function OutlineFooter(props: {
           onStep={step}
         />
       </div>
-      <div className="outline-ft-actions">
+      <div className="ov-inline ov-gap-2">
         {canCompare && !state.isProxy && (
           <button
             type="button"
-            className="outline-ft-btn"
+            className="outline-ft-btn ov-inline ov-nowrap ov-fg-2 ov-gap-5"
             data-outline-action="compare"
             onClick={() => actions.switchToSurface(COMPARE_SURFACE)}
           >
@@ -288,7 +302,7 @@ function OutlineFooter(props: {
         )}
         {!state.isProxy && (
           <a
-            className="outline-ft-btn"
+            className="outline-ft-btn ov-inline ov-nowrap ov-fg-2 ov-gap-5"
             data-outline-action="export"
             href={buildOutlineExportHref(outline, hubBase)}
             download
@@ -350,16 +364,20 @@ export function OutlinePopover(props: {
       onDismiss={actions.closeSurface}
     >
       <SurfaceHeader
-        title={<span className="outline-title-text">{outline.title}</span>}
+        title={
+          <span className="outline-title-text ov-truncate ov-min0">
+            {outline.title}
+          </span>
+        }
         closeLabel="Close outline"
         closeClassName="outline-close"
         onClose={actions.closeSurface}
       />
-      <div className="outline-body">
+      <div className="outline-body ov-scroll">
         {soloPage ? (
           <RevisionTimeline page={soloPage} outline={outline} solo />
         ) : (
-          <ul className="outline-pages">
+          <ul className="outline-pages ov-col ov-gap-2">
             {outline.pages.map((page) => (
               <CollectionPageRow
                 key={page.id}

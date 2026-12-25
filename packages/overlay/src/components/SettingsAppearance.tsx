@@ -102,11 +102,11 @@ function QuickReactionSlotControl(props: {
   const { open, rootRef, triggerRef, close, toggle } = usePopupMenu();
   const label = `Quick reaction ${props.slotIndex + 1}`;
   return (
-    <div className="settings-qr-slot" ref={rootRef}>
+    <div className="settings-qr-slot ov-row" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
-        className="settings-qr-btn"
+        className="settings-qr-btn ov-center ov-fill ov-fg ov-gap-6"
         data-qr-slot={String(props.slotIndex + 1)}
         aria-label={
           props.emoji ? `${label}: ${props.emoji} (change)` : `${label}: none`
@@ -117,7 +117,7 @@ function QuickReactionSlotControl(props: {
         {props.emoji ? (
           <span className="settings-qr-emoji">{props.emoji}</span>
         ) : (
-          <span className="settings-qr-empty">
+          <span className="settings-qr-empty ov-inline ov-fg-3 ov-gap-5">
             <Plus size={13} aria-hidden="true" />
             <span>None</span>
           </span>
@@ -126,7 +126,7 @@ function QuickReactionSlotControl(props: {
       {props.emoji && (
         <button
           type="button"
-          className="settings-qr-clear"
+          className="settings-qr-clear ov-glyph ov-fg-3"
           aria-label={`Clear ${label}`}
           onClick={() => {
             close(false);
@@ -158,7 +158,10 @@ function VisibilityRow(props: {
 }): ReactElement {
   return (
     <div className="settings-vis-row">
-      <span className="settings-vis-label" title={props.title}>
+      <span
+        className="settings-vis-label ov-inline ov-fg-2 ov-gap-6"
+        title={props.title}
+      >
         {props.icon}
         <span>{props.label}</span>
       </span>
@@ -197,12 +200,12 @@ export function AppearanceTab(props: {
     <>
       <PaneHeader title="Appearance" />
       {themeSync.error && (
-        <div className="settings-error" role="alert">
+        <div className="settings-error ov-fg" role="alert">
           {themeSync.error}
         </div>
       )}
-      <div className="settings-group">
-        <span className="settings-group-label">Color mode</span>
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">Color mode</span>
         <SegmentedFieldset<ThemeMode>
           ariaLabel="Color mode"
           value={themeSync.mode}
@@ -216,22 +219,25 @@ export function AppearanceTab(props: {
           onSelect={(mode) => themeSync.patchTheme({ mode })}
         />
       </div>
-      <div className="settings-group">
-        <span className="settings-group-label">Theme preset</span>
-        <fieldset className="settings-presets" aria-label="Theme preset">
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">Theme preset</span>
+        <fieldset
+          className="settings-presets ov-gap-8"
+          aria-label="Theme preset"
+        >
           {THEME_PRESET_IDS.map((id) => (
             <button
               key={id}
               type="button"
-              className="settings-preset-card"
+              className="settings-preset-card ov-split ov-min0 ov-gap-8"
               data-preset={id}
               aria-pressed={themeSync.preset === id}
               onClick={() => themeSync.patchTheme({ preset: id })}
             >
-              <span className="settings-preset-name">
+              <span className="settings-preset-name ov-truncate ov-min0 ov-fg">
                 {PRESET_DISPLAY_LABELS[id]}
               </span>
-              <span className="settings-swatches" aria-hidden="true">
+              <span className="ov-inline ov-fixed ov-gap-4" aria-hidden="true">
                 {(["page", "fg", "accent"] as const).map((token) => (
                   <span
                     key={token}
@@ -245,8 +251,8 @@ export function AppearanceTab(props: {
         </fieldset>
       </div>
       <DockPlacementGroup bucket={resolveLayoutBucket(width, height)} />
-      <div className="settings-group">
-        <span className="settings-group-label">Working status</span>
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">Working status</span>
         <div className="settings-vis-rows">
           <VisibilityRow
             icon={<Monitor size={13} aria-hidden="true" />}
@@ -275,8 +281,8 @@ export function AppearanceTab(props: {
           </VisibilityRow>
         </div>
       </div>
-      <div className="settings-group">
-        <span className="settings-group-label">Activity bar</span>
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">Activity bar</span>
         <SegmentedFieldset
           ariaLabel="Activity bar style"
           value={prefs.activityBar}
@@ -285,8 +291,10 @@ export function AppearanceTab(props: {
           onSelect={setActivityBarMode}
         />
       </div>
-      <div className="settings-group">
-        <span className="settings-group-label">Default comment mode</span>
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">
+          Default comment mode
+        </span>
         <SegmentedFieldset
           ariaLabel="Default comment mode"
           value={prefs.defaultCommentMode}
@@ -295,9 +303,9 @@ export function AppearanceTab(props: {
           onSelect={setDefaultCommentMode}
         />
       </div>
-      <div className="settings-group">
-        <span className="settings-group-label">Quick reactions</span>
-        <div className="settings-qr-row">
+      <div className="ov-col ov-gap-8">
+        <span className="settings-group-label ov-fg-2">Quick reactions</span>
+        <div className="settings-qr-row ov-gap-8">
           {([0, 1] as const).map((slotIndex) => (
             <QuickReactionSlotControl
               key={slotIndex}

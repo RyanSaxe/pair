@@ -40,7 +40,10 @@ const STEP_META: Readonly<
   Record<StepRef["status"], { dotClass: string; label: string }>
 > = {
   done: { dotClass: "status-dot is-ok", label: "Done" },
-  running: { dotClass: "status-dot is-accent is-pulse", label: "Running" },
+  running: {
+    dotClass: "status-dot is-accent is-pulse",
+    label: "Running",
+  },
   error: { dotClass: "status-dot is-red", label: "Error" },
   pending: { dotClass: "status-dot", label: "Pending" },
 };
@@ -71,7 +74,7 @@ function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
     return (
       <a
         key={`${idx}:${label}`}
-        className="source-chip"
+        className="source-chip ov-fg-2"
         href={href}
         target="_blank"
         rel="noopener noreferrer"
@@ -82,7 +85,11 @@ function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
     );
   }
   return (
-    <span key={`${idx}:${label}`} className="source-chip" title={tooltip}>
+    <span
+      key={`${idx}:${label}`}
+      className="source-chip ov-fg-2"
+      title={tooltip}
+    >
       {label}
     </span>
   );
@@ -95,10 +102,10 @@ function renderStepRow(step: StepRef, idx: number): ReactElement | null {
   const detail = firstStringField(step, ["detail"]);
   const fullText = detail && detail !== text ? `${text} — ${detail}` : text;
   return (
-    <div key={`${idx}:${text}`} className="step-item">
+    <div key={`${idx}:${text}`} className="step-item ov-gap-6">
       <span className={meta.dotClass} aria-hidden="true" />
-      <span className="step-label">{meta.label}</span>
-      <span className="step-text">{renderInlineMarkdown(fullText)}</span>
+      <span className="step-label ov-fixed ov-fg">{meta.label}</span>
+      <span className="ov-fg-2">{renderInlineMarkdown(fullText)}</span>
     </div>
   );
 }
@@ -110,7 +117,7 @@ function MessageTimestamp(props: {
   if (!label) return null;
   return (
     <time
-      className="msg-time"
+      className="msg-time ov-fg-3 ov-num"
       dateTime={props.createdAt}
       title={formatFullTimestamp(props.createdAt) || undefined}
     >
@@ -123,7 +130,7 @@ export function MessageAckBadge(props: {
   readonly label?: string;
 }): ReactElement {
   return (
-    <output className="msg-ack">
+    <output className="msg-ack ov-inline ov-fg-3 ov-gap-4">
       <Check size={12} aria-hidden="true" />
       <span>{props.label ?? "Acknowledged"}</span>
     </output>
@@ -146,19 +153,23 @@ function EditorialProse(props: { readonly text: string }): ReactElement | null {
   const normalized = props.text.replaceAll("\r\n", "\n").trim();
   if (!normalized) return null;
   if (normalized.includes("```")) {
-    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+    return (
+      <div className="cw-prose ov-fg">{renderBlockMarkdown(normalized)}</div>
+    );
   }
   const paragraphs = normalized
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
   if (paragraphs.length <= 1) {
-    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+    return (
+      <div className="cw-prose ov-fg">{renderBlockMarkdown(normalized)}</div>
+    );
   }
   return (
     <>
       {keyParagraphs(paragraphs).map(({ text, key }) => (
-        <div key={key} className="cw-prose">
+        <div key={key} className="cw-prose ov-fg">
           {renderBlockMarkdown(text)}
         </div>
       ))}
@@ -182,7 +193,7 @@ function MessageRowHeader(props: {
     ) : null;
   if (props.variant === "workbench") {
     return (
-      <div className="cw-msg-who">
+      <div className="cw-msg-who ov-who">
         {isAgent && (
           <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
         )}
@@ -193,7 +204,7 @@ function MessageRowHeader(props: {
     );
   }
   return (
-    <div className="who">
+    <div className="who ov-who">
       {isAgent && (
         <>
           <Sparkles size={13} />
@@ -220,9 +231,11 @@ function MessageSourcesAndSteps(props: {
   return (
     <>
       {sourceChips.length > 0 && (
-        <div className="reply-sources">{sourceChips}</div>
+        <div className="reply-sources ov-gap-6">{sourceChips}</div>
       )}
-      {stepRows.length > 0 && <div className="steps-list">{stepRows}</div>}
+      {stepRows.length > 0 && (
+        <div className="steps-list ov-fg-2 ov-gap-4">{stepRows}</div>
+      )}
     </>
   );
 }
@@ -236,7 +249,7 @@ function MessageMeta(props: {
     author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
   if (!showTime && !props.acknowledged) return null;
   return (
-    <div className="msg-foot">
+    <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
       {showTime && <MessageTimestamp createdAt={createdAt} />}
       {props.acknowledged && <MessageAckBadge />}
     </div>
@@ -299,8 +312,8 @@ function MessageRowBody(props: {
       <AttachmentStrip
         attachments={msg.attachments}
         apiBase={props.apiBase}
-        className={isWorkbench ? "atts cw-msg-atts" : undefined}
-        itemClassName={isWorkbench ? "att att-open" : undefined}
+        className={isWorkbench ? "atts ov-row ov-gap-8 cw-msg-atts" : undefined}
+        itemClassName={isWorkbench ? "att ov-fixed att-open" : undefined}
         fileIconSize={isWorkbench ? 12 : undefined}
         onPreviewAttachment={props.onPreviewAttachment}
       />
@@ -316,10 +329,12 @@ function resolveMessageRowClass(
   opening?: boolean,
 ): string {
   if (variant === "workbench") {
-    if (opening) return "cw-msg is-agent cw-ask-lead";
-    return author === "agent" ? "cw-msg is-agent" : "cw-msg is-you";
+    if (opening) return "cw-msg ov-msg is-agent cw-ask-lead";
+    return author === "agent"
+      ? "cw-msg ov-msg is-agent"
+      : "cw-msg ov-msg is-you";
   }
-  return author === "reviewer" ? "msg you" : "msg agent";
+  return author === "reviewer" ? "msg ov-msg you" : "msg ov-msg agent";
 }
 
 export function ThreadMessageRow(props: {

@@ -32,11 +32,11 @@ function SendList<T>(props: {
 }): ReactElement {
   const { items, routeTitles, renderItem } = props;
   return (
-    <div ref={props.listRef} className="send-list">
+    <div ref={props.listRef} className="send-list ov-col">
       {routeTitles
         ? groupItemsByRoute(items, props.getRoute).map((group) => (
-            <div key={group.route} className="send-route-group">
-              <div className="send-route-hd">
+            <div key={group.route} className="send-route-group ov-col">
+              <div className="send-route-hd ov-truncate ov-fg-3">
                 {resolveRouteDisplayTitle(group.route, routeTitles)}
               </div>
               {group.items.map(renderItem)}
@@ -62,16 +62,26 @@ function SendRow(props: {
   const showSub = props.text.trim().length > 0 && props.anchor.kind !== "page";
   return (
     <div
-      className={props.className ?? "send-row"}
+      className={props.className ?? "send-row ov-gap-8"}
       data-send-note-id={props.noteId}
     >
-      <span className="sh-num">{props.num}</span>
-      <button type="button" className="send-row-main" onClick={props.onSelect}>
-        <span className="send-row-title-line">
-          <span className="send-row-text">{props.text || anchorLabel}</span>
+      <span className="sh-num ov-num ov-fixed">{props.num}</span>
+      <button
+        type="button"
+        className="send-row-main ov-col ov-fill ov-gap-2"
+        onClick={props.onSelect}
+      >
+        <span className="ov-row ov-min0 ov-gap-6">
+          <span className="send-row-text ov-truncate ov-min0 ov-fg">
+            {props.text || anchorLabel}
+          </span>
           {props.tag}
         </span>
-        {showSub && <span className="send-row-sub">{anchorLabel}</span>}
+        {showSub && (
+          <span className="send-row-sub ov-truncate ov-fg-3">
+            {anchorLabel}
+          </span>
+        )}
         {props.extra}
       </button>
       {props.action}
@@ -91,7 +101,11 @@ function SendNoteRow(props: {
       num={props.num}
       text={note.text}
       anchor={note.anchor}
-      tag={note.draft && <span className="send-draft-tag">Draft</span>}
+      tag={
+        note.draft && (
+          <span className="send-draft-tag ov-fixed ov-fg-2">Draft</span>
+        )
+      }
       extra={
         <AttachmentStrip
           attachments={note.attachments}
@@ -123,7 +137,7 @@ function SendThreadRow(props: {
   const included = !resolvedOnly && thread.includeInReview;
   return (
     <SendRow
-      className={included ? "send-row ask" : "send-row ask excluded"}
+      className={`send-row ov-gap-8 ask${included ? "" : " excluded"}`}
       num={props.num}
       text={thread.messages[0]?.markdown.trim() ?? ""}
       anchor={thread.anchor}
@@ -158,25 +172,27 @@ function SendSection(props: {
   const { open } = props;
   return (
     <div
-      className="send-sec"
+      className="send-sec ov-col"
       data-section={props.id}
       data-open={open ? "true" : "false"}
     >
       <button
         type="button"
-        className="send-sec-hd send-sec-toggle"
+        className="send-sec-hd ov-split ov-fg-2 ov-gap-8 send-sec-toggle ov-block"
         aria-expanded={open}
         onClick={props.onToggle}
       >
-        <span className="send-sec-left">
+        <span className="ov-inline ov-min0 ov-gap-6">
           <ChevronRight
             size={13}
-            className="send-sec-chev"
+            className="send-sec-chev ov-fixed ov-fg-3"
             aria-hidden="true"
           />
-          <span className="send-sec-title">{props.title}</span>
+          <span className="send-sec-title ov-fg">{props.title}</span>
         </span>
-        <span className="send-sec-count">{props.countLabel}</span>
+        <span className="send-sec-count ov-num ov-fixed ov-fg-3">
+          {props.countLabel}
+        </span>
       </button>
       <div
         className="send-sec-fold"
@@ -196,7 +212,7 @@ function AnswerRows(props: {
 }): ReactElement {
   const { inputMeta } = useOverlayContext().state;
   return (
-    <div className="send-list">
+    <div className="send-list ov-col">
       {props.inputs.map(([key, value]) => {
         const entry = formatInputEntry(
           key,
@@ -204,9 +220,9 @@ function AnswerRows(props: {
           inputMeta.get(key) ?? inputMeta.get(cleanInputKey(key)),
         );
         return (
-          <div key={key} className="send-input-row">
-            <span className="send-input-label">{entry.label}</span>
-            <span className="send-input-val">{entry.display}</span>
+          <div key={key} className="send-input-row ov-col ov-gap-2">
+            <span className="send-input-label ov-fg-2">{entry.label}</span>
+            <span className="send-input-val ov-fg">{entry.display}</span>
           </div>
         );
       })}
@@ -250,8 +266,8 @@ export function SendQueueSections(props: {
   useSendNotesMotion(notesListRef, notes.map(({ note }) => note.id).join("\0"));
   if (!view.hasListItems) {
     return view.hasOtherPayload ? null : (
-      <div className="send-empty">
-        <span className="send-empty-title">Nothing to send yet</span>
+      <div className="send-empty ov-col ov-fg-3 ov-gap-2">
+        <span className="send-empty-title ov-fg-2">Nothing to send yet</span>
       </div>
     );
   }
@@ -297,7 +313,7 @@ export function SendQueueSections(props: {
           title="Resolved"
           countLabel={`${resolvedThreads.length}`}
         >
-          <div className="send-list">
+          <div className="send-list ov-col">
             {resolvedThreads.map(({ thread, num }) => (
               <SendThreadRow
                 key={thread.id}

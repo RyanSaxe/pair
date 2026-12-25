@@ -45,7 +45,7 @@ function ModeToggle(props: {
     if (event.pointerType === "mouse") event.preventDefault();
   };
   return (
-    <fieldset className="mode-inline" aria-label="Annotation mode">
+    <fieldset className="mode-inline ov-inline" aria-label="Annotation mode">
       {MODES.map(({ mode, label, Icon }) => {
         const active = props.mode === mode;
         return (
@@ -53,7 +53,11 @@ function ModeToggle(props: {
             key={mode}
             type="button"
             tabIndex={-1}
-            className={active ? `mode-pill on ${mode}` : "mode-pill"}
+            className={
+              active
+                ? `mode-pill ov-inline ov-fg-3 ov-gap-5 on ${mode}`
+                : "mode-pill ov-inline ov-fg-3 ov-gap-5"
+            }
             aria-pressed={active}
             data-tip={active ? undefined : `${label} · Shift+Tab`}
             onPointerDown={onPointerDown}
@@ -83,7 +87,7 @@ function ComposerTools(props: {
   const btnClass = embedded ? "icon-btn hm-tool-btn" : "icon-btn";
   const attachTip = embedded ? "Attach image" : "Attach file";
   return (
-    <span className="strip-tools">
+    <span className="ov-inline ov-gap-2">
       {canUpload && (
         <>
           <input
@@ -141,7 +145,7 @@ function ComposerSubmitButton(props: {
   return (
     <button
       type="button"
-      className="enter"
+      className="enter ov-fixed"
       disabled={!canSubmit}
       data-ready={canSubmit ? "true" : undefined}
       data-tip={label}
@@ -182,9 +186,9 @@ function ComposerFooterBar(props: {
   const hasBar = hasFooterBar(p, embedded, canUpload);
   if (p.attachments.length === 0 && !hasBar) return null;
   return (
-    <div className="composer-footer">
+    <div className="composer-footer ov-col">
       {p.attachments.length > 0 && (
-        <div className="composer-atts-shelf">
+        <div className="composer-atts-shelf ov-fixed">
           <AttachmentStrip
             variant="editable"
             attachments={p.attachments}
@@ -197,7 +201,7 @@ function ComposerFooterBar(props: {
         </div>
       )}
       {hasBar && (
-        <div className="composer-bar">
+        <div className="composer-bar ov-row ov-gap-4">
           <ComposerTools
             p={p}
             embedded={embedded}
@@ -205,7 +209,9 @@ function ComposerFooterBar(props: {
             fileRef={props.fileRef}
             onFileChange={props.onFileChange}
           />
-          {p.uploading && <span className="hm-upload-status">Uploading…</span>}
+          {p.uploading && (
+            <span className="hm-upload-status ov-fg-3">Uploading…</span>
+          )}
           {!embedded && (
             <>
               <span className="grow" />
@@ -228,7 +234,7 @@ function ComposerMetaRow(props: {
   const { p, mode } = props;
   if (p.onModeChange) {
     return (
-      <div className="composer-meta">
+      <div className="composer-meta ov-row">
         <ModeToggle
           mode={mode}
           onModeChange={p.onModeChange}
@@ -240,7 +246,7 @@ function ComposerMetaRow(props: {
   }
   if (!p.onToggleIncludeInReview) return null;
   return (
-    <div className="composer-meta">
+    <div className="composer-meta ov-row">
       <OverlayCheckbox
         label="Include in review"
         checked={p.includeInReview === true}
@@ -261,9 +267,7 @@ function ComposerTextarea(props: {
   const { p, embedded, mode, canSubmit } = props;
   return (
     <div
-      className={
-        embedded ? "composer-scroll hm-composer-scroll" : "composer-scroll"
-      }
+      className={`composer-scroll ov-col ov-gap-8${embedded ? " hm-composer-scroll" : ""}`}
     >
       <textarea
         ref={props.textareaRef}
@@ -323,7 +327,9 @@ export function Composer(props: ComposerProps): ReactElement {
 
   const composerBox = (
     <div
-      className={files.draggingOver ? "composer drop" : "composer"}
+      className={
+        files.draggingOver ? "composer ov-col drop" : "composer ov-col"
+      }
       onDragOver={files.onDragOver}
       onDragLeave={files.onDragLeave}
       onDrop={files.onDrop}
@@ -350,7 +356,7 @@ export function Composer(props: ComposerProps): ReactElement {
   if (flags.embedded) return composerBox;
   return (
     <div
-      className="composer-wrap"
+      className="composer-wrap ov-col"
       data-mode={flags.mode}
       data-fill={props.fill ? "true" : undefined}
     >

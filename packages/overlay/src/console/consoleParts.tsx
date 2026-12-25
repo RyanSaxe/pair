@@ -17,12 +17,13 @@ import type {
 } from "./statusTypes.ts";
 
 const SHELF_FOLD_MS = 190;
+const CHIP_CLASS = "tec-chip ov-center ov-fixed ov-nowrap ov-fg ov-gap-5";
 const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
-  accent: "tec-chip is-accent",
-  ok: "tec-chip is-ok",
-  warn: "tec-chip is-warn",
-  danger: "tec-chip",
-  neutral: "tec-chip",
+  accent: `${CHIP_CLASS} is-accent`,
+  ok: `${CHIP_CLASS} is-ok`,
+  warn: `${CHIP_CLASS} is-warn`,
+  danger: CHIP_CLASS,
+  neutral: CHIP_CLASS,
 };
 
 export function resolveChipClass(
@@ -30,10 +31,16 @@ export function resolveChipClass(
   opts?: { primary?: boolean; actionTone?: "accent" | "ok" | "neutral" },
 ): string {
   if (opts?.primary) {
-    return tone === "danger" ? "tec-chip is-danger" : "tec-chip is-primary";
+    return tone === "danger"
+      ? `${CHIP_CLASS} is-danger`
+      : `${CHIP_CLASS} is-primary`;
   }
-  if (opts?.actionTone === "accent") return "tec-chip is-accent";
-  if (opts?.actionTone === "ok") return "tec-chip is-ok";
+  if (opts?.actionTone === "accent") {
+    return `${CHIP_CLASS} is-accent`;
+  }
+  if (opts?.actionTone === "ok") {
+    return `${CHIP_CLASS} is-ok`;
+  }
   return CHIP_TONE_CLASS[tone];
 }
 
@@ -62,7 +69,13 @@ export function StatusPips(props: {
   readonly tone: StatusPillTone;
 }): ReactElement | null {
   if (props.busy) return null;
-  return <span className="tec-dot" data-tone={props.tone} aria-hidden="true" />;
+  return (
+    <span
+      className="tec-dot ov-fixed"
+      data-tone={props.tone}
+      aria-hidden="true"
+    />
+  );
 }
 
 /** Hairline that empties while a timed notice is on screen. */
@@ -181,7 +194,7 @@ export function StatusActionButtons(props: {
       {dismissKey && actions.onDismissWake && (
         <button
           type="button"
-          className="tec-ic-btn"
+          className="tec-ic-btn ov-glyph ov-fg-2"
           aria-label="Dismiss notice"
           onClick={() => actions.onDismissWake?.(dismissKey)}
         >
@@ -197,20 +210,27 @@ export function CopyFallbackPanel(props: {
   readonly onClose: () => void;
 }): ReactElement {
   return (
-    <section className="tec-drawer" aria-label="Copy fallback">
+    <section
+      className="tec-drawer ov-fixed ov-min0 ov-gap-2"
+      aria-label="Copy fallback"
+    >
       <div className="tec-offline-body">
-        <p className="tec-drawer-empty">
+        <p className="tec-drawer-empty ov-fg-2">
           Clipboard access is unavailable on this origin. Select and copy:
         </p>
         <textarea
           readOnly
           rows={3}
-          className="tec-copy-fallback-area"
+          className="tec-copy-fallback-area ov-fg"
           value={props.text}
           onFocus={(ev) => ev.currentTarget.select()}
         />
-        <div className="tec-drawer-ft">
-          <button type="button" className="tec-chip" onClick={props.onClose}>
+        <div className="tec-drawer-ft ov-gap-8">
+          <button
+            type="button"
+            className="tec-chip ov-center ov-fixed ov-nowrap ov-fg ov-gap-5"
+            onClick={props.onClose}
+          >
             Close
           </button>
         </div>

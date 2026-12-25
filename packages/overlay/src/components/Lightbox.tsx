@@ -120,7 +120,7 @@ export function Lightbox(props: {
 
   return (
     <OverlaySurface
-      className={`lightbox-box ${zoomCls}`.trim()}
+      className={`lightbox-box ov-row ${zoomCls}`.trim()}
       stageClassName="lightbox-scrim"
       placement="center"
       scrim="stage-class"
@@ -153,9 +153,9 @@ export function Lightbox(props: {
         </button>
       </div>
       {surface.image?.caption && (
-        <div className="lightbox-caption">{surface.image.caption}</div>
+        <div className="lightbox-caption ov-fg">{surface.image.caption}</div>
       )}
-      <div className="stage-bar ink">
+      <div className="stage-bar ov-row ov-gap-2 ink">
         <BarButton
           icon={zoom.zoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
           label={zoom.zoomed ? "Fit" : "Zoom"}

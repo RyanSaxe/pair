@@ -46,7 +46,7 @@ function OptionalMessageField(): ReactElement {
     return (
       <button
         type="button"
-        className="send-msg-toggle"
+        className="send-msg-toggle ov-inline ov-fg-2 ov-gap-6"
         onClick={() => {
           pendingFocusRef.current = true;
           setExpanded(true);
@@ -83,7 +83,7 @@ function SendFooterBar(props: {
     useOverlayContext();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
-    <div className="send-ft">
+    <div className="send-ft ov-split">
       <input
         ref={fileInputRef}
         type="file"
@@ -95,7 +95,7 @@ function SendFooterBar(props: {
           event.target.value = "";
         }}
       />
-      <div className="send-ft-tools">
+      <div className="ov-inline ov-gap-2">
         <IconButton
           tip
           label="Attach file"
@@ -217,9 +217,9 @@ export function SendPopover(props: {
         closeLabel="Close send popover"
         onClose={actions.closeSurface}
       />
-      <div className="send-scroll">
+      <div className="send-scroll ov-col ov-scroll">
         {view.showQueueBody && (
-          <div className="send-body">
+          <div className="send-body ov-col">
             <SendQueueSections view={view} />
           </div>
         )}
@@ -231,7 +231,7 @@ export function SendPopover(props: {
         />
       </div>
       {!readOnlyNotes && (
-        <div className="send-msg-bar">
+        <div className="send-msg-bar ov-col">
           <OptionalMessageField />
         </div>
       )}

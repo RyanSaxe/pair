@@ -244,7 +244,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           data-host-drawer-open={toDataFlag(hostDrawerOpen)}
         >
           <NavProgressBar />
-          <output className="sr-only" aria-live="polite" aria-atomic="true">
+          <output
+            className="sr-only ov-nowrap"
+            aria-live="polite"
+            aria-atomic="true"
+          >
             {pres.liveStatusText}
           </output>
           <OverlayInteractionBoxes

@@ -40,7 +40,7 @@ function SendIntentsFieldset(props: {
   readonly onSelect: (id: string) => void;
 }): ReactElement {
   return (
-    <fieldset className="send-intents" aria-label="Send intent">
+    <fieldset className="ov-col ov-gap-5" aria-label="Send intent">
       {props.intents.map((opt) => {
         const checked = opt.id === props.selectedIntent;
         const inputId = `pair-intent-${opt.id}`;
@@ -49,7 +49,11 @@ function SendIntentsFieldset(props: {
             key={opt.id}
             htmlFor={inputId}
             aria-label={opt.label}
-            className={checked ? "send-intent-opt on" : "send-intent-opt"}
+            className={
+              checked
+                ? "send-intent-opt ov-gap-8 on"
+                : "send-intent-opt ov-gap-8"
+            }
           >
             <input
               id={inputId}
@@ -59,9 +63,11 @@ function SendIntentsFieldset(props: {
               checked={checked}
               onChange={() => props.onSelect(opt.id)}
             />
-            <span className="send-intent-copy">
-              <span className="send-intent-label">{opt.label}</span>
-              <span className="send-intent-desc">{opt.description}</span>
+            <span className="send-intent-copy ov-col ov-min0">
+              <span className="send-intent-label ov-fg">{opt.label}</span>
+              <span className="send-intent-desc ov-fg-2">
+                {opt.description}
+              </span>
             </span>
           </label>
         );
@@ -103,7 +109,7 @@ function UndoDeleteFold(): ReactElement {
       {undoDelete && (
         <output
           key={undoDelete.noteId}
-          className="send-undo-row"
+          className="send-undo-row ov-split ov-fg ov-gap-8"
           aria-live="polite"
         >
           <span>Note {undoDelete.noteNumber} deleted</span>
@@ -142,8 +148,8 @@ function ComposeBanners(props: {
         open={uploadState !== null}
       >
         {uploadState && (
-          <div className="send-upload-progress" aria-live="polite">
-            <span className="send-upload-label">
+          <div className="ov-col ov-gap-4" aria-live="polite">
+            <span className="send-upload-label ov-truncate ov-num ov-fg-2">
               Uploading {uploadState.fileName}… {uploadState.progress}%
             </span>
             <div className="send-upload-bar">
@@ -165,9 +171,9 @@ function ComposeBanners(props: {
             receipt={wakeFailure.receipt}
             retryTarget={wakeFailure.retryTarget}
             onRetryWake={runtime.retryWake}
-            className="send-wake-note"
-            textClassName="send-wake-text"
-            actionsClassName="send-wake-actions"
+            className="send-wake-note ov-row ov-fg-2 ov-gap-6"
+            textClassName="ov-truncate ov-fill ov-fg"
+            actionsClassName="ov-inline ov-fixed ov-gap-4"
             savedPrefix={false}
           />
         )}
@@ -216,10 +222,10 @@ export function SendComposeSection(props: {
   ].some(Boolean);
   if (!hasContent) return null;
   return (
-    <div className="send-compose">
+    <div className="send-compose ov-col">
       {notice && (
         <output
-          className="send-offline-note"
+          className="send-offline-note ov-row ov-fg-2"
           data-send-disabled-notice={
             notice === sendDisabledReason ? "1" : undefined
           }
@@ -240,7 +246,7 @@ export function SendComposeSection(props: {
         variant="editable"
         attachments={props.attachments}
         apiBase={config.apiBase}
-        className="atts send-att-chips"
+        className="atts ov-row ov-gap-6 send-att-chips"
         ariaLabel="Attached files"
         showBytes
         onEditDrawing={(att) =>

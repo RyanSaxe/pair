@@ -111,15 +111,19 @@ function SplitOpenButton(props: {
 
   const total = Math.max(versions.length, versions[0]?.revision ?? 1);
   return (
-    <div ref={wrapRef} className="cw-split-open">
-      <button type="button" className="cw-split-main" onClick={props.onOpen}>
+    <div ref={wrapRef} className="cw-split-open ov-fixed">
+      <button
+        type="button"
+        className="cw-split-main ov-inline ov-nowrap ov-gap-4"
+        onClick={props.onOpen}
+      >
         <span>Open</span>
         <ArrowUpRight size={13} aria-hidden="true" />
       </button>
-      <span className="cw-split-div" aria-hidden="true" />
+      <span className="cw-split-div ov-fixed" aria-hidden="true" />
       <button
         type="button"
-        className="cw-split-rev"
+        className="cw-split-rev ov-inline ov-num ov-nowrap"
         aria-label={`Choose version (v${activeVersion.revision} of ${total})`}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -131,11 +135,15 @@ function SplitOpenButton(props: {
           <span className="cw-rev-slash">/</span>
           {total}
         </span>
-        <ChevronDown size={12} className="cw-split-chev" aria-hidden="true" />
+        <ChevronDown
+          size={12}
+          className="cw-split-chev ov-fixed"
+          aria-hidden="true"
+        />
       </button>
       {open && (
         <div
-          className="cw-split-menu cw-split-ver-menu"
+          className="cw-split-menu ov-col ov-gap-2 cw-split-ver-menu"
           role="menu"
           tabIndex={-1}
           aria-label="Page versions"
@@ -148,7 +156,7 @@ function SplitOpenButton(props: {
               <button
                 key={entry.revision}
                 type="button"
-                className="cw-split-item"
+                className="cw-split-item ov-split ov-block ov-num ov-nowrap ov-fg"
                 role="menuitemradio"
                 aria-checked={isActive}
                 data-selected={isActive ? "" : undefined}
@@ -157,10 +165,14 @@ function SplitOpenButton(props: {
                   props.onSelect(entry);
                 }}
               >
-                <span className="cw-split-item-label">
+                <span className="ov-truncate ov-min0">
                   {formatVersionLabel(entry)}
                 </span>
-                {age && <span className="cw-split-item-age">{age}</span>}
+                {age && (
+                  <span className="cw-split-item-age ov-num ov-fixed ov-fg-3">
+                    {age}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -301,15 +313,15 @@ export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
   const { activeNamespace } = data.parsedQuery;
   const meta = formatItemMeta(item, activeNamespace, active.pageVersion);
   return (
-    <div className="cw-pane-bar">
+    <div className="cw-pane-bar ov-split ov-fixed ov-min0">
       {item.kind === "thread" && item.resolved && (
         <span className="cw-resolved">
           <Check size={13} />
           Resolved
         </span>
       )}
-      {meta && <p className="cw-meta">{meta}</p>}
-      <div className="cw-open">
+      {meta && <p className="cw-meta ov-truncate ov-fill ov-fg-3">{meta}</p>}
+      <div className="cw-open ov-inline ov-fixed ov-gap-4">
         <ItemActions item={item} />
         <ItemOpenControl item={item} />
       </div>

@@ -119,7 +119,7 @@ export function SettingsModal(props: {
       />
       <div className="settings-layout">
         <div
-          className="settings-rail"
+          className="settings-rail ov-col ov-fixed ov-gap-2"
           role="tablist"
           tabIndex={-1}
           aria-label="Settings categories"
@@ -130,18 +130,18 @@ export function SettingsModal(props: {
               key={tab.id}
               type="button"
               role="tab"
-              className="settings-tab"
+              className="settings-tab ov-row ov-truncate ov-block ov-fg-2 ov-gap-8"
               aria-selected={idx === activeIndex}
               onClick={() => selectTab(tab.id)}
             >
-              <span className="settings-tab-ic" aria-hidden="true">
+              <span className="settings-tab-ic ov-glyph" aria-hidden="true">
                 {tab.icon}
               </span>
               <span>{tab.label}</span>
             </button>
           ))}
         </div>
-        <div className="settings-pane" role="tabpanel">
+        <div className="settings-pane ov-col ov-scroll ov-min0" role="tabpanel">
           {tabs[activeIndex]?.pane ?? <AppearanceTab themeSync={themeSync} />}
         </div>
       </div>

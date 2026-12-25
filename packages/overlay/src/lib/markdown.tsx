@@ -118,7 +118,7 @@ function MarkdownCodeBlock(props: {
         <textarea
           ref={selectAll}
           readOnly
-          className="md-code-select"
+          className="md-code-select ov-fg"
           aria-label="Selectable code"
           rows={Math.min(6, Math.max(2, props.content.split("\n").length + 1))}
           value={props.content}
@@ -131,7 +131,7 @@ function MarkdownCodeBlock(props: {
       )}
       <button
         type="button"
-        className="md-code-copy"
+        className="md-code-copy ov-inline ov-fg-2 ov-gap-4"
         data-copied={copied ? "true" : undefined}
         aria-label={label === "Copy" ? "Copy code" : label}
         onClick={() => {
@@ -159,10 +159,10 @@ function renderListItem(item: ListItem): ReactElement {
   return (
     <li
       key={`li:${item.line}`}
-      className="md-task-item"
+      className="md-task-item ov-gap-6"
       data-checked={item.checked ? "true" : "false"}
     >
-      <span className="md-task-box" aria-hidden="true">
+      <span className="md-task-box ov-glyph" aria-hidden="true">
         {item.checked ? <Check size={10} /> : null}
       </span>
       <span>{renderInlineMarkdown(item.text)}</span>
@@ -185,7 +185,7 @@ function renderTableBlock(
 ): ReactElement {
   return (
     <div key={`table:${block.startLine}`} className="md-table-wrap">
-      <table className="md-table">
+      <table className="md-table ov-num">
         <thead>
           <tr>{renderCells("th", block.headers)}</tr>
         </thead>
@@ -208,7 +208,11 @@ function renderHeading(
   if (level <= 2) Tag = "h3";
   else if (level === 3) Tag = "h4";
   return (
-    <Tag key={`h:${startLine}`} className="md-h" data-level={String(level)}>
+    <Tag
+      key={`h:${startLine}`}
+      className="md-h ov-fg"
+      data-level={String(level)}
+    >
       {renderInlineMarkdown(text)}
     </Tag>
   );
@@ -233,7 +237,7 @@ function renderBlock(block: Block): ReactElement {
   }
   if (block.kind === "quote") {
     return (
-      <blockquote key={`q:${block.startLine}`} className="md-quote">
+      <blockquote key={`q:${block.startLine}`} className="md-quote ov-fg-2">
         {renderInlineMarkdown(block.text)}
       </blockquote>
     );

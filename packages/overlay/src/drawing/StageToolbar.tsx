@@ -51,7 +51,7 @@ function ToolBtn(props: {
   return (
     <button
       type="button"
-      className="tool-btn"
+      className="tool-btn ov-fg-2"
       aria-pressed={props.pressed}
       disabled={props.disabled}
       data-tip={props.tip ?? props.label}
@@ -83,7 +83,11 @@ export function StageToolbar(props: {
   onCancel: () => void;
 }): ReactElement {
   return (
-    <div className="stage-bar ink" role="toolbar" aria-label="Drawing tools">
+    <div
+      className="stage-bar ov-row ov-gap-2 ink"
+      role="toolbar"
+      aria-label="Drawing tools"
+    >
       {props.availableModes.length > 1 && (
         <>
           <div className="stage-row">
@@ -148,7 +152,7 @@ export function StageToolbar(props: {
             <button
               key={swatch}
               type="button"
-              className="tool-btn swatch"
+              className="tool-btn ov-fg-2 swatch"
               aria-pressed={props.color === swatch}
               aria-label={`Color ${swatch}`}
               style={{ color: swatch }}

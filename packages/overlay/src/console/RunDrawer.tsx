@@ -75,7 +75,7 @@ function PingRunButton(props: {
   return (
     <button
       type="button"
-      className="tec-ping-btn"
+      className="tec-ping-btn ov-center ov-fixed ov-gap-4"
       data-ping-run={run.runId}
       data-pinged={pinged ? "true" : undefined}
       data-ping-error={failed ? "true" : undefined}
@@ -93,7 +93,7 @@ function PingRunButton(props: {
 function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   const { run } = props;
   return (
-    <ol className="tec-tl" aria-label={`${run.label} steps`}>
+    <ol className="tec-tl ov-col ov-min0" aria-label={`${run.label} steps`}>
       {run.recentSteps.map((step, idx) => {
         const key = `${step.at}:${step.text}`;
         const state = resolveStepState(
@@ -106,12 +106,16 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
           <li
             key={key}
             data-step-key={key}
-            className="tec-tl-item"
+            className="tec-tl-item ov-min0 ov-fg-2"
             data-state={state}
           >
-            <span className="tec-tl-inner">
-              {clock && <span className="tec-tl-time">{clock}</span>}
-              <span className="tec-tl-text">{step.text}</span>
+            <span className="tec-tl-inner ov-min0">
+              {clock && (
+                <span className="tec-tl-time ov-num ov-fixed ov-fg-3">
+                  {clock}
+                </span>
+              )}
+              <span className="tec-tl-text ov-min0">{step.text}</span>
             </span>
           </li>
         );
@@ -129,16 +133,20 @@ interface RunRowView {
 function RunRowTrailing(props: RunRowView): ReactElement | null {
   if (props.jumpable) {
     return (
-      <span className="tec-row-jump" aria-hidden="true">
+      <span className="tec-row-jump ov-glyph ov-fg-3" aria-hidden="true">
         <ArrowUpRight size={14} />
       </span>
     );
   }
   if (props.currentlyOpen) {
-    return <span className="tec-row-viewing">Viewing</span>;
+    return (
+      <span className="tec-row-viewing ov-fixed ov-nowrap ov-fg-3">
+        Viewing
+      </span>
+    );
   }
   return props.canToggle ? (
-    <span className="tec-row-chev" aria-hidden="true">
+    <span className="tec-row-chev ov-glyph ov-fg-3" aria-hidden="true">
       <ChevronDown size={13} />
     </span>
   ) : null;
@@ -148,12 +156,12 @@ function RunStateGlyph(props: {
   readonly state: CalmRunSummary["state"];
 }): ReactElement {
   return props.state === "done" ? (
-    <span className="tec-run-check" aria-hidden="true">
+    <span className="tec-run-check ov-glyph" aria-hidden="true">
       <Check size={13} strokeWidth={2.5} />
     </span>
   ) : (
     <span
-      className="tec-dot"
+      className="tec-dot ov-fixed"
       data-tone={props.state === "error" ? "danger" : "accent"}
       aria-hidden="true"
     />
@@ -173,28 +181,38 @@ function RunRowBody(props: {
   const showStep = Boolean(run.currentStep && !props.showTimeline);
   return (
     <>
-      <span className="tec-run-glyph" aria-hidden="true">
+      <span className="tec-run-glyph ov-glyph" aria-hidden="true">
         <RunStateGlyph state={run.state} />
       </span>
-      <span className="tec-run-copy">
-        <span className="tec-run-head">
-          <span className="tec-run-title">{run.label}</span>
-          <span className="tec-run-time">{run.elapsed.text}</span>
+      <span className="tec-run-copy ov-min0 ov-gap-2">
+        <span className="tec-run-head ov-min0">
+          <span className="tec-run-title ov-truncate ov-min0 ov-fg">
+            {run.label}
+          </span>
+          <span className="tec-run-time ov-num ov-fixed ov-nowrap ov-fg-3">
+            {run.elapsed.text}
+          </span>
         </span>
         {(updatedLabel || showStep) && (
-          <span className="tec-run-sub">
+          <span className="tec-run-sub ov-min0 ov-fg-2">
             {updatedLabel && (
-              <span className="tec-run-fresh" data-freshness={props.freshness}>
+              <span
+                className="tec-run-fresh ov-num ov-fixed ov-nowrap ov-fg-3"
+                data-freshness={props.freshness}
+              >
                 {updatedLabel}
               </span>
             )}
             {updatedLabel && showStep && (
-              <span className="tec-run-sub-sep" aria-hidden="true">
+              <span
+                className="tec-run-sub-sep ov-fixed ov-fg-3"
+                aria-hidden="true"
+              >
                 ·
               </span>
             )}
             {showStep && (
-              <span className="tec-run-sub-text">{run.currentStep}</span>
+              <span className="ov-truncate ov-min0">{run.currentStep}</span>
             )}
           </span>
         )}
@@ -215,13 +233,15 @@ function RunRowShell(props: {
   const done = props.run.state === "done" ? " is-done" : "";
   if (!jumpable && !canToggle) {
     return (
-      <div className={`tec-run-row${done} is-static`}>{props.children}</div>
+      <div className={`tec-run-row ov-row ov-fill${done} is-static`}>
+        {props.children}
+      </div>
     );
   }
   return (
     <button
       type="button"
-      className={`tec-run-row${jumpable ? " is-nav" : ""}${done}`}
+      className={`tec-run-row ov-row ov-fill${jumpable ? " is-nav" : ""}${done}`}
       aria-expanded={jumpable ? undefined : props.expanded}
       onClick={props.onActivate}
     >
@@ -257,8 +277,8 @@ function RunRow(props: {
   );
   const ping = usePingRun(run.runId, props.onPingRun);
   return (
-    <div className="tec-run-group">
-      <div className="tec-run-row-shell">
+    <div className="tec-run-group ov-min0">
+      <div className="tec-run-row-shell ov-row ov-min0 ov-gap-2">
         <RunRowShell
           run={run}
           view={view}
@@ -280,7 +300,7 @@ function RunRow(props: {
         )}
       </div>
       {ping.phase === "error" && ping.errorMessage && (
-        <div className="inline-error" role="alert">
+        <div className="inline-error ov-split ov-fg ov-gap-8" role="alert">
           <span>{ping.errorMessage}</span>
         </div>
       )}
@@ -305,11 +325,11 @@ function OfflineDrawerBody(props: {
 }): ReactElement {
   return (
     <div className="tec-offline-body">
-      <p className="tec-drawer-empty">
+      <p className="tec-drawer-empty ov-fg-2">
         Copy your notes to hand off to an agent.
       </p>
       {props.copyText && (
-        <div className="tec-drawer-ft">
+        <div className="tec-drawer-ft ov-gap-8">
           <CopyActionButton
             text={props.copyText}
             label="Copy for agent"
@@ -365,7 +385,10 @@ export function RunDrawer(props: {
   );
 
   return (
-    <section className="tec-drawer" aria-label="Agent activity">
+    <section
+      className="tec-drawer ov-fixed ov-min0 ov-gap-2"
+      aria-label="Agent activity"
+    >
       {props.status.drawerOfflineHandoff ? (
         <OfflineDrawerBody
           copyText={props.status.copyText}
@@ -375,10 +398,10 @@ export function RunDrawer(props: {
         primary.map((run) => renderRow(run, primary.length === 1))
       )}
       {earlier.length > 0 && (
-        <div className="tec-earlier">
+        <div className="tec-earlier ov-min0 ov-gap-2">
           <button
             type="button"
-            className="tec-earlier-btn"
+            className="tec-earlier-btn ov-split ov-num ov-fg-3"
             aria-expanded={props.showEarlier}
             onClick={props.onToggleEarlier}
           >

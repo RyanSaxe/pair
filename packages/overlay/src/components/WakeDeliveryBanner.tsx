@@ -82,15 +82,20 @@ export function WakeDeliveryBanner(props: {
     return null;
   }
   return (
-    <div className={props.className ?? "msg-delivery-warn"}>
+    <div
+      className={props.className ?? "msg-delivery-warn ov-row ov-fg-2 ov-gap-5"}
+    >
       <span className="status-dot is-warn" aria-hidden="true" />
-      <span className={props.textClassName ?? "msg-delivery-text"}>
+      <span className={props.textClassName ?? "ov-nowrap ov-fg"}>
         {resolveWakeLabel(receipt.state, props.savedPrefix ?? true)}
       </span>
       <WakeBannerActions
         fallbackPrompt={receipt.fallbackPrompt}
         retryTarget={props.retryTarget}
-        actionsClassName={props.actionsClassName ?? "msg-delivery-actions"}
+        actionsClassName={
+          props.actionsClassName ??
+          "msg-delivery-actions ov-inline ov-fixed ov-nowrap ov-gap-4"
+        }
         onRetryWake={props.onRetryWake}
       />
     </div>
