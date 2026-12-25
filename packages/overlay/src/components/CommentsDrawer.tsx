@@ -1,7 +1,6 @@
 /**
- * Zero-effect floating "Comments on this page" jump drawer anchored beside the
- * dock on desktop and above the bottom dock on mobile. Lists current-route
- * comments in vertical document order with search filtering and keyboard nav.
+ * "Comments on this page" jump drawer: current-route comments in document
+ * order with search filtering and keyboard navigation.
  */
 import type {
   CSSProperties,
@@ -9,43 +8,24 @@ import type {
   ReactElement,
   RefObject,
 } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
-import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import type { DockSlot } from "../dock/dockGeometry.ts";
-import { useCommentsDrawerLifecycle } from "../hooks/useAnnotationLifecycle.ts";
-import { useDockAnchoredSurface } from "../hooks/useDockLifecycle.ts";
+import { useFinePointerFocus } from "../hooks/useAnnotationLifecycle.ts";
+import { useDockAnchoredSurface } from "../hooks/useDockAnchoredSurface.ts";
+import { useHandlerRef } from "../hooks/useSurfaceLifecycle.ts";
+import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   collectPageComments,
   filterPageComments,
   type PageCommentEntry,
 } from "../pins/pageComments.ts";
-import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { useSurfaceMode, type SurfaceMode } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
-import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
-
-export interface CommentsDrawerProps {
-  readonly notes: readonly Note[];
-  readonly threads: readonly Thread[];
-  readonly unreadThreadIds: ReadonlySet<string>;
-  readonly currentRoute?: string;
-  readonly artifactId?: string;
-  readonly activeId: string | null;
-  readonly filterIds?: readonly string[];
-  readonly dockSlot: DockSlot;
-  readonly dockFolded: boolean;
-  readonly onJumpToItem: (
-    kind: "note" | "thread",
-    id: string,
-    highlightQuery?: string,
-  ) => void;
-  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
-  readonly onClose: () => void;
-}
-
-const selectSurfaceMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => snap.surfaceMode;
+import {
+  dockPanelFocus,
+  OverlaySurface,
+  SurfaceHeader,
+} from "./OverlaySurface.tsx";
 
 function CommentDrawerRow(props: {
   readonly entry: PageCommentEntry;
@@ -55,8 +35,14 @@ function CommentDrawerRow(props: {
   readonly onSelect: () => void;
   readonly onFocusRow: () => void;
 }): ReactElement {
-  const { entry, query, selected, active } = props;
+  const { entry, selected, active } = props;
   const isGeneral = entry.anchorKind === "page";
+  const highlight = (text: string): ReactElement => (
+    <HighlightedText text={text} query={props.query} markClassName="pair-hit" />
+  );
+  const unreadDot = entry.isUnread && (
+    <span className="cd-unread-dot" aria-label="Unread reply" />
+  );
   const cls = [
     "cd-row",
     isGeneral ? "is-general" : "",
@@ -88,38 +74,16 @@ function CommentDrawerRow(props: {
         </span>
         {isGeneral ? (
           <span className="cd-general-body">
-            <span className="cd-general-text">
-              <HighlightedText
-                text={entry.snippet}
-                query={query}
-                markClassName="pair-hit"
-              />
-            </span>
-            {entry.isUnread && (
-              <span className="cd-unread-dot" aria-label="Unread reply" />
-            )}
+            <span className="cd-general-text">{highlight(entry.snippet)}</span>
+            {unreadDot}
           </span>
         ) : (
           <span className="cd-body">
             <span className="cd-top">
-              <span className="cd-label">
-                <HighlightedText
-                  text={entry.label}
-                  query={query}
-                  markClassName="pair-hit"
-                />
-              </span>
-              {entry.isUnread && (
-                <span className="cd-unread-dot" aria-label="Unread reply" />
-              )}
+              <span className="cd-label">{highlight(entry.label)}</span>
+              {unreadDot}
             </span>
-            <span className="cd-snippet">
-              <HighlightedText
-                text={entry.snippet}
-                query={query}
-                markClassName="pair-hit"
-              />
-            </span>
+            <span className="cd-snippet">{highlight(entry.snippet)}</span>
           </span>
         )}
       </button>
@@ -130,45 +94,34 @@ function CommentDrawerRow(props: {
 function CommentsDrawerList(props: {
   readonly entries: readonly PageCommentEntry[];
   readonly query: string;
-  readonly isFiltered: boolean;
+  readonly sectioned: boolean;
   readonly clampedIndex: number;
   readonly activeId: string | null;
   readonly onFocusRow: (index: number) => void;
-  readonly onJumpToItem: (
-    kind: "note" | "thread",
-    id: string,
-    highlightQuery?: string,
-  ) => void;
+  readonly onSelect: (entry: PageCommentEntry) => void;
 }): ReactElement {
-  const { entries, query, isFiltered, clampedIndex, activeId } = props;
-  const trimmed = query.trim();
+  const { entries } = props;
   const firstInlineIdx = entries.findIndex((e) => e.anchorKind !== "page");
   const renderRow = (entry: PageCommentEntry, idx: number): ReactElement => (
     <CommentDrawerRow
       key={entry.id}
       entry={entry}
-      query={trimmed}
-      selected={idx === clampedIndex}
-      active={activeId === entry.id}
+      query={props.query}
+      selected={idx === props.clampedIndex}
+      active={props.activeId === entry.id}
       onFocusRow={() => props.onFocusRow(idx)}
-      onSelect={() =>
-        props.onJumpToItem(entry.itemType, entry.id, trimmed || undefined)
-      }
+      onSelect={() => props.onSelect(entry)}
     />
   );
-  if (isFiltered || firstInlineIdx <= 0) {
-    return (
-      <ul className="cd-list">
-        {entries.map((entry, idx) => renderRow(entry, idx))}
-      </ul>
-    );
+  if (!props.sectioned || firstInlineIdx <= 0) {
+    return <ul className="cd-list">{entries.map(renderRow)}</ul>;
   }
   return (
     <ul className="cd-list">
       <li className="cd-sec-label" aria-hidden="true">
         General
       </li>
-      {entries.slice(0, firstInlineIdx).map((e, i) => renderRow(e, i))}
+      {entries.slice(0, firstInlineIdx).map(renderRow)}
       <li className="cd-sec-div" aria-hidden="true" />
       <li className="cd-sec-label" aria-hidden="true">
         Inline
@@ -186,7 +139,7 @@ function CommentsDrawerFilter(props: {
   readonly totalCount: number;
   readonly matchCount: number;
   readonly headingText: string;
-  readonly sheetMode: boolean;
+  readonly surfaceMode: SurfaceMode;
   readonly onQueryChange: (next: string) => void;
   readonly onClear: () => void;
 }): ReactElement {
@@ -205,7 +158,9 @@ function CommentsDrawerFilter(props: {
         ref={props.inputRef}
         type="text"
         className="cd-hd-filter-in"
-        style={props.sheetMode ? { touchAction: "pan-x" } : undefined}
+        style={
+          props.surfaceMode === "sheet" ? { touchAction: "pan-x" } : undefined
+        }
         value={props.query}
         placeholder={placeholder}
         aria-label="Filter comments on this page"
@@ -238,19 +193,10 @@ const applyLockedHeight = (
     : { ...style, height: `${lockedHeight}px` };
 
 function resolveNavDelta(event: KeyboardEvent): 1 | -1 | 0 {
-  if (
-    event.key === "ArrowDown" ||
-    (event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "j")
-  ) {
-    return 1;
-  }
-  if (
-    event.key === "ArrowUp" ||
-    (event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "k")
-  ) {
-    return -1;
-  }
-  return 0;
+  const ctrlKey =
+    event.ctrlKey && !event.metaKey ? event.key.toLowerCase() : "";
+  if (event.key === "ArrowDown" || ctrlKey === "j") return 1;
+  return event.key === "ArrowUp" || ctrlKey === "k" ? -1 : 0;
 }
 
 function nextRowIndex(cur: number, delta: 1 | -1, total: number): number {
@@ -259,60 +205,70 @@ function nextRowIndex(cur: number, delta: 1 | -1, total: number): number {
   return (cur + delta + total) % total;
 }
 
-export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
-  const {
-    notes,
-    threads,
-    unreadThreadIds,
-    currentRoute,
-    artifactId,
-    activeId,
-    filterIds,
-    dockSlot,
-    dockFolded,
-    onJumpToItem,
-    onClose,
-  } = props;
-  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
+function EmptyList(props: {
+  readonly query: string;
+  readonly onClear: () => void;
+}): ReactElement {
+  return (
+    <div className="cd-empty">
+      {props.query ? (
+        <>
+          <span>No comments match &ldquo;{props.query}&rdquo;.</span>
+          <button
+            type="button"
+            className="cd-empty-clear"
+            onClick={props.onClear}
+          >
+            Clear filter
+          </button>
+        </>
+      ) : (
+        "No comments yet."
+      )}
+    </div>
+  );
+}
+
+/** Comments of the current route, narrowed to a pin group when one is open. */
+function useDrawerEntries(filterIds: readonly string[] | undefined) {
+  const { config, currentRoute, routeComments, state } = useOverlayContext();
+  const { unreadThreadIds } = state;
+  const { notes, threads } = routeComments;
+  const { artifactId } = config;
+  return useMemo(() => {
+    const all = collectPageComments({
+      notes,
+      threads,
+      unreadThreadIds,
+      currentRoute,
+      artifactId,
+    });
+    return filterIds?.length
+      ? all.filter((entry) => filterIds.includes(entry.id))
+      : all;
+  }, [notes, threads, unreadThreadIds, currentRoute, artifactId, filterIds]);
+}
+
+export function CommentsDrawer(props: {
+  readonly filterIds?: readonly string[];
+}): ReactElement {
+  const ctx = useOverlayContext();
+  const { actions, commands, dockSlot, dockFolded, state, store } = ctx;
+  const surfaceMode = useSurfaceMode();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [query, setQuery] = useState("");
+  const [rawQuery, setRawQuery] = useState("");
   const [lockedHeight, setLockedHeight] = useState<number | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const query = rawQuery.trim();
+  const isGroup = Boolean(props.filterIds?.length);
 
-  const allEntries = useMemo(
-    () =>
-      collectPageComments({
-        notes,
-        threads,
-        unreadThreadIds,
-        currentRoute,
-        artifactId,
-      }),
-    [notes, threads, unreadThreadIds, currentRoute, artifactId],
-  );
-  const isFiltered = Boolean(filterIds && filterIds.length > 0);
-  const baseEntries = useMemo(() => {
-    if (!filterIds || filterIds.length === 0) return allEntries;
-    const set = new Set(filterIds);
-    return allEntries.filter((e) => set.has(e.id));
-  }, [allEntries, filterIds]);
-  const trimmedQuery = query.trim();
-  const isQueryActive = trimmedQuery.length > 0;
+  const baseEntries = useDrawerEntries(props.filterIds);
   const entries = useMemo(
-    () =>
-      isQueryActive
-        ? filterPageComments(baseEntries, trimmedQuery)
-        : baseEntries,
-    [baseEntries, isQueryActive, trimmedQuery],
+    () => (query ? filterPageComments(baseEntries, query) : baseEntries),
+    [baseEntries, query],
   );
-  const headingText = isFiltered ? "Comments" : "Comments on this page";
-  const [selectedIndex, setSelectedIndex] = useState(() =>
-    entries.length > 0 ? 0 : -1,
-  );
-  const clampedIndex =
-    entries.length === 0
-      ? -1
-      : Math.max(0, Math.min(selectedIndex, entries.length - 1));
+  const clampedIndex = Math.min(selectedIndex, entries.length - 1);
   const panel = useDockAnchoredSurface({
     surfaceKey: "comments",
     dialogRef,
@@ -322,54 +278,48 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     maxHeightCap: 440,
     openBottomClearPx: 68,
     clampTag: String(baseEntries.length),
-    onClose,
+    onClose: actions.closeSurface,
   });
 
-  const clearQuery = useCallback((): void => {
-    setQuery("");
-    setLockedHeight(null);
-    setSelectedIndex(0);
-    inputRef.current?.focus({ preventScroll: true });
-  }, []);
-
-  const handleEscape = useCallback((): boolean => {
-    if (query.length > 0) {
-      clearQuery();
-      return true;
-    }
-    onClose();
-    return true;
-  }, [query, clearQuery, onClose]);
-
-  useCommentsDrawerLifecycle({
-    inputRef,
-    escapeHandlerRef: props.escapeHandlerRef,
-    onEscape: handleEscape,
-  });
-
-  const handleQueryChange = (next: string): void => {
-    const nextActive = next.trim().length > 0;
-    if (nextActive && lockedHeight === null && dialogRef.current) {
+  const changeQuery = (next: string): void => {
+    if (!next.trim()) {
+      setLockedHeight(null);
+    } else if (lockedHeight === null && dialogRef.current) {
       const h = Math.round(dialogRef.current.getBoundingClientRect().height);
       if (h > 0) setLockedHeight(h);
-    } else if (!nextActive && lockedHeight !== null) {
-      setLockedHeight(null);
     }
-    setQuery(next);
+    setRawQuery(next);
     setSelectedIndex(0);
   };
+  const clearQuery = (): void => {
+    changeQuery("");
+    inputRef.current?.focus({ preventScroll: true });
+  };
+  const handleEscape = (): boolean => {
+    if (rawQuery.length > 0) clearQuery();
+    else actions.closeSurface();
+    return true;
+  };
+  useFinePointerFocus(inputRef);
+  useHandlerRef(ctx.sheetEscapeRef, handleEscape);
 
+  const jumpTo = (entry: PageCommentEntry): void => {
+    store.patch({ popoverError: null });
+    commands.smoothJumpToFeedbackItem(
+      entry.itemType,
+      entry.id,
+      query || undefined,
+    );
+  };
   const moveSelection = (delta: 1 | -1): void => {
     const next = nextRowIndex(clampedIndex, delta, entries.length);
-    setSelectedIndex(next);
     const target = entries[next];
     if (!target) return;
-    const btn = dialogRef.current?.querySelector(
-      `[data-comment-id="${CSS.escape(target.id)}"]`,
-    );
-    if (btn instanceof HTMLElement) btn.scrollIntoView({ block: "nearest" });
+    setSelectedIndex(next);
+    dialogRef.current
+      ?.querySelector(`[data-comment-id="${CSS.escape(target.id)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
   };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -378,21 +328,17 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       return;
     }
     const delta = resolveNavDelta(event);
+    const target = entries[clampedIndex];
     if (delta !== 0) {
       event.preventDefault();
       moveSelection(delta);
-      return;
-    }
-    if (event.key === "Enter" && clampedIndex >= 0) {
-      const target = entries[clampedIndex];
-      if (!target) return;
+    } else if (event.key === "Enter" && target) {
       event.preventDefault();
-      onJumpToItem(target.itemType, target.id, trimmedQuery || undefined);
+      jumpTo(target);
     }
   };
 
-  const floatingStyle =
-    applyLockedHeight(panel.floatingStyle, lockedHeight) ?? panel.floatingStyle;
+  const headingText = isGroup ? "Comments" : "Comments on this page";
   return (
     <OverlaySurface
       dialogRef={dialogRef}
@@ -402,63 +348,46 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       placement="sheet-bottom"
       scrim="sheet"
       stageBottomClear={panel.bottomClear}
-      floatingStyle={floatingStyle}
+      floatingStyle={applyLockedHeight(panel.floatingStyle, lockedHeight)}
       floatingBaseTranslate={panel.floatingBaseTranslate}
       sheetStyle={applyLockedHeight(panel.interaction.sheetStyle, lockedHeight)}
       interaction={panel.interaction}
-      dialogAttrs={isQueryActive ? { "data-filtering": "true" } : undefined}
+      dialogAttrs={query ? { "data-filtering": "true" } : undefined}
       ariaLabel={headingText}
       modalFocus={{
-        autoFocus: !isCoarsePointer(),
+        ...dockPanelFocus("comments", surfaceMode),
         focusContainer: false,
-        restoreSelector: '[data-act="comments"]',
-        lockScroll: surfaceMode === "sheet",
       }}
-      onDismiss={onClose}
+      onDismiss={actions.closeSurface}
       onKeyDown={handleKeyDown}
     >
       <SurfaceHeader
         closeLabel="Close page comments"
         closeClassName="cd-close"
-        onClose={onClose}
+        onClose={actions.closeSurface}
       >
         <CommentsDrawerFilter
           inputRef={inputRef}
-          query={query}
+          query={rawQuery}
           totalCount={baseEntries.length}
           matchCount={entries.length}
           headingText={headingText}
-          sheetMode={surfaceMode === "sheet"}
-          onQueryChange={handleQueryChange}
+          surfaceMode={surfaceMode}
+          onQueryChange={changeQuery}
           onClear={clearQuery}
         />
       </SurfaceHeader>
       {entries.length === 0 ? (
-        <div className="cd-empty">
-          {isQueryActive ? (
-            <>
-              <span>No comments match &ldquo;{trimmedQuery}&rdquo;.</span>
-              <button
-                type="button"
-                className="cd-empty-clear"
-                onClick={clearQuery}
-              >
-                Clear filter
-              </button>
-            </>
-          ) : (
-            "No comments yet."
-          )}
-        </div>
+        <EmptyList query={query} onClear={clearQuery} />
       ) : (
         <CommentsDrawerList
           entries={entries}
-          query={trimmedQuery}
-          isFiltered={isFiltered || isQueryActive}
+          query={query}
+          sectioned={!isGroup && !query}
           clampedIndex={clampedIndex}
-          activeId={activeId}
+          activeId={state.surfaceFlags.activeId}
           onFocusRow={setSelectedIndex}
-          onJumpToItem={onJumpToItem}
+          onSelect={jumpTo}
         />
       )}
     </OverlaySurface>

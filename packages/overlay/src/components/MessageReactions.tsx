@@ -6,7 +6,7 @@ import type { ReactElement, RefObject } from "react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Search, SmilePlus } from "lucide-react";
 import { useEmojiPickerPosition } from "../hooks/useAnnotationLifecycle.ts";
-import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
+import { usePopupMenu } from "../hooks/useDismiss.ts";
 import {
   readQuickReactions,
   subscribeOverlayPrefs,
@@ -19,21 +19,18 @@ interface ReactionProps {
 }
 
 export function MessageReactions(props: ReactionProps): ReactElement {
-  const [open, setOpen] = useState(false);
   const quickReactions = useSyncExternalStore(
     subscribeOverlayPrefs,
     readQuickReactions,
     readQuickReactions,
   );
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = (restore: boolean): void => {
-    setOpen((wasOpen) => {
-      if (wasOpen && restore) trigger.current?.focus({ preventScroll: true });
-      return false;
-    });
-  };
-  useMenuDismiss(open, root, close);
+  const {
+    open,
+    rootRef,
+    triggerRef,
+    close,
+    toggle: toggleMenu,
+  } = usePopupMenu();
   const toggle = (emoji: string): void => {
     close(open);
     props.onReaction(props.message.id, emoji);
@@ -41,7 +38,7 @@ export function MessageReactions(props: ReactionProps): ReactElement {
   const activeSet = new Set(props.message.reactions ?? []);
   const availableQuick = quickReactions.filter((e) => !activeSet.has(e));
   return (
-    <div className="msg-reactions" ref={root}>
+    <div className="msg-reactions" ref={rootRef}>
       {props.message.reactions?.map((emoji) => (
         <button
           type="button"
@@ -67,11 +64,11 @@ export function MessageReactions(props: ReactionProps): ReactElement {
         </button>
       ))}
       <button
-        ref={trigger}
+        ref={triggerRef}
         type="button"
         aria-label="Add reaction"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={toggleMenu}
       >
         <SmilePlus size={15} />
       </button>
@@ -79,7 +76,7 @@ export function MessageReactions(props: ReactionProps): ReactElement {
         <EmojiPickerPopover
           selected={props.message.reactions}
           onPick={toggle}
-          anchor={trigger}
+          anchor={triggerRef}
         />
       )}
     </div>

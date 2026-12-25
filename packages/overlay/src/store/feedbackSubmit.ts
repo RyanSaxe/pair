@@ -1,0 +1,399 @@
+/**
+ * Optimistic creation and editing of notes, asks, and replies: each one shows
+ * at once, then settles on the server's answer or restores the draft.
+ */
+import type {
+  Anchor,
+  Attachment,
+  Note,
+  Thread,
+  ThreadMessage,
+  ThreadOption,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { StageEnv } from "../drawing/stageSession.ts";
+import type { OverlayTransport } from "../transport.ts";
+import {
+  aliasItemKey,
+  EMPTY_DRAFT,
+  IDLE_SURFACE,
+  nextOptimisticId,
+  OPTIMISTIC_ID_PREFIX,
+  resolveAliasedId,
+  upsertAttachment,
+  type OverlayStore,
+  type PopoverDraft,
+  type PopoverSurface,
+  type StageOrigin,
+} from "./overlayStore.ts";
+import {
+  extractCreatedId,
+  popoverTargetIdentity,
+  type PopoverTarget,
+} from "./popoverTarget.ts";
+import { SAVE_ERROR_TEXT } from "./submitErrors.ts";
+import type { OverlaySyncRuntime } from "./syncEffects.ts";
+
+interface SubmitDeps {
+  readonly store: OverlayStore;
+  readonly runtime: OverlaySyncRuntime;
+  readonly transport: OverlayTransport;
+}
+
+type NoteFields = PopoverDraft & { draft: boolean };
+
+const isOptimisticId = (id: string): boolean =>
+  id.startsWith(OPTIMISTIC_ID_PREFIX);
+
+function readTrimmedDraft(draft: PopoverDraft): PopoverDraft | null {
+  const text = draft.text.trim();
+  return text === "" && draft.attachments.length === 0
+    ? null
+    : { text, attachments: draft.attachments };
+}
+
+function patchAndPersistNote(
+  note: Note,
+  next: NoteFields,
+  ctx: {
+    readonly transport: OverlayTransport;
+    readonly store?: OverlayStore;
+    readonly onError?: () => void;
+  },
+): void {
+  const settle = (saved?: Note): void =>
+    ctx.store?.dispatch({
+      type: "opt_patch_note",
+      noteId: note.id,
+      patch: null,
+      saved,
+    });
+  ctx.store?.dispatch({ type: "opt_patch_note", noteId: note.id, patch: next });
+  void ctx.transport
+    .send({ type: "update_note", noteId: note.id, ...next })
+    .then(() => settle({ ...note, ...next }))
+    .catch(() => {
+      settle();
+      ctx.onError?.();
+    });
+}
+
+function saveEditedDraftNote(
+  note: Note | undefined,
+  draft: PopoverDraft,
+  ctx: { readonly transport: OverlayTransport; readonly store?: OverlayStore },
+): void {
+  if (!note?.draft || note.submittedIn) return;
+  const sameAttachments =
+    draft.attachments.length === note.attachments.length &&
+    draft.attachments.every((a, i) => a.id === note.attachments[i]?.id);
+  if (draft.text === note.text.trim() && sameAttachments) return;
+  patchAndPersistNote(note, { ...draft, draft: true }, ctx);
+}
+
+/** Closes a popover, keeping unsent note text as a server-side draft. */
+export function closePopoverDraft(
+  popover: PopoverSurface,
+  env: Pick<StageEnv, "feedback" | "transport" | "dispatch" | "readOnlyNotes">,
+  store?: OverlayStore,
+): void {
+  const { selection } = popover;
+  const { transport } = env;
+  const draft = env.readOnlyNotes ? null : readTrimmedDraft(popover.draft);
+  if (draft && selection.kind === "new" && selection.mode === "note") {
+    void transport
+      .send({
+        type: "create_note",
+        anchor: selection.anchor,
+        ...draft,
+        draft: true,
+      })
+      .catch(() => undefined);
+  }
+  if (draft && selection.kind === "note") {
+    const note = env.feedback.notes.find((n) => n.id === selection.noteId);
+    saveEditedDraftNote(note, draft, { transport, store });
+  }
+  env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+}
+
+function makeReviewerMessage(
+  draft: PopoverDraft,
+  selectedOptionId?: string,
+): ThreadMessage {
+  const now = new Date().toISOString();
+  return {
+    id: nextOptimisticId("msg"),
+    author: "reviewer",
+    markdown: draft.text,
+    ...(selectedOptionId ? { selectedOptionId } : {}),
+    attachments: draft.attachments,
+    delivery: { state: "waking", updatedAt: now },
+    createdAt: now,
+  };
+}
+
+export function createFeedbackSubmit({
+  store,
+  runtime,
+  transport,
+}: SubmitDeps) {
+  let submitting = false;
+
+  /** Blocks a second submit in the same tick, such as Enter plus a click. */
+  const acquireSubmit = (): boolean => {
+    if (submitting) return false;
+    submitting = true;
+    queueMicrotask(() => {
+      submitting = false;
+    });
+    store.patch({ popoverError: null });
+    return true;
+  };
+
+  const restorePopover = (targetId: string, popover: PopoverSurface): void => {
+    store.patch({ popoverError: SAVE_ERROR_TEXT });
+    store.dispatch({
+      type: "set_surface",
+      onlyIfIdleOrThreadId: targetId,
+      next: popover,
+    });
+  };
+
+  const submitNewNote = (
+    anchor: Anchor,
+    popover: PopoverSurface,
+    draft: PopoverDraft,
+  ): void => {
+    const now = new Date().toISOString();
+    const note: Note = {
+      ...draft,
+      id: nextOptimisticId("note"),
+      anchor,
+      draft: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const settle = (saved?: Note): void =>
+      store.dispatch({ type: "opt_resolve_note", tempId: note.id, saved });
+    store.dispatch({ type: "opt_add_note", note });
+    store.setSurface(IDLE_SURFACE);
+    void transport
+      .send({ type: "create_note", anchor, ...draft, draft: false })
+      .then((res) => {
+        const id = extractCreatedId(res);
+        if (id) aliasItemKey(note.id, id);
+        settle(id ? { ...note, id } : undefined);
+      })
+      .catch(() => {
+        settle();
+        restorePopover(note.id, { ...popover, draft });
+      });
+  };
+
+  const submitNewAsk = (input: {
+    readonly anchor: Anchor;
+    readonly popover: PopoverSurface;
+    readonly draft: PopoverDraft;
+    readonly target: PopoverTarget;
+    readonly onCreated?: () => void;
+  }): void => {
+    const { anchor, popover, draft } = input;
+    const mountKey = popover.mountKey ?? popoverTargetIdentity(input.target);
+    const msg = makeReviewerMessage(draft);
+    const thread: Thread = {
+      id: nextOptimisticId("thread"),
+      anchor,
+      messages: [msg],
+      includeInReview: true,
+      resolved: false,
+      unread: false,
+      createdAt: msg.createdAt,
+      updatedAt: msg.createdAt,
+    };
+    const settle = (saved?: Thread): void =>
+      store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
+    store.dispatch({ type: "opt_add_thread", thread });
+    store.setSurface({
+      kind: "popover",
+      selection: { kind: "thread", threadId: thread.id },
+      draft: EMPTY_DRAFT,
+      mountKey,
+    });
+    void transport
+      .send({
+        type: "create_thread",
+        anchor,
+        markdown: draft.text,
+        attachments: draft.attachments,
+        includeInReview: true,
+      })
+      .then((res) => {
+        const id = extractCreatedId(res, "thread");
+        if (id) aliasItemKey(thread.id, id);
+        settle(id ? { ...thread, id } : undefined);
+        if (id) {
+          store.dispatch({
+            type: "remap_thread_id",
+            fromId: thread.id,
+            toId: id,
+          });
+        }
+        input.onCreated?.();
+      })
+      .catch(() => {
+        settle();
+        restorePopover(thread.id, { ...popover, draft, mountKey });
+      });
+  };
+
+  const sendReply = (
+    threadId: string,
+    draft: PopoverDraft,
+    opts: { readonly optionId?: string; readonly onFail?: () => void } = {},
+  ): void => {
+    const msg = makeReviewerMessage(draft, opts.optionId);
+    const settle = (saved?: ThreadMessage): void =>
+      store.dispatch({
+        type: "opt_resolve_thread_message",
+        threadId,
+        tempId: msg.id,
+        saved,
+      });
+    store.dispatch({ type: "opt_add_thread_message", threadId, msg });
+    void transport
+      .send({
+        type: "add_thread_message",
+        threadId,
+        markdown: draft.text,
+        ...(opts.optionId ? { selectedOptionId: opts.optionId } : {}),
+        attachments: draft.attachments,
+      })
+      .then((res) => {
+        const id = extractCreatedId(res, "message");
+        if (id) aliasItemKey(msg.id, id);
+        settle(id ? { ...msg, id } : undefined);
+      })
+      .catch(() => {
+        settle();
+        store.patch({ popoverError: SAVE_ERROR_TEXT });
+        opts.onFail?.();
+      });
+  };
+
+  const submitNoteEdit = (
+    note: Note,
+    popover: PopoverSurface,
+    draft: PopoverDraft,
+  ): void => {
+    patchAndPersistNote(
+      note,
+      { ...draft, draft: false },
+      {
+        transport,
+        store,
+        onError: () => restorePopover(note.id, { ...popover, draft }),
+      },
+    );
+    store.setSurface(IDLE_SURFACE);
+  };
+
+  const submitPopover = (args: {
+    readonly target: PopoverTarget;
+    readonly popover: PopoverSurface;
+    readonly readOnlyNotes: boolean;
+  }): void => {
+    const { target, popover, readOnlyNotes } = args;
+    const draft = readTrimmedDraft(popover.draft);
+    if (!draft || !acquireSubmit()) return;
+    if (target.kind === "new") {
+      const { anchor } = target;
+      if (target.mode === "note" && !readOnlyNotes) {
+        submitNewNote(anchor, popover, draft);
+      } else {
+        submitNewAsk({ anchor, popover, draft, target });
+      }
+      return;
+    }
+    if (target.kind === "note") {
+      if (!readOnlyNotes) submitNoteEdit(target.note, popover, draft);
+      return;
+    }
+    if (isOptimisticId(target.thread.id)) return;
+    store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
+    sendReply(target.thread.id, draft, {
+      onFail: () =>
+        store.dispatch({
+          type: "popover_edit",
+          edit: { kind: "restore_draft", draft },
+        }),
+    });
+  };
+
+  return {
+    isSubmitting: () => submitting,
+    submitPopover,
+    convertNoteToAsk: (args: {
+      readonly note: Note;
+      readonly popover: PopoverSurface;
+      readonly readOnlyNotes: boolean;
+    }): void => {
+      const { note, popover } = args;
+      if (note.submittedIn || args.readOnlyNotes) return;
+      const draft = readTrimmedDraft(popover.draft);
+      if (!draft || !acquireSubmit()) return;
+      submitNewAsk({
+        anchor: note.anchor,
+        popover,
+        draft,
+        target: { kind: "note", note, number: 1 },
+        onCreated: () => {
+          const noteId = resolveAliasedId(note.id);
+          if (!isOptimisticId(noteId)) runtime.deleteNote(noteId, true);
+        },
+      });
+    },
+    submitThreadOption: (thread: Thread, option: ThreadOption): void => {
+      if (isOptimisticId(thread.id) || !acquireSubmit()) return;
+      sendReply(
+        thread.id,
+        { text: option.label, attachments: [] },
+        { optionId: option.id },
+      );
+    },
+    /** Saves a drawing attached to an already-saved note right away. */
+    persistStageAttachment: (
+      origin: StageOrigin,
+      attachment: Attachment,
+    ): void => {
+      if (
+        origin.kind !== "popover" ||
+        origin.popover.selection.kind !== "note"
+      ) {
+        return;
+      }
+      const { selection, draft } = origin.popover;
+      const noteId = resolveAliasedId(selection.noteId);
+      const note = store
+        .getState()
+        .feedback.notes.find((item) => item.id === noteId);
+      if (!note || note.submittedIn) return;
+      patchAndPersistNote(
+        note,
+        {
+          text: draft.text.trim() || note.text,
+          attachments: upsertAttachment(
+            draft.attachments,
+            attachment,
+            origin.replaceAttachmentId,
+          ),
+          draft: note.draft,
+        },
+        {
+          transport,
+          store,
+          onError: () => store.patch({ popoverError: SAVE_ERROR_TEXT }),
+        },
+      );
+    },
+  };
+}

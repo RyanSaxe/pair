@@ -7,7 +7,7 @@ import { FileText, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { attachmentUrl } from "../transport.ts";
 
-export interface AttachmentStripProps {
+interface AttachmentStripProps {
   readonly attachments: readonly Attachment[];
   readonly apiBase: string;
   readonly className?: string;

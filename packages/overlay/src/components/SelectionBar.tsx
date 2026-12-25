@@ -16,7 +16,7 @@ function preventMousePointerDown(
   if (event.pointerType === "mouse") event.preventDefault();
 }
 
-export interface SelectionBarProps {
+interface SelectionBarProps {
   rect: SelectionBarRect;
   readOnlyNotes?: boolean;
   onChoose: (mode: "note" | "ask") => void;

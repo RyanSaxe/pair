@@ -6,7 +6,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
 import { Fragment, useRef } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { useMenuDismiss } from "../hooks/useWorkbenchLifecycle.ts";
+import { useMenuDismiss } from "../hooks/useDismiss.ts";
 import { useDropdownKeyboardFocus } from "../hooks/useSurfaceLifecycle.ts";
 import { isCoarsePointer } from "../viewport.ts";
 
@@ -20,7 +20,7 @@ export interface DropdownMenuOption {
   readonly onSelect: () => void;
 }
 
-export interface DropdownMenuProps {
+interface DropdownMenuProps {
   readonly label: string;
   readonly isSet: boolean;
   readonly open: boolean;

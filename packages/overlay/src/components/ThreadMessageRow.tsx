@@ -1,0 +1,383 @@
+/** One conversation message in a thread popover or the Workbench Inbox. */
+import type { ReactElement } from "react";
+import { Check, Sparkles } from "lucide-react";
+import type {
+  Attachment,
+  DeliveryReceipt,
+  SourceRef,
+  StepRef,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  isSafeLinkHref,
+  renderBlockMarkdown,
+  renderInlineMarkdown,
+} from "../lib/markdown.tsx";
+import { stableItemKey } from "../store/overlayStore.ts";
+import {
+  formatFullTimestamp,
+  formatMessageTimestamp,
+} from "../workbench/workbenchModel.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
+import { MessageReactions } from "./MessageReactions.tsx";
+import { MessageRichFrames } from "./ReplyFrames.tsx";
+import { type RetryWake, WakeDeliveryBanner } from "./WakeDeliveryBanner.tsx";
+
+export interface ThreadMessageModel {
+  readonly id?: string;
+  readonly author: "reviewer" | "agent";
+  readonly markdown: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly reactions?: readonly string[];
+  readonly attachments: readonly Attachment[];
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
+  readonly delivery?: DeliveryReceipt;
+  readonly createdAt: string;
+}
+
+const STEP_META: Readonly<
+  Record<StepRef["status"], { dotClass: string; label: string }>
+> = {
+  done: { dotClass: "status-dot is-ok", label: "Done" },
+  running: { dotClass: "status-dot is-accent is-pulse", label: "Running" },
+  error: { dotClass: "status-dot is-red", label: "Error" },
+  pending: { dotClass: "status-dot", label: "Pending" },
+};
+
+function firstStringField(obj: object, keys: readonly string[]): string {
+  for (const key of keys) {
+    const val: unknown = Reflect.get(obj, key);
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+  }
+  return "";
+}
+
+function resolveStepMeta(status: string): { dotClass: string; label: string } {
+  if (status === "active") return STEP_META.running;
+  if (status === "done" || status === "running" || status === "error") {
+    return STEP_META[status];
+  }
+  return STEP_META.pending;
+}
+
+function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
+  const label = firstStringField(src, ["label", "title", "path", "url"]);
+  if (!label) return null;
+  const hint = firstStringField(src, ["path", "excerpt"]);
+  const tooltip = hint && hint !== label ? hint : undefined;
+  const href = firstStringField(src, ["url"]);
+  if (href && isSafeLinkHref(href)) {
+    return (
+      <a
+        key={`${idx}:${label}`}
+        className="source-chip"
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={tooltip}
+      >
+        {label}
+      </a>
+    );
+  }
+  return (
+    <span key={`${idx}:${label}`} className="source-chip" title={tooltip}>
+      {label}
+    </span>
+  );
+}
+
+function renderStepRow(step: StepRef, idx: number): ReactElement | null {
+  const text = firstStringField(step, ["title", "label", "detail"]);
+  if (!text) return null;
+  const meta = resolveStepMeta(firstStringField(step, ["status"]));
+  const detail = firstStringField(step, ["detail"]);
+  const fullText = detail && detail !== text ? `${text} — ${detail}` : text;
+  return (
+    <div key={`${idx}:${text}`} className="step-item">
+      <span className={meta.dotClass} aria-hidden="true" />
+      <span className="step-label">{meta.label}</span>
+      <span className="step-text">{renderInlineMarkdown(fullText)}</span>
+    </div>
+  );
+}
+
+function MessageTimestamp(props: {
+  readonly createdAt: string;
+}): ReactElement | null {
+  const label = formatMessageTimestamp(props.createdAt);
+  if (!label) return null;
+  return (
+    <time
+      className="msg-time"
+      dateTime={props.createdAt}
+      title={formatFullTimestamp(props.createdAt) || undefined}
+    >
+      {label}
+    </time>
+  );
+}
+
+export function MessageAckBadge(props: {
+  readonly label?: string;
+}): ReactElement {
+  return (
+    <output className="msg-ack">
+      <Check size={12} aria-hidden="true" />
+      <span>{props.label ?? "Acknowledged"}</span>
+    </output>
+  );
+}
+
+function keyParagraphs(
+  paragraphs: readonly string[],
+): Array<{ readonly text: string; readonly key: string }> {
+  const out: Array<{ readonly text: string; readonly key: string }> = [];
+  let offset = 0;
+  for (const text of paragraphs) {
+    out.push({ text, key: `p:${offset}:${text.slice(0, 16)}` });
+    offset += text.length + 2;
+  }
+  return out;
+}
+
+function EditorialProse(props: { readonly text: string }): ReactElement | null {
+  const normalized = props.text.replaceAll("\r\n", "\n").trim();
+  if (!normalized) return null;
+  if (normalized.includes("```")) {
+    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+  }
+  const paragraphs = normalized
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length <= 1) {
+    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+  }
+  return (
+    <>
+      {keyParagraphs(paragraphs).map(({ text, key }) => (
+        <div key={key} className="cw-prose">
+          {renderBlockMarkdown(text)}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function MessageRowHeader(props: {
+  readonly variant: "popover" | "workbench";
+  readonly msg: ThreadMessageModel;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+}): ReactElement {
+  const { msg } = props;
+  const isAgent = msg.author === "agent";
+  const reactions =
+    isAgent && msg.id && props.onReaction ? (
+      <MessageReactions
+        message={{ id: msg.id, reactions: msg.reactions }}
+        onReaction={props.onReaction}
+      />
+    ) : null;
+  if (props.variant === "workbench") {
+    return (
+      <div className="cw-msg-who">
+        {isAgent && (
+          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+        )}
+        <b>{isAgent ? "Agent" : "You"}</b>
+        <MessageTimestamp createdAt={msg.createdAt} />
+        {reactions}
+      </div>
+    );
+  }
+  return (
+    <div className="who">
+      {isAgent && (
+        <>
+          <Sparkles size={13} />
+          <b>Agent</b>
+          <MessageTimestamp createdAt={msg.createdAt} />
+        </>
+      )}
+      {reactions}
+    </div>
+  );
+}
+
+function MessageSourcesAndSteps(props: {
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
+}): ReactElement | null {
+  const sourceChips = (props.sources ?? [])
+    .map((src, idx) => renderSourceChip(src, idx))
+    .filter((el): el is ReactElement => el !== null);
+  const stepRows = (props.steps ?? [])
+    .map((step, idx) => renderStepRow(step, idx))
+    .filter((el): el is ReactElement => el !== null);
+  if (sourceChips.length === 0 && stepRows.length === 0) return null;
+  return (
+    <>
+      {sourceChips.length > 0 && (
+        <div className="reply-sources">{sourceChips}</div>
+      )}
+      {stepRows.length > 0 && <div className="steps-list">{stepRows}</div>}
+    </>
+  );
+}
+
+function MessageMeta(props: {
+  readonly msg: ThreadMessageModel;
+  readonly acknowledged: boolean;
+}): ReactElement | null {
+  const { author, createdAt } = props.msg;
+  const showTime =
+    author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
+  if (!showTime && !props.acknowledged) return null;
+  return (
+    <div className="msg-foot">
+      {showTime && <MessageTimestamp createdAt={createdAt} />}
+      {props.acknowledged && <MessageAckBadge />}
+    </div>
+  );
+}
+
+function PopoverMessageFooter(props: {
+  readonly threadId: string;
+  readonly msg: ThreadMessageModel;
+  readonly acknowledged: boolean;
+  readonly showDeliveryWarning: boolean;
+  readonly onRetryWake?: RetryWake;
+}): ReactElement {
+  const { id, delivery } = props.msg;
+  return (
+    <>
+      <MessageMeta msg={props.msg} acknowledged={props.acknowledged} />
+      {props.showDeliveryWarning && delivery && id && (
+        <WakeDeliveryBanner
+          receipt={delivery}
+          retryTarget={{
+            targetKind: "thread",
+            targetId: props.threadId,
+            messageId: id,
+          }}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+    </>
+  );
+}
+
+function MessageRowBody(props: {
+  readonly variant: "popover" | "workbench";
+  readonly threadId?: string;
+  readonly msg: ThreadMessageModel;
+  readonly apiBase: string;
+  readonly theme: "light" | "dark";
+  readonly onPreviewAttachment: (att: Attachment) => void;
+}): ReactElement {
+  const { msg } = props;
+  const isWorkbench = props.variant === "workbench";
+  const inner = (
+    <>
+      {isWorkbench ? (
+        <EditorialProse text={msg.markdown} />
+      ) : (
+        msg.markdown.trim().length > 0 && (
+          <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
+        )
+      )}
+      <MessageRichFrames
+        apiBase={props.apiBase}
+        threadId={props.threadId}
+        messageId={msg.id}
+        html={msg.html}
+        tsx={msg.tsx}
+        theme={props.theme}
+      />
+      <AttachmentStrip
+        attachments={msg.attachments}
+        apiBase={props.apiBase}
+        className={isWorkbench ? "atts cw-msg-atts" : undefined}
+        itemClassName={isWorkbench ? "att att-open" : undefined}
+        fileIconSize={isWorkbench ? 12 : undefined}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
+    </>
+  );
+  return isWorkbench ? <div className="cw-msg-body">{inner}</div> : inner;
+}
+
+function resolveMessageRowClass(
+  variant: "popover" | "workbench",
+  author: "reviewer" | "agent",
+  opening?: boolean,
+): string {
+  if (variant === "workbench") {
+    if (opening) return "cw-msg is-agent cw-ask-lead";
+    return author === "agent" ? "cw-msg is-agent" : "cw-msg is-you";
+  }
+  return author === "reviewer" ? "msg you" : "msg agent";
+}
+
+export function ThreadMessageRow(props: {
+  readonly variant: "popover" | "workbench";
+  readonly threadId?: string;
+  readonly msg: ThreadMessageModel;
+  readonly apiBase: string;
+  readonly theme: "light" | "dark";
+  readonly opening?: boolean;
+  readonly pending?: boolean;
+  readonly acknowledged?: boolean;
+  readonly showDeliveryWarning?: boolean;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+  readonly onPreviewAttachment: (att: Attachment) => void;
+  readonly onRetryWake?: RetryWake;
+  readonly onRetrySend?: () => void;
+}): ReactElement {
+  const { msg, variant } = props;
+  return (
+    <div
+      className={resolveMessageRowClass(variant, msg.author, props.opening)}
+      data-msg-id={msg.id ? stableItemKey(msg.id) : undefined}
+      data-pending={props.pending ? "" : undefined}
+    >
+      <MessageRowHeader
+        variant={variant}
+        msg={msg}
+        onReaction={props.onReaction}
+      />
+      <MessageRowBody
+        variant={variant}
+        threadId={props.threadId}
+        msg={msg}
+        apiBase={props.apiBase}
+        theme={props.theme}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      {variant === "popover" && props.threadId && (
+        <PopoverMessageFooter
+          threadId={props.threadId}
+          msg={msg}
+          acknowledged={Boolean(props.acknowledged)}
+          showDeliveryWarning={Boolean(props.showDeliveryWarning)}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+      {props.onRetrySend && (
+        <span className="cw-msg-err">
+          Not delivered ·{" "}
+          <button
+            type="button"
+            className="cw-retry-btn"
+            onClick={props.onRetrySend}
+          >
+            Retry
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}

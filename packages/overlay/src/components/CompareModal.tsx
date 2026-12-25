@@ -15,25 +15,17 @@ import {
   useCompareMinWidthClose,
   useSyncedCompareFrames,
 } from "../hooks/useSurfaceLifecycle.ts";
+import { navigateHostOrAssign } from "../hostNavigation.ts";
+import { appendPreviewParam } from "../route.ts";
+import { useOverlayContext } from "../OverlayContext.tsx";
+import { revisionHref } from "../store/outline.ts";
+import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStore.ts";
 import {
-  appendPreviewParam,
-  canonicalizeRevisionHref,
-  navigateHostOrAssign,
-} from "../route.ts";
-import { useVisualViewportSelect } from "../viewport.ts";
+  COMPARE_MIN_VIEWPORT_WIDTH,
+  selectViewportWidth,
+  useVisualViewportSelect,
+} from "../viewport.ts";
 import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
-
-const COMPARE_MIN_VIEWPORT_WIDTH = 900;
-
-const selectViewportWidth = (snap: { readonly width: number }): number =>
-  snap.width;
-
-export interface CompareModalProps {
-  readonly outline: OverlayOutlineConfig;
-  readonly initialLeftRev?: number;
-  readonly initialRightRev?: number;
-  readonly onClose: () => void;
-}
 
 function pickInitialRevs(opts: {
   readonly revisions: readonly OverlayRevisionEntry[];
@@ -65,12 +57,7 @@ function ComparePane(props: {
   const entry =
     props.revisions.find((item) => item.revision === props.rev) ??
     props.revisions[0];
-  const openHref = entry
-    ? canonicalizeRevisionHref(entry.href, {
-        revision: entry.revision,
-        isLatest: entry.revision === props.latestRevision,
-      })
-    : "/";
+  const openHref = entry ? revisionHref(entry, props.latestRevision) : "/";
   const sideLabel = props.side === "left" ? "Left" : "Right";
 
   return (
@@ -115,8 +102,12 @@ function ComparePane(props: {
   );
 }
 
-export function CompareModal(props: CompareModalProps): ReactElement | null {
-  const { outline, onClose } = props;
+export function CompareModal(props: {
+  readonly outline: OverlayOutlineConfig;
+  readonly surface: Extract<OverlaySurfaceState, { kind: "compare" }>;
+}): ReactElement | null {
+  const { outline, surface } = props;
+  const onClose = useOverlayContext().actions.closeSurface;
   const vpWidth = useVisualViewportSelect(selectViewportWidth);
   const activePage = outline.pages.find((p) => p.current) ?? outline.pages[0];
   const revisions = (activePage?.revisions ?? []).toSorted(
@@ -128,8 +119,8 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
   const initial = pickInitialRevs({
     revisions,
     currentRevision: outline.currentRevision,
-    initialLeft: props.initialLeftRev,
-    initialRight: props.initialRightRev,
+    initialLeft: surface.leftRev,
+    initialRight: surface.rightRev,
   });
   const [leftRev, setLeftRev] = useState(initial.left);
   const [rightRev, setRightRev] = useState(initial.right);
@@ -145,9 +136,14 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
     onEscape: onClose,
   });
 
-  const handleOpenRev = (href: string): void => {
-    onClose();
-    navigateHostOrAssign(href);
+  const paneProps = {
+    total: totalRevs,
+    latestRevision,
+    revisions,
+    onOpenRev: (href: string): void => {
+      onClose();
+      navigateHostOrAssign(href);
+    },
   };
 
   if (revisions.length < 2) return null;
@@ -202,24 +198,18 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
       />
       <div className="compare-grid">
         <ComparePane
+          {...paneProps}
           side="left"
           rev={leftRev}
-          total={totalRevs}
-          latestRevision={latestRevision}
-          revisions={revisions}
           iframeRef={leftRef}
           onChangeRev={setLeftRev}
-          onOpenRev={handleOpenRev}
         />
         <ComparePane
+          {...paneProps}
           side="right"
           rev={rightRev}
-          total={totalRevs}
-          latestRevision={latestRevision}
-          revisions={revisions}
           iframeRef={rightRef}
           onChangeRev={setRightRev}
-          onOpenRev={handleOpenRev}
         />
       </div>
     </OverlaySurface>

@@ -57,7 +57,7 @@ export function isEditableNode(el: unknown): boolean {
   );
 }
 
-export function isEditableKeyboardContext(
+function isEditableKeyboardContext(
   event: KeyboardEvent,
   hostElement: HTMLElement,
 ): boolean {
@@ -331,7 +331,7 @@ function scrollHalfPage(target: HTMLElement | null, dir: 1 | -1): void {
   (target ?? window).scrollBy({ top: delta * dir, behavior });
 }
 
-export function handleHalfPageScrollShortcut(
+function handleHalfPageScrollShortcut(
   event: KeyboardEvent,
   opts: { surface: OverlaySurface; hostElement: HTMLElement },
 ): boolean {

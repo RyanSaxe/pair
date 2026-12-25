@@ -9,20 +9,24 @@ import {
   type CSSProperties,
 } from "react";
 import { readStorageString, writeStorageString } from "../state/storage.ts";
+import { capturePointer, releasePointer } from "./pointer/pointerCapture.ts";
 import {
-  capturePointer,
   readSafeInsets,
-  releasePointer,
   SHORT_VIEWPORT_MAX_PX,
   subscribeVisualViewport,
   type VisualViewportSnapshot,
 } from "../viewport.ts";
-import type {
-  SheetDetent,
-  SheetHeaderHandle,
-  SurfaceKey,
-} from "./surfaceInteraction.ts";
+import {
+  isInteractiveHeaderTarget,
+  type SheetDetent,
+  type SheetHeaderHandle,
+  type SurfaceKey,
+} from "./surfaceGeometry.ts";
 
+/** The click a finished drag still fires must not also toggle the detent. */
+const POST_DRAG_CLICK_MS = 400;
+const postDragClickDeadline = (): number =>
+  performance.now() + POST_DRAG_CLICK_MS;
 const DETENT_RATIOS: Readonly<Record<SheetDetent, number>> = {
   fit: 0.62,
   expanded: 0.92,
@@ -235,39 +239,14 @@ function updateSheetDragVelocity(
   active.lastTime = now;
 }
 
-function attachSheetWindowListeners(handlers: {
-  readonly onMove: (sample: SheetPointerSample) => void;
-  readonly onUp: (pointerId: number, clientY: number) => void;
-  readonly onCancel: (pointerId: number) => void;
-}): () => void {
-  const onWinMove = (ev: PointerEvent): void => handlers.onMove(ev);
-  const onWinUp = (ev: PointerEvent): void =>
-    handlers.onUp(ev.pointerId, ev.clientY);
-  const onWinCancel = (ev: PointerEvent): void =>
-    handlers.onCancel(ev.pointerId);
-  window.addEventListener("pointermove", onWinMove);
-  window.addEventListener("pointerup", onWinUp);
-  window.addEventListener("pointercancel", onWinCancel);
-  return (): void => {
-    window.removeEventListener("pointermove", onWinMove);
-    window.removeEventListener("pointerup", onWinUp);
-    window.removeEventListener("pointercancel", onWinCancel);
-  };
-}
-
 export function useMobileSheetDrag(opts: {
   key: SurfaceKey;
   vp: VisualViewportSnapshot;
   tall: boolean;
   bottomPad?: number;
   onCollapse?: () => void;
-  isInteractiveHeaderTarget: (
-    target: EventTarget | null,
-    header: HTMLElement,
-  ) => boolean;
 }) {
-  const { key, vp, tall, bottomPad, onCollapse, isInteractiveHeaderTarget } =
-    opts;
+  const { key, vp, tall, bottomPad, onCollapse } = opts;
   const enabled = vp.surfaceMode === "sheet";
   const [detent, setDetent] = useState<SheetDetent>(() =>
     readStoredDetent(key, tall),
@@ -277,23 +256,17 @@ export function useMobileSheetDrag(opts: {
   );
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<ActiveSheetDrag | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
-  const suppressClickRef = useRef(false);
-  const suppressTimerRef = useRef<number | null>(null);
-
-  const detachWindowListeners = useCallback((): void => {
-    cleanupRef.current?.();
-    cleanupRef.current = null;
-  }, []);
+  const listenersRef = useRef<AbortController | null>(null);
+  const suppressClickUntilRef = useRef(0);
 
   const resetSheetDrag = useCallback((): void => {
-    detachWindowListeners();
+    listenersRef.current?.abort();
     const active = dragRef.current;
     dragRef.current = null;
     if (active?.captured) releasePointer(active.header, active.pointerId);
     setDrag(null);
     setDragging(false);
-  }, [detachWindowListeners]);
+  }, []);
 
   useEffect(() => {
     const unsub = subscribeVisualViewport((next) => {
@@ -303,15 +276,10 @@ export function useMobileSheetDrag(opts: {
     return (): void => {
       unsub();
       window.removeEventListener("blur", resetSheetDrag);
-      cleanupRef.current?.();
-      cleanupRef.current = null;
+      listenersRef.current?.abort();
       const active = dragRef.current;
       dragRef.current = null;
       if (active?.captured) releasePointer(active.header, active.pointerId);
-      if (suppressTimerRef.current !== null) {
-        window.clearTimeout(suppressTimerRef.current);
-        suppressTimerRef.current = null;
-      }
     };
   }, [resetSheetDrag]);
 
@@ -325,17 +293,6 @@ export function useMobileSheetDrag(opts: {
         String(DETENT_RATIOS[next]),
       );
     }
-  };
-
-  const scheduleSuppressClick = (): void => {
-    suppressClickRef.current = true;
-    if (suppressTimerRef.current !== null) {
-      window.clearTimeout(suppressTimerRef.current);
-    }
-    suppressTimerRef.current = window.setTimeout(() => {
-      suppressTimerRef.current = null;
-      suppressClickRef.current = false;
-    }, 400);
   };
 
   const applyPointerMove = (sample: SheetPointerSample): void => {
@@ -360,12 +317,12 @@ export function useMobileSheetDrag(opts: {
   const applyPointerUp = (pointerId: number, clientY: number): void => {
     const active = dragRef.current;
     if (!active || active.pointerId !== pointerId) return;
-    detachWindowListeners();
+    listenersRef.current?.abort();
     dragRef.current = null;
     if (active.captured) releasePointer(active.header, pointerId);
     setDragging(false);
     if (!active.moved) return;
-    scheduleSuppressClick();
+    suppressClickUntilRef.current = postDragClickDeadline();
     const travel = clientY - active.startY;
     const outcome = resolveDragRelease({
       detent,
@@ -418,11 +375,20 @@ export function useMobileSheetDrag(opts: {
         sheet,
         fromInput,
       });
-      cleanupRef.current = attachSheetWindowListeners({
-        onMove: applyPointerMove,
-        onUp: applyPointerUp,
-        onCancel: applyPointerCancel,
-      });
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      listenersRef.current = listeners;
+      window.addEventListener("pointermove", applyPointerMove, { signal });
+      window.addEventListener(
+        "pointerup",
+        (ev) => applyPointerUp(ev.pointerId, ev.clientY),
+        { signal },
+      );
+      window.addEventListener(
+        "pointercancel",
+        (ev) => applyPointerCancel(ev.pointerId),
+        { signal },
+      );
     },
     onPointerMove: (event) => applyPointerMove(event),
     onPointerUp: (event) => applyPointerUp(event.pointerId, event.clientY),
@@ -435,8 +401,8 @@ export function useMobileSheetDrag(opts: {
       ) {
         return;
       }
-      if (suppressClickRef.current) {
-        suppressClickRef.current = false;
+      if (performance.now() < suppressClickUntilRef.current) {
+        suppressClickUntilRef.current = 0;
         return;
       }
       commitDetent(detent === "expanded" ? "fit" : "expanded");
