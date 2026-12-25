@@ -12,8 +12,8 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ov-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --ov-motion-in: 450ms;
-  --ov-motion-out: 350ms;
+  --ov-motion-in: 200ms;
+  --ov-motion-out: 180ms;
   --ov-float-in: 200ms;
   --ov-float-out: 160ms;
   font: 400 13px/1.45 var(--sans);

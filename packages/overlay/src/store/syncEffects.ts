@@ -116,11 +116,15 @@ export function markOutlinePageSeen(
 ): void {
   const current = outline?.pages.find((p) => p.current);
   if (!outline || !current) return;
+  const viewedRev = Math.max(
+    1,
+    current.currentRevision || outline.currentRevision,
+  );
   const seen = readOutlineSeenRevisions(outline.id);
-  if ((seen[current.id] ?? 0) >= current.latestRevision) return;
+  if ((seen[current.id] ?? 0) >= viewedRev) return;
   writeStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outline.id}`, {
     ...seen,
-    [current.id]: current.latestRevision,
+    [current.id]: viewedRev,
   });
 }
 
@@ -194,7 +198,7 @@ export function buildOutlineExportHref(
     (outline.kind === "collection" && activePage
       ? `${outline.id}--${activePage.id}`
       : outline.id);
-  return `${hubBase.replace(/\/+$/, "")}/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${outline.currentRevision}`;
+  return `${hubBase.replace(/\/+$/, "")}/__pair/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${outline.currentRevision}`;
 }
 
 const ACTION_ERROR_MS = 5000;

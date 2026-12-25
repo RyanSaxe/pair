@@ -304,6 +304,9 @@ export function useIncomingRowMotion(
 
 export function useListSelectionSync(opts: {
   readonly listRef: RefObject<HTMLDivElement | null>;
+  readonly scrollContainerRef?: RefObject<HTMLElement | null>;
+  readonly resetScrollKey?: string;
+  readonly onResetScroll?: () => void;
   readonly scrollKey: string | null;
   readonly pillRef?: RefObject<HTMLButtonElement | null>;
   readonly incomingCount?: number;
@@ -311,12 +314,25 @@ export function useListSelectionSync(opts: {
 }): void {
   const {
     listRef,
+    scrollContainerRef,
+    resetScrollKey,
     scrollKey,
     pillRef,
     incomingCount = 0,
     incomingPulseSeq = 0,
   } = opts;
   const prevPulseRef = useRef(incomingPulseSeq);
+  const prevResetRef = useRef(resetScrollKey);
+  const notifyReset = useEffectEvent(() => opts.onResetScroll?.());
+
+  useLayoutEffect(() => {
+    if (resetScrollKey === prevResetRef.current) return;
+    prevResetRef.current = resetScrollKey;
+    const container = scrollContainerRef?.current;
+    if (!container) return;
+    container.scrollTo(0, 0);
+    notifyReset();
+  }, [scrollContainerRef, resetScrollKey]);
 
   useEffect(() => {
     if (incomingPulseSeq === prevPulseRef.current) return;

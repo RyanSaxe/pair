@@ -143,7 +143,7 @@ function bootstrapOverlayTheme(
       userChanged = true;
     };
     window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, mark, { once: true });
-    void fetch(`${resolveHubBase(config)}/api/config`, {
+    void fetch(`${resolveHubBase(config)}/__pair/api/config`, {
       headers: { Accept: "application/json" },
     })
       .then((res) => (res.ok ? res.json() : null))

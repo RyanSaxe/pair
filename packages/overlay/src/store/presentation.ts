@@ -50,13 +50,8 @@ const CAPTURE_STATUS_PILL: StatusPillModel = {
   bypassSuppress: true,
 };
 
-function resolveConsoleStatus(
-  pill: StatusPillModel | null,
-  pickMode: boolean,
-  captureMode: boolean,
-): StatusPillModel | null {
+function buildToolPill(captureMode: boolean): StatusPillModel {
   if (captureMode) return CAPTURE_STATUS_PILL;
-  if (!pickMode) return pill;
   return {
     tone: "accent",
     text: isCoarsePointer()
@@ -66,6 +61,23 @@ function resolveConsoleStatus(
     action: { kind: "cancel_pick" },
     bypassSuppress: true,
   };
+}
+
+function resolveConsoleStatus(
+  pill: StatusPillModel | null,
+  pickMode: boolean,
+  captureMode: boolean,
+): StatusPillModel | null {
+  if (!captureMode && !pickMode) return pill;
+  const toolPill = buildToolPill(captureMode);
+  if (pill && (pill.busy || pill.drawerEnabled)) {
+    return {
+      ...pill,
+      bypassSuppress: true,
+      shelves: [toolPill, ...(pill.shelves ?? [])],
+    };
+  }
+  return toolPill;
 }
 
 function describeStatus(
@@ -271,7 +283,7 @@ export function selectDerivedStatus(opts: {
     summary: state.summary,
   });
   const offlineHandoff =
-    config.liveness === "offline" || config.liveness === "archived"
+    state.liveness === "offline" || state.liveness === "archived"
       ? handoffText
       : undefined;
   const effectiveBanner =
@@ -295,7 +307,7 @@ export function selectDerivedStatus(opts: {
       banner: resolveStatusBanner(effectiveBanner, state.feedback),
       undoDelete: state.undoDelete,
       dismissedStates: state.dismissedStates,
-      liveness: config.liveness,
+      liveness: state.liveness,
       readOnlyNotes,
       handoffText: offlineHandoff,
       hostStatus,
@@ -303,7 +315,7 @@ export function selectDerivedStatus(opts: {
     }),
     idleStatus: buildIdleStatusPill(
       state.feedback,
-      config.liveness,
+      state.liveness,
       state.calmNowMs,
     ),
     handoffText,

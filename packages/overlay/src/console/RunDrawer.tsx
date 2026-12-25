@@ -249,6 +249,41 @@ function RunRowShell(props: {
   );
 }
 
+function RunTimelineToggle(props: {
+  readonly label: string;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="tec-ic-btn ov-glyph ov-fg-2"
+      aria-label={`Toggle ${props.label} steps`}
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+    >
+      <ChevronDown size={13} aria-hidden="true" />
+    </button>
+  );
+}
+
+function RunTimelineFold(props: {
+  readonly run: CalmRunSummary;
+  readonly open: boolean;
+}): ReactElement {
+  return (
+    <div
+      className="tec-timeline-fold"
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open}
+    >
+      <div className="tec-timeline-fold-inner">
+        <RunTimeline run={props.run} />
+      </div>
+    </div>
+  );
+}
+
 function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
@@ -267,8 +302,9 @@ function RunRow(props: {
     currentlyOpen: isRunCurrentlyOpen(run, openThreadId),
     canToggle: props.canToggle,
   };
-  const hasTimeline = !jumpable && run.recentSteps.length > 0;
+  const hasTimeline = run.recentSteps.length > 0;
   const showTimeline = hasTimeline && expanded;
+  const showTimelineToggle = jumpable && hasTimeline && props.canToggle;
   const freshness = resolveRunFreshness(
     run,
     props.staleRunMinutes,
@@ -294,6 +330,13 @@ function RunRow(props: {
             showTimeline={showTimeline}
           />
         </RunRowShell>
+        {showTimelineToggle && (
+          <RunTimelineToggle
+            label={run.label}
+            open={showTimeline}
+            onToggle={props.onToggle}
+          />
+        )}
         {freshness === "stale" && props.onPingRun && (
           <PingRunButton run={run} ping={ping} />
         )}
@@ -303,17 +346,7 @@ function RunRow(props: {
           <span>{ping.errorMessage}</span>
         </div>
       )}
-      {hasTimeline && (
-        <div
-          className="tec-timeline-fold"
-          data-open={showTimeline ? "true" : "false"}
-          aria-hidden={!showTimeline}
-        >
-          <div className="tec-timeline-fold-inner">
-            <RunTimeline run={run} />
-          </div>
-        </div>
-      )}
+      {hasTimeline && <RunTimelineFold run={run} open={showTimeline} />}
     </div>
   );
 }

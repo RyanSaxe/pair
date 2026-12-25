@@ -21,6 +21,7 @@ const VALID_EVENT_TYPES = new Set<unknown>([
   "feedback",
   "status",
   "updated",
+  "liveness",
   "thread_reply",
   "reply_feedback",
   "delivery",
@@ -585,7 +586,11 @@ export function isAttachment(value: unknown): value is Attachment {
 }
 
 export function attachmentUrl(att: Attachment, apiBase: string): string {
-  return att.filePath.startsWith("/api/")
+  if (att.filePath.startsWith("/api/uploads/")) {
+    return `/__pair${att.filePath}`;
+  }
+  return att.filePath.startsWith("/__pair/api/") ||
+    att.filePath.startsWith("/api/")
     ? att.filePath
     : `${apiBase}/assets/${encodeURIComponent(att.fileName)}`;
 }

@@ -2,18 +2,23 @@ import { type ReactElement, type RefObject, useRef } from "react";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
+  hasFollowUpAfterAnswer,
   isPureAckMessage,
   isWakeDeliveryFailed,
   MessageAckBadge,
   resolveVisibleStatusText,
   ThreadMessageRow,
   ThreadQuickPicks,
+  ThreadRunErrorRow,
   ThreadWorkingRow,
   WakeDeliveryBanner,
   ThreadNewReplyPill,
 } from "../components/ThreadMessages.tsx";
 import { stableItemKey } from "../store/overlayStore.ts";
-import { activeThreadStatus } from "../store/optimisticFeedback.ts";
+import {
+  activeThreadError,
+  activeThreadStatus,
+} from "../store/optimisticFeedback.ts";
 import {
   useWorkbenchContext,
   type WorkbenchContextValue,
@@ -36,6 +41,7 @@ import {
   useLivePagePreview,
   usePaneReturnKey,
 } from "../hooks/useWorkbenchLifecycle.ts";
+import { flagAttr } from "../lib/dom.ts";
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import { resolveTargetApiBase } from "../transport.ts";
 import { WorkbenchPaneHeader, UndoToast } from "./WorkbenchPaneHeader.tsx";
@@ -58,6 +64,7 @@ function isAlreadyDelivered(
 
 interface ThreadLiveState {
   readonly statusText?: string;
+  readonly runError?: string;
   readonly unsent: readonly PendingWorkbenchReply[];
   /** Set once the agent has the reviewer's last message. */
   readonly isAcknowledged: boolean;
@@ -78,6 +85,12 @@ function deriveThreadLiveState(
         runs,
       })
     : item.activeStatusText;
+  const runError = local
+    ? activeThreadError({ kind: "thread", thread: local }, status, {
+        artifactId,
+        runs,
+      })
+    : undefined;
   const unsent = pending.filter(
     (entry) => !isAlreadyDelivered(item.messages, entry),
   );
@@ -86,6 +99,7 @@ function deriveThreadLiveState(
     last?.author === "reviewer" && last.id === item.acknowledgedMessageId;
   return {
     statusText: resolveVisibleStatusText(item.messages, statusText),
+    runError,
     unsent,
     isAcknowledged,
     undelivered:
@@ -113,6 +127,9 @@ function ThreadFooter(props: {
         onRetryWake={onRetryWake}
       />
     );
+  }
+  if (live.runError) {
+    return <ThreadRunErrorRow message={live.runError} />;
   }
   if (live.statusText) {
     return (
@@ -180,12 +197,14 @@ function ThreadReadingDoc(props: {
         <blockquote className="cw-quote ov-fg-2">{item.anchorQuote}</blockquote>
       )}
       {opening && renderMessage(opening)}
-      <ThreadQuickPicks
-        options={item.resolved ? [] : item.options}
-        answeredOptionId={answered?.selectedOptionId ?? null}
-        className="cw-picks"
-        onPick={handlers.pickOption}
-      />
+      {!hasFollowUpAfterAnswer(item.messages) && (
+        <ThreadQuickPicks
+          options={item.resolved ? [] : item.options}
+          answeredOptionId={answered?.selectedOptionId ?? null}
+          className="cw-picks"
+          onPick={handlers.pickOption}
+        />
+      )}
       <div className="cw-thread ov-col ov-gap-4">
         {conversation.map((msg) =>
           isPureAckMessage(msg) ? (
@@ -407,14 +426,13 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   if (item?.kind !== "thread") return base;
   const { messages } = item;
   const live = deriveThreadLiveState(item, props.feedback, active.pending);
-  const hasActivity = active.pending.length > 0 || Boolean(live.statusText);
   return {
     ...base,
     thread: item,
     live,
     messages,
     unsentCount: live.unsent.length,
-    opensAtLatest: hasActivity || messages.length > 1,
+    opensAtLatest: active.pending.length > 0 || messages.length > 1,
     apiBase: resolveTargetApiBase(props.apiBase, item.targetId),
   };
 }
@@ -422,6 +440,7 @@ function derivePane({ props, model }: WorkbenchContextValue) {
 export function WorkbenchDetailPane(refs: {
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
+  readonly narrowHidden?: boolean;
 }): ReactElement {
   const ctx = useWorkbenchContext();
   const { props, model, handlers } = ctx;
@@ -453,11 +472,14 @@ export function WorkbenchDetailPane(refs: {
   });
   usePaneReturnKey(refs.paneRef, handlers.focusSearch);
 
+  const hidden = Boolean(refs.narrowHidden);
   return (
     <section
       ref={refs.paneRef}
       className="cw-pane ov-col ov-min0"
       aria-label="Reading pane"
+      aria-hidden={flagAttr(hidden)}
+      inert={hidden}
       tabIndex={-1}
     >
       {item && <WorkbenchPaneHeader item={item} />}

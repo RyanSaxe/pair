@@ -350,6 +350,7 @@ const MORPH_STYLE_PROPS = [
   "width",
   "height",
   "max-width",
+  "max-height",
   "margin-left",
   "margin-right",
   "margin-top",
@@ -380,6 +381,8 @@ function applyMorphStart(
       isB ? prev.bottom - next.bottom : prev.top - next.top,
     );
     el.style.overflow = "hidden";
+    el.style.maxWidth = "none";
+    el.style.maxHeight = "none";
     el.style.width = `${Math.round(prev.w)}px`;
     el.style.height = `${Math.round(prev.h)}px`;
     if (isR) el.style.marginRight = `${dx}px`;

@@ -121,6 +121,7 @@ function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     anchorRoute: raw.anchor.route,
     anchorQuote: raw.anchor.quote,
     anchorLabel: raw.anchor.label,
+    anchorHref: raw.anchor.href,
     activeStatusText: raw.activeStatusText,
     acknowledgedMessageId: raw.acknowledgedMessageId,
     options: raw.options ?? [],
@@ -361,7 +362,7 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
     run: async () => {
       const [notifs, threads] = await Promise.all([
         requestHub(
-          `${hubBase}/api/notifications?targetId=${encodeURIComponent(artifactId)}`,
+          `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}`,
         ),
         requestHub(`${hubBase}/__pair/api/threads`),
       ]);
@@ -434,7 +435,7 @@ function createInboxTopics(hubBase: string) {
         ),
       });
       void requestHub(
-        `${hubBase}/api/notifications/${encodeURIComponent(id)}/read`,
+        `${hubBase}/__pair/api/notifications/${encodeURIComponent(id)}/read`,
         "POST",
       ).then((res) => {
         if (!res.ok) markedReadIds.delete(id);
@@ -505,7 +506,9 @@ function createSearchTopic(hubBase: string) {
     const params = new URLSearchParams();
     if (current.query.trim()) params.set("q", current.query.trim());
     if (current.namespace) params.set("namespace", current.namespace);
-    const res = await requestHub(`${hubBase}/api/search?${params.toString()}`);
+    const res = await requestHub(
+      `${hubBase}/__pair/api/search?${params.toString()}`,
+    );
     if (seq !== requestSeq || !res.ok) return;
     const { hits, pinnedIds } = parseSearchResults(res.body);
     knownNamespaces = collectNamespaces({
@@ -562,7 +565,7 @@ function createSearchTopic(hubBase: string) {
         }),
       });
       void requestHub(
-        `${hubBase}/api/search/${encodeURIComponent(docId)}/curation`,
+        `${hubBase}/__pair/api/search/${encodeURIComponent(docId)}/curation`,
         "POST",
         { tier: currentlyPinned ? null : "pinned" },
       ).then(runSearch);

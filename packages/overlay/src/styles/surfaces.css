@@ -116,7 +116,9 @@
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage) > .ov-surface {
   transition:
     transform var(--ov-motion-in) var(--ov-motion-ease),
-    translate var(--ov-motion-out) var(--ov-motion-ease);
+    translate var(--ov-motion-out) var(--ov-motion-ease),
+    height var(--ov-motion-in) var(--ov-motion-ease),
+    max-height var(--ov-motion-in) var(--ov-motion-ease);
 }
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage)
   > .ov-surface:not([data-phase="open"]) {

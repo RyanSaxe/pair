@@ -295,6 +295,8 @@ function reducePopoverDraft(
       return EMPTY_DRAFT;
     case "restore_draft":
       return hasDraftContent(draft) ? draft : edit.draft;
+    default:
+      return draft;
   }
 }
 
@@ -515,6 +517,8 @@ export function reduceSurface(
       return closeLightboxSurface(surface);
     case "dismiss_escape":
       return dismissSurfaceEscape(surface);
+    default:
+      return surface;
   }
 }
 
@@ -546,6 +550,139 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
       ? selectionIds(returnTo.popover.selection)
       : {}),
   };
+}
+
+function askDraftKeyForAnchor(anchor: Anchor): string {
+  const sel = "selector" in anchor ? (anchor.selector ?? "") : "";
+  const extra = anchor.kind === "text" ? `|${anchor.quote}` : "";
+  return `new-ask:${anchor.route ?? ""}|${anchor.kind}|${sel}${extra}`;
+}
+
+export const draftKeyForSelection = (
+  selection: ActiveSelection,
+): string | null => {
+  if (selection.kind === "thread") return selection.threadId;
+  return selection.kind === "new" && selection.mode === "ask"
+    ? askDraftKeyForAnchor(selection.anchor)
+    : null;
+};
+
+export function updatePopoverDraftMap(
+  prev: ReadonlyMap<string, PopoverDraft>,
+  key: string,
+  draft: PopoverDraft | null,
+): ReadonlyMap<string, PopoverDraft> {
+  if (!draft || !hasDraftContent(draft)) {
+    if (!prev.has(key)) return prev;
+    const next = new Map(prev);
+    next.delete(key);
+    return next;
+  }
+  const existing = prev.get(key);
+  if (
+    existing?.text === draft.text &&
+    existing.attachments === draft.attachments
+  ) {
+    return prev;
+  }
+  return new Map(prev).set(key, draft);
+}
+
+function hydratePopoverDraft(
+  surface: OverlaySurface,
+  drafts: ReadonlyMap<string, PopoverDraft>,
+  force?: boolean,
+): OverlaySurface {
+  if (force || surface.kind !== "popover" || hasDraftContent(surface.draft)) {
+    return surface;
+  }
+  const directKey = draftKeyForSelection(surface.selection);
+  const directSaved = directKey ? drafts.get(directKey) : undefined;
+  if (directSaved) return { ...surface, draft: directSaved };
+  if (surface.selection.kind !== "new" || surface.selection.mode === "ask") {
+    return surface;
+  }
+  const savedAsk = drafts.get(askDraftKeyForAnchor(surface.selection.anchor));
+  if (!savedAsk) return surface;
+  return {
+    ...surface,
+    selection: { ...surface.selection, mode: "ask" },
+    draft: savedAsk,
+  };
+}
+
+function remapDraftMapKey(
+  drafts: ReadonlyMap<string, PopoverDraft>,
+  fromId: string,
+  toId: string,
+): ReadonlyMap<string, PopoverDraft> {
+  const moved = drafts.get(fromId);
+  if (!moved) return drafts;
+  const next = new Map(drafts);
+  next.delete(fromId);
+  next.set(toId, moved);
+  return next;
+}
+
+function syncPopoverEditDraft(
+  drafts: ReadonlyMap<string, PopoverDraft>,
+  surface: PopoverSurface,
+  edit: PopoverEdit,
+): {
+  readonly surface: OverlaySurface;
+  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
+} {
+  const key = draftKeyForSelection(surface.selection);
+  if (!key) return { surface, popoverDrafts: drafts };
+  if (edit.kind === "set_mode") {
+    return {
+      surface: hydratePopoverDraft(surface, drafts),
+      popoverDrafts: drafts,
+    };
+  }
+  return {
+    surface,
+    popoverDrafts: updatePopoverDraftMap(
+      drafts,
+      key,
+      edit.kind === "clear_draft" ? null : surface.draft,
+    ),
+  };
+}
+
+export function syncSurfacePopoverDrafts(
+  drafts: ReadonlyMap<string, PopoverDraft>,
+  action: SurfaceAction,
+  rawNext: OverlaySurface,
+): {
+  readonly surface: OverlaySurface;
+  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
+} {
+  if (action.type === "remap_thread_id") {
+    return {
+      surface: rawNext,
+      popoverDrafts: remapDraftMapKey(drafts, action.fromId, action.toId),
+    };
+  }
+  if (action.type === "set_surface") {
+    return {
+      surface: hydratePopoverDraft(rawNext, drafts, action.force),
+      popoverDrafts: drafts,
+    };
+  }
+  if (action.type === "popover_edit" && rawNext.kind === "popover") {
+    return syncPopoverEditDraft(drafts, rawNext, action.edit);
+  }
+  if (action.type === "stage_attached" && rawNext.kind === "popover") {
+    const key = draftKeyForSelection(rawNext.selection);
+    return {
+      surface: rawNext,
+      popoverDrafts: key
+        ? updatePopoverDraftMap(drafts, key, rawNext.draft)
+        : drafts,
+    };
+  }
+  return { surface: rawNext, popoverDrafts: drafts };
 }
 
 export function selectEscapeAction(surface: OverlaySurface): EscapeAction {

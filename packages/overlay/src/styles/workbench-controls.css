@@ -285,6 +285,7 @@
   border-radius: 10px;
   background: var(--ink);
   border: 1px solid var(--line-2);
+  transform-origin: top right;
 }
 .cw-split-menu.cw-split-ver-menu {
   min-width: 240px;
@@ -363,9 +364,6 @@
   left: auto;
   right: 0;
 }
-.ov-root[data-vv-narrow="true"]
-  .cw[data-view="detail"]
-  :is(.cw-tabs, .cw-filters),
 .ov-root[data-vv-narrow="true"] .cw-rev-of {
   display: none;
 }

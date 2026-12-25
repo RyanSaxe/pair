@@ -25,7 +25,7 @@ import {
   notificationMatchesThread,
 } from "../state/notifications.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
-import type { SheetInitialTab } from "../store/overlayStore.ts";
+import type { PopoverDraft, SheetInitialTab } from "../store/overlayStore.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { type CrossTargetPatch, safeHref } from "./hubDataClient.ts";
 import {
@@ -255,8 +255,18 @@ export function useSheetHandlers(
     const isOwn = item.isLocal && !item.isExternal;
     const href =
       isOwn && item.isOnCurrentRoute ? null : resolveThreadHref(item);
-    if (href) leaveTo(href);
-    else if (isOwn) props.onSelectThread(item.threadId);
+    if (href) {
+      leaveTo(href);
+      return;
+    }
+    if (!isOwn) return;
+    const draftText = state.drafts[item.key] ?? "";
+    const draftAtts = state.draftAttachments[item.key] ?? [];
+    const draft: PopoverDraft | undefined =
+      draftText.trim() || draftAtts.length > 0
+        ? { text: draftText, attachments: [...draftAtts] }
+        : undefined;
+    props.onSelectThread(item.threadId, draft);
   };
   const openItem = (item: WorkbenchItem): void => {
     switch (item.kind) {

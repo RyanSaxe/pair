@@ -6,13 +6,7 @@ import {
   useState,
   useMemo,
 } from "react";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronUp,
-  GripVertical,
-  Search,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Search } from "lucide-react";
 import {
   SurfaceHeader,
   OverlaySurface,
@@ -395,8 +389,6 @@ function WorkbenchSearchBar(props: {
   readonly inputRef: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const ctx = useWorkbenchContext();
-  const { state, data, isHubsView } = ctx.model;
-  const showsResults = data.isSearching && !isHubsView;
   return (
     <div className="cw-top ov-col ov-min0">
       <SurfaceHeader
@@ -406,16 +398,6 @@ function WorkbenchSearchBar(props: {
         onClose={ctx.props.onClose}
       >
         <div className="cw-hd-search ov-row ov-min0 ov-gap-8">
-          <button
-            type="button"
-            className="cw-back"
-            onClick={() =>
-              ctx.props.workbenchStore.patch({ mobileView: "list" })
-            }
-          >
-            <ChevronLeft size={16} aria-hidden="true" />
-            <span>{showsResults ? "Results" : VIEWS[state.view].back}</span>
-          </button>
           <span
             className="ic cw-grip ov-fixed ov-fg-3"
             aria-hidden="true"
@@ -433,6 +415,50 @@ function WorkbenchSearchBar(props: {
         <WorkbenchTabs />
       </SurfaceHeader>
     </div>
+  );
+}
+
+function CommandSheetBody(props: {
+  readonly isHubsView: boolean;
+  readonly listHidden: boolean;
+  readonly detailHidden: boolean;
+  readonly searchRef: RefObject<HTMLInputElement | null>;
+  readonly paneRef: RefObject<HTMLElement | null>;
+  readonly composerRef: RefObject<HTMLTextAreaElement | null>;
+}): ReactElement {
+  return (
+    <>
+      <div
+        className="cw-list-stage"
+        aria-hidden={props.listHidden ? "true" : undefined}
+        inert={props.listHidden || undefined}
+      >
+        <WorkbenchSearchBar inputRef={props.searchRef} />
+        {props.isHubsView ? (
+          <>
+            <WorkbenchHubFilterBar />
+            <WorkbenchHubList />
+          </>
+        ) : (
+          <>
+            <WorkbenchFilterBar />
+            <WorkbenchList />
+          </>
+        )}
+      </div>
+      {props.isHubsView ? (
+        <WorkbenchHubPane
+          paneRef={props.paneRef}
+          narrowHidden={props.detailHidden}
+        />
+      ) : (
+        <WorkbenchDetailPane
+          paneRef={props.paneRef}
+          composerRef={props.composerRef}
+          narrowHidden={props.detailHidden}
+        />
+      )}
+    </>
   );
 }
 
@@ -515,20 +541,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         onDismiss={props.onClose}
         onKeyDown={(ev) => handleWorkbenchDialogKeyDown(ev, ctxValue)}
       >
-        <WorkbenchSearchBar inputRef={searchRef} />
-        {isHubsView ? (
-          <>
-            <WorkbenchHubFilterBar />
-            <WorkbenchHubList />
-            <WorkbenchHubPane paneRef={paneRef} />
-          </>
-        ) : (
-          <>
-            <WorkbenchFilterBar />
-            <WorkbenchList />
-            <WorkbenchDetailPane paneRef={paneRef} composerRef={composerRef} />
-          </>
-        )}
+        <CommandSheetBody
+          isHubsView={isHubsView}
+          listHidden={isNarrow && state.mobileView === "detail"}
+          detailHidden={isNarrow && state.mobileView === "list"}
+          searchRef={searchRef}
+          paneRef={paneRef}
+          composerRef={composerRef}
+        />
       </OverlaySurface>
     </WorkbenchContext.Provider>
   );

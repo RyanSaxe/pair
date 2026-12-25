@@ -414,6 +414,7 @@ interface ThreadMessagesProps {
   options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
   statusText?: string;
+  runError?: string;
   highlightQuery?: string;
   apiBase: string;
   theme?: "light" | "dark";
@@ -421,6 +422,16 @@ interface ThreadMessagesProps {
   onReaction?: (messageId: string, emoji: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: RetryWake;
+}
+
+export function ThreadRunErrorRow(props: {
+  readonly message: string;
+}): ReactElement {
+  return (
+    <div className="inline-error ov-split ov-fg ov-gap-8" role="alert">
+      <span>{props.message}</span>
+    </div>
+  );
 }
 
 export function ThreadWorkingRow(props: {
@@ -451,17 +462,19 @@ export function ThreadNewReplyPill(props: {
   readonly visible: boolean;
   readonly sticky?: boolean;
   readonly onClick: () => void;
-}): ReactElement | null {
-  if (!props.visible) return null;
+}): ReactElement {
   return (
     <div
       className={
         props.sticky ? "thread-jump-wrap is-sticky" : "thread-jump-wrap"
       }
+      data-visible={props.visible ? "true" : undefined}
+      aria-hidden={!props.visible}
     >
       <button
         type="button"
         className="thread-jump-pill ov-inline ov-fg ov-gap-5"
+        tabIndex={props.visible ? 0 : -1}
         onClick={props.onClick}
       >
         <ArrowDown size={12} aria-hidden="true" />
@@ -512,6 +525,13 @@ export function ThreadQuickPicks(props: {
   );
 }
 
+export function hasFollowUpAfterAnswer(
+  messages: readonly { readonly selectedOptionId?: string }[],
+): boolean {
+  const idx = messages.findLastIndex((msg) => Boolean(msg.selectedOptionId));
+  return idx >= 0 && idx < messages.length - 1;
+}
+
 export function isPureAckMessage(
   msg: Pick<
     ThreadMessageModel,
@@ -519,6 +539,27 @@ export function isPureAckMessage(
   >,
 ): boolean {
   return msg.author === "agent" && !hasSubstantiveContent(msg);
+}
+
+function ThreadOptionsBlock(props: {
+  readonly messages: readonly ThreadMessage[];
+  readonly options?: readonly ThreadOption[];
+  readonly onPickOption?: (option: ThreadOption) => void;
+}): ReactElement | null {
+  const { messages, options, onPickOption } = props;
+  if (!options?.length || !onPickOption || hasFollowUpAfterAnswer(messages)) {
+    return null;
+  }
+  const answeredOptionId =
+    messages.findLast((msg) => msg.selectedOptionId)?.selectedOptionId ?? null;
+  return (
+    <ThreadQuickPicks
+      options={options}
+      answeredOptionId={answeredOptionId}
+      className="pop-picks"
+      onPick={onPickOption}
+    />
+  );
 }
 
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
@@ -569,17 +610,12 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           />
         );
       })}
-      {props.options && props.options.length > 0 && props.onPickOption && (
-        <ThreadQuickPicks
-          options={props.options}
-          answeredOptionId={
-            props.messages.findLast((msg) => msg.selectedOptionId)
-              ?.selectedOptionId ?? null
-          }
-          className="pop-picks"
-          onPick={props.onPickOption}
-        />
-      )}
+      <ThreadOptionsBlock
+        messages={props.messages}
+        options={props.options}
+        onPickOption={props.onPickOption}
+      />
+      {props.runError && <ThreadRunErrorRow message={props.runError} />}
       {visibleStatusText && <ThreadWorkingRow statusText={visibleStatusText} />}
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}

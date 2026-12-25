@@ -17,6 +17,10 @@ import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
 import { useHandlerRef } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
+  activeThreadStatus,
+  resolveVisibleStatusText,
+} from "../store/optimisticFeedback.ts";
+import {
   collectPageComments,
   filterPageComments,
   type PageCommentEntry,
@@ -29,19 +33,35 @@ import {
   SurfaceHeader,
 } from "./OverlaySurface.tsx";
 
+function RowSnippet(props: {
+  readonly activeStatus?: string;
+  readonly snippet: string;
+  readonly query: string;
+}): ReactElement {
+  return (
+    <>
+      {props.activeStatus && (
+        <>
+          <span className="working">{props.activeStatus}</span>
+          {" · "}
+        </>
+      )}
+      <HighlightedText text={props.snippet} query={props.query} />
+    </>
+  );
+}
+
 function CommentDrawerRow(props: {
   readonly entry: PageCommentEntry;
+  readonly activeStatus?: string;
   readonly query: string;
   readonly selected: boolean;
   readonly active: boolean;
   readonly onSelect: () => void;
   readonly onFocusRow: () => void;
 }): ReactElement {
-  const { entry, selected, active } = props;
+  const { entry, activeStatus, selected, active } = props;
   const isGeneral = entry.anchorKind === "page";
-  const highlight = (text: string): ReactElement => (
-    <HighlightedText text={text} query={props.query} />
-  );
   const unreadDot = entry.isUnread && (
     <span className="cd-unread-dot ov-fixed" aria-label="Unread reply" />
   );
@@ -77,7 +97,11 @@ function CommentDrawerRow(props: {
         {isGeneral ? (
           <span className="cd-general-body ov-split ov-fill ov-gap-8">
             <span className="cd-general-text ov-clamp ov-fill ov-fg-2">
-              {highlight(entry.snippet)}
+              <RowSnippet
+                activeStatus={activeStatus}
+                snippet={entry.snippet}
+                query={props.query}
+              />
             </span>
             {unreadDot}
           </span>
@@ -85,12 +109,16 @@ function CommentDrawerRow(props: {
           <span className="ov-col ov-fill ov-gap-2">
             <span className="ov-split ov-min0 ov-gap-8">
               <span className="cd-label ov-truncate ov-fill ov-fg">
-                {highlight(entry.label)}
+                <HighlightedText text={entry.label} query={props.query} />
               </span>
               {unreadDot}
             </span>
             <span className="cd-snippet ov-clamp ov-fg-2">
-              {highlight(entry.snippet)}
+              <RowSnippet
+                activeStatus={activeStatus}
+                snippet={entry.snippet}
+                query={props.query}
+              />
             </span>
           </span>
         )}
@@ -101,6 +129,7 @@ function CommentDrawerRow(props: {
 
 function CommentsDrawerList(props: {
   readonly entries: readonly PageCommentEntry[];
+  readonly activeStatuses: ReadonlyMap<string, string>;
   readonly query: string;
   readonly sectioned: boolean;
   readonly clampedIndex: number;
@@ -114,6 +143,7 @@ function CommentsDrawerList(props: {
     <CommentDrawerRow
       key={entry.id}
       entry={entry}
+      activeStatus={props.activeStatuses.get(entry.id)}
       query={props.query}
       selected={idx === props.clampedIndex}
       active={props.activeId === entry.id}
@@ -279,7 +309,22 @@ export function CommentsDrawer(props: {
   const query = rawQuery.trim();
   const isGroup = Boolean(props.filterIds?.length);
 
+  const { feedback } = state;
   const baseEntries = useDrawerEntries(props.filterIds);
+  const activeStatuses = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const thread of feedback.threads) {
+      if (thread.resolved) continue;
+      const raw = activeThreadStatus(
+        { kind: "thread", thread },
+        feedback.status,
+        { artifactId: feedback.artifactId, runs: feedback.runs },
+      );
+      const visible = resolveVisibleStatusText(thread.messages, raw);
+      if (visible && visible !== "Sent to agent") map.set(thread.id, visible);
+    }
+    return map;
+  }, [feedback]);
   const entries = useMemo(
     () => (query ? filterPageComments(baseEntries, query) : baseEntries),
     [baseEntries, query],
@@ -398,6 +443,7 @@ export function CommentsDrawer(props: {
       ) : (
         <CommentsDrawerList
           entries={entries}
+          activeStatuses={activeStatuses}
           query={query}
           sectioned={!isGroup && !query}
           clampedIndex={clampedIndex}

@@ -252,7 +252,12 @@ function ShelfRow(props: {
           data-tone={item.tone}
           aria-hidden="true"
         />
-        <span className="tec-shelf-title ov-truncate ov-fg">{item.text}</span>
+        <span
+          className="tec-shelf-title ov-truncate ov-fg"
+          title={item.shortText ? item.text : undefined}
+        >
+          {item.shortText ?? item.text}
+        </span>
       </div>
       <div className="tec-actions ov-inline ov-fixed">
         <StatusActionButtons item={item} actions={props.actions} />

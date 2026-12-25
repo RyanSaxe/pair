@@ -5,6 +5,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
+import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
@@ -68,10 +69,28 @@ const summarizeThread = (
   fallback: string,
 ): string => summarizeLine(title || messages[0]?.markdown || "", fallback);
 
-const NO_SOURCE = { sourceLabel: null, sourceHref: null };
+const NO_SOURCE = { sourceLabel: null, sourceHref: null, contextHref: null };
+
+function resolveRemoteSource(remote: RemoteEnrichedThread) {
+  const { targetTitle, anchorLabel, anchorHref, href } = remote;
+  const contextHref =
+    anchorHref && isSafeLinkHref(anchorHref) ? anchorHref : null;
+  if (href.startsWith("/?inbox=1")) {
+    return {
+      sourceLabel: anchorLabel || (contextHref ? targetTitle : null),
+      sourceHref: null,
+      contextHref,
+    };
+  }
+  return {
+    sourceLabel: anchorLabel || targetTitle,
+    sourceHref: href,
+    contextHref,
+  };
+}
 
 function describeRemoteThread(remote: RemoteEnrichedThread) {
-  const { targetTitle, anchorLabel, anchorQuote, href } = remote;
+  const { targetTitle, anchorLabel, anchorQuote } = remote;
   return {
     targetTitle,
     namespace: remote.namespace,
@@ -83,9 +102,7 @@ function describeRemoteThread(remote: RemoteEnrichedThread) {
     title: summarizeThread(remote, anchorQuote || anchorLabel || targetTitle),
     anchorRoute: remote.anchorRoute || null,
     anchorQuote: anchorQuote || null,
-    ...(href.startsWith("/?inbox=1")
-      ? NO_SOURCE
-      : { sourceLabel: anchorLabel || targetTitle, sourceHref: href }),
+    ...resolveRemoteSource(remote),
   };
 }
 
@@ -124,6 +141,7 @@ function describeLocalThread(local: Thread, input: DeriveWorkbenchInput) {
       ? {
           sourceLabel: targetTitle,
           sourceHref: `${buildArtifactRouteUrl(artifactId, anchorRoute)}#thread=${encodeURIComponent(local.id)}`,
+          contextHref: null,
         }
       : NO_SOURCE),
   };
@@ -299,6 +317,8 @@ function searchFields(item: WorkbenchItem): readonly (string | null)[] {
       return [item.note.text, item.anchorQuote];
     case "page":
       return [item.snippet, item.targetId];
+    default:
+      return [];
   }
 }
 

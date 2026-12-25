@@ -483,7 +483,11 @@ const TRANSITIONS: {
   ) => Partial<WorkbenchState> | null;
 } = {
   patch: (_state, { partial }) => partial,
-  set_view: (_state, { view }) => ({ view, openFilterMenu: null }),
+  set_view: (state, { view }) => ({
+    view,
+    openFilterMenu: null,
+    ...(view === state.view ? {} : { selectedKey: null }),
+  }),
   set_query: (state, { query, caret }) => ({
     query,
     caret,
@@ -603,7 +607,15 @@ export function createWorkbenchStore(): WorkbenchStore {
     },
     syncOpenSession: (opts): void => {
       if (opts.openKey && state.openKey === opts.openKey) return;
-      state = createInitialWorkbenchState(opts);
+      const next = createInitialWorkbenchState(opts);
+      state = {
+        ...next,
+        drafts: { ...state.drafts, ...next.drafts },
+        draftAttachments: {
+          ...state.draftAttachments,
+          ...next.draftAttachments,
+        },
+      };
     },
     clearSession: (): void => {
       state = { ...state, openKey: null };

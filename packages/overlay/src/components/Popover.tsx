@@ -11,6 +11,7 @@ import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   popoverMeta,
   isTargetAnchorHidden,
+  readTopConsoleClearance,
   resolveTargetLineRects,
   resolveLockedPopoverLayout,
   type LockedDesktopLayout,
@@ -22,6 +23,7 @@ import {
   type PopoverSurface,
 } from "../store/overlayStore.ts";
 import {
+  activeThreadError,
   activeThreadStatus,
   isWakeDeliveryFailed,
 } from "../store/optimisticFeedback.ts";
@@ -116,11 +118,15 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
     theme: state.theme,
     currentRoute: ctx.currentRoute,
     errorMessage: state.popoverError,
-    offlineAskNotice: needsOfflineAskNotice(target, config.liveness),
+    offlineAskNotice: needsOfflineAskNotice(target, state.liveness),
     submitting:
       commands.isSubmitting() ||
       Boolean(thread?.id.startsWith(OPTIMISTIC_ID_PREFIX)),
     statusText: activeThreadStatus(target, state.feedback.status, {
+      artifactId: config.artifactId,
+      runs: state.feedback.runs,
+    }),
+    runError: activeThreadError(target, state.feedback.status, {
       artifactId: config.artifactId,
       runs: state.feedback.runs,
     }),
@@ -359,7 +365,9 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
             aria-hidden="true"
           />
         )}
-        <q>{formatAnchorLabel(p.meta.anchor, true)}</q>
+        <q>
+          {p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true)}
+        </q>
       </span>
       {p.thread?.resolved && (
         <span className="pop-resolved-badge ov-inline ov-fixed ov-nowrap">
@@ -447,6 +455,7 @@ function ThreadConversation(props: {
       options={thread.resolved ? undefined : thread.options}
       acknowledgedMessageId={thread.acknowledgedMessageId}
       statusText={p.statusText}
+      runError={p.runError}
       highlightQuery={p.popover.highlightQuery}
       apiBase={p.apiBase}
       theme={p.theme}
@@ -503,9 +512,12 @@ function resolveSheetClear(
   dockFolded: boolean,
 ): { topClear: number; bottomClear: number } {
   const side = edgeOfSlot(dockSlot);
-  if (side === "top") return { topClear: 58, bottomClear: 0 };
-  if (side !== "bottom") return { topClear: 0, bottomClear: 0 };
-  return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
+  const statusTop = Math.max(0, readTopConsoleClearance() - 12);
+  if (side === "top") {
+    return { topClear: Math.max(58, statusTop), bottomClear: 0 };
+  }
+  if (side !== "bottom") return { topClear: statusTop, bottomClear: 0 };
+  return { topClear: statusTop, bottomClear: dockFolded ? 56 : 64 };
 }
 
 function NewTargetBoxes({ p }: { p: PopoverModel }): ReactElement | null {

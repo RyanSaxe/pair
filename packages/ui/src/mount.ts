@@ -171,11 +171,17 @@ export async function mountTsxModule(
     }
     const viewProps =
       options.data === undefined ? null : { data: options.data };
-    const onCommitted = options.onCommitted
-      ? (): void => {
-          options.onCommitted?.(root);
-        }
-      : undefined;
+    const clearLoading = (): void => {
+      rootEl.removeAttribute("data-tsx-loading");
+    };
+    const onCommitted = (): void => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(clearLoading);
+      } else {
+        clearLoading();
+      }
+      options.onCommitted?.(root);
+    };
     root.render(
       createElement(
         TsxErrorBoundary,
@@ -185,6 +191,7 @@ export async function mountTsxModule(
     );
     return root;
   } catch (err) {
+    rootEl.removeAttribute("data-tsx-loading");
     rootEl.replaceChildren(buildTsxErrorCallout(err, options));
     options.onCommitted?.(null);
     return null;

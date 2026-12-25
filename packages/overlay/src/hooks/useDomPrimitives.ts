@@ -184,10 +184,11 @@ function measureShrinkingTextarea(
   const savedScroll = el.scrollTop;
   const parent = el.parentElement;
   const savedParent = parent ? parent.scrollTop : 0;
-  el.style.height = "auto";
+  // Probe at the line-count floor instead of "auto" to prevent WebKit collapse jitter on backspace.
+  el.style.height = `${Math.min(cap, minForLines)}px`;
   const next = Math.min(cap, Math.max(minForLines, el.scrollHeight));
   el.style.height = `${next}px`;
-  el.scrollTop = savedScroll;
+  if (el.scrollTop !== savedScroll) el.scrollTop = savedScroll;
   if (parent && parent.scrollTop !== savedParent) {
     parent.scrollTop = savedParent;
   }

@@ -126,15 +126,21 @@ interface SurfacePresence {
 const OPEN_PRESENCE: SurfacePresence = { closing: false, onExited: () => {} };
 const SurfacePresenceContext = createContext<SurfacePresence>(OPEN_PRESENCE);
 
+export const useSurfacePresence = (): SurfacePresence =>
+  useContext(SurfacePresenceContext);
+
 type SurfaceKind = OverlaySurfaceState["kind"];
 const EXIT_ANIMATED_SURFACES = new Set<SurfaceKind>([
   "sheet",
   "send",
   "outline",
+  "compare",
   "comments",
   "settings",
   "host-modal",
   "popover",
+  "stage",
+  "lightbox",
 ]);
 
 function SurfaceLayerSlot(props: {

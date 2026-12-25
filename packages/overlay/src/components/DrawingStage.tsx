@@ -51,6 +51,8 @@ import {
   StageToolbar,
 } from "../drawing/StageToolbar.tsx";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { useBlurOnClose, usePresencePhase } from "../hooks/surfaceMotion.ts";
+import { useSurfacePresence } from "./OverlaySurface.tsx";
 import type { StageEdit, StageMode } from "../store/overlayStore.ts";
 
 interface DrawingStageProps {
@@ -61,6 +63,32 @@ interface DrawingStageProps {
   theme?: PageTheme;
   onEdit: (edit: StageEdit) => void;
   onAttach: (scene: ExcalidrawScene) => void;
+}
+
+const STAGE_RESTORE_SELECTOR =
+  '.popover [aria-label="Draw"], [data-act="send"]';
+
+function useStagePresence(
+  dialogRef: { current: HTMLDialogElement | null },
+  scrimRef: { current: HTMLDivElement | null },
+) {
+  const { closing, onExited } = useSurfacePresence();
+  usePresencePhase({
+    targets: [dialogRef, scrimRef],
+    present: true,
+    closing,
+    onExited,
+  });
+  useBlurOnClose(closing, dialogRef);
+  useModalFocus(
+    dialogRef,
+    closing
+      ? { autoFocus: false, lockScroll: false }
+      : { autoFocus: true, restoreSelector: STAGE_RESTORE_SELECTOR },
+  );
+  return closing
+    ? { "data-closing": "true", "aria-hidden": true, inert: true }
+    : {};
 }
 
 const defaultTool = (mode: StageMode | undefined): DrawTool =>
@@ -78,14 +106,12 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   const [history, setHistory] = useState<SceneHistory>(EMPTY_SCENE_HISTORY);
   const [interaction, setInteraction] = useState<StageInteraction>(IDLE);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const manuallyResizedRef = useRef(false);
   const skipBlurCommitRef = useRef(false);
   const scrimDownRef = useRef<{ x: number; y: number } | null>(null);
-  useModalFocus(dialogRef, {
-    autoFocus: true,
-    restoreSelector: '.popover [aria-label="Draw"], [data-act="send"]',
-  });
+  const presenceAttrs = useStagePresence(dialogRef, scrimRef);
 
   const showRegionFallback =
     stageMode === "diagram" && availableModes.includes("region");
@@ -294,8 +320,10 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
 
   return (
     <div
+      ref={scrimRef}
       className="stage-scrim"
       data-stage-active="true"
+      {...presenceAttrs}
       role="presentation"
       onPointerDown={(e) => {
         scrimDownRef.current =

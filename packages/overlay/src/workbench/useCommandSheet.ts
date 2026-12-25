@@ -84,7 +84,10 @@ export interface CommandSheetProps {
   readonly onJumpNotification: (item: NotificationItem) => void;
   readonly onClose: () => void;
   readonly onSelectNote: (noteId: string) => void;
-  readonly onSelectThread: (threadId: string) => void;
+  readonly onSelectThread: (
+    threadId: string,
+    draft?: { readonly text: string; readonly attachments: Attachment[] },
+  ) => void;
   readonly undoDelete?: { noteNumber: number; undo: () => void };
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;

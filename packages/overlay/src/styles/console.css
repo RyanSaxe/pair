@@ -43,7 +43,7 @@
   --tec-r-bottom: 14px;
   position: relative;
   pointer-events: auto;
-  width: min(380px, 100%);
+  width: min(420px, 100%);
   max-width: 100%;
   font: 500 13px/1.35 var(--sans);
   background: var(--ink);
@@ -563,6 +563,11 @@
   color: var(--warn-fg);
   font: 600 11.5px/1 var(--sans);
   transition: var(--ov-tint-120);
+}
+.ov-root[data-vv-coarse="true"] .tec-ping-btn {
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
 }
 @media (hover: hover) {
   .tec-ping-btn:hover:not(:disabled) {

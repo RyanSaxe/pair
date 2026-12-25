@@ -329,6 +329,36 @@ function mergeSeen(
   };
 }
 
+function resolveCurrentPageId(entry: ArtifactIndexEntry): string | null {
+  const pages = entry.pages ?? [];
+  if (pages.length === 0 || typeof window === "undefined") return null;
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const matched = pages.find((page) => {
+    try {
+      const url = new URL(page.href, window.location.origin);
+      return (url.pathname.replace(/\/+$/, "") || "/") === path;
+    } catch {
+      return false;
+    }
+  });
+  return matched?.id ?? null;
+}
+
+function readViewedRevision(fallback: number): number {
+  const safeFallback = Math.max(1, fallback);
+  if (typeof window === "undefined") return safeFallback;
+  const raw = new URLSearchParams(window.location.search).get("rev");
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : safeFallback;
+}
+
+function commitHubSeenMap(next: Record<string, HubSeenRecord>): void {
+  writeStorageJson("local", HUB_SEEN_STORAGE_KEY, next);
+  cachedRaw = readStorageString("local", HUB_SEEN_STORAGE_KEY);
+  cachedMap = next;
+  window.dispatchEvent(new CustomEvent(HUB_SEEN_CHANGED_EVENT));
+}
+
 export function markAllHubsSeen(entries: readonly ArtifactIndexEntry[]): void {
   if (typeof window === "undefined") return;
   const next: Record<string, HubSeenRecord> = { ...getHubSeenSnapshot() };
@@ -339,15 +369,44 @@ export function markAllHubsSeen(entries: readonly ArtifactIndexEntry[]): void {
     next[entry.artifactId] = merged;
     changed = true;
   }
-  if (!changed) return;
-  writeStorageJson("local", HUB_SEEN_STORAGE_KEY, next);
-  cachedRaw = readStorageString("local", HUB_SEEN_STORAGE_KEY);
-  cachedMap = next;
-  window.dispatchEvent(new CustomEvent(HUB_SEEN_CHANGED_EVENT));
+  if (changed) commitHubSeenMap(next);
 }
 
-export const recordHubSeen = (entry: ArtifactIndexEntry): void =>
-  markAllHubsSeen([entry]);
+function nextHubSeenRecord(
+  prev: HubSeenRecord,
+  entry: ArtifactIndexEntry,
+  pageId?: string,
+): HubSeenRecord | null {
+  const pages = entry.pages ?? [];
+  if (pages.length === 0) {
+    const viewedRev = readViewedRevision(entry.revision);
+    return prev.revision >= viewedRev
+      ? null
+      : { revision: viewedRev, pages: prev.pages };
+  }
+  const activeId = pageId ?? resolveCurrentPageId(entry);
+  const activePage = activeId ? pages.find((p) => p.id === activeId) : null;
+  if (!activePage) return null;
+  const viewedRev = readViewedRevision(latestRevision(activePage));
+  if ((prev.pages[activePage.id] ?? 0) >= viewedRev) return null;
+  return {
+    revision: Math.max(prev.revision, 1),
+    pages: { ...prev.pages, [activePage.id]: viewedRev },
+  };
+}
+
+/** Records only the currently viewed page/revision (never bulk-marking sibling pages). */
+export function recordHubSeen(
+  entry: ArtifactIndexEntry,
+  pageId?: string,
+): void {
+  if (typeof window === "undefined") return;
+  const snapshot = getHubSeenSnapshot();
+  const prev = snapshot[entry.artifactId] ?? { revision: 0, pages: {} };
+  const nextRecord = nextHubSeenRecord(prev, entry, pageId);
+  if (!nextRecord) return;
+  commitHubSeenMap({ ...snapshot, [entry.artifactId]: nextRecord });
+}
 
 const NOTHING_UNSEEN: HubUnseenDelta = {
   unseenPageIds: new Set(),
@@ -355,26 +414,54 @@ const NOTHING_UNSEEN: HubUnseenDelta = {
   deltaLabel: null,
 };
 
+function isHubPageUnseen(
+  page: ArtifactIndexPageSummary,
+  seen: HubSeenRecord | undefined,
+): boolean {
+  const seenRev = seen?.pages[page.id] ?? 0;
+  if (page.unseen !== undefined) {
+    return page.unseen && seenRev < latestRevision(page);
+  }
+  return latestRevision(page) > seenRev;
+}
+
+function computePagesDelta(
+  entry: ArtifactIndexEntry,
+  seen: HubSeenRecord | undefined,
+  isCurrent: boolean,
+): HubUnseenDelta {
+  const activeId = isCurrent ? resolveCurrentPageId(entry) : null;
+  const unseenPageIds = new Set(
+    (entry.pages ?? [])
+      .filter((page) => page.id !== activeId && isHubPageUnseen(page, seen))
+      .map((page) => page.id),
+  );
+  const count = unseenPageIds.size;
+  if (count === 0) return NOTHING_UNSEEN;
+  return {
+    unseenPageIds,
+    deltaCount: count,
+    deltaLabel: count === 1 ? "1 new page" : `${count} new pages`,
+  };
+}
+
 export function computeHubUnseenDelta(
   entry: ArtifactIndexEntry,
   seenMap: HubSeenMap,
   currentArtifactId: string,
 ): HubUnseenDelta {
   const { artifactId, revision, pages = [] } = entry;
-  const isArchived = resolveHubLiveness(entry) === "archived";
-  if (artifactId === currentArtifactId || isArchived) return NOTHING_UNSEEN;
-  // A hub never opened here counts only what changed after its first revision.
+  if (resolveHubLiveness(entry) === "archived") return NOTHING_UNSEEN;
   const seen = seenMap[artifactId];
-  const isUnseen = (page: ArtifactIndexPageSummary): boolean =>
-    latestRevision(page) > (seen ? (seen.pages[page.id] ?? 0) : 1);
-  const unseenPageIds = new Set(pages.filter(isUnseen).map((page) => page.id));
-  const count = unseenPageIds.size;
-  if (count > 0) {
-    const deltaLabel = count === 1 ? "1 new page" : `${count} new pages`;
-    return { unseenPageIds, deltaCount: count, deltaLabel };
-  }
-  return pages.length === 0 && revision > (seen?.revision ?? 1)
-    ? { unseenPageIds, deltaCount: 1, deltaLabel: `Updated v${revision}` }
+  const isCurrent = artifactId === currentArtifactId;
+  if (pages.length > 0) return computePagesDelta(entry, seen, isCurrent);
+  if (isCurrent) return NOTHING_UNSEEN;
+  return revision > (seen?.revision ?? 1)
+    ? {
+        unseenPageIds: new Set(),
+        deltaCount: 1,
+        deltaLabel: `Updated v${revision}`,
+      }
     : NOTHING_UNSEEN;
 }
 

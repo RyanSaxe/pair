@@ -37,6 +37,8 @@ import {
 import { useWorkbenchContext } from "./useCommandSheet.ts";
 import {
   ListRow,
+  PaneBackButton,
+  PaneCloseButton,
   RowList,
   UndoToast,
   SolidOpenButton,
@@ -405,6 +407,7 @@ function HubBar({ item }: HubProps): ReactElement {
   const ActionIcon = isArchived ? RotateCcw : Archive;
   return (
     <div className="cw-pane-bar ov-split ov-fixed ov-min0">
+      <PaneBackButton />
       <HubStatus item={item} isCurrent={isCurrent} />
       <p className="cw-meta ov-truncate ov-fill ov-fg-3">
         {[
@@ -415,23 +418,26 @@ function HubBar({ item }: HubProps): ReactElement {
           .filter(Boolean)
           .join(" · ")}
       </p>
-      {(!isCurrent || isArchived) && (
-        <div className="cw-open ov-inline ov-fixed ov-gap-4">
-          <button
-            type="button"
-            className="icon-btn"
-            disabled={model.hubs.busyId === item.artifactId}
-            aria-label={label}
-            data-tip={label}
-            onClick={() => handlers.archiveHub(item, !isArchived)}
-          >
-            <ActionIcon size={14} aria-hidden="true" />
-          </button>
-          {!isCurrent && (
-            <SolidOpenButton onOpen={() => handlers.openHub(item)} />
-          )}
-        </div>
-      )}
+      <div className="cw-open ov-inline ov-fixed ov-gap-4">
+        {(!isCurrent || isArchived) && (
+          <>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={model.hubs.busyId === item.artifactId}
+              aria-label={label}
+              data-tip={label}
+              onClick={() => handlers.archiveHub(item, !isArchived)}
+            >
+              <ActionIcon size={14} aria-hidden="true" />
+            </button>
+            {!isCurrent && (
+              <SolidOpenButton onOpen={() => handlers.openHub(item)} />
+            )}
+          </>
+        )}
+        <PaneCloseButton />
+      </div>
     </div>
   );
 }
@@ -490,6 +496,7 @@ function HubArticle({ item }: HubProps): ReactElement {
 
 export function WorkbenchHubPane(props: {
   readonly paneRef: RefObject<HTMLElement | null>;
+  readonly narrowHidden?: boolean;
 }): ReactElement {
   const { model, handlers } = useWorkbenchContext();
   const item = model.hubs.selectedHub;
@@ -500,6 +507,8 @@ export function WorkbenchHubPane(props: {
       className="cw-pane ov-col ov-min0"
       tabIndex={-1}
       aria-label={item ? `Hub details for ${item.title}` : "Hub details"}
+      aria-hidden={props.narrowHidden ? "true" : undefined}
+      inert={props.narrowHidden || undefined}
     >
       {item && <HubBar item={item} />}
       <div

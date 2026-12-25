@@ -369,6 +369,10 @@
     min-height: 22px;
   }
 }
+.ov-root[data-vv-short="true"] .popover[data-has-thread="true"] .composer-wrap {
+  max-height: min(46%, 96px);
+  padding-block: 4px;
+}
 .ov-root[data-vv-short="true"] .composer {
   margin-top: 4px;
 }
@@ -391,52 +395,60 @@
 .ov-root[data-vv-kb="true"] .cw-reply .composer-bar {
   padding: 3px 6px;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply .composer {
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  .composer {
   margin-top: 0;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf)) {
   flex-direction: row;
   align-items: flex-end;
   border-radius: 12px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-scroll {
   min-width: 0;
-  min-height: 40px;
-  max-height: 44px;
+  min-height: 36px;
+  max-height: 40px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   textarea {
-  min-height: 40px;
-  max-height: 44px;
-  padding: 9px 10px;
+  min-height: 36px;
+  max-height: 40px;
+  padding: 7px 10px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-footer {
   border-top: 0;
   background: transparent;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar {
   padding: 2px 3px 2px 2px;
   gap: 2px;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"]
-  .cw-reply
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar
   .grow {
   display: none;
+}
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .popover[data-has-thread="true"]
+  .check {
+  height: 22px;
+  margin-top: 2px;
 }
 .composer .hm-textarea {
   min-height: 84px;
@@ -502,10 +514,25 @@
   box-shadow: var(--shadow-pop);
   text-align: left;
   font-weight: 400;
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+  transition:
+    opacity 180ms ease,
+    transform 180ms var(--ease),
+    display 180ms allow-discrete,
+    overlay 180ms allow-discrete;
 }
 .reaction-picker:popover-open {
   display: flex;
   flex-direction: column;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+@starting-style {
+  .reaction-picker:popover-open {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
 }
 .reaction-picker fieldset {
   min-width: 0;

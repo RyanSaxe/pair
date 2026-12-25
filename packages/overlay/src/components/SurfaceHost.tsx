@@ -170,7 +170,16 @@ function SheetHost(props: {
       }}
       onClose={actions.closeSurface}
       onSelectNote={(id) => actions.openItem("note", id)}
-      onSelectThread={(id) => actions.openItem("thread", id)}
+      onSelectThread={(id, draft) => {
+        if (draft) {
+          ctx.store.dispatch({
+            type: "set_popover_draft",
+            key: id,
+            draft: { text: draft.text, attachments: [...draft.attachments] },
+          });
+        }
+        actions.openItem("thread", id);
+      }}
       undoDelete={
         undoDelete
           ? {

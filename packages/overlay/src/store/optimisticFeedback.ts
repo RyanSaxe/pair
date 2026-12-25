@@ -258,6 +258,76 @@ interface StatusContext {
   readonly runs?: FeedbackState["runs"];
 }
 
+function findThreadRun(
+  runs: FeedbackState["runs"],
+  threadId: string,
+): NonNullable<FeedbackState["runs"]>[string] | undefined {
+  if (!runs) return undefined;
+  const direct = runs[`thread:${threadId}`];
+  if (direct) return direct;
+  const suffix = `:${threadId}`;
+  return Object.values(runs).find(
+    (run) => run.runId.startsWith("thread:") && run.runId.endsWith(suffix),
+  );
+}
+
+function isErrorSupersededByMessage(
+  thread: Thread,
+  errorUpdatedAt: string | undefined,
+): boolean {
+  const lastMsg = thread.messages.at(-1);
+  if (!lastMsg || !errorUpdatedAt) return false;
+  const msgMs = Date.parse(lastMsg.createdAt);
+  const errMs = Date.parse(errorUpdatedAt);
+  return Number.isFinite(msgMs) && Number.isFinite(errMs) && msgMs > errMs;
+}
+
+function readErrorSource(
+  threadId: string,
+  status: FeedbackState["status"] | undefined,
+  runs: FeedbackState["runs"],
+): { readonly updatedAt: string; readonly text: string } | null {
+  const run = findThreadRun(runs, threadId);
+  if (run?.state === "error") {
+    return {
+      updatedAt: run.updatedAt,
+      text: run.steps.at(-1)?.text.trim() ?? "",
+    };
+  }
+  if (status?.targetId === threadId && status.state === "error") {
+    return { updatedAt: status.updatedAt, text: status.text.trim() };
+  }
+  return null;
+}
+
+function resolveThreadError(
+  thread: Thread,
+  status: FeedbackState["status"] | undefined,
+  context: StatusContext | undefined,
+): string | undefined {
+  if (thread.resolved || thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
+    return undefined;
+  }
+  const err = readErrorSource(thread.id, status, context?.runs);
+  if (!err || isErrorSupersededByMessage(thread, err.updatedAt)) {
+    return undefined;
+  }
+  return err.text || "Agent stopped with an error";
+}
+
+export function activeThreadError(
+  target:
+    | { readonly kind: "thread"; readonly thread: Thread }
+    | { readonly kind: "new" | "note" }
+    | null,
+  status?: FeedbackState["status"],
+  context?: StatusContext,
+): string | undefined {
+  return target?.kind === "thread"
+    ? resolveThreadError(target.thread, status, context)
+    : undefined;
+}
+
 export function activeThreadStatus(
   target:
     | { readonly kind: "thread"; readonly thread: Thread }
@@ -271,6 +341,16 @@ export function activeThreadStatus(
     : undefined;
 }
 
+function hasActiveThreadError(
+  thread: Thread,
+  context: StatusContext | undefined,
+): boolean {
+  const run = findThreadRun(context?.runs, thread.id);
+  return (
+    run?.state === "error" && !isErrorSupersededByMessage(thread, run.updatedAt)
+  );
+}
+
 function resolveThreadStatus(
   thread: Thread,
   status: StatusSource | undefined,
@@ -278,7 +358,9 @@ function resolveThreadStatus(
 ): string | undefined {
   if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return "Sending…";
   const lastMsg = thread.messages.at(-1);
-  if (isWakeDeliveryFailed(lastMsg)) return undefined;
+  if (isWakeDeliveryFailed(lastMsg) || hasActiveThreadError(thread, context)) {
+    return undefined;
+  }
   const author = lastMsg?.author;
   const deliveryState = lastMsg?.delivery?.state;
   if (lastMsg?.id.startsWith(OPTIMISTIC_ID_PREFIX)) {

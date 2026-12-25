@@ -15,8 +15,9 @@
 }
 .ov-root[data-vv-narrow="true"] {
   --cw-pane-bg: var(--card);
-  --cw-pane-bar-pad: 6px 12px 6px var(--ov-pane-px);
-  --cw-pane-bar-gap: 8px;
+  --cw-pane-bar-min-h: 44px;
+  --cw-pane-bar-pad: 4px 10px;
+  --cw-pane-bar-gap: 6px;
   --cw-scroll-pad: 14px var(--ov-pane-px) 20px;
 }
 .ov-root[data-vv-kb="true"] {
@@ -87,6 +88,7 @@
 }
 .cw-scroll {
   padding: var(--cw-scroll-pad, 18px var(--ov-pane-px));
+  overflow-anchor: auto;
 }
 .cw-pane-empty {
   font: 400 13px/20px var(--sans);
@@ -149,9 +151,9 @@
   font: 400 13px/1.5 var(--sans);
 }
 .cw-thread .cw-msg {
-  padding: 10px 12px;
-  margin: 0 -12px;
-  border-radius: 8px;
+  padding: 10px var(--ov-pane-px);
+  margin: 0 calc(var(--ov-pane-px) * -1);
+  border-radius: 0;
 }
 .cw-msg.is-you {
   background: var(--wash);
@@ -246,9 +248,7 @@
   padding: 8px 14px;
 }
 .ov-root[data-vv-short="true"] .cw-pane {
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
+  overflow: hidden;
 }
 .ov-root[data-vv-short="true"] .cw-reply {
   padding: 6px 10px 6px 12px;
@@ -263,23 +263,32 @@
   min-height: 36px;
 }
 .ov-root[data-vv-narrow="true"] .cw-pane {
+  grid-area: 1 / 1;
+  z-index: 2;
   border: 0;
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 200ms var(--ease),
+    opacity 200ms ease,
+    visibility 0s linear 0s;
+}
+.ov-root[data-vv-narrow="true"] .cw[data-view="list"] .cw-pane {
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    transform 200ms var(--ease),
+    opacity 200ms ease,
+    visibility 0s linear 200ms;
 }
 .ov-root[data-vv-narrow="true"] .cw-reply {
   padding: 8px 12px calc(8px + var(--ov-safe-b));
 }
 .ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
   padding-bottom: max(10px, env(safe-area-inset-bottom));
-}
-.ov-root[data-vv-narrow="true"] .cw[data-view="list"] .cw-pane,
-.ov-root[data-vv-narrow="true"]
-  .cw[data-view="detail"]
-  :is(.cw-list, .cw-q, .cw-hd-ic) {
-  display: none;
-}
-.ov-root[data-vv-narrow="true"] .cw[data-view="detail"] .cw-pane {
-  grid-area: 2 / 1;
-  animation: none;
 }
 .ov-root[data-vv-kb="true"] .cw-reply,
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .sheet.cw .cw-reply {
@@ -290,9 +299,6 @@
   min-height: 36px;
   max-height: min(96px, max(36px, calc(var(--vv-h, 100dvh) - 216px)));
   padding-block: 6px;
-}
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-pane {
-  overflow: hidden;
 }
 .ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-open .icon-btn {
   width: 28px;

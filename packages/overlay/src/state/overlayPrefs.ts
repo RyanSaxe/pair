@@ -210,7 +210,7 @@ function commitPrefs(
   currentPrefs = next;
   listeners.emit();
   if (typeof fetch === "function") {
-    void fetch(`${activeHubBase}/api/config`, {
+    void fetch(`${activeHubBase}/__pair/api/config`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
@@ -240,7 +240,7 @@ export function initOverlayPrefs(options: {
     return;
   }
   if (typeof fetch !== "function") return;
-  void fetch(`${activeHubBase}/api/config`, {
+  void fetch(`${activeHubBase}/__pair/api/config`, {
     headers: { Accept: "application/json" },
   })
     .then((res) => (res.ok ? res.json() : null))

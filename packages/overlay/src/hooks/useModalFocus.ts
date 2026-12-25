@@ -22,6 +22,10 @@ const TOUCH_TAP_SLOP_PX = 8;
 
 let rootOverflowLockCount = 0;
 let savedRootOverflow = "";
+let savedBodyOverflow = "";
+let savedHostScrollX = 0;
+let savedHostScrollY = 0;
+let hostScrollGuard: (() => void) | null = null;
 
 function activeOverlayElement(container: HTMLElement): HTMLElement | null {
   const root = container.getRootNode();
@@ -81,10 +85,27 @@ function canConsumeScrollInContainer(
 
 function acquireRootOverflowLock(): () => void {
   const docEl = document.documentElement;
+  const bodyEl = document.body;
   if (rootOverflowLockCount === 0) {
-    if (readClassicScrollbarWidth(docEl) > 1) return (): void => undefined;
-    savedRootOverflow = docEl.style.overflow;
-    docEl.style.overflow = "hidden";
+    savedHostScrollX = window.scrollX;
+    savedHostScrollY = window.scrollY;
+    if (readClassicScrollbarWidth(docEl) <= 1) {
+      savedRootOverflow = docEl.style.overflow;
+      savedBodyOverflow = bodyEl.style.overflow;
+      docEl.style.overflow = "hidden";
+      bodyEl.style.overflow = "hidden";
+    }
+    const onHostScroll = (): void => {
+      if (
+        window.scrollY !== savedHostScrollY ||
+        window.scrollX !== savedHostScrollX
+      ) {
+        window.scrollTo(savedHostScrollX, savedHostScrollY);
+      }
+    };
+    window.addEventListener("scroll", onHostScroll, { passive: true });
+    hostScrollGuard = (): void =>
+      window.removeEventListener("scroll", onHostScroll);
   }
   rootOverflowLockCount += 1;
   let released = false;
@@ -92,8 +113,31 @@ function acquireRootOverflowLock(): () => void {
     if (released) return;
     released = true;
     rootOverflowLockCount = Math.max(0, rootOverflowLockCount - 1);
-    if (rootOverflowLockCount === 0) docEl.style.overflow = savedRootOverflow;
+    if (rootOverflowLockCount === 0) {
+      if (readClassicScrollbarWidth(docEl) <= 1) {
+        docEl.style.overflow = savedRootOverflow;
+        bodyEl.style.overflow = savedBodyOverflow;
+      }
+      hostScrollGuard?.();
+      hostScrollGuard = null;
+    }
   };
+}
+
+function hasScrollableAncestorInContainer(
+  path: readonly EventTarget[],
+  container: HTMLElement,
+): boolean {
+  for (const node of path) {
+    if (
+      node instanceof HTMLElement &&
+      (canElementScrollAxis(node, "y", 0) || canElementScrollAxis(node, "x", 0))
+    ) {
+      return true;
+    }
+    if (node === container) break;
+  }
+  return false;
 }
 
 function isInteractiveTouchControl(
@@ -117,6 +161,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     lastX: number;
     lastY: number;
     insideContainer: boolean;
+    inScrollable: boolean;
     interactiveControl: boolean;
   } | null = null;
 
@@ -144,6 +189,8 @@ function attachModalScrollLock(container: HTMLElement): () => void {
       lastX: first.clientX,
       lastY: first.clientY,
       insideContainer,
+      inScrollable:
+        insideContainer && hasScrollableAncestorInContainer(path, container),
       interactiveControl:
         insideContainer && isInteractiveTouchControl(path, container),
     };
@@ -162,12 +209,13 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     const dy = first.clientY - touchStart.lastY;
     touchStart.lastX = first.clientX;
     touchStart.lastY = first.clientY;
-    if (touchStart.interactiveControl) return;
-    if (
-      touchStart.insideContainer &&
-      Math.hypot(first.clientX - touchStart.x, first.clientY - touchStart.y) <
-        TOUCH_TAP_SLOP_PX
-    ) {
+    const dist = Math.hypot(
+      first.clientX - touchStart.x,
+      first.clientY - touchStart.y,
+    );
+    if (touchStart.interactiveControl && dist < TOUCH_TAP_SLOP_PX) return;
+    if (!touchStart.insideContainer || !touchStart.inScrollable) {
+      event.preventDefault();
       return;
     }
     const vertical = Math.abs(dy) >= Math.abs(dx);

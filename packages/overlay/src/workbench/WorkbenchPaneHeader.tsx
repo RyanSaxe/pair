@@ -17,22 +17,27 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronLeft,
   Pin,
   RotateCcw,
   Trash2,
+  X,
 } from "lucide-react";
+import { isSafeLinkHref } from "../lib/markdown.tsx";
+import {
+  VIEWS,
+  type PageVersionEntry,
+  type WorkbenchItem,
+  type WorkbenchPageItem,
+  type WorkbenchThreadItem,
+} from "./workbenchModel.ts";
+
 import {
   useMenuDismiss,
   usePageVersions,
 } from "../hooks/useWorkbenchLifecycle.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { useWorkbenchContext } from "./useCommandSheet.ts";
-import type {
-  PageVersionEntry,
-  WorkbenchItem,
-  WorkbenchPageItem,
-  WorkbenchThreadItem,
-} from "./workbenchModel.ts";
 
 export function ListRow(props: {
   readonly rowRef?: RefObject<HTMLButtonElement | null>;
@@ -411,22 +416,83 @@ function ItemOpenControl({ item }: ItemProps): ReactElement | null {
   );
 }
 
+export function PaneBackButton(): ReactElement {
+  const { props: sheet, model } = useWorkbenchContext();
+  const { state, data, isHubsView } = model;
+  const showsResults = data.isSearching && !isHubsView;
+  return (
+    <button
+      type="button"
+      className="cw-back"
+      onClick={() => sheet.workbenchStore.patch({ mobileView: "list" })}
+    >
+      <ChevronLeft size={16} aria-hidden="true" />
+      <span>{showsResults ? "Results" : VIEWS[state.view].back}</span>
+    </button>
+  );
+}
+
+export function PaneCloseButton(): ReactElement {
+  const { props: sheet } = useWorkbenchContext();
+  return (
+    <button
+      type="button"
+      className="icon-btn ov-close cw-pane-close"
+      aria-label="Close"
+      onClick={sheet.onClose}
+    >
+      <X size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
+function PaneMeta(props: {
+  readonly item: WorkbenchItem;
+  readonly meta: string;
+}): ReactElement | null {
+  const { item, meta } = props;
+  const href =
+    item.kind === "thread" &&
+    item.contextHref &&
+    isSafeLinkHref(item.contextHref)
+      ? item.contextHref
+      : null;
+  if (!meta && !href) return null;
+  if (!href) {
+    return <p className="cw-meta ov-truncate ov-fill ov-fg-3">{meta}</p>;
+  }
+  const external = /^https?:\/\//i.test(href);
+  return (
+    <p className="cw-meta ov-truncate ov-fill ov-fg-3">
+      <a
+        href={href}
+        target={external ? "_blank" : undefined}
+        rel={external ? "noopener noreferrer" : undefined}
+      >
+        {meta || href}
+      </a>
+    </p>
+  );
+}
+
 export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
   const { data, active } = useWorkbenchContext().model;
   const { activeNamespace } = data.parsedQuery;
   const meta = formatItemMeta(item, activeNamespace, active.pageVersion);
   return (
     <div className="cw-pane-bar ov-split ov-fixed ov-min0">
+      <PaneBackButton />
       {item.kind === "thread" && item.resolved && (
         <span className="cw-resolved">
           <Check size={13} />
           Resolved
         </span>
       )}
-      {meta && <p className="cw-meta ov-truncate ov-fill ov-fg-3">{meta}</p>}
+      <PaneMeta item={item} meta={meta} />
       <div className="cw-open ov-inline ov-fixed ov-gap-4">
         <ItemActions item={item} />
         <ItemOpenControl item={item} />
+        <PaneCloseButton />
       </div>
     </div>
   );

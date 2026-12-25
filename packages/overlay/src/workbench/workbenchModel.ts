@@ -424,6 +424,7 @@ export interface RemoteEnrichedThread {
   readonly anchorRoute?: string;
   readonly anchorQuote?: string;
   readonly anchorLabel?: string;
+  readonly anchorHref?: string;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
   readonly options: readonly ThreadOption[];
@@ -453,6 +454,7 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly targetTitle: string;
   readonly sourceLabel: string | null;
   readonly sourceHref: string | null;
+  readonly contextHref?: string | null;
   readonly anchorQuote: string | null;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];

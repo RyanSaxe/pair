@@ -168,7 +168,7 @@
 .dock-overflow-menu[data-side] {
   --dock-enter-x: 0px;
   --dock-enter-y: 8px;
-  animation: dock-overflow-enter 170ms var(--ease);
+  animation: dock-overflow-enter 180ms var(--ease);
 }
 .dock-overflow-menu[data-side="top"] {
   --dock-enter-y: -8px;

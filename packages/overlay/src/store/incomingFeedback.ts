@@ -279,6 +279,7 @@ export function createIncomingFeedback(deps: {
         readonly revision: number;
         readonly hasPrevious: boolean;
         readonly isProxy: boolean;
+        readonly liveness?: "live" | "offline" | "archived";
       };
       readonly bumpInbox?: boolean;
     } = {},
@@ -359,10 +360,22 @@ export function createIncomingFeedback(deps: {
     const sheetOpen = surface.kind === "sheet";
     if (sheetOpen) markSubmissionReplySeen(reply.id);
     if (reply.outcome === "updated") {
-      store.dispatch({
-        type: "set_banner",
-        banner: { kind: "revision_ready", revision },
-      });
+      if (config.hostOwnsNavigation) {
+        timers.set("revisionReady", 1200, () => {
+          const latest = store.getState().revision;
+          if (latest > deps.loadedRevision()) {
+            store.dispatch({
+              type: "set_banner",
+              banner: { kind: "revision_ready", revision: latest },
+            });
+          }
+        });
+      } else {
+        store.dispatch({
+          type: "set_banner",
+          banner: { kind: "revision_ready", revision },
+        });
+      }
     } else if (!sheetOpen) {
       store.dispatch({
         type: "set_banner",
@@ -371,16 +384,10 @@ export function createIncomingFeedback(deps: {
     }
   };
 
-  const onUpdated = (
-    event: Extract<ServerEvent, { type: "updated" }>,
-  ): void => {
-    const { revision, hasPrevious } = event;
-    notifyLiveOutlineUpdate(event.outline);
-    if (!matchesActiveCollectionPage(event.pageId)) return;
-    store.patch({ revision, hasPrevious });
+  const announceUpdatedRevision = (revision: number): void => {
     if (revision <= deps.loadedRevision()) return;
     timers.clear("reply");
-    store.patch({ undoDelete: null });
+    store.patch({ revision, undoDelete: null });
     store.dispatch({ type: "patch_status", status: undefined });
     store.dispatch({
       type: "set_banner",
@@ -388,8 +395,26 @@ export function createIncomingFeedback(deps: {
     });
   };
 
+  const onUpdated = (
+    event: Extract<ServerEvent, { type: "updated" }>,
+  ): void => {
+    const { revision, hasPrevious, liveness } = event;
+    if (liveness !== undefined) store.patch({ liveness });
+    notifyLiveOutlineUpdate(event.outline);
+    if (!matchesActiveCollectionPage(event.pageId)) return;
+    if (config.hostOwnsNavigation && revision > deps.loadedRevision()) {
+      store.patch({ hasPrevious });
+      timers.set("revisionReady", 1200, () =>
+        announceUpdatedRevision(revision),
+      );
+      return;
+    }
+    store.patch({ revision, hasPrevious });
+    announceUpdatedRevision(revision);
+  };
+
   const onSnapshot = ({
-    snapshot: { feedback, meta },
+    snapshot: { feedback, meta, liveness },
   }: Extract<ServerEvent, { type: "snapshot" }>): void => {
     for (const msg of feedback.threads.flatMap((t) => t.messages)) {
       if (msg.author === "agent") seenReplyMsgIds.add(msg.id);
@@ -399,19 +424,14 @@ export function createIncomingFeedback(deps: {
         revision: meta.revision,
         hasPrevious: meta.hasPrevious,
         isProxy: meta.format === "proxy",
+        ...(liveness === undefined ? {} : { liveness }),
       },
       bumpInbox: store.getState().hydrated,
     });
   };
 
-  const handleEvent = (event: ServerEvent): void => {
+  const handleStateEvent = (event: ServerEvent): void => {
     switch (event.type) {
-      case "snapshot":
-        onSnapshot(event);
-        return;
-      case "feedback":
-        apply(event.feedback, { clearToastOnNew: true });
-        return;
       case "status":
         store.dispatch({
           type: "patch_status",
@@ -419,14 +439,8 @@ export function createIncomingFeedback(deps: {
           runs: event.runs,
         });
         return;
-      case "updated":
-        onUpdated(event);
-        return;
-      case "thread_reply":
-        onThreadReply(event);
-        return;
-      case "reply_feedback":
-        onReplyFeedback(event);
+      case "liveness":
+        store.patch({ liveness: event.liveness });
         return;
       case "delivery":
         store.dispatch({
@@ -440,6 +454,31 @@ export function createIncomingFeedback(deps: {
         return;
       case "hubs_changed":
         store.dispatch({ type: "bump_signal", target: "hubs" });
+        return;
+      default:
+        return;
+    }
+  };
+
+  const handleEvent = (event: ServerEvent): void => {
+    switch (event.type) {
+      case "snapshot":
+        onSnapshot(event);
+        return;
+      case "feedback":
+        apply(event.feedback, { clearToastOnNew: true });
+        return;
+      case "updated":
+        onUpdated(event);
+        return;
+      case "thread_reply":
+        onThreadReply(event);
+        return;
+      case "reply_feedback":
+        onReplyFeedback(event);
+        return;
+      default:
+        handleStateEvent(event);
         return;
     }
   };

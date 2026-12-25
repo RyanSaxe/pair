@@ -61,7 +61,7 @@ function ComparePane(props: {
   return (
     <section
       className="compare-pane ov-col ov-min0"
-      aria-label={`${sideLabel} revision`}
+      aria-label={`${sideLabel} revision pane`}
     >
       <div className="compare-pane-hd ov-split ov-fixed ov-gap-8">
         <select

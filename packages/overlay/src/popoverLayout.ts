@@ -202,6 +202,16 @@ const HIDDEN_SAFE_BOTTOM = 112;
 
 const VIEWPORT_PAD = 12;
 
+export function readTopConsoleClearance(): number {
+  if (typeof document === "undefined") return VIEWPORT_PAD;
+  const raw =
+    document.documentElement.style.getPropertyValue("--pair-status-top");
+  const px = Number.parseFloat(raw);
+  return Number.isFinite(px) && px > 0
+    ? Math.max(VIEWPORT_PAD, Math.ceil(px) + 8)
+    : VIEWPORT_PAD;
+}
+
 function minCardHeight(target: PopoverTarget, size?: SurfaceSize): number {
   if (size?.height) return size.height;
   return Math.min(
@@ -250,10 +260,13 @@ export function popoverMeta(target: PopoverTarget): PopoverMeta {
   };
 }
 
-function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
+function verticalSpaceAround(
+  rect: BoxRect,
+  topClear = readTopConsoleClearance(),
+): { above: number; below: number } {
   const maxBottom = Math.max(220, readViewportSize().height - 76);
   return {
-    above: Math.max(0, rect.top - 22),
+    above: Math.max(0, rect.top - (topClear + 10)),
     below: Math.max(0, maxBottom - (rect.top + rect.height + 10)),
   };
 }
@@ -291,21 +304,29 @@ function desktopPopoverWidth(
 function resolveBelowTop(
   target: PopoverTarget,
   rawRect: BoxRect,
-  limits: { maxBottom: number; minH: number },
+  limits: { maxBottom: number; minH: number; topClear: number },
 ): number {
+  const { maxBottom, minH, topClear } = limits;
   const preferred = rawRect.top + rawRect.height + 10;
-  if (preferred + limits.minH <= limits.maxBottom) {
-    return Math.max(12, preferred);
+  if (preferred + minH <= maxBottom) {
+    return Math.max(topClear, preferred);
   }
-  const pinBelow = Math.max(12, rawRect.top + 36);
+  const pinBelow = Math.max(topClear, rawRect.top + 36);
   if (
     anchorOfTarget(target).kind !== "text" &&
     rawRect.height > 120 &&
-    pinBelow + limits.minH <= limits.maxBottom
+    pinBelow + minH <= maxBottom
   ) {
     return pinBelow;
   }
-  return Math.max(12, limits.maxBottom - limits.minH);
+  return Math.max(topClear, maxBottom - minH);
+}
+
+function clampSurfaceHeight(
+  height: number | undefined,
+  maxVpHeight: number,
+): number | undefined {
+  return height === undefined ? undefined : Math.min(height, maxVpHeight);
 }
 
 function desktopAnchoredStyle(
@@ -324,9 +345,15 @@ function desktopAnchoredStyle(
     Math.max(leftMargin, vp.width - width - rightMargin),
     Math.max(VIEWPORT_PAD, vp.width - width - VIEWPORT_PAD),
   );
-  const height = placement.size?.height;
-  const minH = minCardHeight(target, placement.size);
-  const maxHCap = height ?? Math.max(180, vp.height - 96);
+  const topClear = Math.max(
+    readTopConsoleClearance(),
+    placement.dockSafe?.top ?? 0,
+  );
+  const maxVpHeight = Math.max(180, vp.height - topClear - VIEWPORT_PAD);
+  const height = clampSurfaceHeight(placement.size?.height, maxVpHeight);
+  const minH = Math.min(minCardHeight(target, placement.size), maxVpHeight);
+  const maxHCap =
+    height ?? Math.max(180, vp.height - Math.max(96, topClear + 84));
   const base: CSSProperties = {
     position: "absolute",
     left: `${Math.round(clampedLeft + window.scrollX)}px`,
@@ -336,11 +363,11 @@ function desktopAnchoredStyle(
   if (placement.side === "above") {
     const maxHeight = Math.min(
       maxHCap,
-      Math.max(minH, Math.round(rawRect.top - 22)),
+      Math.max(minH, Math.round(rawRect.top - (topClear + 10))),
     );
     const minBottomVp = Math.min(
       vp.height - (height === undefined ? 76 : VIEWPORT_PAD),
-      12 + maxHeight,
+      topClear + maxHeight,
     );
     const docBottomY = Math.round(
       Math.max(minBottomVp, rawRect.top - 10) + window.scrollY,
@@ -353,7 +380,7 @@ function desktopAnchoredStyle(
     };
   }
   const maxBottom = Math.max(220, vp.height - 76);
-  const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH });
+  const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH, topClear });
   return {
     ...base,
     top: `${Math.round(vpTop + window.scrollY)}px`,
@@ -410,6 +437,7 @@ function buildDesktopFingerprint(input: LockedLayoutInput): string {
     input.wide ? 1 : 0,
     input.dockSlot ?? "",
     input.dockFolded ? 1 : 0,
+    readTopConsoleClearance(),
     vp.width,
     vp.height,
     input.size?.width ?? "",

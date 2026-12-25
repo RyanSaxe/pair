@@ -94,6 +94,12 @@ interface AttachmentStripProps {
   readonly onRemoveAttachment?: (id: string) => void;
 }
 
+const imgDims = (att: Attachment) => ({
+  width: att.width > 0 ? att.width : undefined,
+  height: att.height > 0 ? att.height : undefined,
+  decoding: "async" as const,
+});
+
 const attachmentAlt = (att: Attachment): string =>
   att.kind === "drawing" ? "Drawing" : att.fileName || "Attachment";
 
@@ -189,10 +195,10 @@ function EditableItem(props: {
           title={title}
           onClick={preview.fn}
         >
-          <img src={src} alt={label} />
+          <img src={src} alt={label} {...imgDims(att)} />
         </button>
       ) : (
-        <img src={src} alt={label} title={title} />
+        <img src={src} alt={label} title={title} {...imgDims(att)} />
       )}
       {att.kind === "drawing" && strip.onEditDrawing && (
         <button
@@ -243,6 +249,7 @@ export function AttachmentStrip(
               className="send-row-thumb"
               src={attachmentUrl(att, props.apiBase)}
               alt={attachmentAlt(att)}
+              {...imgDims(att)}
             />
           ),
         )}
@@ -292,6 +299,7 @@ export function AttachmentStrip(
             <img
               src={attachmentUrl(att, props.apiBase)}
               alt={attachmentAlt(att)}
+              {...imgDims(att)}
             />
           </button>
         );

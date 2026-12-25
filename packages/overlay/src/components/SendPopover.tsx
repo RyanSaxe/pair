@@ -418,7 +418,7 @@ export function SendPopover(props: {
     sendIntents: route.sendIntents,
     selectedIntent,
     attachmentsCount: props.attachments.length,
-    liveness: ctx.config.liveness,
+    liveness: state.liveness,
     readOnlyNotes,
     sendDisabledReason: route.sendDisabledReason,
     uploading: sendUploads.uploadState !== null,

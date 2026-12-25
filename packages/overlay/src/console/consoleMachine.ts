@@ -237,7 +237,13 @@ function stackUnderIdle(
   status: StatusPillModel | null,
   idleStatus: StatusPillModel | null | undefined,
 ): StatusPillModel | null {
-  if (!idleStatus || !status || status.busy || status.drawerEnabled) {
+  if (
+    !idleStatus ||
+    !status ||
+    status.busy ||
+    status.drawerEnabled ||
+    INTERACTIVE_TOOL_KINDS.has(status.action?.kind ?? "")
+  ) {
     return null;
   }
   const { shelves = [], ...head } = status;

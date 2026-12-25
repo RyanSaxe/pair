@@ -35,6 +35,15 @@
   z-index: var(--z-stage, 2147483040);
   user-select: none;
   -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity var(--ov-motion-out) ease;
+}
+.stage-scrim[data-phase="open"] {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
+}
+.stage-scrim[data-closing="true"] {
+  pointer-events: none;
 }
 .lightbox-scrim {
   z-index: var(--z-lightbox, 2147483050);
@@ -42,6 +51,12 @@
   pointer-events: auto;
   background: var(--scrim);
   touch-action: none;
+  opacity: 0;
+  transition: opacity var(--ov-motion-out) ease;
+}
+.lightbox-scrim[data-phase="open"] {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
 }
 .stage-wrap,
 .lightbox-box {
@@ -57,6 +72,28 @@
   gap: 12px;
   max-width: calc(var(--vv-w, 100vw) - 16px);
   max-height: calc(var(--vv-h, 100dvh) - 24px);
+  opacity: 0;
+  transform: scale(0.97);
+  transition:
+    opacity var(--ov-motion-out) ease,
+    transform var(--ov-motion-out) var(--ov-motion-ease);
+}
+.stage-wrap[data-phase="open"] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--ov-motion-in);
+}
+.ov-stage.lightbox-scrim > .ov-surface.lightbox-box {
+  opacity: 0;
+  transform: scale(0.97);
+  transition:
+    opacity var(--ov-motion-out) ease,
+    transform var(--ov-motion-out) var(--ov-motion-ease);
+}
+.ov-stage.lightbox-scrim > .ov-surface.lightbox-box[data-phase="open"] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--ov-motion-in);
 }
 .stage-error {
   justify-content: center;

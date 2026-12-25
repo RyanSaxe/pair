@@ -5,7 +5,7 @@
  */
 import type * as PlotModule from "@observablehq/plot";
 import type * as EChartsModule from "echarts";
-import { useEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { usePageTheme } from "./useArtifactBridge.ts";
 
 const CHART_COLOR_TOKENS = [
@@ -102,11 +102,37 @@ export function usePeleDiagram(
   }, [ref, source]);
 }
 
+function applyChartOption(opts: {
+  readonly el: HTMLElement;
+  readonly chart: EChartsModule.ECharts;
+  readonly option: EChartsModule.EChartsOption;
+  readonly theme: "light" | "dark";
+}): void {
+  const { el, chart, option, theme } = opts;
+  const fontFamily = getComputedStyle(document.body).fontFamily;
+  const palette = readChartPalette(el, theme);
+  chart.setOption(
+    {
+      backgroundColor: "transparent",
+      ...(palette ? { color: palette } : {}),
+      textStyle: { fontFamily },
+      ...option,
+    },
+    { notMerge: true },
+  );
+}
+
 export function useECharts(
   ref: RefObject<HTMLDivElement | null>,
   option: EChartsModule.EChartsOption,
 ): void {
   const theme = usePageTheme();
+  const chartRef = useRef<EChartsModule.ECharts | null>(null);
+  const optionRef = useRef(option);
+
+  useLayoutEffect(() => {
+    optionRef.current = option;
+  }, [option]);
 
   useEffect(() => {
     const el = ref.current;
@@ -118,20 +144,25 @@ export function useECharts(
     void import("echarts")
       .then((echarts) => {
         if (cancelled) return;
-        chart = echarts.init(el, theme === "dark" ? "dark" : undefined, {
-          renderer: "svg",
-        });
-        const fontFamily = getComputedStyle(document.body).fontFamily;
-        const palette = readChartPalette(el, theme);
-        chart.setOption({
-          backgroundColor: "transparent",
-          ...(palette ? { color: palette } : {}),
-          textStyle: { fontFamily },
-          ...option,
-        });
-        stopResize = observeElementResize(el, () => {
-          chart?.resize();
-        });
+        const sync = (): void => {
+          if (cancelled || el.clientWidth <= 0) return;
+          if (!chart) {
+            chart = echarts.init(el, theme === "dark" ? "dark" : undefined, {
+              renderer: "svg",
+            });
+            chartRef.current = chart;
+            applyChartOption({
+              el,
+              chart,
+              option: optionRef.current,
+              theme,
+            });
+            return;
+          }
+          chart.resize();
+        };
+        sync();
+        stopResize = observeElementResize(el, sync);
       })
       .catch((err: unknown) => {
         if (!cancelled) renderMountError(el, err);
@@ -141,7 +172,15 @@ export function useECharts(
       cancelled = true;
       stopResize?.();
       chart?.dispose();
+      chartRef.current = null;
     };
+  }, [ref, theme]);
+
+  useEffect(() => {
+    const el = ref.current;
+    const chart = chartRef.current;
+    if (!el || !chart) return;
+    applyChartOption({ el, chart, option, theme });
   }, [ref, option, theme]);
 }
 

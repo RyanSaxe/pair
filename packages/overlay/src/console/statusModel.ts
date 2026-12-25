@@ -136,6 +136,30 @@ function formatStoppedText(errorRuns: readonly CalmRunSummary[]): string {
     : "Agent stopped";
 }
 
+function pickNonFallback(text: string | undefined, fallback: string): string {
+  const trimmed = text?.trim() ?? "";
+  return trimmed && trimmed !== fallback ? trimmed : "";
+}
+
+function resolveRunningLabels(running: readonly CalmRunSummary[]): {
+  readonly label: string;
+  readonly mobile?: string;
+} {
+  if (running.length > 1) {
+    return {
+      label: `${running.length} agents working`,
+      mobile: `${running.length} working`,
+    };
+  }
+  const solo = running[0];
+  const step = pickNonFallback(solo?.currentStep, RUN_FALLBACK_STEP.running);
+  const runLabel = pickNonFallback(solo?.label, "Agent");
+  return {
+    label: step || runLabel || "Working",
+    mobile: runLabel || "Working",
+  };
+}
+
 function buildLiveRunPill(
   feedback: FeedbackState,
   nowMs: number,
@@ -146,17 +170,13 @@ function buildLiveRunPill(
   const runs = groupRunsForDrawer(feedback, nowMs);
   const running = runs.filter((r) => r.state === "running");
   if (running.length > 0) {
-    const many = running.length > 1;
-    return calmPill(
-      "accent",
-      many ? `${running.length} agents working` : "Working",
-      {
-        mobile: many ? `${running.length} working` : undefined,
-        elapsed: elapsedSinceFirstStart(running, nowMs),
-        busy: true,
-        runs,
-      },
-    );
+    const copy = resolveRunningLabels(running);
+    return calmPill("accent", copy.label, {
+      mobile: copy.mobile,
+      elapsed: elapsedSinceFirstStart(running, nowMs),
+      busy: true,
+      runs,
+    });
   }
   const errors = runs.filter((r) => r.state === "error");
   if (errors.length > 0) {
@@ -190,10 +210,12 @@ function isStatusSuperseded(
 }
 
 function selectLivePill(
-  { feedback, nowMs = Date.now() }: StatusPillInput,
+  input: StatusPillInput,
   failure: PendingTarget | null,
   unread: UnreadReplySummary | null,
 ): StatusPillModel | null {
+  if (isOffline(input.liveness)) return null;
+  const { feedback, nowMs = Date.now() } = input;
   if (isStatusSuperseded(feedback, failure)) return null;
   const pill = buildLiveRunPill(feedback, nowMs);
   if (!pill) return null;
@@ -467,6 +489,28 @@ function selectRestingPill(
   );
 }
 
+function selectPriorityPill(
+  input: StatusPillInput,
+  ctx: {
+    readonly live: StatusPillModel | null;
+    readonly notice: StatusPillModel | null;
+    readonly revision: StatusPillModel | null;
+    readonly sent: StatusPillModel | null;
+    readonly failurePill: StatusPillModel | null;
+    readonly hostState: StatusPillModel | null;
+  },
+): StatusPillModel | null {
+  const { live, notice, revision, sent, failurePill, hostState } = ctx;
+  const offline = selectOfflinePill(input);
+  if (offline) {
+    return notice ?? stackPills([offline, revision, failurePill, hostState]);
+  }
+  if (live?.busy) {
+    return stackPills([live, failurePill, hostState, revision, notice, sent]);
+  }
+  return notice;
+}
+
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
@@ -482,19 +526,17 @@ export function selectStatusPill(
   const sent = selectSentPill(input);
   const failurePill = selectFailurePill(input, failure);
   const hostState = selectHostStatePill(input);
-  if (live?.busy) {
-    return stackPills([live, failurePill, hostState, revision, notice, sent]);
-  }
-  if (notice) return notice;
-  const stopped = live?.tone === "danger" ? live : null;
-  const offline = selectOfflinePill(input);
-  const standing = stackPills([
-    stopped,
+  const priority = selectPriorityPill(input, {
+    live,
+    notice,
     revision,
+    sent,
     failurePill,
-    offline,
     hostState,
-  ]);
+  });
+  if (priority) return priority;
+  const stopped = live?.tone === "danger" ? live : null;
+  const standing = stackPills([stopped, revision, failurePill, hostState]);
   if (stopped || revision) return standing;
   const candidates = [
     selectBannerPill(input, unread),

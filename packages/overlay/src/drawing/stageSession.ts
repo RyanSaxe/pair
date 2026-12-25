@@ -190,7 +190,7 @@ function readTargetAnchor(
 function resolveAnchorElement(
   popover: PopoverSurface,
   feedback: FeedbackState,
-): { anchor: Anchor; el: HTMLElement } | null {
+): { anchor: Anchor; el: Element } | null {
   const target = resolvePopoverTarget(
     popover.selection,
     feedback.notes,
@@ -203,21 +203,42 @@ function resolveAnchorElement(
     anchor.kind === "region" ? anchor.hostSelector : anchor.selector;
   try {
     const el = document.querySelector(selector);
-    return el instanceof HTMLElement ? { anchor, el } : null;
+    return el instanceof Element ? { anchor, el } : null;
   } catch {
     return null;
   }
 }
 
 function findMermaidHost(
-  el: HTMLElement,
-): { host: HTMLElement; source: string } | null {
+  el: Element,
+): { host: Element; source: string } | null {
   const found =
     el.closest("[data-mermaid-source]") ??
     el.querySelector("[data-mermaid-source]");
-  if (!(found instanceof HTMLElement)) return null;
+  if (!found) return null;
   const source = found.getAttribute("data-mermaid-source")?.trim();
   return source ? { host: found, source } : null;
+}
+
+function resolveDiagramHost(el: Element): Element | null {
+  const container = el.closest(
+    '[data-diagram="mermaid"], [data-diagram], figure',
+  );
+  if (container) return container;
+  return el.tagName.toLowerCase() === "svg" ? el : el.closest("svg");
+}
+
+function resolveStageRect(
+  el: Element,
+  hasDiagramHost: boolean,
+  hasMermaid: boolean,
+): BoxRect | null {
+  const rect = el.getBoundingClientRect();
+  const minDim = hasDiagramHost ? 1 : 24;
+  if (rect.width >= minDim && rect.height >= minDim) return rect;
+  return hasMermaid
+    ? { left: rect.left, top: rect.top, width: 520, height: 320 }
+    : null;
 }
 
 function resolvePopoverStageTarget(
@@ -227,13 +248,14 @@ function resolvePopoverStageTarget(
   const resolved = resolveAnchorElement(popover, feedback);
   if (!resolved) return null;
   const mermaid = findMermaidHost(resolved.el);
-  if (!mermaid && resolved.anchor.kind === "text") return null;
-  const rect = (mermaid ? mermaid.host : resolved.el).getBoundingClientRect();
-  if (rect.width < 24 || rect.height < 24) return null;
-  return {
-    rect,
-    mermaidSource: mermaid?.source,
-  };
+  const diagramHost = mermaid ? mermaid.host : resolveDiagramHost(resolved.el);
+  if (!diagramHost && resolved.anchor.kind === "text") return null;
+  const rect = resolveStageRect(
+    diagramHost ?? resolved.el,
+    Boolean(diagramHost),
+    Boolean(mermaid),
+  );
+  return rect ? { rect, mermaidSource: mermaid?.source } : null;
 }
 
 export function launchPopoverDrawingStage(

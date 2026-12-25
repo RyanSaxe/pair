@@ -18,6 +18,7 @@
   gap: 12px;
   margin: 0 calc(var(--ov-pad-x, 14px) * -1);
   padding: 2px var(--ov-pad-x, 14px) 6px;
+  overflow-anchor: auto;
 }
 .ov-msg {
   min-width: 0;
@@ -149,13 +150,14 @@
 .thread-jump-wrap.is-sticky {
   position: sticky;
   bottom: 8px;
-  height: auto;
-  margin-top: -32px;
 }
 .thread-jump-pill {
   position: absolute;
   bottom: 10px;
-  pointer-events: auto;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
@@ -163,9 +165,23 @@
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop);
   font: 500 12px/1 var(--sans);
+  transition:
+    opacity 180ms ease-out,
+    transform 200ms var(--ease),
+    visibility 0s linear 180ms;
+}
+.thread-jump-wrap[data-visible="true"] .thread-jump-pill {
+  pointer-events: auto;
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 180ms ease-out,
+    transform 200ms var(--ease),
+    visibility 0s linear 0s;
 }
 .thread-jump-wrap.is-sticky .thread-jump-pill {
-  position: static;
+  bottom: 0;
 }
 .inline-error {
   margin-top: 8px;

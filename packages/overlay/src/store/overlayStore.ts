@@ -29,7 +29,10 @@ import {
 import {
   resolveInitialOverlaySurface,
   selectSurfaceFlags,
+  syncSurfacePopoverDrafts,
+  updatePopoverDraftMap,
   type OverlaySurface,
+  type PopoverDraft,
   type SurfaceAction,
   type SurfaceFlags,
   reduceSurface,
@@ -62,6 +65,7 @@ export interface OverlayState {
   readonly revision: number;
   readonly hasPrevious: boolean;
   readonly isProxy: boolean;
+  readonly liveness: "live" | "offline" | "archived" | undefined;
   readonly banner: RawBanner | null;
   readonly pendingDeleteIds: ReadonlySet<string>;
   readonly undoDelete: UndoDeleteToast | null;
@@ -81,6 +85,7 @@ export interface OverlayState {
   readonly manualThreadIncludes: ReadonlySet<string>;
   readonly surface: OverlaySurface;
   readonly surfaceFlags: SurfaceFlags;
+  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
   readonly pickMode: boolean;
   readonly captureMode: boolean;
   readonly hoveredMarkId: string | null;
@@ -98,6 +103,7 @@ type OverlayPatchFields = Partial<
     | "showSendingPill"
     | "revision"
     | "hasPrevious"
+    | "liveness"
     | "undoDelete"
     | "actionError"
     | "popoverError"
@@ -120,7 +126,9 @@ type OverlayStoreAction =
   | {
       type: "apply_feedback";
       feedback: FeedbackState;
-      meta?: Pick<OverlayState, "revision" | "hasPrevious" | "isProxy">;
+      meta?: Pick<OverlayState, "revision" | "hasPrevious" | "isProxy"> & {
+        readonly liveness?: OverlayState["liveness"];
+      };
       bumpInbox?: boolean;
     }
   | {
@@ -163,6 +171,8 @@ type OverlayStoreAction =
       value: boolean;
       manualInclude?: boolean;
     }
+  | { type: "clear_popover_draft"; key: string }
+  | { type: "set_popover_draft"; key: string; draft: PopoverDraft }
   | { type: "mark_optimistic_sent"; snapshot: OptimisticSentSnapshot }
   | { type: "opt_add_note"; note: Note }
   | { type: "opt_resolve_note"; tempId: string; saved?: Note }
@@ -273,6 +283,7 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     revision: config.revision,
     hasPrevious: config.hasPrevious,
     isProxy: false,
+    liveness: config.liveness,
     banner: null,
     pendingDeleteIds: new Set(),
     undoDelete: null,
@@ -295,6 +306,7 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     manualThreadIncludes: new Set(),
     surface,
     surfaceFlags: selectSurfaceFlags(surface),
+    popoverDrafts: new Map(),
     pickMode: false,
     captureMode: false,
     hoveredMarkId: null,
@@ -549,17 +561,51 @@ const SURFACE_ACTION_TYPES = new Set<string>([
 const isSurfaceAction = (action: OverlayStoreAction): action is SurfaceAction =>
   SURFACE_ACTION_TYPES.has(action.type);
 
+function reduceDraftAction(
+  state: OverlayState,
+  action: NonSurfaceAction,
+): OverlayState | null {
+  if (action.type === "clear_popover_draft") {
+    const popoverDrafts = updatePopoverDraftMap(
+      state.popoverDrafts,
+      action.key,
+      null,
+    );
+    return popoverDrafts === state.popoverDrafts
+      ? state
+      : { ...state, popoverDrafts };
+  }
+  if (action.type === "set_popover_draft") {
+    const popoverDrafts = updatePopoverDraftMap(
+      state.popoverDrafts,
+      action.key,
+      action.draft,
+    );
+    return popoverDrafts === state.popoverDrafts
+      ? state
+      : { ...state, popoverDrafts };
+  }
+  return null;
+}
+
 function reduceOverlayState(
   state: OverlayState,
   action: OverlayStoreAction,
 ): OverlayState {
   if (isSurfaceAction(action)) {
-    const surface = reduceSurface(state.surface, action);
-    return surface === state.surface
+    const rawNext = reduceSurface(state.surface, action);
+    const synced = syncSurfacePopoverDrafts(
+      state.popoverDrafts,
+      action,
+      rawNext,
+    );
+    return synced.surface === state.surface &&
+      synced.popoverDrafts === state.popoverDrafts
       ? state
-      : deriveVisibleState(state, { ...state, surface });
+      : deriveVisibleState(state, { ...state, ...synced });
   }
   const next =
+    reduceDraftAction(state, action) ??
     reduceServerAction(state, action) ??
     reduceQueueAction(state, action) ??
     reduceOptimisticAction(state, action) ??

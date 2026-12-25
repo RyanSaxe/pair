@@ -78,7 +78,9 @@ function resolveDockMetrics(isRail: boolean, vp: DockSize, compact: boolean) {
     return { chromePx: 116, stridePx: 46 };
   }
   if (vp.w <= 480) return { chromePx: 104, stridePx: 38 };
-  return { chromePx: 158, stridePx: compact ? 46 : 36 };
+  return compact
+    ? { chromePx: 92, stridePx: 38 }
+    : { chromePx: 92, stridePx: 34 };
 }
 
 export function computeDockVisibleLimit(

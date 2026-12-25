@@ -1,10 +1,15 @@
-import { type ReactElement, Fragment, useRef } from "react";
+import { type ReactElement, Fragment, useCallback, useRef } from "react";
+import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   DropdownMenu,
   type DropdownMenuOption,
   type DropdownMenuProps,
   HighlightedText,
 } from "../components/OverlayControls.tsx";
+import {
+  activeThreadStatus,
+  resolveVisibleStatusText,
+} from "../store/optimisticFeedback.ts";
 import { markAllHubsSeen } from "./hubModel.ts";
 import { useWorkbenchContext } from "./useCommandSheet.ts";
 import { pluralizeKind } from "./workbenchItems.ts";
@@ -250,6 +255,8 @@ function previewCandidates(item: WorkbenchItem): readonly (string | null)[] {
       return item.snippet.includes("[")
         ? [item.snippet, item.subtitle]
         : [item.subtitle, item.snippet];
+    default:
+      return [];
   }
 }
 
@@ -287,17 +294,34 @@ const ROW_ICONS = {
   Page: <FileText size={14} />,
 } as const;
 
+function resolveRowActiveStatus(
+  item: WorkbenchItem,
+  feedback: FeedbackState,
+): string | undefined {
+  if (item.kind !== "thread" || item.resolved) return undefined;
+  const local = feedback.threads.find((t) => t.id === item.threadId);
+  const raw = local
+    ? activeThreadStatus({ kind: "thread", thread: local }, feedback.status, {
+        artifactId: feedback.artifactId,
+        runs: feedback.runs,
+      })
+    : item.activeStatusText;
+  const visible = resolveVisibleStatusText(item.messages, raw);
+  return visible && visible !== "Sent to agent" ? visible : undefined;
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
   readonly incoming: boolean;
 }): ReactElement {
   const { item, incoming } = props;
-  const { model, handlers } = useWorkbenchContext();
+  const { props: sheet, model, handlers } = useWorkbenchContext();
   const { searchText, activeNamespace } = model.data.parsedQuery;
   const rowRef = useRef<HTMLButtonElement | null>(null);
   useIncomingRowMotion(rowRef, incoming);
   const isResolved = item.kind === "thread" && item.resolved;
+  const activeStatus = resolveRowActiveStatus(item, sheet.feedback);
   return (
     <ListRow
       rowRef={rowRef}
@@ -327,6 +351,12 @@ function WorkbenchRow(props: {
       onOpen={() => handlers.activateItem(item)}
     >
       <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
+        {activeStatus && (
+          <>
+            <span className="working">{activeStatus}</span>
+            {" · "}
+          </>
+        )}
         <HighlightedText
           text={buildSubline(item, activeNamespace)}
           query={searchText}
@@ -341,10 +371,19 @@ export function WorkbenchList(): ReactElement {
     useWorkbenchContext().model;
   const { parsedQuery, isFiltered } = data;
   const { searchText, activeNamespace, unknownNamespace } = parsedQuery;
+  const navRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const incomingCount = inboxOrder.deferredUnreadCount;
   const listKey = `${state.view}:${isFiltered ? 1 : 0}`;
+  const { onListMount, onListScrollTop } = inboxOrder;
+  const bindNavRef = useCallback(
+    (el: HTMLElement | null): void => {
+      navRef.current = el;
+      onListMount(el);
+    },
+    [onListMount],
+  );
 
   useListFlip(
     listRef,
@@ -353,6 +392,9 @@ export function WorkbenchList(): ReactElement {
   );
   useListSelectionSync({
     listRef,
+    scrollContainerRef: navRef,
+    resetScrollKey: state.view,
+    onResetScroll: () => onListScrollTop(0),
     scrollKey: selected && `${listKey}:${selected.key}`,
     pillRef,
     incomingCount,
@@ -365,10 +407,10 @@ export function WorkbenchList(): ReactElement {
 
   return (
     <nav
-      ref={inboxOrder.onListMount}
+      ref={bindNavRef}
       className="cw-list ov-scroll"
       aria-label="Workbench list"
-      onScroll={(ev) => inboxOrder.onListScrollTop(ev.currentTarget.scrollTop)}
+      onScroll={(ev) => onListScrollTop(ev.currentTarget.scrollTop)}
     >
       <div className="cw-incoming-anchor" aria-live="polite">
         <button

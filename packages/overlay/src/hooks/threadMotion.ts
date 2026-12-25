@@ -196,7 +196,11 @@ interface ThreadSnap {
 }
 
 function isNearBottom(el: HTMLElement): boolean {
-  return el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
+  const threshold = Math.min(
+    24,
+    Math.max(12, Math.floor(el.clientHeight * 0.2)),
+  );
+  return el.scrollHeight - el.clientHeight - el.scrollTop <= threshold;
 }
 
 function scrollToBottomNow(el: HTMLElement, smooth: boolean): void {
@@ -313,11 +317,8 @@ function applyThreadScroll(opts: {
     scrollToBottomNow(el, opts.smooth);
     return undefined;
   }
-  if (agentReplied && !pinnedRef.current) {
-    const rafId = window.requestAnimationFrame(() => {
-      if (!isNearBottom(el)) opts.setHasNewBelow(true);
-    });
-    return (): void => window.cancelAnimationFrame(rafId);
+  if (agentReplied && !pinnedRef.current && !isNearBottom(el)) {
+    opts.setHasNewBelow(true);
   }
   return undefined;
 }
@@ -371,15 +372,91 @@ function runThreadUpdate(opts: {
     pinnedRef,
     reviewerSent: pendingGrew || added.some((m) => m.author === "reviewer"),
     agentReplied: added.some((m) => m.author === "agent"),
-    contentGrew:
-      added.length > 0 ||
-      pendingGrew ||
-      workingAppeared ||
-      Boolean(opts.statusText),
+    contentGrew: added.length > 0 || pendingGrew || workingAppeared,
     smooth: added.length > 0 || workingAppeared,
     heightAnim,
     setHasNewBelow: opts.setHasNewBelow,
   });
+}
+
+function observeThreadBox(
+  el: HTMLElement,
+  pinnedRef: RefObject<boolean>,
+  setHasNewBelow: (v: boolean) => void,
+): () => void {
+  let prevH = el.clientHeight;
+  let prevScrollH = el.scrollHeight;
+  let prevScrollTop = el.scrollTop;
+  const onScroll = (): void => {
+    const near = isNearBottom(el);
+    const grew = el.scrollHeight > prevScrollH;
+    const scrolledUp = el.scrollTop < prevScrollTop - 1;
+    if (near) {
+      pinnedRef.current = true;
+      setHasNewBelow(false);
+    } else if (scrolledUp || !grew) {
+      pinnedRef.current = false;
+    }
+    prevScrollTop = el.scrollTop;
+  };
+  const anchorOnGrow = (): void => {
+    const nextScrollH = el.scrollHeight;
+    if (nextScrollH > prevScrollH && pinnedRef.current) {
+      el.scrollTop = nextScrollH;
+      prevScrollTop = el.scrollTop;
+    }
+    prevScrollH = nextScrollH;
+  };
+  const onMediaLoad = (ev: Event): void => {
+    const tag = ev.target instanceof Element ? ev.target.tagName : "";
+    if (tag === "IMG" || tag === "IFRAME") anchorOnGrow();
+  };
+  el.addEventListener("scroll", onScroll, { passive: true });
+  el.addEventListener("load", onMediaLoad, true);
+  const observedChildren = new Set<Element>();
+  const ro =
+    typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+          const nextH = el.clientHeight;
+          const nextScrollH = el.scrollHeight;
+          if (pinnedRef.current) {
+            if (nextScrollH > prevScrollH) el.scrollTop = nextScrollH;
+            else if (nextH < prevH) el.scrollTop += prevH - nextH;
+            prevScrollTop = el.scrollTop;
+          }
+          prevH = nextH;
+          prevScrollH = nextScrollH;
+        });
+  const syncObservedChildren = (): void => {
+    if (!ro) return;
+    const current = new Set<Element>(Array.from(el.children));
+    for (const child of observedChildren) {
+      if (!current.has(child)) {
+        ro.unobserve(child);
+        observedChildren.delete(child);
+      }
+    }
+    for (const child of current) {
+      if (!observedChildren.has(child)) {
+        ro.observe(child);
+        observedChildren.add(child);
+      }
+    }
+  };
+  ro?.observe(el);
+  syncObservedChildren();
+  const mo =
+    typeof MutationObserver === "undefined" || !ro
+      ? null
+      : new MutationObserver(syncObservedChildren);
+  mo?.observe(el, { childList: true });
+  return (): void => {
+    el.removeEventListener("scroll", onScroll);
+    el.removeEventListener("load", onMediaLoad, true);
+    ro?.disconnect();
+    mo?.disconnect();
+  };
 }
 
 export function useThreadLiveMotion(
@@ -395,6 +472,11 @@ export function useThreadLiveMotion(
     scrollToBottomOnOpen = true,
   } = opts;
   const pinnedRef = useRef(scrollToBottomOnOpen);
+  const openScrollRef = useRef<{ key: string; scrollToBottom: boolean }>({
+    key: threadKey,
+    scrollToBottom: scrollToBottomOnOpen,
+  });
+  const messagesRef = useRef(messages);
   const snapRef = useRef<ThreadSnap>({
     threadKey: null,
     msgIds: new Set(),
@@ -403,56 +485,40 @@ export function useThreadLiveMotion(
   });
   const [hasNewBelow, setHasNewBelow] = useState(false);
 
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return undefined;
-    let prevH = el.clientHeight;
-    const onScroll = (): void => {
-      const near = isNearBottom(el);
-      pinnedRef.current = near;
-      if (near) setHasNewBelow(false);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const ro =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            const nextH = el.clientHeight;
-            if (nextH < prevH && pinnedRef.current) {
-              el.scrollTop = el.scrollHeight;
-            }
-            prevH = nextH;
-          });
-    ro?.observe(el);
-    return (): void => {
-      el.removeEventListener("scroll", onScroll);
-      ro?.disconnect();
-    };
-  }, [scrollRef]);
+  const msgCount = messages.length;
+  const lastMsgId = messages.at(-1)?.id ?? "";
+  const workingVisible = Boolean(statusText);
 
   useLayoutEffect(() => {
+    messagesRef.current = messages;
+    if (openScrollRef.current.key !== threadKey) {
+      openScrollRef.current = {
+        key: threadKey,
+        scrollToBottom: scrollToBottomOnOpen,
+      };
+    }
+  }, [messages, threadKey, scrollToBottomOnOpen]);
+
+  useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !threadKey || !visible) return undefined;
+    return el ? observeThreadBox(el, pinnedRef, setHasNewBelow) : undefined;
+  }, [scrollRef]);
+
+  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}`;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !threadKey || !visible || !contentVersion) return undefined;
     return runThreadUpdate({
       el,
       snap: snapRef.current,
       pinnedRef,
       threadKey,
-      messages,
+      messages: messagesRef.current,
       pendingCount,
-      statusText,
-      scrollToBottomOnOpen,
+      scrollToBottomOnOpen: openScrollRef.current.scrollToBottom,
       setHasNewBelow,
     });
-  }, [
-    scrollRef,
-    threadKey,
-    messages,
-    pendingCount,
-    statusText,
-    visible,
-    scrollToBottomOnOpen,
-  ]);
+  }, [scrollRef, threadKey, contentVersion, pendingCount, visible]);
 
   const jumpToLatest = useCallback((): void => {
     const el = scrollRef.current;

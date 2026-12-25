@@ -91,20 +91,33 @@ function isSendIntentOption(raw: unknown): raw is SendIntentOption {
   return typeof rec?.id === "string" && typeof rec.label === "string";
 }
 
-/** Keeps the page being read current while the rest of the outline updates. */
+/** Keeps the page and revision being read current while the outline updates. */
 function mergeLiveOutline(
   prev: OverlayOutlineConfig | undefined,
   next: OverlayOutlineConfig,
 ): OverlayOutlineConfig {
-  const currentId = prev?.pages.find((p) => p.current)?.id;
-  const matched = next.pages.find((p) => p.id === currentId);
-  if (!prev || !matched || next.kind !== "collection") return next;
+  if (!prev) return next;
+  const currentId = prev.pages.find((p) => p.current)?.id ?? prev.pages[0]?.id;
+  const matched = next.pages.find((p) => p.id === currentId) ?? next.pages[0];
+  if (!matched) return next;
   return {
     ...next,
     currentRevision: prev.currentRevision,
     latestRevision: matched.latestRevision,
-    latestHref: matched.href,
-    pages: next.pages.map((p) => ({ ...p, current: p.id === currentId })),
+    latestHref: next.kind === "collection" ? matched.href : next.latestHref,
+    pages: next.pages.map((p) =>
+      p.id === matched.id
+        ? {
+            ...p,
+            current: true,
+            currentRevision: prev.currentRevision,
+            revisions: p.revisions.map((r) => ({
+              ...r,
+              current: r.revision === prev.currentRevision,
+            })),
+          }
+        : { ...p, current: false },
+    ),
   };
 }
 
@@ -219,7 +232,7 @@ export function useThemeConfigSync(options: {
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
   const lastConfirmedRef = useRef(theme);
-  const configUrl = `${hubBase}/api/config`;
+  const configUrl = `${hubBase}/__pair/api/config`;
 
   const confirm = (raw: unknown): void => {
     const parsed = parseThemeConfigResponse(raw);

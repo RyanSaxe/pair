@@ -334,6 +334,7 @@ export function createFeedbackSubmit({
     };
     const settle = (saved?: Thread): void =>
       store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
+    store.dispatch({ type: "clear_popover_draft", key: "new-ask" });
     store.dispatch({ type: "opt_add_thread", thread });
     store.setSurface({
       kind: "popover",
@@ -364,6 +365,7 @@ export function createFeedbackSubmit({
       })
       .catch(() => {
         settle();
+        store.dispatch({ type: "set_popover_draft", key: "new-ask", draft });
         restorePopover(thread.id, { ...popover, draft, mountKey });
       });
   };
