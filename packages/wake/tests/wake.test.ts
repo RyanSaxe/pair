@@ -473,6 +473,68 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
   assert.equal(legacyFound?.identity.sessionId, "legacy-1");
 });
 
+void test("parseAgentFile normalizes legacy Antigravity conversation and wakes without explicit conversationId", async (t) => {
+  const stateDir = createTempDir(t, "pair-wake-legacy-agy-");
+  const agentsDir = path.join(stateDir, "agents");
+  await fs.mkdir(agentsDir, { recursive: true });
+  await fs.writeFile(
+    path.join(agentsDir, "antigravity-legacy-1.json"),
+    JSON.stringify({
+      id: "antigravity:conv-legacy-1",
+      name: "legacy-agy",
+      cli: "antigravity",
+      directory: stateDir,
+      branch: null,
+      pid: process.pid,
+      target: {
+        harness: "antigravity",
+        conversation: "conv-legacy-1",
+        address: "localhost:53389",
+        token: "agy-tok",
+        agentapi: "/usr/local/bin/agy",
+      },
+      registeredAt: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  const legacyAgy = await findAgent("antigravity:conv-legacy-1", {
+    stateDir,
+    isPidAlive: (pid) => pid === process.pid,
+  });
+  assert.equal(legacyAgy?.identity.conversationId, "conv-legacy-1");
+  assert.equal(legacyAgy?.identity.address, "localhost:53389");
+  assert.equal(legacyAgy?.identity.agentapi, "/usr/local/bin/agy");
+
+  const calls: string[][] = [];
+  const res = await wakeAgent(
+    {
+      cli: "antigravity",
+      id: "conv-fallback-2",
+      address: "localhost:53389",
+      token: "agy-tok",
+      agentapi: "/usr/local/bin/agy",
+    },
+    "ping",
+    {
+      env: { ...process.env, PAIR_WAKE: undefined },
+      runProcess: async (cmd, args) => {
+        calls.push([cmd, ...args]);
+        return { stdout: "", stderr: "" };
+      },
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls, [
+    [
+      "/usr/local/bin/agy",
+      "agentapi",
+      "send-message",
+      "conv-fallback-2",
+      "ping",
+    ],
+  ]);
+});
+
 async function writeProviderFixture(
   dir: string,
   name: string,

@@ -305,7 +305,8 @@ export function Select(props: SelectProps): ReactElement {
 }
 
 export interface AccordionItemSpec {
-  value: string;
+  value?: string;
+  id?: string;
   title: ReactNode;
   content: ReactNode;
   disabled?: boolean;
@@ -327,24 +328,27 @@ function AccordionItems(props: {
 }): ReactElement {
   return (
     <>
-      {props.items.map((item) => (
-        <RadixAccordion.Item
-          key={item.value}
-          value={item.value}
-          disabled={item.disabled}
-          className="pk-accordion-item"
-        >
-          <RadixAccordion.Header className="pk-accordion-header">
-            <RadixAccordion.Trigger className="pk-accordion-trigger">
-              <span>{item.title}</span>
-              <ChevronDownIcon className="pk-accordion-chevron" />
-            </RadixAccordion.Trigger>
-          </RadixAccordion.Header>
-          <RadixAccordion.Content className="pk-accordion-content">
-            <div className="pk-accordion-body">{item.content}</div>
-          </RadixAccordion.Content>
-        </RadixAccordion.Item>
-      ))}
+      {props.items.map((item, idx) => {
+        const itemValue = item.value ?? item.id ?? `item-${idx}`;
+        return (
+          <RadixAccordion.Item
+            key={itemValue}
+            value={itemValue}
+            disabled={item.disabled}
+            className="pk-accordion-item"
+          >
+            <RadixAccordion.Header className="pk-accordion-header">
+              <RadixAccordion.Trigger className="pk-accordion-trigger">
+                <span>{item.title}</span>
+                <ChevronDownIcon className="pk-accordion-chevron" />
+              </RadixAccordion.Trigger>
+            </RadixAccordion.Header>
+            <RadixAccordion.Content className="pk-accordion-content">
+              <div className="pk-accordion-body">{item.content}</div>
+            </RadixAccordion.Content>
+          </RadixAccordion.Item>
+        );
+      })}
     </>
   );
 }

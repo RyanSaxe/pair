@@ -130,7 +130,9 @@ const LegacyAgentTargetSchema = z.object({
   session: z.string().optional(),
   sessionId: z.string().optional(),
   id: z.string().optional(),
+  thread: z.string().optional(),
   threadId: z.string().optional(),
+  conversation: z.string().optional(),
   conversationId: z.string().optional(),
   url: z.string().optional(),
   address: z.string().optional(),
@@ -151,33 +153,48 @@ const LegacyRegisteredAgentSchema = z.object({
   registeredAt: z.string().datetime(),
 });
 
+function normalizeLegacyIdentity(
+  cli: string,
+  rest: {
+    readonly id: string;
+    readonly pid: number;
+    readonly directory: string;
+  },
+  target: z.infer<typeof LegacyAgentTargetSchema>,
+): Record<string, unknown> {
+  const { harness: _h, session, thread, conversation, ...fields } = target;
+  const bareId = rest.id.startsWith(`${cli}:`)
+    ? rest.id.slice(cli.length + 1)
+    : rest.id;
+  const sessionId = fields.sessionId ?? session;
+  const threadId = fields.threadId ?? thread;
+  const conversationId = fields.conversationId ?? conversation;
+  const id =
+    [fields.id, sessionId, threadId, conversationId, bareId].find(Boolean) ??
+    rest.id;
+  return {
+    ...fields,
+    cli,
+    id,
+    sessionId,
+    threadId,
+    conversationId,
+    pid: rest.pid,
+    cwd: rest.directory,
+  };
+}
+
 function parseLegacyAgentRecord(raw: unknown): RegisteredAgent | null {
   const legacy = LegacyRegisteredAgentSchema.safeParse(raw);
   if (!legacy.success) return null;
   const { target, ...rest } = legacy.data;
   const cli = rest.cli ?? target.harness;
   if (!cli) return null;
-  const { harness: _h, session, ...fields } = target;
-  const bareId = rest.id.startsWith(`${cli}:`)
-    ? rest.id.slice(cli.length + 1)
-    : rest.id;
-  const sessionId = fields.sessionId ?? session;
-  const id =
-    [fields.id, sessionId, fields.threadId, fields.conversationId, bareId].find(
-      Boolean,
-    ) ?? rest.id;
   const normalized = RegisteredAgentSchema.safeParse({
     ...rest,
     cli,
     branch: rest.branch ?? null,
-    identity: {
-      ...fields,
-      cli,
-      id,
-      sessionId,
-      pid: rest.pid,
-      cwd: rest.directory,
-    },
+    identity: normalizeLegacyIdentity(cli, rest, target),
   });
   return normalized.success ? normalized.data : null;
 }

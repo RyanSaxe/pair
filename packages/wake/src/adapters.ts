@@ -436,6 +436,18 @@ export const codexAdapter = defineWakeAdapter({
   },
 });
 
+function resolveAntigravityWakeFields(target: AgentIdentity): {
+  readonly conversationId: string;
+  readonly address: string;
+  readonly token: string;
+  readonly agentapi: string;
+} | null {
+  const conversationId = target.conversationId ?? target.id;
+  const { address, token, agentapi } = target;
+  if (!(conversationId && address && token && agentapi)) return null;
+  return { conversationId, address, token, agentapi };
+}
+
 export const antigravityAdapter = defineWakeAdapter({
   cli: "antigravity",
   name: "Antigravity CLI",
@@ -452,13 +464,14 @@ export const antigravityAdapter = defineWakeAdapter({
   },
   launchArgs: ({ prompt, args }) => ["agy", ...(args ?? []), "-i", prompt],
   async wake(target, message, options) {
-    const { conversationId, address, token, agentapi } = target;
-    if (!(conversationId && address && token && agentapi)) {
+    const fields = resolveAntigravityWakeFields(target);
+    if (!fields) {
       return wakeUnavailable(
         "antigravity",
         "Incomplete Antigravity wake identity",
       );
     }
+    const { conversationId, address, token, agentapi } = fields;
     const opts = options ?? {};
     const run = opts.runProcess ?? defaultRunProcess;
     try {
