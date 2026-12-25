@@ -187,6 +187,19 @@ void test("a phone sheet slides up and back down at one size and unmounts only a
   );
   assert.ok((opening[0]?.top ?? 0) >= 844, "sheet starts below the screen");
 
+  await page.waitForFunction(
+    (sel) => {
+      const root = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const el = root?.querySelector(sel);
+      return (
+        el?.getAttribute("data-phase") === "open" &&
+        el.getAnimations().length === 0
+      );
+    },
+    SHEET,
+    { timeout: 3000 },
+  );
+
   const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
     page.keyboard.press("Escape"),
   );
