@@ -52,6 +52,7 @@ export {
   getErrorCode,
   isProcessAlive,
   isSameProcessSince,
+  readProcessStartMs,
 } from "./process.ts";
 
 export { listenSocket, sendSocketLines, sendSocketRequest } from "./socket.ts";

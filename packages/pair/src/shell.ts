@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatInlineStyleTag } from "@ryansaxe/pair-protocol";
@@ -22,7 +23,7 @@ import {
   mergeSeenPagesAcrossRounds,
   resolvePairSendDisabledReason,
 } from "./session-helpers.ts";
-import type { PairPage, PairSession } from "./session-types.ts";
+import type { PairPage, PairSessionSummary } from "./session-types.ts";
 import { buildSessionRoute, roundRoute } from "./shared/routes.ts";
 import type {
   RoundProgressSummary,
@@ -33,10 +34,14 @@ import {
   buildPairImportMapTag,
   buildPairThemeCss,
   buildTsxCompileErrorMarkup,
-  buildTsxMountMarkup,
+  buildTsxMountScript,
+  buildTsxRootMarkup,
   renderSnapshotInputsTag,
   renderTailwindTag,
+  resolveOverlayAssetUrl,
+  resolveVendorAssetUrl,
 } from "./shell-export.ts";
+import type { AssetHashLookup } from "./shell-export.ts";
 import {
   buildClearanceStyle,
   buildOverlayConfig,
@@ -71,11 +76,12 @@ export interface RenderPairViewFragmentOptions extends Omit<
 }
 
 export interface RenderPairShellOptions extends RenderPairViewFragmentOptions {
-  readonly allSessions: readonly PairSession[];
+  readonly allSessions: readonly PairSessionSummary[];
   readonly theme?: Partial<ThemeConfig>;
   readonly userThemeCss?: string;
   readonly overlayThemeCss?: string;
   readonly overlayScriptUrl?: string;
+  readonly getAssetHash?: AssetHashLookup;
 }
 
 export interface PairViewFragment {
@@ -91,6 +97,7 @@ export interface PairViewFragment {
   readonly pageRevision: number | null;
   readonly data: unknown;
   readonly html: string;
+  readonly htmlHash: string | null;
   readonly navHtml: string;
   readonly roundPopHtml: string;
   readonly tsxModuleUrl: string | null;
@@ -116,6 +123,12 @@ try {
   const sidebar = Number(localStorage.getItem("pair:sidebar-width"));
   if (Number.isInteger(sidebar) && sidebar >= 225 && sidebar <= 400)
     root.style.setProperty("--sidebar-saved", sidebar + "px");
+  const navTs = Number(sessionStorage.getItem("pair:nav-pending-ts"));
+  if (navTs) {
+    sessionStorage.removeItem("pair:nav-pending-ts");
+    if (Date.now() - navTs < 8000)
+      root.setAttribute("data-pair-nav-loading", "1");
+  }
 } catch {}
 </script>`;
 
@@ -147,6 +160,21 @@ function scopeFragmentBodyStyles(html: string): string {
   );
 }
 
+function hashViewHtml(html: string): string {
+  return createHash("sha256").update(html).digest("hex").slice(0, 12);
+}
+
+function isLiveTsxPage(options: RenderPairViewFragmentOptions): boolean {
+  const { view, tsxModuleUrl, tsxCompileError } = options;
+  return (
+    view.kind === "page" &&
+    view.page.status === "published" &&
+    view.page.kind === "tsx" &&
+    !tsxCompileError &&
+    Boolean(tsxModuleUrl)
+  );
+}
+
 function renderPageView(
   page: PairPage,
   options: RenderPairViewFragmentOptions,
@@ -159,24 +187,24 @@ function renderPageView(
   if (page.kind !== "tsx") return scopeFragmentBodyStyles(page.content);
   if (tsxCompileError) return buildTsxCompileErrorMarkup(tsxCompileError);
   if (!tsxModuleUrl) return scopeFragmentBodyStyles(page.content);
-  // The client mounts a fragment's module itself, so it needs only the root.
+  // Fragment mode lets the client mount TSX; SSR emits the mount script after
+  // the overlay and shell modules so the dock never waits on React.
   return isFragment
     ? `<div id="__pair_tsx_root__" data-tsx-page="1" data-pair-page-id="${escapeHtml(page.id)}"></div>`
-    : buildTsxMountMarkup(tsxModuleUrl, { pageId: page.id, data: page.data });
+    : buildTsxRootMarkup({ pageId: page.id, data: page.data });
 }
 
-function renderCanvasBody(
+function renderViewBody(
   options: RenderPairViewFragmentOptions,
   isFragment: boolean,
 ): string {
   const { session, round, view, live } = options;
-  let body: string;
-  if (view.kind === "agreed") body = renderAgreedView(options);
-  else if (view.kind === "work") {
+  if (view.kind === "agreed") return renderAgreedView(options);
+  if (view.kind === "work") {
     const progressSection = renderWorkProgressSection(session, round, live);
-    body = renderWorkPageContent({ session, progressSection, live });
-  } else body = renderPageView(view.page, options, isFragment);
-  return wrapInPageStrips(options, body);
+    return renderWorkPageContent({ session, progressSection, live });
+  }
+  return renderPageView(view.page, options, isFragment);
 }
 
 function viewTitle(view: ShellView): string {
@@ -226,6 +254,7 @@ export function renderPairViewFragment(
   const { session, round, view, outline } = options;
   const page = view.kind === "page" ? view.page : null;
   const isReadOnly = isReadOnlyView(options);
+  const viewBody = renderViewBody(options, true);
   return {
     title: viewTitle(view),
     documentTitle: documentTitle(options),
@@ -238,7 +267,8 @@ export function renderPairViewFragment(
     pageId: page?.id ?? null,
     pageRevision: activePageRevision(options),
     data: view.kind === "page" ? (view.page.data ?? {}) : {},
-    html: renderCanvasBody(options, true),
+    html: wrapInPageStrips(options, viewBody),
+    htmlHash: isLiveTsxPage(options) ? null : hashViewHtml(viewBody),
     navHtml: renderNavList(options),
     roundPopHtml: renderRoundPopover(session, round.number),
     ...pageModuleFields(options),
@@ -252,25 +282,56 @@ export function renderPairViewFragment(
   };
 }
 
-export function renderPairShellPage(options: RenderPairShellOptions): string {
-  const { session, round, view, theme, overlayPrefs } = options;
-  const isReadOnly = isReadOnlyView(options);
-  const readOnlyAttr = isReadOnly ? ' data-pair-readonly="1"' : "";
-  const pageIdAttr =
-    view.kind === "page"
-      ? ` data-pair-page-id="${escapeHtml(view.page.id)}"`
-      : "";
-  const shellBoot: ShellClientBootstrap = {
+function buildShellBoot(
+  options: RenderPairShellOptions,
+  isReadOnly: boolean,
+  htmlHash: string | null,
+): ShellClientBootstrap {
+  const { session, round } = options;
+  return {
     sessionId: session.id,
+    route: viewRoute(options),
     round: round.number,
     latestRound: session.round,
     isSnapshot: isReadOnly,
     seenPages: mergeSeenPagesAcrossRounds(session.seenPages),
     pageRevision: activePageRevision(options),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
+    htmlHash,
     roundProgress: computeRoundProgressSummary(round, options.live),
     shellVersion: getPairShellVersion(),
   };
+}
+
+function buildOverlayPreloadTag(url: string): string {
+  return url ? `<link rel="modulepreload" href="${escapeHtml(url)}" />` : "";
+}
+
+export function renderPairShellPage(options: RenderPairShellOptions): string {
+  const { view, theme, overlayPrefs, getAssetHash } = options;
+  const isReadOnly = isReadOnlyView(options);
+  const readOnlyAttr = isReadOnly ? ' data-pair-readonly="1"' : "";
+  const pageIdAttr =
+    view.kind === "page"
+      ? ` data-pair-page-id="${escapeHtml(view.page.id)}"`
+      : "";
+  const isTsx = isLiveTsxPage(options);
+  const viewBody = renderViewBody(options, false);
+  const canvasHtml = wrapInPageStrips(options, viewBody);
+  const overlayUrl = resolveOverlayAssetUrl(
+    options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL,
+    getAssetHash,
+  );
+  const kitCssUrl = resolveVendorAssetUrl("kit.css", getAssetHash);
+  const tsxMountScript =
+    isTsx && options.tsxModuleUrl
+      ? buildTsxMountScript(options.tsxModuleUrl, getAssetHash)
+      : "";
+  const shellBoot = buildShellBoot(
+    options,
+    isReadOnly,
+    isTsx ? null : hashViewHtml(viewBody),
+  );
 
   return `<!doctype html>
 <html lang="en" ${buildHtmlThemeAttrs(theme)}${readOnlyAttr} style="${buildClearanceStyle(overlayPrefs)}">
@@ -280,13 +341,14 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
 <title>${escapeHtml(documentTitle(options))}</title>
 ${FAVICON}
 <script>${SUBRESOURCE_RETRY_JS}</script>
-<link rel="stylesheet" href="/__pair/vendor/kit.css" />
+${buildOverlayPreloadTag(overlayUrl)}
+<link rel="stylesheet" href="${escapeHtml(kitCssUrl)}" />
 ${formatInlineStyleTag(buildPairThemeCss(theme))}
 <link rel="stylesheet" href="${escapeHtml(pairClientAssetUrl("shell.css"))}" />
 ${options.userThemeCss ? formatInlineStyleTag(options.userThemeCss) : ""}
 ${renderTailwindTag(options.tailwindCss)}
 ${PRE_PAINT_SCRIPT}
-${buildPairImportMapTag()}
+${buildPairImportMapTag(getAssetHash)}
 </head>
 <body class="pair-shell-body">
 <div class="pair-app" id="pairApp">
@@ -297,17 +359,18 @@ ${buildPairImportMapTag()}
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>
     <main class="pair-main pair-canvas"${readOnlyAttr}>
-      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1"${pageIdAttr}>${renderCanvasBody(options, false)}</article></div>
+      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1"${pageIdAttr}>${canvasHtml}</article></div>
     </main>
   </div>
 </div>
 ${isReadOnly ? renderSnapshotInputsTag(options.snapshotInputs) : ""}
 ${buildOverlayInjectionHtml(buildOverlayConfig(options), {
-  scriptUrl: options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL,
+  scriptUrl: overlayUrl,
   overlayPrefs,
 })}
 <script id="__pair_shell_boot__" type="application/json">${escapeJsonForScript(shellBoot)}</script>
 <script type="module" src="${escapeHtml(pairClientAssetUrl("shell.js"))}"></script>
+${tsxMountScript}
 </body>
 </html>`;
 }
@@ -315,6 +378,14 @@ ${buildOverlayInjectionHtml(buildOverlayConfig(options), {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAIR_CLIENT_DIST_DIR = path.resolve(HERE, "..", "dist", "client");
 
+interface CachedAsset {
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly bytes: Buffer;
+}
+
+const pairClientAssetCache = new Map<string, CachedAsset>();
+let cachedManifestBuf: Buffer | null = null;
 let cachedManifest: Readonly<Record<string, string>> | null = null;
 
 export function readPairClientAsset(relPath: string): Buffer | null {
@@ -322,8 +393,24 @@ export function readPairClientAsset(relPath: string): Buffer | null {
   if (normalized.length === 0 || normalized.includes("..")) return null;
   const full = path.join(PAIR_CLIENT_DIST_DIR, normalized);
   if (!full.startsWith(`${PAIR_CLIENT_DIST_DIR}${path.sep}`)) return null;
-  if (!existsSync(full)) return null;
-  return readFileSync(full);
+  let stat;
+  try {
+    stat = statSync(full);
+  } catch {
+    pairClientAssetCache.delete(full);
+    return null;
+  }
+  const cached = pairClientAssetCache.get(full);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.bytes;
+  }
+  const bytes = readFileSync(full);
+  pairClientAssetCache.set(full, {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    bytes,
+  });
+  return bytes;
 }
 
 function parseStringMap(raw: unknown): Record<string, string> {
@@ -336,12 +423,15 @@ function parseStringMap(raw: unknown): Record<string, string> {
 }
 
 export function getPairClientManifest(): Readonly<Record<string, string>> {
-  if (cachedManifest) return cachedManifest;
   const raw = readPairClientAsset("manifest.json");
   if (!raw) return {};
+  if (cachedManifest && cachedManifestBuf === raw) return cachedManifest;
   try {
     const out = parseStringMap(JSON.parse(raw.toString("utf8")));
-    if (Object.keys(out).length > 0) cachedManifest = out;
+    if (Object.keys(out).length > 0) {
+      cachedManifestBuf = raw;
+      cachedManifest = out;
+    }
     return out;
   } catch {
     return {};

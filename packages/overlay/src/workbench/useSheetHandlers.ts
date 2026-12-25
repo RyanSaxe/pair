@@ -245,7 +245,7 @@ export function useSheetHandlers(
   const openHub = (item: ArtifactIndexEntry | null): void => {
     if (!item) return;
     if (item.artifactId === artifactId) props.onClose();
-    else if (isOriginRelativeHref(item.url)) window.location.assign(item.url);
+    else if (isOriginRelativeHref(item.url)) leaveTo(item.url);
   };
   const leaveTo = (href: string): void => {
     props.onClose();

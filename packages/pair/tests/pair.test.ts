@@ -198,7 +198,10 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
 
   const tsxHtml = await fetchText(`${harness.url}/s/tsx-ses/p/diff-view`);
   assert.match(tsxHtml, /\/__pair\/vendor\/kit\.css/);
-  assert.match(tsxHtml, /"@\/ui":"\/__pair\/vendor\/kit\.js"/);
+  assert.match(
+    tsxHtml,
+    /"@\/ui":"\/__pair\/vendor\/kit\.js(?:\?v=[a-f0-9]+)?"/,
+  );
   assert.match(tsxHtml, /id="__pair_tsx_root__"/);
   assert.match(tsxHtml, /\/s\/tsx-ses\/p\/diff-view\/module\.js/);
 

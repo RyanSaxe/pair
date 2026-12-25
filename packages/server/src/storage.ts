@@ -15,6 +15,7 @@ import type {
   ThreadState,
 } from "@ryansaxe/pair-protocol";
 import {
+  JsonFileCache,
   assertSafeId,
   listDirNames,
   readJsonIfExists,
@@ -93,6 +94,15 @@ function nowIso(): string {
 export class PairStore {
   readonly stateDir: string;
   private readonly records: StoreRecordOps;
+  private readonly artifactCache = new JsonFileCache<Artifact>((raw) =>
+    ArtifactSchema.parse(raw),
+  );
+  private readonly revisionTitleCache = new JsonFileCache<string | null>(
+    (raw) => {
+      const parsed = RevisionMetaSidecarSchema.safeParse(raw);
+      return parsed.success ? parsed.data.title : null;
+    },
+  );
 
   constructor(stateDir: string) {
     this.stateDir = path.resolve(stateDir);
@@ -129,9 +139,14 @@ export class PairStore {
     const dir = this.artifactDir(options.artifactId);
     const revRelContent = path.join("revisions", `${options.revNum}.content`);
     writeFileAtomic(path.join(dir, revRelContent), options.content);
-    writeJsonAtomic(this.revisionMetaPath(options.artifactId, options.revNum), {
+    const revMetaPath = this.revisionMetaPath(
+      options.artifactId,
+      options.revNum,
+    );
+    writeJsonAtomic(revMetaPath, {
       title: options.title,
     });
+    this.revisionTitleCache.invalidate(revMetaPath);
     if (options.data === undefined) return { contentPath: revRelContent };
     const revRelData = path.join("revisions", `${options.revNum}.data.json`);
     writeJsonAtomic(path.join(dir, revRelData), options.data);
@@ -176,21 +191,24 @@ export class PairStore {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
-    writeJsonAtomic(this.artifactMetaPath(id), artifact);
+    const metaPath = this.artifactMetaPath(id);
+    writeJsonAtomic(metaPath, artifact);
+    this.artifactCache.invalidate(metaPath);
     return artifact;
   }
 
   getArtifact(id: string): Artifact | null {
-    const raw = readJsonIfExists(this.artifactMetaPath(id));
-    return raw === null ? null : ArtifactSchema.parse(raw);
+    return this.artifactCache.read(this.artifactMetaPath(id));
   }
 
   listArtifacts(): Artifact[] {
     const root = path.join(this.stateDir, "artifacts");
     const items: Artifact[] = [];
     for (const id of listDirNames(root)) {
-      const raw = readJsonIfExists(path.join(root, id, "meta.json"));
-      if (raw !== null) items.push(ArtifactSchema.parse(raw));
+      const artifact = this.artifactCache.read(
+        path.join(root, id, "meta.json"),
+      );
+      if (artifact !== null) items.push(artifact);
     }
     return items.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -233,7 +251,9 @@ export class PairStore {
       revisions: [...existing.revisions, nextRevision],
       updatedAt: timestamp,
     });
-    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    const metaPath = this.artifactMetaPath(existing.id);
+    writeJsonAtomic(metaPath, updated);
+    this.artifactCache.invalidate(metaPath);
     return updated;
   }
 
@@ -277,7 +297,9 @@ export class PairStore {
       ),
       updatedAt: nowIso(),
     });
-    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    const metaPath = this.artifactMetaPath(existing.id);
+    writeJsonAtomic(metaPath, updated);
+    this.artifactCache.invalidate(metaPath);
     return updated;
   }
 
@@ -289,14 +311,11 @@ export class PairStore {
   }
 
   readRevisionTitle(artifact: Artifact, revNum: number): string {
-    const rawMeta = readJsonIfExists(
-      this.revisionMetaPath(artifact.id, revNum),
+    return (
+      this.revisionTitleCache.read(
+        this.revisionMetaPath(artifact.id, revNum),
+      ) ?? artifact.title
     );
-    if (rawMeta !== null) {
-      const parsed = RevisionMetaSidecarSchema.safeParse(rawMeta);
-      if (parsed.success) return parsed.data.title;
-    }
-    return artifact.title;
   }
 
   readRevision(id: string, revisionNumber?: number): RevisionReadResult | null {
@@ -347,7 +366,9 @@ export class PairStore {
         ? existing.updatedAt
         : nowIso(),
     });
-    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    const metaPath = this.artifactMetaPath(existing.id);
+    writeJsonAtomic(metaPath, updated);
+    this.artifactCache.invalidate(metaPath);
     return updated;
   }
 

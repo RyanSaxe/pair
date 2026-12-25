@@ -529,9 +529,7 @@ function buildSearchAllHandler(
   const { hub } = options;
   return async (rawInput = {}) => {
     const input = SearchAllToolInputSchema.parse(rawInput);
-    for (const doc of await hub.plugins.collectSearchDocuments()) {
-      hub.indexDb.upsertDocument(doc);
-    }
+    hub.indexDb.upsertDocuments(await hub.plugins.collectSearchDocuments());
     const parsed = parseInlineNamespaceQuery(input.text, input.namespace);
     const hits = hub.indexDb.search({
       text: parsed.text,

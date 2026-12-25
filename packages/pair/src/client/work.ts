@@ -69,6 +69,7 @@ export function createWorkController(deps: WorkControllerDeps) {
   let selectedTab: WorkTabId = readActiveTab();
   // Cards just acted on stay in view even once they belong to another tab.
   const staying = new Set<string>();
+  const inFlightProposals = new Set<string>();
   let isRefreshDeferred = false;
 
   const menu = createProposalMenu({
@@ -184,40 +185,76 @@ export function createWorkController(deps: WorkControllerDeps) {
     return ok;
   }
 
-  async function sendAction(
+  async function sendTogglePlan(
     card: HTMLElement,
-    action: string,
+    id: string,
     toggle: HTMLInputElement | null,
   ): Promise<void> {
-    const id = card.dataset.proposal ?? "";
     const planItFirst = toggle?.checked;
     const ok = await send(
       `proposals/${encodeURIComponent(id)}/action`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, planItFirst }),
+        body: JSON.stringify({ action: "toggle-plan", planItFirst }),
       },
       "Could not update proposal",
     );
-    if (action !== "toggle-plan") {
-      if (!ok) return;
-      staying.add(id);
-      await refresh();
-    } else if (!ok && toggle) {
+    if (!ok && toggle) {
       toggle.checked = !planItFirst;
       syncStartLabels(card, !planItFirst);
     }
   }
 
+  async function sendAction(
+    card: HTMLElement,
+    action: string,
+    toggle: HTMLInputElement | null,
+  ): Promise<void> {
+    const id = card.dataset.proposal ?? "";
+    if (!id) return;
+    if (action === "toggle-plan") {
+      await sendTogglePlan(card, id, toggle);
+      return;
+    }
+    if (inFlightProposals.has(id)) return;
+    inFlightProposals.add(id);
+    setCardActionBusy(card, action, true);
+    try {
+      const ok = await send(
+        `proposals/${encodeURIComponent(id)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, planItFirst: toggle?.checked }),
+        },
+        "Could not update proposal",
+      );
+      if (!ok) return;
+      staying.add(id);
+      await refresh();
+    } finally {
+      inFlightProposals.delete(id);
+      if (card.isConnected) setCardActionBusy(card, action, false);
+    }
+  }
+
   async function deleteDraft(card: HTMLElement): Promise<void> {
-    const id = encodeURIComponent(card.dataset.proposal ?? "");
-    const ok = await send(
-      `work-items/${id}`,
-      { method: "DELETE" },
-      "Could not delete draft",
-    );
-    if (ok) await refresh();
+    const id = card.dataset.proposal ?? "";
+    if (!id || inFlightProposals.has(id)) return;
+    inFlightProposals.add(id);
+    setCardActionBusy(card, "delete", true);
+    try {
+      const ok = await send(
+        `work-items/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+        "Could not delete draft",
+      );
+      if (ok) await refresh();
+    } finally {
+      inFlightProposals.delete(id);
+      if (card.isConnected) setCardActionBusy(card, "delete", false);
+    }
   }
 
   function handleCardClick(target: Element, card: HTMLElement): boolean {
@@ -382,6 +419,32 @@ function placeMenu(menu: HTMLElement, toggle: HTMLElement): void {
   menu.style.left = `${Math.round(x - left)}px`;
   menu.style.right = "auto";
   if (x <= left + 8) menu.dataset.align = "start";
+}
+
+const CARD_ACTION_CONTROLS =
+  "button[data-proposal-action], button[data-proposal-menu-toggle], button[data-proposal-delete], input[data-proposal-plan-first]";
+
+function setCardActionBusy(
+  card: HTMLElement,
+  action: string,
+  busy: boolean,
+): void {
+  if (busy) card.setAttribute("aria-busy", "true");
+  else card.removeAttribute("aria-busy");
+  for (const el of card.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+    CARD_ACTION_CONTROLS,
+  )) {
+    el.disabled = busy;
+  }
+  const main = card.querySelector<HTMLElement>(".pair-prop-split-main");
+  if (!main) return;
+  if (busy && isProposalPrimaryAction(action)) {
+    main.dataset.prevLabel ??= main.textContent ?? "";
+    main.textContent = "Starting…";
+  } else if (!busy && main.dataset.prevLabel !== undefined) {
+    main.textContent = main.dataset.prevLabel;
+    delete main.dataset.prevLabel;
+  }
 }
 
 /** Renames the start button and menu rows when "Plan first" is toggled. */

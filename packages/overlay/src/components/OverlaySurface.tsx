@@ -143,17 +143,24 @@ const EXIT_ANIMATED_SURFACES = new Set<SurfaceKind>([
   "lightbox",
 ]);
 
+function createSlotCache() {
+  let cached: ReactNode = null;
+  return {
+    sync: (open: boolean, children: ReactNode): ReactNode => {
+      if (open) cached = children;
+      return open ? children : cached;
+    },
+  };
+}
+
 function SurfaceLayerSlot(props: {
   readonly presence: SurfacePresence;
   readonly children?: ReactNode;
 }): ReactElement {
-  const [lastOpen, setLastOpen] = useState(props.children);
-  if (!props.presence.closing && lastOpen !== props.children) {
-    setLastOpen(props.children);
-  }
+  const [cache] = useState(createSlotCache);
   return (
     <SurfacePresenceContext.Provider value={props.presence}>
-      {props.presence.closing ? lastOpen : props.children}
+      {cache.sync(!props.presence.closing, props.children)}
     </SurfacePresenceContext.Provider>
   );
 }

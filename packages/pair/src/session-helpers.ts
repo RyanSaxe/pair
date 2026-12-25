@@ -125,6 +125,26 @@ export function toCollectionPages(session: PairSession): CollectionPage[] {
   return pages;
 }
 
+/** Updates only `unseen` flags on existing collection pages, or null if unchanged. */
+export function patchCollectionPagesUnseen(
+  session: PairSession,
+  existingPages: readonly CollectionPage[],
+): CollectionPage[] | null {
+  const round = session.rounds.find((r) => r.number === session.round);
+  if (!round) return null;
+  const pageById = new Map(round.pages.map((p) => [p.id, p]));
+  let changed = false;
+  const next = existingPages.map((colPage) => {
+    const page = pageById.get(colPage.id);
+    if (!page) return colPage;
+    const unseen = isPageUnseen({ session, round, page });
+    if (colPage.unseen === unseen) return colPage;
+    changed = true;
+    return { ...colPage, unseen };
+  });
+  return changed ? next : null;
+}
+
 export function normalizeSteps(
   steps: readonly (string | PairWorkStep)[],
 ): PairWorkStep[] {

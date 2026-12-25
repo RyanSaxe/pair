@@ -29,6 +29,8 @@
   backdrop-filter: blur(var(--ov-scrim-blur, 3px));
   -webkit-backdrop-filter: blur(var(--ov-scrim-blur, 3px));
   opacity: 0;
+  contain: strict;
+  transform: translateZ(0);
   will-change: opacity;
   transition: opacity var(--ov-motion-out) ease;
 }

@@ -74,6 +74,20 @@ function normalizeHtml(html: string): string {
   return tpl.innerHTML;
 }
 
+function readInitialDataJson(): string {
+  const raw = document.getElementById("__pair_data__")?.textContent;
+  if (!raw) return "{}";
+  try {
+    return JSON.stringify(JSON.parse(raw));
+  } catch {
+    return "{}";
+  }
+}
+
+function matchesShownHtml(shown: string | null, next: string): boolean {
+  return shown !== null && (next === shown || normalizeHtml(next) === shown);
+}
+
 function revealGoLatestInRoundPop(): void {
   const goLatest = document.getElementById("pairGoLatest");
   if (!goLatest) return;
@@ -88,9 +102,11 @@ export function createNavigationController(deps: NavigationDeps) {
   const viewHistory = createViewHistory();
   let activeSeq = 0;
   let pendingNavigation: AbortController | null = null;
+  let shownRoute = boot.route || window.location.pathname;
+  let shownPageRev = boot.pageRevision;
   let shownModuleUrl = boot.tsxModuleUrl;
-  let shownDataJson =
-    document.getElementById("__pair_data__")?.textContent || "{}";
+  let shownDataJson = readInitialDataJson();
+  let shownHtmlHash: string | null = boot.htmlHash;
   let shownHtml: string | null =
     document.querySelector(".pair-doc")?.innerHTML ?? null;
 
@@ -188,6 +204,18 @@ export function createNavigationController(deps: NavigationDeps) {
     return null;
   }
 
+  function recordShownView(
+    data: PairViewFragmentPayload,
+    page: LoadedTsxPage | null,
+  ): void {
+    shownRoute = data.route;
+    shownPageRev = data.pageRevision ?? null;
+    shownDataJson = JSON.stringify(data.data ?? {});
+    shownModuleUrl = (page && data.tsxModuleUrl) ?? null;
+    shownHtmlHash = data.htmlHash ?? null;
+    shownHtml = data.html;
+  }
+
   async function applyView(
     data: PairViewFragmentPayload,
     options: ApplyOptions,
@@ -202,9 +230,7 @@ export function createNavigationController(deps: NavigationDeps) {
     const isReadOnly = data.isSnapshot || isPastOutlineRevision(data.outline);
     const restoreScroll = viewHistory.trackScroll(options);
     syncPageData(docEl, data, isReadOnly);
-    shownDataJson = JSON.stringify(data.data ?? {});
-    shownModuleUrl = (page && data.tsxModuleUrl) ?? null;
-    shownHtml = data.html;
+    recordShownView(data, page);
     const motion = await showContent({
       docEl,
       data,
@@ -229,6 +255,7 @@ export function createNavigationController(deps: NavigationDeps) {
   }): void {
     const { docEl, data, options } = view;
     const work = deps.getWork();
+    document.documentElement.removeAttribute("data-pair-nav-loading");
     if (data.documentTitle) document.title = data.documentTitle;
     const hash = viewHistory.update(data.route, options);
     markSeen(docEl, data, options);
@@ -322,10 +349,14 @@ export function createNavigationController(deps: NavigationDeps) {
         JSON.stringify(data.data ?? {}) === shownDataJson
       );
     }
-    return (
-      shownHtml !== null &&
-      (data.html === shownHtml || normalizeHtml(data.html) === shownHtml)
-    );
+    if (shownHtmlHash && data.htmlHash) {
+      return (
+        data.route === shownRoute &&
+        data.pageRevision === shownPageRev &&
+        data.htmlHash === shownHtmlHash
+      );
+    }
+    return matchesShownHtml(shownHtml, data.html);
   }
 
   /** Never rebuilds a page under an open menu or a field being typed in. */

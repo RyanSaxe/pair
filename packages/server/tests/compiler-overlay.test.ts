@@ -82,7 +82,7 @@ void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", as
   assert.match(html, /id="pair-revision-data"/);
   assert.match(html, /id="__pair_config__"/);
   assert.match(html, /window\.__PAIR_OVERLAY_CONFIG__/);
-  assert.match(html, /src="\/__pair\/overlay\/overlay\.js"/);
+  assert.match(html, /src="\/__pair\/overlay\/overlay\.js(?:\?v=[a-f0-9]+)?"/);
 
   const modRes = await fetch(`${env.url}/a/tsx-demo/module.js`);
   assert.equal(modRes.status, 200);

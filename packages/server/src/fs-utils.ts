@@ -5,6 +5,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -102,4 +103,91 @@ export function readJsonRecords<T>(
     if (raw !== null) items.push(parse(raw));
   }
   return items;
+}
+
+const DEFAULT_JSON_CACHE_MAX = 1024;
+
+interface FileStamp {
+  readonly ino: bigint;
+  readonly mtimeNs: bigint;
+  readonly size: bigint;
+}
+
+interface CachedJsonEntry<T> extends FileStamp {
+  readonly value: T;
+}
+
+function statFileStamp(filePath: string): FileStamp | null {
+  try {
+    return statSync(filePath, { bigint: true });
+  } catch (error) {
+    if (isEnoent(error)) return null;
+    throw error;
+  }
+}
+
+export class JsonFileCache<T> {
+  private readonly entries = new Map<string, CachedJsonEntry<T>>();
+  private readonly parse: (raw: unknown) => T;
+  private readonly maxEntries: number;
+
+  constructor(
+    parse: (raw: unknown) => T,
+    maxEntries: number = DEFAULT_JSON_CACHE_MAX,
+  ) {
+    this.parse = parse;
+    this.maxEntries = maxEntries;
+  }
+
+  read(filePath: string): T | null {
+    const info = statFileStamp(filePath);
+    if (!info) {
+      this.entries.delete(filePath);
+      return null;
+    }
+    const cached = this.entries.get(filePath);
+    if (
+      cached &&
+      cached.ino === info.ino &&
+      cached.mtimeNs === info.mtimeNs &&
+      cached.size === info.size
+    ) {
+      return cached.value;
+    }
+    const raw = readJsonIfExists(filePath);
+    if (raw === null) {
+      this.entries.delete(filePath);
+      return null;
+    }
+    const value = this.parse(raw);
+    if (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(filePath, {
+      ino: info.ino,
+      mtimeNs: info.mtimeNs,
+      size: info.size,
+      value,
+    });
+    return value;
+  }
+
+  readRecords(
+    dirPath: string,
+    selectPath: (entry: string) => string | null,
+  ): T[] {
+    const items: T[] = [];
+    for (const entry of listDirNames(dirPath)) {
+      const filePath = selectPath(entry);
+      if (filePath === null) continue;
+      const item = this.read(filePath);
+      if (item !== null) items.push(item);
+    }
+    return items;
+  }
+
+  invalidate(filePath: string): void {
+    this.entries.delete(filePath);
+  }
 }

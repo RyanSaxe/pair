@@ -222,7 +222,7 @@ function computeUnreadIds(
   derived: { feedback: FeedbackState; openThreadId: string | null },
 ): ReadonlySet<string> {
   const visibleOpen = draft.docVisible ? derived.openThreadId : null;
-  const prevOpen = prev?.docVisible ? prev.effectiveOpenThreadId : null;
+  const prevOpen = prev?.docVisible ? prev.surfaceFlags.openThreadId : null;
   if (
     prev &&
     derived.feedback === prev.feedback &&
@@ -252,7 +252,7 @@ function deriveVisibleState(
     (draft.surface.kind === "sheet" ? draft.activeWorkbenchThreadId : null);
   const unreadThreadIds = computeUnreadIds(prev, draft, {
     feedback,
-    openThreadId: effectiveOpenThreadId,
+    openThreadId: surfaceFlags.openThreadId,
   });
   return {
     ...draft,

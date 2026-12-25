@@ -1,6 +1,11 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ServerResponse } from "node:http";
-import { readOverlayDistFile } from "@ryansaxe/pair-overlay";
+import { gzipSync } from "node:zlib";
+import {
+  getOverlayAssetHash,
+  readOverlayDistFile,
+} from "@ryansaxe/pair-overlay";
 import type { ThreadMessage } from "@ryansaxe/pair-protocol";
 import { readUiVendorFile } from "@ryansaxe/pair-ui/vendor";
 import { HighlightBatchRequestSchema } from "./compiler/highlight.ts";
@@ -42,18 +47,100 @@ function contentTypeForPath(relPath: string): string {
   return MIME_BY_EXT[ext] ?? "application/octet-stream";
 }
 
-function sendBufferWithCors(
-  res: ServerResponse,
-  buf: Buffer,
-  contentType: string,
-): void {
-  res.writeHead(200, {
+const GZIP_MIN_BYTES = 2048;
+
+interface CachedAssetEncoding {
+  hash?: string;
+  gzip?: Buffer;
+}
+
+const assetEncodingCache = new WeakMap<Buffer, CachedAssetEncoding>();
+
+function getAssetEncodingCache(buf: Buffer): CachedAssetEncoding {
+  let entry = assetEncodingCache.get(buf);
+  if (!entry) {
+    entry = {};
+    assetEncodingCache.set(buf, entry);
+  }
+  return entry;
+}
+
+function getOrComputeBufferHash(buf: Buffer): string {
+  const entry = getAssetEncodingCache(buf);
+  entry.hash ??= createHash("sha256").update(buf).digest("hex").slice(0, 8);
+  return entry.hash;
+}
+
+function getOrComputeGzip(buf: Buffer): Buffer {
+  const entry = getAssetEncodingCache(buf);
+  entry.gzip ??= gzipSync(buf);
+  return entry.gzip;
+}
+
+function acceptsGzip(header: string | string[] | undefined): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  if (!raw) return false;
+  return /\bgzip\b/i.test(raw) && !/\bgzip\s*;\s*q=0(?:\.0+)?\b/i.test(raw);
+}
+
+function matchesIfNoneMatch(
+  header: string | string[] | undefined,
+  etag: string,
+): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (trimmed === "*") return true;
+  const bare = etag.replace(/^W\//, "");
+  return trimmed.split(",").some((part) => {
+    const token = part.trim();
+    return token === etag || token.replace(/^W\//, "") === bare;
+  });
+}
+
+function sendCachedAsset(options: {
+  readonly ctx: ServerRouteContext;
+  readonly buf: Buffer;
+  readonly contentType: string;
+  readonly manifestHash?: string;
+}): void {
+  const { ctx, buf, contentType, manifestHash } = options;
+  const assetHash = manifestHash ?? getOrComputeBufferHash(buf);
+  const etag = `W/"${assetHash}"`;
+  const requestedVersion = ctx.url.searchParams.get("v");
+  const isImmutable = Boolean(
+    requestedVersion && requestedVersion === assetHash,
+  );
+  const cacheControl = isImmutable
+    ? "public, max-age=31536000, immutable"
+    : "no-cache";
+  const compressible = buf.length > GZIP_MIN_BYTES;
+  const varyHeader = compressible ? { Vary: "Accept-Encoding" } : {};
+
+  if (matchesIfNoneMatch(ctx.req.headers["if-none-match"], etag)) {
+    ctx.res.writeHead(304, {
+      ...CORS_HEADERS,
+      ETag: etag,
+      "Cache-Control": cacheControl,
+      ...varyHeader,
+    });
+    ctx.res.end();
+    return;
+  }
+
+  const useGzip =
+    compressible && acceptsGzip(ctx.req.headers["accept-encoding"]);
+  const body = useGzip ? getOrComputeGzip(buf) : buf;
+  ctx.res.writeHead(200, {
     ...CORS_HEADERS,
     "Content-Type": contentType,
-    "Content-Length": buf.length,
-    "Cache-Control": "no-cache",
+    "Content-Length": body.length,
+    ETag: etag,
+    "Cache-Control": cacheControl,
+    ...varyHeader,
+    ...(useGzip ? { "Content-Encoding": "gzip" } : {}),
   });
-  res.end(buf);
+  ctx.res.end(body);
 }
 
 function sendJsonWithCors(
@@ -87,11 +174,11 @@ function sendHtmlWithCors(res: ServerResponse, html: string): void {
 
 function serveOverlayAsset(ctx: ServerRouteContext, relPath: string): boolean {
   if (relPath === "overlay.js" && ctx.overlayBundle !== undefined) {
-    sendBufferWithCors(
-      ctx.res,
-      Buffer.from(ctx.overlayBundle, "utf8"),
-      "application/javascript; charset=utf-8",
-    );
+    sendCachedAsset({
+      ctx,
+      buf: Buffer.from(ctx.overlayBundle, "utf8"),
+      contentType: "application/javascript; charset=utf-8",
+    });
     return true;
   }
   const buf = readOverlayDistFile(relPath);
@@ -99,7 +186,12 @@ function serveOverlayAsset(ctx: ServerRouteContext, relPath: string): boolean {
     sendError(ctx.res, 404, "Overlay asset not found.");
     return true;
   }
-  sendBufferWithCors(ctx.res, buf, contentTypeForPath(relPath));
+  sendCachedAsset({
+    ctx,
+    buf,
+    contentType: contentTypeForPath(relPath),
+    manifestHash: getOverlayAssetHash(relPath),
+  });
   return true;
 }
 
@@ -109,7 +201,12 @@ function serveVendorAsset(ctx: ServerRouteContext, relPath: string): boolean {
     sendError(ctx.res, 404, "Vendor asset not found.");
     return true;
   }
-  sendBufferWithCors(ctx.res, buf, contentTypeForPath(relPath));
+  sendCachedAsset({
+    ctx,
+    buf,
+    contentType: contentTypeForPath(relPath),
+    manifestHash: getOverlayAssetHash(`vendor/${relPath}`),
+  });
   return true;
 }
 
@@ -174,6 +271,7 @@ async function serveTsxReplyView(options: {
       html: `<section class="pk-callout" data-tone="danger"><pre class="pk-error-pre">${escapeHtml(errText)}</pre></section>`,
       theme,
       frameId,
+      getAssetHash: getOverlayAssetHash,
       userKitCss,
     });
     sendHtmlWithCors(ctx.res, html);
@@ -185,6 +283,7 @@ async function serveTsxReplyView(options: {
     vendorEntries: VENDOR_IMPORT_ENTRIES,
     theme,
     frameId,
+    getAssetHash: getOverlayAssetHash,
     userKitCss,
   });
   sendHtmlWithCors(ctx.res, html);
@@ -208,11 +307,11 @@ async function handleReplyModule(
     `reply:${targetId}:${threadId}:${messageId}`,
     { kind: "reply" },
   );
-  sendBufferWithCors(
-    ctx.res,
-    Buffer.from(code, "utf8"),
-    "application/javascript; charset=utf-8",
-  );
+  sendCachedAsset({
+    ctx,
+    buf: Buffer.from(code, "utf8"),
+    contentType: "application/javascript; charset=utf-8",
+  });
 }
 
 export async function serveReplyView(
@@ -252,6 +351,7 @@ export async function serveReplyView(
       html: message.html,
       theme,
       frameId,
+      getAssetHash: getOverlayAssetHash,
       userKitCss: formatPageThemeCss(ctx.getConfig().theme),
     }),
   );

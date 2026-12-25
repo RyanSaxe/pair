@@ -126,7 +126,8 @@
     position: relative;
     background: var(--card);
   }
-  #pairApp.loading-view::before {
+  #pairApp.loading-view::before,
+  :root[data-pair-nav-loading="1"]::before {
     content: "";
     position: fixed;
     inset: 0 0 auto;
@@ -138,7 +139,8 @@
     transform-origin: left;
   }
   @media (prefers-reduced-motion: no-preference) {
-    #pairApp.loading-view::before {
+    #pairApp.loading-view::before,
+    :root[data-pair-nav-loading="1"]::before {
       animation: pair-view-progress 3s ease-out forwards;
     }
     @keyframes pair-view-progress {

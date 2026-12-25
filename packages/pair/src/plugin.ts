@@ -219,7 +219,9 @@ export function createPairPlugin(
     onFeedbackSubmitted: (input) =>
       handlePairFeedbackSubmitted(collectionDeps, input),
     afterTool(event) {
-      const session = sessions.getSession(event.targetId);
+      const session = sessions.getSession(event.targetId, {
+        includeContent: false,
+      });
       return buildPairAfterToolGuidance({
         event,
         configDir: state.configDir,
@@ -486,7 +488,9 @@ function handlePairValidateSubmission(
   if (input.intent && WORK_ONLY_SUBMISSION_INTENTS.has(input.intent)) {
     return { allowed: true };
   }
-  const session = deps.sessions.getSession(input.collection.id);
+  const session = deps.sessions.getSession(input.collection.id, {
+    includeContent: false,
+  });
   if (!session) return undefined;
   const reason = resolvePairSendDisabledReason(session);
   return reason
@@ -500,7 +504,9 @@ function handlePairFeedbackSubmitted(
   { batch, collection }: PluginFeedbackSubmittedInput,
 ): void {
   if (batch.intent && WORK_ONLY_SUBMISSION_INTENTS.has(batch.intent)) return;
-  const session = deps.sessions.getSession(collection.id);
+  const session = deps.sessions.getSession(collection.id, {
+    includeContent: false,
+  });
   const round = session?.rounds.find((r) => r.number === session.round);
   if (!session || !round || round.pages.length === 0) return;
   const next = deps.sessions.createRound(

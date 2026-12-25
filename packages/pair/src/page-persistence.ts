@@ -241,14 +241,71 @@ function hydratePagePointer(
   };
 }
 
-export function hydrateSession(
-  pairStore: PairStore,
+export interface HydrateSessionOptions {
+  /** Whether to hydrate page contents from artifact revisions (default: true). */
+  readonly includeContent?: boolean;
+  /** Hydrate only a specific round number (all its pages, or just `hydratePageId`). */
+  readonly hydrateRound?: number;
+  /** Hydrate only a specific page ID (in `hydrateRound` or its latest/fallback round). */
+  readonly hydratePageId?: string;
+}
+
+function unhydratedPagePointer(pointer: StoredPairPagePointer): PairPage {
+  return { ...pointer, content: "" };
+}
+
+function resolveTargetHydrationRound(
   collection: Collection,
   stored: StoredPairPluginState,
-): PairSession {
+  options: HydrateSessionOptions,
+): number | undefined {
+  if (options.hydrateRound !== undefined) return options.hydrateRound;
+  const pageId = options.hydratePageId;
+  if (!pageId) return undefined;
+  const latest =
+    stored.rounds.find((r) => r.number === collection.round) ??
+    stored.rounds.at(-1);
+  if (latest?.pages.some((p) => p.id === pageId)) return latest.number;
+  const fallback = stored.rounds
+    .toSorted((a, b) => b.number - a.number)
+    .find((r) => r.pages.some((p) => p.id === pageId));
+  return fallback?.number;
+}
+
+function shouldHydratePage(
+  roundNumber: number,
+  pageId: string,
+  target: { readonly round?: number; readonly pageId?: string },
+): boolean {
+  if (target.round !== undefined && roundNumber !== target.round) return false;
+  if (target.pageId !== undefined && pageId !== target.pageId) return false;
+  return true;
+}
+
+export function hydrateSession(options: {
+  readonly pairStore: PairStore;
+  readonly collection: Collection;
+  readonly stored: StoredPairPluginState;
+  readonly hydrate?: HydrateSessionOptions;
+}): PairSession {
+  const { pairStore, collection, stored, hydrate } = options;
+  const skipAll =
+    hydrate?.includeContent === false &&
+    hydrate.hydrateRound === undefined &&
+    hydrate.hydratePageId === undefined;
+  const target = {
+    round: hydrate
+      ? resolveTargetHydrationRound(collection, stored, hydrate)
+      : undefined,
+    pageId: hydrate?.hydratePageId,
+  };
   const rounds = stored.rounds.map((round) => ({
     ...round,
-    pages: round.pages.map((page) => hydratePagePointer(pairStore, page)),
+    pages: round.pages.map((page) =>
+      skipAll || !shouldHydratePage(round.number, page.id, target)
+        ? unhydratedPagePointer(page)
+        : hydratePagePointer(pairStore, page),
+    ),
   }));
   return composeSession(collection, stored, rounds);
 }

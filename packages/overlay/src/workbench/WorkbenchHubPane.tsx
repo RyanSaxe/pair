@@ -44,6 +44,7 @@ import {
   SolidOpenButton,
 } from "./WorkbenchPaneHeader.tsx";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
+import { navigateHostOrAssign } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { formatRelativeAge } from "../state/storeUtils.ts";
 import { buildCanonicalPreviewSrc } from "./workbenchModel.ts";
@@ -192,8 +193,10 @@ interface HubProps {
   readonly item: ArtifactIndexEntry;
 }
 
-const openHref = (href: string): void => {
-  if (isOriginRelativeHref(href)) window.location.assign(href);
+const openHref = (href: string, onClose: () => void): void => {
+  if (!isOriginRelativeHref(href)) return;
+  onClose();
+  navigateHostOrAssign(href);
 };
 
 function HubSection(props: {
@@ -232,7 +235,7 @@ function HubPages({ item }: HubProps): ReactElement {
           key={page.id}
           type="button"
           className="cw-hub-page-row ov-row ov-block ov-fg"
-          onClick={() => openHref(page.href)}
+          onClick={() => openHref(page.href, props.onClose)}
         >
           <FileText size={13} className="cw-hub-item-ic" aria-hidden="true" />
           <span className="ov-truncate ov-fill">{page.title}</span>
@@ -259,6 +262,7 @@ function ThreadMark(props: {
 }
 
 function HubThreads({ item }: HubProps): ReactElement | null {
+  const { onClose } = useWorkbenchContext().props;
   const { recentThreads = [] } = item;
   if (recentThreads.length === 0) return null;
   return (
@@ -270,7 +274,10 @@ function HubThreads({ item }: HubProps): ReactElement | null {
           className="cw-hub-thread-row ov-col ov-block"
           data-unread={thread.state === "unread" ? "" : undefined}
           onClick={() =>
-            openHref(`${item.url}#thread=${encodeURIComponent(thread.id)}`)
+            openHref(
+              `${item.url}#thread=${encodeURIComponent(thread.id)}`,
+              onClose,
+            )
           }
         >
           <span className="cw-hub-thread-top ov-row ov-min0 ov-gap-8">

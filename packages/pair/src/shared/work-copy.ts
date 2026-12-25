@@ -153,12 +153,14 @@ export interface RoundProgressSummary {
 
 export interface ShellClientBootstrap {
   readonly sessionId: string;
+  readonly route?: string;
   readonly round: number;
   readonly latestRound?: number;
   readonly isSnapshot?: boolean;
   readonly seenPages?: Readonly<Record<string, number>>;
   readonly pageRevision?: number | null;
   readonly tsxModuleUrl?: string | null;
+  readonly htmlHash?: string | null;
   readonly roundProgress?: RoundProgressSummary | null;
   readonly shellVersion?: string;
 }

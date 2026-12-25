@@ -1,28 +1,19 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-  NotificationItemSchema,
-  SearchDocumentSchema,
-  deriveLiveness,
-} from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Collection,
   NotificationItem,
   SearchDocument,
-  SearchTier,
 } from "@ryansaxe/pair-protocol";
-import {
-  PairStore,
-  extractIndexableText,
-  readOverlaySidecar,
-} from "@ryansaxe/pair-server";
+import { PairStore, readOverlaySidecar } from "@ryansaxe/pair-server";
 import type { PairIndexDb } from "@ryansaxe/pair-server";
 import {
   PAIR_PLUGIN_ID,
   hydrateSession,
   persistPageBody,
 } from "./page-persistence.ts";
+import type { HydrateSessionOptions } from "./page-persistence.ts";
 import { buildSyncedProposalsMetadata } from "./proposal-helpers.ts";
 import {
   assertSafeSessionId,
@@ -36,14 +27,21 @@ import type {
 } from "./round-state.ts";
 import {
   buildPlanBundle,
+  patchCollectionPagesUnseen,
   toCollectionPages,
-  toIndexableKind,
 } from "./session-helpers.ts";
 import type { PlanBundleResult } from "./session-helpers.ts";
+import {
+  buildSearchDocuments,
+  indexNotification,
+  indexSessionScope,
+  toNotificationItem,
+} from "./session-index.ts";
 import {
   PairSessionSchema,
   StoredPairPluginStateSchema,
   stripSessionToPluginState,
+  toSessionSummary,
 } from "./session-types.ts";
 import type {
   CreateAgreedInput,
@@ -51,15 +49,17 @@ import type {
   CreateRoundInput,
   CreateSessionInput,
   CreateWorkItemInput,
-  PairPage,
   PairProposal,
   PairSession,
-  PairSessionNotification,
+  PairSessionSummary,
   ProposalActionInput,
+  StoredPairPluginState,
   UpdatePhaseInput,
   UpsertPageInput,
   UpsertProposalInput,
 } from "./session-types.ts";
+
+export type GetSessionOptions = HydrateSessionOptions;
 
 export interface PairSessionStoreOptions {
   readonly stateDir: string;
@@ -80,6 +80,7 @@ interface PersistOptions {
 interface ProposalResult {
   readonly session: PairSession;
   readonly proposal: PairProposal;
+  readonly changed: boolean;
 }
 
 function nowIso(): string {
@@ -173,6 +174,19 @@ export class PairSessionStore {
       pairStore.updateCollection(session.id, { lease: session.lease });
       return;
     }
+    if (scope.kind === "seen_pages") {
+      const existing = pairStore.getCollection(session.id);
+      const nextPages = existing
+        ? patchCollectionPagesUnseen(session, existing.pages)
+        : null;
+      if (nextPages) {
+        pairStore.updateCollection(session.id, {
+          pages: nextPages,
+          preserveContentUpdatedAt: true,
+        });
+      }
+      return;
+    }
     if (scope.kind === "notification") {
       if (indexDb) indexNotification(indexDb, session, scope.notificationId);
       return;
@@ -200,8 +214,19 @@ export class PairSessionStore {
     return saved;
   }
 
-  private requireSession(sessionId: string): PairSession {
-    const session = this.getSession(sessionId);
+  private readStoredPluginState(safeId: string): StoredPairPluginState | null {
+    return this.pairStore.readCollectionPluginState(
+      safeId,
+      PAIR_PLUGIN_ID,
+      (raw) => StoredPairPluginStateSchema.parse(raw),
+    );
+  }
+
+  private requireSession(
+    sessionId: string,
+    options?: GetSessionOptions,
+  ): PairSession {
+    const session = this.getSession(sessionId, options);
     if (!session) throw new Error(`Session "${sessionId}" not found.`);
     return session;
   }
@@ -223,12 +248,12 @@ export class PairSessionStore {
     sessionId: string,
     event: PairStateEvent<T>,
   ): ProposalResult {
-    const { session, proposal } = this.transition(
-      this.requireSession(sessionId),
+    const { session, proposal, changed } = this.transition(
+      this.requireSession(sessionId, { includeContent: false }),
       event,
     );
     if (!proposal) throw new Error(`${event.type} returned no proposal.`);
-    return { session, proposal };
+    return { session, proposal, changed };
   }
 
   /** Opening a later round freezes the inputs the reviewer left on this one. */
@@ -238,17 +263,27 @@ export class PairSessionStore {
     return { previousRoundSnapshotInputs: inputs };
   }
 
-  getSession(id: string): PairSession | null {
+  getSession(id: string, options?: GetSessionOptions): PairSession | null {
     const safeId = assertSafeSessionId(id, "sessionId");
     const collection = this.pairStore.getCollection(safeId);
-    const stored = this.pairStore.readCollectionPluginState(
-      safeId,
-      PAIR_PLUGIN_ID,
-      (raw) => StoredPairPluginStateSchema.parse(raw),
-    );
+    const stored = collection ? this.readStoredPluginState(safeId) : null;
     return collection && stored
-      ? hydrateSession(this.pairStore, collection, stored)
+      ? hydrateSession({
+          pairStore: this.pairStore,
+          collection,
+          stored,
+          hydrate: options,
+        })
       : null;
+  }
+
+  listSessionSummaries(): PairSessionSummary[] {
+    return this.pairStore
+      .listCollectionIdsWithPluginState(PAIR_PLUGIN_ID)
+      .map((id) => this.pairStore.getCollection(id))
+      .filter((col): col is Collection => col !== null)
+      .map(toSessionSummary)
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   listSessions(): PairSession[] {
@@ -366,7 +401,7 @@ export class PairSessionStore {
     pages: Readonly<Record<string, number>>,
   ): { readonly session: PairSession; readonly changed: boolean } {
     const { session, changed } = this.transition(
-      this.requireSession(sessionId),
+      this.requireSession(sessionId, { includeContent: false }),
       { type: "mark_pages_seen", round, pages },
       { preserveContentUpdatedAt: true },
     );
@@ -447,7 +482,16 @@ export class PairSessionStore {
   }
 
   buildAllSearchDocuments(): SearchDocument[] {
-    return this.listSessions().flatMap(buildSearchDocuments);
+    const docs: SearchDocument[] = [];
+    for (const id of this.pairStore.listCollectionIdsWithPluginState(
+      PAIR_PLUGIN_ID,
+    )) {
+      const collection = this.pairStore.getCollection(id);
+      if (!collection) continue;
+      const session = this.getSession(id, { hydrateRound: collection.round });
+      if (session) docs.push(...buildSearchDocuments(session));
+    }
+    return docs;
   }
 
   buildSessionNotifications(session: PairSession): NotificationItem[] {
@@ -455,205 +499,35 @@ export class PairSessionStore {
   }
 
   listAllNotifications(): NotificationItem[] {
-    return this.listSessions()
-      .flatMap((session) => this.buildSessionNotifications(session))
-      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const items: NotificationItem[] = [];
+    for (const id of this.pairStore.listCollectionIdsWithPluginState(
+      PAIR_PLUGIN_ID,
+    )) {
+      const stored = this.readStoredPluginState(id);
+      if (!stored || stored.notifications.length === 0) continue;
+      const collection = this.pairStore.getCollection(id);
+      if (!collection) continue;
+      for (const notif of stored.notifications) {
+        items.push(toNotificationItem(collection, notif));
+      }
+    }
+    return items.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   markNotificationRead(notificationId: string): boolean {
-    const session = this.listSessions().find((candidate) =>
-      candidate.notifications.some((n) => n.id === notificationId),
-    );
-    if (!session) return false;
-    this.transition(session, {
-      type: "mark_notification_read",
-      notificationId,
-    });
-    return true;
-  }
-}
-
-function searchTier(session: PairSession): SearchTier {
-  const liveness = deriveLiveness({
-    archived: session.archived,
-    lease: session.lease,
-  });
-  return liveness === "live" || liveness === "archived" ? liveness : "recent";
-}
-
-function joinParts(parts: readonly (string | undefined)[]): string {
-  return parts
-    .map((part) => part?.trim() ?? "")
-    .filter((part) => part.length > 0)
-    .join(" · ");
-}
-
-function buildSearchDoc(
-  session: PairSession,
-  doc: {
-    readonly path: string;
-    readonly route: string;
-    readonly title: string;
-    readonly subtitle: string;
-    readonly body: string;
-    readonly tags: readonly string[];
-    readonly updatedAt: string;
-  },
-): SearchDocument {
-  return SearchDocumentSchema.parse({
-    id: `pair:${session.id}:${doc.path}`,
-    providerId: "pair",
-    namespace: session.namespace,
-    targetId: session.id,
-    title: doc.title,
-    subtitle: doc.subtitle,
-    body: doc.body,
-    href: `/s/${session.id}/${doc.route}`,
-    tier: searchTier(session),
-    tags: ["pair", ...doc.tags],
-    updatedAt: doc.updatedAt,
-  });
-}
-
-function buildAgreedDoc(session: PairSession): SearchDocument {
-  const { task, items, updatedAt } = session.agreed;
-  return buildSearchDoc(session, {
-    path: "agreed",
-    route: "agreed",
-    title: `${session.title}: Agreed`,
-    subtitle: `Round ${session.round}`,
-    body: joinParts([
-      task?.title,
-      task?.summary,
-      ...items.map(({ title, detail }): string =>
-        detail?.trim() ? `${title.trim()}: ${detail.trim()}` : title,
-      ),
-    ]),
-    tags: ["agreed", session.phase],
-    updatedAt,
-  });
-}
-
-function buildPageDoc(session: PairSession, page: PairPage): SearchDocument {
-  const text = extractIndexableText(page.content, toIndexableKind(page.kind));
-  return buildSearchDoc(session, {
-    path: `page:${page.id}`,
-    route: `p/${page.id}`,
-    title: page.title,
-    subtitle: `${session.title} · Round ${session.round}`,
-    body: text || page.progressNote || page.title,
-    tags: ["page", session.phase, page.status],
-    updatedAt: page.updatedAt,
-  });
-}
-
-/** Saved drafts stay private to the reviewer, so they never reach search. */
-function buildWorkDoc(session: PairSession): SearchDocument | null {
-  const visible = session.proposals.filter((prop) => !prop.savedDraft);
-  if (visible.length === 0) return null;
-  const noun = visible.length === 1 ? "proposal" : "proposals";
-  return buildSearchDoc(session, {
-    path: "work",
-    route: "work",
-    title: `${session.title}: Work`,
-    subtitle: `${visible.length} ${noun}`,
-    body: joinParts(
-      visible.flatMap(({ title, delivers, steps }) =>
-        [title, delivers].concat(steps.map((step) => step.label)),
-      ),
-    ),
-    tags: ["work", session.phase],
-    updatedAt: session.updatedAt,
-  });
-}
-
-function currentPages(session: PairSession): readonly PairPage[] {
-  return session.rounds.find((r) => r.number === session.round)?.pages ?? [];
-}
-
-function buildSearchDocuments(session: PairSession): SearchDocument[] {
-  const docs = currentPages(session).map((page) => buildPageDoc(session, page));
-  docs.push(buildAgreedDoc(session));
-  const work = buildWorkDoc(session);
-  if (work) docs.push(work);
-  return docs;
-}
-
-function toNotificationItem(
-  session: PairSession,
-  notif: PairSessionNotification,
-): NotificationItem {
-  return NotificationItemSchema.parse({
-    ...notif,
-    providerId: "pair",
-    namespace: session.namespace,
-    targetId: session.id,
-  });
-}
-
-function indexNotification(
-  indexDb: PairIndexDb,
-  session: PairSession,
-  notificationId: string | undefined,
-): void {
-  const notif = session.notifications.find((n) => n.id === notificationId);
-  if (notif) indexDb.upsertNotification(toNotificationItem(session, notif));
-}
-
-function indexWork(indexDb: PairIndexDb, session: PairSession): void {
-  const doc = buildWorkDoc(session);
-  if (doc) indexDb.upsertDocument(doc);
-  else indexDb.deleteDocument(`pair:${session.id}:work`);
-}
-
-/** Pair indexes page bodies itself, so the generic artifact doc is dropped. */
-function indexPages(
-  indexDb: PairIndexDb,
-  session: PairSession,
-  pages: readonly PairPage[],
-): void {
-  for (const page of pages) {
-    const artifactId = page.artifactId ?? `${session.id}--${page.id}`;
-    indexDb.deleteDocument(`artifact:${artifactId}`);
-    indexDb.upsertDocument(buildPageDoc(session, page));
-  }
-}
-
-function indexSessionScope(options: {
-  readonly indexDb: PairIndexDb;
-  readonly pairStore: PairStore;
-  readonly session: PairSession;
-  readonly scope: PairSyncScope;
-  readonly collection: Collection | null;
-}): void {
-  const { indexDb, pairStore, session, scope, collection } = options;
-  if (collection) {
-    indexDb.upsertDocument(pairStore.buildCollectionSearchDocument(collection));
-  }
-  const pages = currentPages(session);
-  switch (scope.kind) {
-    case "agreed":
-      indexDb.upsertDocument(buildAgreedDoc(session));
-      return;
-    case "page":
-      indexPages(
-        indexDb,
-        session,
-        pages.filter((page) => page.id === scope.pageId),
-      );
-      return;
-    case "work":
-      indexWork(indexDb, session);
-      indexNotification(indexDb, session, scope.notificationId);
-      return;
-    case "full":
-      indexDb.upsertDocument(buildAgreedDoc(session));
-      indexPages(indexDb, session, pages);
-      indexWork(indexDb, session);
-      for (const { id } of session.notifications) {
-        indexNotification(indexDb, session, id);
-      }
-      return;
-    default:
+    for (const id of this.pairStore.listCollectionIdsWithPluginState(
+      PAIR_PLUGIN_ID,
+    )) {
+      const stored = this.readStoredPluginState(id);
+      if (!stored?.notifications.some((n) => n.id === notificationId)) continue;
+      const session = this.getSession(id, { includeContent: false });
+      if (!session) return false;
+      this.transition(session, {
+        type: "mark_notification_read",
+        notificationId,
+      });
+      return true;
+    }
+    return false;
   }
 }

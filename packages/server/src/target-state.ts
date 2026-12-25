@@ -2,24 +2,18 @@ import path from "node:path";
 import {
   type Anchor as ProtocolAnchor,
   type Artifact,
-  type AssetMeta,
-  type Attachment as ProtocolAttachment,
   type Collection,
-  type DeliveryReceipt,
   type FeedbackBatch,
   type FeedbackState,
   type LiveRun,
   type OverlayAnchor,
-  type OverlayAttachment,
   type OverlaySidecar,
   OverlaySidecarSchema,
   type OverlaySubmission,
   type OverlayThread,
-  type OverlayThreadMessage,
   type ReplyCard,
   type Thread as ProtocolThread,
   type ThreadExtra,
-  type ThreadMessage as ProtocolThreadMessage,
   deriveLiveness,
   isNewlyResolvedThread,
   overlayAnchorToProtocol as protocolizeOverlayAnchor,
@@ -31,9 +25,24 @@ import type {
   ArtifactMeta,
   ArtifactSnapshot,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { assertSafeId, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
+import { JsonFileCache, assertSafeId, writeJsonAtomic } from "./fs-utils.ts";
+import {
+  protocolAttachmentToOverlay,
+  protocolMessageToOverlay,
+  stripAttachmentScenes,
+  toWireHtmlMarker,
+  toWireTsxMarker,
+} from "./overlay-wire.ts";
 import type { PairStore } from "./storage.ts";
 import { normalizeAnchorRoute } from "./thread-meta.ts";
+
+export {
+  protocolAttachmentToOverlay,
+  protocolMessageToOverlay,
+  stripAttachmentScenes,
+  toWireHtmlMarker,
+  toWireTsxMarker,
+};
 
 interface SidecarStore {
   readonly stateDir: string;
@@ -104,12 +113,18 @@ function parseOverlaySidecar(raw: unknown): OverlaySidecar {
   return normalizeSidecarAnchors(parsed.data);
 }
 
+const sidecarCache = new JsonFileCache<OverlaySidecar>(
+  (raw) => parseOverlaySidecar(raw),
+  512,
+);
+
 export function readOverlaySidecar(
   store: Pick<SidecarStore, "stateDir">,
   targetId: string,
 ): OverlaySidecar {
-  return parseOverlaySidecar(
-    readJsonIfExists(sidecarPath(store.stateDir, targetId)),
+  return (
+    sidecarCache.read(sidecarPath(store.stateDir, targetId)) ??
+    OverlaySidecarSchema.parse({})
   );
 }
 
@@ -119,7 +134,9 @@ export function writeOverlaySidecar(
   sidecar: OverlaySidecar,
 ): OverlaySidecar {
   const validated = OverlaySidecarSchema.parse(sidecar);
-  writeJsonAtomic(sidecarPath(store.stateDir, targetId), validated);
+  const filePath = sidecarPath(store.stateDir, targetId);
+  writeJsonAtomic(filePath, validated);
+  sidecarCache.invalidate(filePath);
   return validated;
 }
 
@@ -195,7 +212,7 @@ export function ensureTargetItemSeqs(
   threads: readonly ProtocolThread[],
 ): OverlaySidecar {
   const filePath = sidecarPath(stateDir, targetId);
-  const sidecar = parseOverlaySidecar(readJsonIfExists(filePath));
+  const sidecar = readOverlaySidecar({ stateDir }, targetId);
   let nextSeq = computeNextFreeSeq(sidecar);
   const missing = collectUnnumberedItems(sidecar, threads);
   if (missing.length === 0 && sidecar.nextSeq >= nextSeq) {
@@ -228,6 +245,7 @@ export function ensureTargetItemSeqs(
     threadExtras,
   });
   writeJsonAtomic(filePath, updated);
+  sidecarCache.invalidate(filePath);
   return updated;
 }
 
@@ -286,44 +304,6 @@ export function protocolAnchorToOverlay(
   fallback?: { route?: string; pageId?: string },
 ): OverlayAnchor {
   return overlayizeProtocolAnchor(anchor, fallback, normalizeAnchorRoute);
-}
-
-export function protocolAttachmentToOverlay(
-  att: ProtocolAttachment,
-  meta?: AssetMeta,
-): OverlayAttachment {
-  return {
-    id: att.id,
-    kind: meta ? meta.kind : att.kind,
-    mimeType: att.mimeType,
-    fileName: meta ? meta.fileName : att.name,
-    filePath: att.path,
-    bytes: att.bytes,
-    width: meta ? meta.width : 0,
-    height: meta ? meta.height : 0,
-    ...(meta && meta.scene !== undefined ? { scene: meta.scene } : {}),
-  };
-}
-
-export function protocolMessageToOverlay(
-  msg: ProtocolThreadMessage,
-  assetMeta: Readonly<Record<string, AssetMeta>>,
-  delivery?: DeliveryReceipt,
-): OverlayThreadMessage {
-  return {
-    id: msg.id,
-    author: msg.author,
-    markdown: msg.text ?? "",
-    reactions: msg.reactions,
-    ...(msg.html ? { html: msg.html } : {}),
-    ...(msg.tsx ? { tsx: msg.tsx } : {}),
-    ...(msg.selectedOptionId ? { selectedOptionId: msg.selectedOptionId } : {}),
-    ...(delivery ? { delivery } : {}),
-    attachments: (msg.attachments ?? []).map((att) =>
-      protocolAttachmentToOverlay(att, assetMeta[att.id]),
-    ),
-    createdAt: msg.createdAt,
-  };
 }
 
 function attachAnchorRouteAndPage(
@@ -511,7 +491,9 @@ function batchToSubmission(options: {
     threadIds: extra ? extra.threadIds : [],
     inputs: extra ? extra.inputs : { ...fallbackInputs },
     attachments: batch.attachments.map((att) =>
-      protocolAttachmentToOverlay(att, sidecar.assetMeta[att.id]),
+      protocolAttachmentToOverlay(att, sidecar.assetMeta[att.id], {
+        includeScene: false,
+      }),
     ),
     ...(extra?.delivery ? { delivery: extra.delivery } : {}),
     createdAt: batch.createdAt,
@@ -588,11 +570,16 @@ export function buildFeedbackState(
     sidecar.status?.state === "running" && !hasRunning
       ? undefined
       : sidecar.status;
+  const notes = sidecar.notes.map((note) =>
+    note.submittedIn && note.attachments.some((att) => att.scene !== undefined)
+      ? { ...note, attachments: stripAttachmentScenes(note.attachments) }
+      : note,
+  );
   return {
     artifactId: targetId,
     lastEventId: sidecar.lastEventId,
     nextSeq: sidecar.nextSeq,
-    notes: sidecar.notes,
+    notes,
     threads,
     submissions,
     inputs: sidecar.inputs,

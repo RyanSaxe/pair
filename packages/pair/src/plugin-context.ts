@@ -3,9 +3,9 @@ import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   HttpError,
-  buildFeedbackState,
   compileTailwindCss,
   readOverlaySidecar,
+  readTargetLiveStatus,
   resolveConfigDir,
   sendJson,
   updateTargetStatus,
@@ -209,12 +209,18 @@ export function requirePage(
 
 function readSessionLiveContext(
   state: PluginState,
-  session: PairSession,
-  round: PairRound,
+  target: ViewTarget,
 ): ShellLiveContext {
   const { pairStore } = state;
   if (!pairStore) return {};
-  const { status, runs } = buildFeedbackState(pairStore, session.id);
+  const { session, round, view } = target;
+  const { status, runs } = readTargetLiveStatus(pairStore, session.id);
+  if (view.kind !== "work") {
+    return {
+      liveStatus: status ?? undefined,
+      liveRuns: runs,
+    };
+  }
   const cutoff = round.completedAt ?? round.createdAt;
   // An empty later round is still answering the batch sent on the one before.
   const minRevision =
@@ -252,7 +258,7 @@ function tsxCacheEntry(
 export async function compilePageModule(
   state: PluginState,
   target: ViewTarget & { readonly page: PairPage },
-): Promise<string> {
+): Promise<{ readonly code: string; readonly hash: string }> {
   const { session, round, requestedRevision } = target;
   const { page } = resolvePairPageRevision({
     ...target,
@@ -260,8 +266,9 @@ export async function compilePageModule(
     requestedRevision,
   });
   if (page.kind !== "tsx") throw new HttpError(404, "TSX module not found.");
-  const { key } = tsxCacheEntry(session, round, page);
-  return state.tsxCompiler.compileModule(page.content, key);
+  const { hash, key } = tsxCacheEntry(session, round, page);
+  const code = await state.tsxCompiler.compileModule(page.content, key);
+  return { code, hash };
 }
 
 async function resolveTsxProps(
@@ -320,7 +327,7 @@ export async function buildViewContext(
       page?.status === "published"
         ? await compileTailwindCss(page.content)
         : "",
-    live: readSessionLiveContext(state, session, round),
+    live: readSessionLiveContext(state, target),
     pageRevisions: buildSessionPageRevisions({
       pairStore,
       session,

@@ -200,6 +200,7 @@ async function renderTsxRevisionHtml(options: {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
       overlayHtml: options.overlayScriptTag,
+      overlayScriptUrl: ctx.overlayScriptUrl,
       readOnly: options.readOnly,
       snapshotInputs: options.snapshotInputs,
     },
@@ -224,7 +225,7 @@ function buildArtifactOverlayScriptTag(options: {
     });
   return buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,
-    overlayPrefs: ctx.getConfig().overlay,
+    overlayPrefs: ctx.getConfig().overlay ?? {},
   });
 }
 
@@ -554,7 +555,7 @@ async function renderEmptyCollectionHtml(
   });
   const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,
-    overlayPrefs: ctx.getConfig().overlay,
+    overlayPrefs: ctx.getConfig().overlay ?? {},
   });
   const html = renderArtifactHtml({
     content,

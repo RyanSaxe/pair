@@ -172,6 +172,8 @@ export function useHubSearchSync(opts: {
   }, [hubBase, query, namespace, defaultNamespace]);
 }
 
+const PASSIVE_READ_DWELL_MS = 800;
+
 export function useHubsRefreshSignal(
   hubBase: string,
   refreshSignal: number | undefined,
@@ -185,7 +187,7 @@ export function useHubsRefreshSignal(
     const next = refreshSignal ?? 0;
     if (next === prevRef.current) return;
     prevRef.current = next;
-    getHubDataClient(hubBase).refreshHubs(true);
+    getHubDataClient(hubBase).refreshHubs(false);
   }, [hubBase, refreshSignal]);
 }
 
@@ -228,6 +230,12 @@ export function useWorkbenchLifecycle(opts: {
     !blocked && selected.kind === "thread" ? selected.threadId : null;
   const selectedItemKey = selected?.key ?? null;
 
+  useEffect(() => {
+    if (paneVisible && selected && store.getState().selectedKey === null) {
+      store.dispatch({ type: "latch_selection", key: selected.key });
+    }
+  }, [paneVisible, selected, store]);
+
   const markSelectedRead = useEffectEvent((key: string): void => {
     if (document.visibilityState === "visible" && selected?.key === key) {
       opts.markItemRead(selected);
@@ -237,11 +245,24 @@ export function useWorkbenchLifecycle(opts: {
     if (!shouldAutoRead || !selectedItemKey || isExplicitPreviewUrl()) {
       return undefined;
     }
-    const markIfVisible = (): void => markSelectedRead(selectedItemKey);
-    markIfVisible();
-    document.addEventListener("visibilitychange", markIfVisible);
+    let timer: number | null = null;
+    const clearTimer = (): void => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
+    const scheduleIfVisible = (): void => {
+      clearTimer();
+      if (document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        markSelectedRead(selectedItemKey);
+      }, PASSIVE_READ_DWELL_MS);
+    };
+    scheduleIfVisible();
+    document.addEventListener("visibilitychange", scheduleIfVisible);
     return (): void => {
-      document.removeEventListener("visibilitychange", markIfVisible);
+      clearTimer();
+      document.removeEventListener("visibilitychange", scheduleIfVisible);
     };
   }, [shouldAutoRead, selectedItemKey]);
 

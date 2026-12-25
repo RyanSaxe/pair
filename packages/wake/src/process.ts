@@ -37,7 +37,7 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-function readProcessStartMs(pid: number): number | null {
+export function readProcessStartMs(pid: number): number | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     const stdout =

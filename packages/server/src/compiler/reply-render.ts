@@ -74,6 +74,18 @@ const TSX_SHELL_LOADING_STYLE = `<style id="__pair_tsx_loading__">
 @media (prefers-reduced-motion:reduce){#__pair_tsx_root__[data-tsx-loading="1"]::after,#__pair_tsx_root__[data-tsx-loaded="1"]{animation:none;opacity:1}}
 </style>`;
 
+const OVERLAY_SCRIPT_SRC_RE =
+  /<script\b[^>]*\bsrc="([^"]+)"[^>]*\bdata-pair-overlay="1"/i;
+
+function resolveOverlayPreloadUrl(
+  overlayScriptUrl: string | undefined,
+  overlayHtml: string | undefined,
+): string | undefined {
+  if (overlayScriptUrl) return overlayScriptUrl;
+  if (!overlayHtml) return undefined;
+  return OVERLAY_SCRIPT_SRC_RE.exec(overlayHtml)?.[1];
+}
+
 export function buildTsxShellHtml(options: {
   meta: ArtifactMeta;
   data: Record<string, unknown>;
@@ -86,6 +98,7 @@ export function buildTsxShellHtml(options: {
   tailwindCss?: string;
   htmlThemeAttrs?: string;
   overlayHtml?: string;
+  overlayScriptUrl?: string;
   readOnly?: boolean;
   snapshotInputs?: Record<string, unknown>;
 }): string {
@@ -120,6 +133,14 @@ export function buildTsxShellHtml(options: {
     .filter(Boolean)
     .join(" ");
 
+  const overlayPreloadUrl = resolveOverlayPreloadUrl(
+    options.overlayScriptUrl,
+    options.overlayHtml,
+  );
+  const overlayPreloadTag = overlayPreloadUrl
+    ? `<link rel="modulepreload" href="${escapeHtml(overlayPreloadUrl)}" />`
+    : undefined;
+
   return renderHtmlDocument({
     htmlAttrs,
     viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
@@ -127,6 +148,7 @@ export function buildTsxShellHtml(options: {
     head: [
       `<script>${SUBRESOURCE_RETRY_JS}</script>`,
       `<link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}${TSX_SHELL_LOADING_STYLE}`,
+      overlayPreloadTag,
       `<script type="importmap">${importMapJson}</script>`,
       revisionDataTag,
     ],
@@ -134,6 +156,7 @@ export function buildTsxShellHtml(options: {
       `<div id="__pair_tsx_root__" data-tsx-loading="1"></div>`,
       `<script id="__pair_data__" type="application/json">${dataJson}</script>`,
       snapshotInputsTag,
+      options.overlayHtml,
       `<script type="module">
     import { mountTsxModule } from ${safeMountUrl};
     const rootEl = document.getElementById("__pair_tsx_root__");
@@ -152,7 +175,6 @@ export function buildTsxShellHtml(options: {
       onCommitted: markLoaded,
     });
   </script>`,
-      options.overlayHtml,
     ],
   });
 }

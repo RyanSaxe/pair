@@ -55,6 +55,7 @@ export function assertSafeSessionId(raw: string, label: string): string {
 export type PairSyncScope =
   | { readonly kind: "none" }
   | { readonly kind: "lease_only" }
+  | { readonly kind: "seen_pages" }
   | { readonly kind: "collection" }
   | { readonly kind: "agreed" }
   | { readonly kind: "page"; readonly pageId: string }
@@ -504,7 +505,7 @@ function applyMarkPagesSeen(
   return changed(
     session,
     { seenPages: { ...session.seenPages, [roundKey]: seen } },
-    { kind: "collection" },
+    { kind: "seen_pages" },
   );
 }
 
@@ -625,11 +626,29 @@ function applyDeleteSavedWorkItem(
   );
 }
 
+function isStartProposalAction(action: ProposalActionInput["action"]): boolean {
+  return action === "here" || action === "sub" || action === "agent";
+}
+
+function isAlreadyStartedOrDone(state: PairProposal["state"]): boolean {
+  return (
+    state === "here" || state === "sub" || state === "agent" || state === "done"
+  );
+}
+
 function applyProposalActionTransition(
   session: PairSession,
   { proposalId, input, timestamp }: PairStateEvent<"apply_proposal_action">,
 ): PairStateTransitionResult {
   const existing = requireProposal(session, proposalId);
+  const duplicateStart =
+    isStartProposalAction(input.action) &&
+    isAlreadyStartedOrDone(existing.state);
+  const duplicateDecline =
+    input.action === "decline" && existing.state === "declined";
+  if (duplicateStart || duplicateDecline) {
+    return { ...unchanged(session), proposal: existing };
+  }
   return withProposal(
     session,
     buildProposalAfterAction({ existing, rawInput: input, timestamp }),

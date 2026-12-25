@@ -21,7 +21,7 @@ import {
   buildCollectionOutline,
 } from "./routes-artifact-views.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
-import type { SseEventName } from "./sse.ts";
+import type { SseBroker, SseEventName } from "./sse.ts";
 
 const LiveRunsMapSchema = z.record(LiveRunSchema);
 
@@ -467,6 +467,134 @@ function forwardNamedTargetEvent(options: {
   }
 }
 
+interface OverlaySseClient {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly viewedRevision?: number;
+  readonly res: ServerRouteContext["res"];
+}
+
+interface OverlaySseHub {
+  readonly clients: Set<OverlaySseClient>;
+  unsubscribe: (() => void) | null;
+}
+
+const overlaySseHubs = new WeakMap<SseBroker, OverlaySseHub>();
+
+function serializeOverlayEvents(
+  collect: (writeEvent: (ev: ServerEvent) => void) => void,
+): string {
+  let out = "";
+  collect((ev) => {
+    out += `data: ${JSON.stringify(ev)}\n\n`;
+  });
+  return out;
+}
+
+function serializeNamedEvents(
+  collect: (writeNamedEvent: (name: string, payload: unknown) => void) => void,
+): string {
+  let out = "";
+  collect((name, payload) => {
+    out += `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+  });
+  return out;
+}
+
+function writeChunkSafe(
+  res: ServerRouteContext["res"],
+  chunk: string,
+): boolean {
+  if (!chunk) return true;
+  if (res.writableEnded || res.destroyed) return false;
+  try {
+    res.write(chunk);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getOrBuildFrame(
+  cache: Map<string, string>,
+  key: string,
+  build: () => string,
+): string {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const built = build();
+  cache.set(key, built);
+  return built;
+}
+
+function deliverBroadcastToClient(options: {
+  readonly client: OverlaySseClient;
+  readonly eventName: SseEventName;
+  readonly payload: unknown;
+  readonly frameCache: Map<string, string>;
+}): boolean {
+  const { client, eventName, payload, frameCache } = options;
+  if (client.res.writableEnded || client.res.destroyed) return false;
+  const namedChunk = getOrBuildFrame(frameCache, `n:${client.targetId}`, () =>
+    serializeNamedEvents((writeNamedEvent) => {
+      forwardNamedTargetEvent({
+        targetId: client.targetId,
+        eventName,
+        payload,
+        writeNamedEvent,
+      });
+    }),
+  );
+  if (!writeChunkSafe(client.res, namedChunk)) return false;
+  if (eventName === "config:updated") return true;
+  const revSuffix =
+    eventName === "artifact:updated"
+      ? `:${String(client.viewedRevision ?? "")}`
+      : "";
+  const evChunk = getOrBuildFrame(
+    frameCache,
+    `e:${client.targetId}${revSuffix}`,
+    () =>
+      serializeOverlayEvents((writeEvent) => {
+        forwardHubEventToOverlay({
+          ctx: client.ctx,
+          targetId: client.targetId,
+          eventName,
+          payload,
+          viewedRevision: client.viewedRevision,
+          writeEvent,
+        });
+      }),
+  );
+  return writeChunkSafe(client.res, evChunk);
+}
+
+function getOverlaySseHub(sse: SseBroker): OverlaySseHub {
+  let hub = overlaySseHubs.get(sse);
+  if (!hub) {
+    hub = { clients: new Set(), unsubscribe: null };
+    overlaySseHubs.set(sse, hub);
+  }
+  if (!hub.unsubscribe) {
+    const activeHub = hub;
+    activeHub.unsubscribe = sse.subscribe((eventName, payload) => {
+      const frameCache = new Map<string, string>();
+      for (const client of activeHub.clients) {
+        if (
+          !deliverBroadcastToClient({ client, eventName, payload, frameCache })
+        ) {
+          activeHub.clients.delete(client);
+        }
+      }
+      if (activeHub.clients.size === 0 && activeHub.unsubscribe) {
+        activeHub.unsubscribe();
+        activeHub.unsubscribe = null;
+      }
+    });
+  }
+  return hub;
+}
+
 export function sendOverlaySse(
   ctx: ServerRouteContext,
   targetId: string,
@@ -479,33 +607,23 @@ export function sendOverlaySse(
     "X-Accel-Buffering": "no",
   });
   ctx.sse.trackRawClient(req, res);
-  const writeEvent = (event: ServerEvent): void => {
-    if (res.writableEnded || res.destroyed) return;
-    res.write(`data: ${JSON.stringify(event)}\n\n`);
-  };
-  const writeNamedEvent = (name: string, payload: unknown): void => {
-    if (res.writableEnded || res.destroyed) return;
-    res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
   const viewedRevision = resolveViewedRevision(ctx);
-  writeEvent({
-    type: "snapshot",
-    snapshot: buildArtifactSnapshot(ctx.store, targetId),
-  });
-  const unsubscribe = ctx.sse.subscribe((eventName, payload) => {
-    forwardNamedTargetEvent({ targetId, eventName, payload, writeNamedEvent });
-    if (eventName === "config:updated") return;
-    forwardHubEventToOverlay({
-      ctx,
-      targetId,
-      eventName,
-      payload,
-      viewedRevision,
-      writeEvent,
+  const snapshotFrame = serializeOverlayEvents((writeEvent) => {
+    writeEvent({
+      type: "snapshot",
+      snapshot: buildArtifactSnapshot(ctx.store, targetId),
     });
   });
+  if (!writeChunkSafe(res, snapshotFrame)) return;
+  const hub = getOverlaySseHub(ctx.sse);
+  const client: OverlaySseClient = { ctx, targetId, viewedRevision, res };
+  hub.clients.add(client);
   const cleanup = (): void => {
-    unsubscribe();
+    hub.clients.delete(client);
+    if (hub.clients.size === 0 && hub.unsubscribe) {
+      hub.unsubscribe();
+      hub.unsubscribe = null;
+    }
   };
   req.once("close", cleanup);
   res.once("close", cleanup);

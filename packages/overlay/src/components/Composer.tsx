@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useTextareaAutosize } from "../hooks/useDomPrimitives.ts";
+import { isCoarsePointer } from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { OverlayCheckbox } from "./OverlayControls.tsx";
 
@@ -499,6 +500,7 @@ function ComposerTextarea(props: {
 function deriveComposerFlags(props: ComposerProps) {
   const embedded = props.variant === "embedded";
   const canUpload = Boolean(props.onUploadFiles ?? props.onUploadImage);
+  const maxTextareaHeight = isCoarsePointer() ? 196 : 180;
   return {
     embedded,
     mode: props.mode ?? "note",
@@ -508,7 +510,7 @@ function deriveComposerFlags(props: ComposerProps) {
       !props.disabled &&
       (props.value.trim().length > 0 || props.attachments.length > 0),
     autoFocus: !embedded && props.focusOnOpen !== false,
-    maxHeight: embedded ? undefined : 168,
+    maxHeight: embedded ? undefined : maxTextareaHeight,
   };
 }
 

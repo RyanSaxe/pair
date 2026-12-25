@@ -33,6 +33,7 @@ import {
   type PopoverTarget,
 } from "./anchorReveal.ts";
 import { SAVE_ERROR_TEXT } from "./optimisticFeedback.ts";
+import { draftKeyForSelection } from "./surfaceMachine.ts";
 import type { OverlaySyncRuntime } from "./syncEffects.ts";
 
 function parseBinaryUploadResponse(raw: unknown): Attachment | null {
@@ -332,9 +333,16 @@ export function createFeedbackSubmit({
       createdAt: msg.createdAt,
       updatedAt: msg.createdAt,
     };
+    const askDraftKey =
+      draftKeyForSelection({
+        kind: "new",
+        mode: "ask",
+        anchor,
+        rect: { left: 0, top: 0, width: 0, height: 0 },
+      }) ?? "new-ask";
     const settle = (saved?: Thread): void =>
       store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
-    store.dispatch({ type: "clear_popover_draft", key: "new-ask" });
+    store.dispatch({ type: "clear_popover_draft", key: askDraftKey });
     store.dispatch({ type: "opt_add_thread", thread });
     store.setSurface({
       kind: "popover",
@@ -365,7 +373,7 @@ export function createFeedbackSubmit({
       })
       .catch(() => {
         settle();
-        store.dispatch({ type: "set_popover_draft", key: "new-ask", draft });
+        store.dispatch({ type: "set_popover_draft", key: askDraftKey, draft });
         restorePopover(thread.id, { ...popover, draft, mountKey });
       });
   };

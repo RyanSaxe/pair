@@ -9,6 +9,7 @@ import {
 } from "@ryansaxe/pair-protocol";
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import {
+  DEFAULT_OVERLAY_SCRIPT_URL,
   VENDOR_IMPORT_ENTRIES,
   escapeJsonForScript,
 } from "@ryansaxe/pair-server";
@@ -216,17 +217,77 @@ ${tailwindCss?.trim() ? renderTailwindTag(tailwindCss) : ""}
 </html>`;
 }
 
+export type AssetHashLookup = (relPath: string) => string | undefined;
+
 export interface TsxMountOptions {
   readonly pageId?: string;
   readonly data?: unknown;
+  readonly getAssetHash?: AssetHashLookup;
 }
 
-export function buildPairImportMapTag(): string {
+let cachedAssetManifest: Readonly<Record<string, string>> | null = null;
+
+function parseManifestMap(raw: unknown): Record<string, string> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "string" && value.length > 0) out[key] = value;
+  }
+  return out;
+}
+
+function readOverlayAssetManifest(): Readonly<Record<string, string>> {
+  if (cachedAssetManifest) return cachedAssetManifest;
+  try {
+    const overlay: {
+      readonly readOverlayDistFile?: (relPath: string) => Buffer | null;
+      readonly getOverlayAssetManifest?: () => Readonly<Record<string, string>>;
+    } = serverRequire("@ryansaxe/pair-overlay");
+    if (typeof overlay.getOverlayAssetManifest === "function") {
+      const manifest = overlay.getOverlayAssetManifest();
+      if (Object.keys(manifest).length > 0) cachedAssetManifest = manifest;
+      return manifest;
+    }
+    const raw = overlay.readOverlayDistFile?.("manifest.json");
+    if (!raw) return {};
+    const out = parseManifestMap(JSON.parse(raw.toString("utf8")));
+    if (Object.keys(out).length > 0) cachedAssetManifest = out;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function resolveVendorAssetUrl(
+  fileName: string,
+  getAssetHash?: AssetHashLookup,
+): string {
+  const key = `vendor/${fileName}`;
+  const hash = getAssetHash?.(key) ?? readOverlayAssetManifest()[key];
+  return hash
+    ? `/__pair/vendor/${fileName}?v=${encodeURIComponent(hash)}`
+    : `/__pair/vendor/${fileName}`;
+}
+
+export function resolveOverlayAssetUrl(
+  scriptUrl: string,
+  getAssetHash?: AssetHashLookup,
+): string {
+  if (scriptUrl !== DEFAULT_OVERLAY_SCRIPT_URL) return scriptUrl;
+  const hash =
+    getAssetHash?.("overlay.js") ?? readOverlayAssetManifest()["overlay.js"];
+  return hash ? `${scriptUrl}?v=${encodeURIComponent(hash)}` : scriptUrl;
+}
+
+export function buildPairImportMapTag(getAssetHash?: AssetHashLookup): string {
   const imports: Record<string, string> = {};
   for (const [specifier, fileName] of VENDOR_IMPORT_ENTRIES) {
-    imports[specifier] = `/__pair/vendor/${fileName}`;
+    imports[specifier] = resolveVendorAssetUrl(fileName, getAssetHash);
   }
-  imports["@ryansaxe/pair-ui/mount"] ??= "/__pair/vendor/mount.js";
+  imports["@ryansaxe/pair-ui/mount"] ??= resolveVendorAssetUrl(
+    "mount.js",
+    getAssetHash,
+  );
   return `<script type="importmap">${escapeJsonForScript({ imports })}</script>`;
 }
 
@@ -238,29 +299,45 @@ export function buildTsxCompileErrorMarkup(message: string): string {
 </section>`;
 }
 
-export function buildTsxMountMarkup(
-  moduleUrl: string,
-  options?: TsxMountOptions,
-): string {
-  const safeUrl = escapeJsonForScript(moduleUrl);
+export function buildTsxRootMarkup(options?: TsxMountOptions): string {
   const pageIdAttr = options?.pageId
     ? ` data-pair-page-id="${escapeHtml(options.pageId)}"`
     : "";
   const dataJson = escapeJsonForScript(options?.data ?? {});
   return `<div id="__pair_tsx_root__" data-tsx-page="1" data-tsx-loading="1" data-tsx-initial="1"${pageIdAttr}></div>
-<script id="__pair_data__" type="application/json">${dataJson}</script>
-<script type="module">
-  import { mountTsxModule } from "/__pair/vendor/mount.js";
+<script id="__pair_data__" type="application/json">${dataJson}</script>`;
+}
+
+export function buildTsxMountScript(
+  moduleUrl: string,
+  getAssetHash?: AssetHashLookup,
+): string {
+  const safeUrl = escapeJsonForScript(moduleUrl);
+  const mountUrl = escapeJsonForScript(
+    resolveVendorAssetUrl("mount.js", getAssetHash),
+  );
+  return `<script type="module">
+  import { mountTsxModule } from ${mountUrl};
   const dataEl = document.getElementById("__pair_data__");
   const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
-  await mountTsxModule({
+  void mountTsxModule({
     rootEl: document.getElementById("__pair_tsx_root__"),
     moduleUrl: ${safeUrl},
     data,
     retry: false,
     storeGlobalRoot: true,
+    onCommitted: () => {
+      document.documentElement.removeAttribute("data-pair-nav-loading");
+    },
   });
 </script>`;
+}
+
+export function buildTsxMountMarkup(
+  moduleUrl: string,
+  options?: TsxMountOptions,
+): string {
+  return `${buildTsxRootMarkup(options)}\n${buildTsxMountScript(moduleUrl, options?.getAssetHash)}`;
 }
 
 interface TsxExportPage {

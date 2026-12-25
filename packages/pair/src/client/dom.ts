@@ -153,7 +153,7 @@ export function syncPairJsonScript(id: string, value: unknown): void {
 export function syncTailwindCss(css: string): void {
   let el = document.getElementById("__pair_tw__");
   if (!css) {
-    if (el) el.textContent = "";
+    if (el && el.textContent !== "") el.textContent = "";
     return;
   }
   if (!el) {
@@ -161,6 +161,7 @@ export function syncTailwindCss(css: string): void {
     el.id = "__pair_tw__";
     document.head.append(el);
   }
+  if (el.textContent === css) return;
   el.textContent = css;
 }
 

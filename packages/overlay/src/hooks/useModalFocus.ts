@@ -22,7 +22,6 @@ const TOUCH_TAP_SLOP_PX = 8;
 
 let rootOverflowLockCount = 0;
 let savedRootOverflow = "";
-let savedBodyOverflow = "";
 let savedHostScrollX = 0;
 let savedHostScrollY = 0;
 let hostScrollGuard: (() => void) | null = null;
@@ -85,15 +84,12 @@ function canConsumeScrollInContainer(
 
 function acquireRootOverflowLock(): () => void {
   const docEl = document.documentElement;
-  const bodyEl = document.body;
   if (rootOverflowLockCount === 0) {
     savedHostScrollX = window.scrollX;
     savedHostScrollY = window.scrollY;
     if (readClassicScrollbarWidth(docEl) <= 1) {
       savedRootOverflow = docEl.style.overflow;
-      savedBodyOverflow = bodyEl.style.overflow;
       docEl.style.overflow = "hidden";
-      bodyEl.style.overflow = "hidden";
     }
     const onHostScroll = (): void => {
       if (
@@ -116,7 +112,6 @@ function acquireRootOverflowLock(): () => void {
     if (rootOverflowLockCount === 0) {
       if (readClassicScrollbarWidth(docEl) <= 1) {
         docEl.style.overflow = savedRootOverflow;
-        bodyEl.style.overflow = savedBodyOverflow;
       }
       hostScrollGuard?.();
       hostScrollGuard = null;

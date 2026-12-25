@@ -3,6 +3,7 @@ import {
   resolveAckMessageId,
   type Artifact,
   type Collection,
+  type DeliveryReceipt,
   type OverlaySidecar,
   type Thread,
 } from "@ryansaxe/pair-protocol";
@@ -13,9 +14,18 @@ import type {
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { readOverlaySidecar } from "./target-state.ts";
+import {
+  readOverlaySidecar,
+  toWireHtmlMarker,
+  toWireTsxMarker,
+} from "./target-state.ts";
 import type { PairStore } from "./storage.ts";
-import { enrichThread, type EnrichedThread } from "./thread-meta.ts";
+import {
+  createThreadTargetCache,
+  enrichThread,
+  type EnrichedThread,
+  type ThreadTargetCache,
+} from "./thread-meta.ts";
 
 const MAX_RECENT_THREADS = 3;
 const MAX_EXCERPT_LEN = 120;
@@ -298,21 +308,40 @@ function readCachedSidecar(
   return loaded;
 }
 
+export interface OverlayThreadEnrichCaches {
+  readonly sidecars: Map<string, OverlaySidecar>;
+  readonly targets: ThreadTargetCache;
+}
+
+function stripWireMessageBody(
+  msg: Thread["messages"][number],
+  delivery?: DeliveryReceipt,
+): Thread["messages"][number] & { readonly delivery?: DeliveryReceipt } {
+  const htmlMarker = toWireHtmlMarker(msg.html);
+  const tsxMarker = toWireTsxMarker(msg.tsx);
+  const { html: _h, tsx: _t, ...rest } = msg;
+  return {
+    ...rest,
+    ...(htmlMarker ? { html: htmlMarker } : {}),
+    ...(tsxMarker ? { tsx: tsxMarker } : {}),
+    ...(delivery ? { delivery } : {}),
+  };
+}
+
 export function enrichOverlayThread(
   store: PairStore,
   thread: Thread,
-  sidecarCache?: Map<string, OverlaySidecar>,
+  caches?: OverlayThreadEnrichCaches,
 ): OverlayEnrichedThread {
-  const base = enrichThread(store, thread);
-  const sidecar = readCachedSidecar(store, thread.targetId, sidecarCache);
+  const base = enrichThread(store, thread, caches?.targets);
+  const sidecar = readCachedSidecar(store, thread.targetId, caches?.sidecars);
   const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
   const extra = sidecar.threadExtras[thread.id];
   const acknowledgedMessageId = resolveAckMessageId(thread, extra);
   const deliveries = extra?.messageDeliveries;
-  const messages = base.messages.map((msg) => {
-    const delivery = deliveries?.[msg.id];
-    return delivery ? { ...msg, delivery } : msg;
-  });
+  const messages = base.messages.map((msg) =>
+    stripWireMessageBody(msg, deliveries?.[msg.id]),
+  );
   return {
     ...base,
     messages,
@@ -324,8 +353,11 @@ export function enrichOverlayThread(
 export function listEnrichedOverlayThreads(
   store: PairStore,
 ): OverlayEnrichedThread[] {
-  const cache = new Map<string, OverlaySidecar>();
+  const caches: OverlayThreadEnrichCaches = {
+    sidecars: new Map<string, OverlaySidecar>(),
+    targets: createThreadTargetCache(),
+  };
   return store
     .listAllThreads()
-    .map((thread) => enrichOverlayThread(store, thread, cache));
+    .map((thread) => enrichOverlayThread(store, thread, caches));
 }

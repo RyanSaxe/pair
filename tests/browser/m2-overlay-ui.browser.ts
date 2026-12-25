@@ -569,7 +569,7 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
   assert.match(await otherHubRow.innerText(), /Running cross-hub check/);
   assert.equal(
     await otherHubRow.locator(".cw-hub-trail").textContent(),
-    "1 reply",
+    "2 replies",
   );
   const barStatus = overlay(page, ".cw-pane-bar .cw-pane-status");
   assert.equal(await barStatus.textContent(), "Working");

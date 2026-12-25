@@ -309,11 +309,17 @@ export function useNavProgressVisible(): boolean {
       setVisible(false);
     };
     const onPending = (event: Event): void => {
-      if (readEventDetail(event)?.pending !== true) {
+      const detail = readEventDetail(event);
+      if (detail?.pending !== true) {
         stop();
         return;
       }
-      showTimer.start(() => setVisible(true), 80);
+      if (detail.immediate === true) {
+        showTimer.clear();
+        setVisible(true);
+      } else {
+        showTimer.start(() => setVisible(true), 80);
+      }
       safetyTimer.start(stop, 10_000);
     };
     window.addEventListener("pair-overlay:nav-pending", onPending);

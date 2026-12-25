@@ -389,6 +389,7 @@ type WorkbenchAction = Readonly<
   | { type: "toggle_kind"; label: string | null }
   | { type: "clear_filters" }
   | { type: "select_item"; key: string; mobileDetail?: boolean }
+  | { type: "latch_selection"; key: string }
   | { type: "add_sticky_key"; key: string }
   | { type: "set_draft"; key: string; text: string }
   | { type: "clear_draft"; key: string }
@@ -482,7 +483,12 @@ const TRANSITIONS: {
     action: ActionOf<T>,
   ) => Partial<WorkbenchState> | null;
 } = {
-  patch: (_state, { partial }) => partial,
+  patch: (state, { partial }) =>
+    Object.entries(partial).some(
+      ([key, value]) => !Object.is(Reflect.get(state, key), value),
+    )
+      ? partial
+      : null,
   set_view: (state, { view }) => ({
     view,
     openFilterMenu: null,
@@ -531,9 +537,14 @@ const TRANSITIONS: {
     uploadError: null,
     mobileView: mobileDetail ? "detail" : state.mobileView,
   }),
+  latch_selection: (state, { key }) =>
+    state.selectedKey === null ? { selectedKey: key } : null,
   add_sticky_key: ({ stickyKeys }, { key }) =>
     stickyKeys.has(key) ? null : { stickyKeys: new Set([...stickyKeys, key]) },
-  set_draft: (state, { key, text }) => setDraft(state, key, text),
+  set_draft: (state, { key, text }) => ({
+    ...setDraft(state, key, text),
+    ...(state.selectedKey === null ? { selectedKey: key } : {}),
+  }),
   clear_draft: (state, { key }) => ({
     ...setDraft(state, key, ""),
     ...setDraftAttachments(state, key, () => []),
@@ -552,6 +563,9 @@ const TRANSITIONS: {
   enqueue_reply: (state, { entry }) => ({
     pendingSeq: state.pendingSeq + 1,
     pendingReplies: [...state.pendingReplies, entry],
+    ...(state.selectedKey === null
+      ? { selectedKey: `thread:${entry.targetId}:${entry.threadId}` }
+      : {}),
   }),
   set_reply_status: ({ pendingReplies }, { id, status }) => ({
     pendingReplies:

@@ -34,6 +34,7 @@ import {
   writeStoredOverlayTheme,
 } from "./store/overlayTheme.ts";
 import { resolveHubBase } from "./state/notifications.ts";
+import { navigateHostOrAssign } from "./route.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
 import { initOverlayPrefs } from "./state/overlayPrefs.ts";
 import baseCss from "./styles/base.css";
@@ -114,7 +115,7 @@ function installProxyLinkInterceptor(
     const rewritten = rewriteProxyHref(anchor, proxyOrigin, artifactId);
     if (!rewritten) return;
     event.preventDefault();
-    window.location.assign(rewritten);
+    navigateHostOrAssign(rewritten);
   });
 }
 
@@ -197,6 +198,16 @@ const OVERLAY_STYLES = [
   stageCss,
 ].join("\n");
 
+function clearNavBootIndicator(): void {
+  try {
+    window.sessionStorage.removeItem("pair:nav-pending-ts");
+  } catch {
+    // Ignore restricted sessionStorage
+  }
+  delete document.documentElement.dataset.pairNavLoading;
+  document.getElementById("__pair_nav_bar__")?.remove();
+}
+
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
   try {
@@ -253,6 +264,7 @@ function mountOverlay(): void {
       dockActionRegistry={dockActionRegistry}
     />,
   );
+  clearNavBootIndicator();
 }
 
 if (document.readyState === "loading") {

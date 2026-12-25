@@ -38,6 +38,7 @@ import {
   overlayAnchorToProtocol,
   protocolAttachmentToOverlay,
   readOverlaySidecar,
+  stripAttachmentScenes,
   writeOverlaySidecar,
 } from "./target-state.ts";
 import {
@@ -539,7 +540,14 @@ export async function handleCreateSubmission(
     ...freshSidecar,
     lastEventId: nextEventId,
     notes: freshSidecar.notes.map((n) =>
-      chosenSet.has(n.id) ? { ...n, draft: false, submittedIn: batch.id } : n,
+      chosenSet.has(n.id)
+        ? {
+            ...n,
+            draft: false,
+            submittedIn: batch.id,
+            attachments: stripAttachmentScenes(n.attachments),
+          }
+        : n,
     ),
     threadExtras: buildSubmissionThreadExtras(
       freshSidecar.threadExtras,

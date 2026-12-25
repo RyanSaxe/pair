@@ -15,11 +15,29 @@ import {
   writeStorageJson,
 } from "./state/storeUtils.ts";
 
-function notifyOverlayNavPending(pending: boolean): void {
+const NAV_PENDING_STORAGE_KEY = "pair:nav-pending-ts";
+
+function notifyOverlayNavPending(pending: boolean, immediate = false): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent("pair-overlay:nav-pending", { detail: { pending } }),
+    new CustomEvent("pair-overlay:nav-pending", {
+      detail: { pending, immediate },
+    }),
   );
+}
+
+function markCrossDocNavPending(): void {
+  try {
+    window.sessionStorage.setItem(NAV_PENDING_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // Ignore restricted sessionStorage
+  }
+  notifyOverlayNavPending(true, true);
+}
+
+function assignWithNavPending(href: string): void {
+  markCrossDocNavPending();
+  window.location.assign(href);
 }
 
 export function tryHostNavigate(href: string): boolean {
@@ -36,8 +54,7 @@ export function tryHostNavigate(href: string): boolean {
 export function navigateHostOrAssign(href: string): void {
   if (typeof window === "undefined") return;
   if (!tryHostNavigate(href)) {
-    notifyOverlayNavPending(true);
-    window.location.assign(href);
+    assignWithNavPending(href);
   }
 }
 
@@ -45,22 +62,23 @@ export function reloadLatestRevision(): void {
   const { pathname, search } = window.location;
   const artMatch = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(pathname);
   if (artMatch?.[1]) {
-    window.location.assign(artMatch[1]);
+    assignWithNavPending(artMatch[1]);
     return;
   }
   const roundMatch = /^(\/[^/]+\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
   if (roundMatch?.[1]) {
     const suffix = roundMatch[2] && roundMatch[2] !== "/" ? roundMatch[2] : "";
-    window.location.assign(`${roundMatch[1]}${suffix}`);
+    assignWithNavPending(`${roundMatch[1]}${suffix}`);
     return;
   }
   const params = new URLSearchParams(search);
   if (params.has("rev")) {
     params.delete("rev");
     const qs = params.toString();
-    window.location.assign(qs ? `${pathname}?${qs}` : pathname);
+    assignWithNavPending(qs ? `${pathname}?${qs}` : pathname);
     return;
   }
+  markCrossDocNavPending();
   window.location.reload();
 }
 

@@ -19,11 +19,11 @@ import type {
   ThreadState,
 } from "@ryansaxe/pair-protocol";
 import {
+  JsonFileCache,
   assertSafeId,
   isSafeId,
   listDirNames,
   readJsonIfExists,
-  readJsonRecords,
   writeJsonAtomic,
 } from "./fs-utils.ts";
 import {
@@ -64,6 +64,33 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 export class StoreRecordOps {
   private readonly stateDir: string;
+  private readonly threadCache = new JsonFileCache<Thread>((raw) =>
+    ThreadSchema.parse(raw),
+  );
+  private readonly feedbackCache = new JsonFileCache<FeedbackBatch>((raw) =>
+    FeedbackBatchSchema.parse(raw),
+  );
+  private readonly feedbackReplyMetaCache =
+    new JsonFileCache<FeedbackReplyMeta | null>((raw) => {
+      const parsed = FeedbackReplyMetaSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    });
+  private readonly attachmentCache = new JsonFileCache<Attachment>((raw) =>
+    AttachmentSchema.parse(raw),
+  );
+  private readonly notificationCache = new JsonFileCache<NotificationItem>(
+    (raw) => NotificationItemSchema.parse(raw),
+  );
+  private readonly collectionCache = new JsonFileCache<Collection>((raw) =>
+    CollectionSchema.parse(raw),
+  );
+  private readonly collectionContentMetaCache = new JsonFileCache<
+    string | null
+  >((raw) => {
+    const parsed = CollectionContentMetaSchema.safeParse(raw);
+    return parsed.success ? parsed.data.contentUpdatedAt : null;
+  });
+  private readonly pluginStateCache = new JsonFileCache<unknown>((raw) => raw);
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
@@ -143,11 +170,11 @@ export class StoreRecordOps {
 
   listThreads(targetId: string): Thread[] {
     const dir = this.targetPath(targetId, "threads");
-    return readJsonRecords(
-      dir,
-      (name) => (name.endsWith(".json") ? path.join(dir, name) : null),
-      (raw) => ThreadSchema.parse(raw),
-    ).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return this.threadCache
+      .readRecords(dir, (name) =>
+        name.endsWith(".json") ? path.join(dir, name) : null,
+      )
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   listAllThreads(): Thread[] {
@@ -159,8 +186,7 @@ export class StoreRecordOps {
   }
 
   getThread(targetId: string, threadId: string): Thread | null {
-    const raw = readJsonIfExists(this.threadPath(targetId, threadId));
-    return raw === null ? null : ThreadSchema.parse(raw);
+    return this.threadCache.read(this.threadPath(targetId, threadId));
   }
 
   createThread(targetId: string, rawInput: CreateThreadInput): Thread {
@@ -184,7 +210,9 @@ export class StoreRecordOps {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
-    writeJsonAtomic(this.threadPath(safeTarget, id), thread);
+    const filePath = this.threadPath(safeTarget, id);
+    writeJsonAtomic(filePath, thread);
+    this.threadCache.invalidate(filePath);
     ensureTargetItemSeqs(
       this.stateDir,
       safeTarget,
@@ -208,7 +236,9 @@ export class StoreRecordOps {
       ...(input.state ? { state: input.state } : {}),
       now: timestamp,
     });
-    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    const filePath = this.threadPath(targetId, threadId);
+    writeJsonAtomic(filePath, updated);
+    this.threadCache.invalidate(filePath);
     return updated;
   }
 
@@ -225,7 +255,9 @@ export class StoreRecordOps {
       emoji: input.emoji,
       now: nowIso(),
     });
-    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    const filePath = this.threadPath(targetId, threadId);
+    writeJsonAtomic(filePath, updated);
+    this.threadCache.invalidate(filePath);
     return updated;
   }
 
@@ -241,32 +273,33 @@ export class StoreRecordOps {
       state,
       now: nowIso(),
     });
-    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    const filePath = this.threadPath(targetId, threadId);
+    writeJsonAtomic(filePath, updated);
+    this.threadCache.invalidate(filePath);
     return updated;
   }
 
   deleteThread(targetId: string, threadId: string): boolean {
     const filePath = this.threadPath(targetId, threadId);
-    if (readJsonIfExists(filePath) === null) return false;
+    if (this.threadCache.read(filePath) === null) return false;
     rmSync(filePath, { force: true });
+    this.threadCache.invalidate(filePath);
     return true;
   }
 
   listFeedback(targetId: string): FeedbackBatch[] {
     const dir = this.targetPath(targetId, "feedback");
-    return readJsonRecords(
-      dir,
-      (name) =>
+    return this.feedbackCache
+      .readRecords(dir, (name) =>
         name.endsWith(".json") && !name.endsWith(".reply.json")
           ? path.join(dir, name)
           : null,
-      (raw) => FeedbackBatchSchema.parse(raw),
-    ).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+      )
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   getFeedback(targetId: string, batchId: string): FeedbackBatch | null {
-    const raw = readJsonIfExists(this.feedbackPath(targetId, batchId));
-    return raw === null ? null : FeedbackBatchSchema.parse(raw);
+    return this.feedbackCache.read(this.feedbackPath(targetId, batchId));
   }
 
   createFeedback(
@@ -288,7 +321,9 @@ export class StoreRecordOps {
       attachments: input.attachments,
       createdAt: nowIso(),
     });
-    writeJsonAtomic(this.feedbackPath(safeTarget, id), batch);
+    const filePath = this.feedbackPath(safeTarget, id);
+    writeJsonAtomic(filePath, batch);
+    this.feedbackCache.invalidate(filePath);
     return batch;
   }
 
@@ -306,7 +341,9 @@ export class StoreRecordOps {
       outcome: input.outcome,
       repliedAt,
     });
-    writeJsonAtomic(this.feedbackPath(targetId, batchId), updated);
+    const batchPath = this.feedbackPath(targetId, batchId);
+    writeJsonAtomic(batchPath, updated);
+    this.feedbackCache.invalidate(batchPath);
     const replySummary = input.summary ?? input.text;
     const meta: FeedbackReplyMeta = {
       outcome: input.outcome,
@@ -314,7 +351,9 @@ export class StoreRecordOps {
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(replySummary === undefined ? {} : { summary: replySummary }),
     };
-    writeJsonAtomic(this.feedbackPath(targetId, batchId, ".reply.json"), meta);
+    const replyPath = this.feedbackPath(targetId, batchId, ".reply.json");
+    writeJsonAtomic(replyPath, meta);
+    this.feedbackReplyMetaCache.invalidate(replyPath);
     return updated;
   }
 
@@ -322,23 +361,23 @@ export class StoreRecordOps {
     targetId: string,
     batchId: string,
   ): FeedbackReplyMeta | null {
-    const raw = readJsonIfExists(
+    return this.feedbackReplyMetaCache.read(
       this.feedbackPath(targetId, batchId, ".reply.json"),
     );
-    if (raw === null) return null;
-    const parsed = FeedbackReplyMetaSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
   }
 
   saveAttachment(targetId: string, attachment: Attachment): Attachment {
     const validated = AttachmentSchema.parse(attachment);
-    writeJsonAtomic(this.uploadMetaPath(targetId, validated.id), validated);
+    const filePath = this.uploadMetaPath(targetId, validated.id);
+    writeJsonAtomic(filePath, validated);
+    this.attachmentCache.invalidate(filePath);
     return validated;
   }
 
   getAttachment(targetId: string, attachmentId: string): Attachment | null {
-    const raw = readJsonIfExists(this.uploadMetaPath(targetId, attachmentId));
-    return raw === null ? null : AttachmentSchema.parse(raw);
+    return this.attachmentCache.read(
+      this.uploadMetaPath(targetId, attachmentId),
+    );
   }
 
   listAttachments(targetId: string): Attachment[] {
@@ -347,37 +386,41 @@ export class StoreRecordOps {
       "uploads",
       assertSafeId(targetId, "targetId"),
     );
-    return readJsonRecords(
-      dir,
-      (name) => (name.endsWith(".meta.json") ? path.join(dir, name) : null),
-      (raw) => AttachmentSchema.parse(raw),
-    ).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return this.attachmentCache
+      .readRecords(dir, (name) =>
+        name.endsWith(".meta.json") ? path.join(dir, name) : null,
+      )
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   saveNotification(item: NotificationItem): NotificationItem {
     const validated = NotificationItemSchema.parse(item);
-    writeJsonAtomic(this.notificationPath(validated.id), validated);
+    const filePath = this.notificationPath(validated.id);
+    writeJsonAtomic(filePath, validated);
+    this.notificationCache.invalidate(filePath);
     return validated;
   }
 
   listNotifications(): NotificationItem[] {
     const dir = path.join(this.stateDir, "notifications");
-    return readJsonRecords(
-      dir,
-      (name) => (name.endsWith(".json") ? path.join(dir, name) : null),
-      (raw) => NotificationItemSchema.parse(raw),
-    ).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return this.notificationCache
+      .readRecords(dir, (name) =>
+        name.endsWith(".json") ? path.join(dir, name) : null,
+      )
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   markNotificationRead(id: string): NotificationItem | null {
     if (!isSafeId(id)) return null;
-    const raw = readJsonIfExists(this.notificationPath(id));
-    if (raw === null) return null;
+    const filePath = this.notificationPath(id);
+    const existing = this.notificationCache.read(filePath);
+    if (existing === null) return null;
     const updated = NotificationItemSchema.parse({
-      ...NotificationItemSchema.parse(raw),
+      ...existing,
       unread: false,
     });
-    writeJsonAtomic(this.notificationPath(id), updated);
+    writeJsonAtomic(filePath, updated);
+    this.notificationCache.invalidate(filePath);
     return updated;
   }
 
@@ -426,24 +469,26 @@ export class StoreRecordOps {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
-    writeJsonAtomic(this.collectionPath(id, "meta.json"), collection);
-    writeJsonAtomic(this.collectionPath(id, "content-meta.json"), {
+    const metaPath = this.collectionPath(id, "meta.json");
+    const contentMetaPath = this.collectionPath(id, "content-meta.json");
+    writeJsonAtomic(metaPath, collection);
+    writeJsonAtomic(contentMetaPath, {
       contentUpdatedAt: timestamp,
     });
+    this.collectionCache.invalidate(metaPath);
+    this.collectionContentMetaCache.invalidate(contentMetaPath);
     return collection;
   }
 
   getCollection(id: string): Collection | null {
-    const raw = readJsonIfExists(this.collectionPath(id, "meta.json"));
-    return raw === null ? null : CollectionSchema.parse(raw);
+    return this.collectionCache.read(this.collectionPath(id, "meta.json"));
   }
 
   getCollectionContentUpdatedAt(id: string): string | null {
-    const raw = readJsonIfExists(this.collectionPath(id, "content-meta.json"));
-    if (raw !== null) {
-      const parsed = CollectionContentMetaSchema.safeParse(raw);
-      if (parsed.success) return parsed.data.contentUpdatedAt;
-    }
+    const cached = this.collectionContentMetaCache.read(
+      this.collectionPath(id, "content-meta.json"),
+    );
+    if (cached !== null) return cached;
     return this.getCollection(id)?.updatedAt ?? null;
   }
 
@@ -451,8 +496,8 @@ export class StoreRecordOps {
     const root = path.join(this.stateDir, "collections");
     const items: Collection[] = [];
     for (const id of listDirNames(root)) {
-      const raw = readJsonIfExists(path.join(root, id, "meta.json"));
-      if (raw !== null) items.push(CollectionSchema.parse(raw));
+      const col = this.collectionCache.read(path.join(root, id, "meta.json"));
+      if (col !== null) items.push(col);
     }
     return items.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -466,17 +511,24 @@ export class StoreRecordOps {
     const patch = UpdateCollectionInputSchema.parse(rawPatch);
     const timestamp = nowIso();
     const updated = mergeCollectionUpdate(existing, patch, timestamp);
-    writeJsonAtomic(this.collectionPath(existing.id, "meta.json"), updated);
+    const metaPath = this.collectionPath(existing.id, "meta.json");
+    writeJsonAtomic(metaPath, updated);
+    this.collectionCache.invalidate(metaPath);
     if (!patch.preserveContentUpdatedAt && hasCollectionContentChange(patch)) {
-      writeJsonAtomic(this.collectionPath(existing.id, "content-meta.json"), {
+      const contentMetaPath = this.collectionPath(
+        existing.id,
+        "content-meta.json",
+      );
+      writeJsonAtomic(contentMetaPath, {
         contentUpdatedAt: timestamp,
       });
+      this.collectionContentMetaCache.invalidate(contentMetaPath);
     }
     return updated;
   }
 
   readCollectionPluginState(collectionId: string, pluginId: string): unknown {
-    return readJsonIfExists(
+    return this.pluginStateCache.read(
       this.collectionPath(
         collectionId,
         `plugin-${assertSafeId(pluginId, "pluginId")}.json`,
@@ -489,13 +541,12 @@ export class StoreRecordOps {
     pluginId: string,
     state: T,
   ): T {
-    writeJsonAtomic(
-      this.collectionPath(
-        collectionId,
-        `plugin-${assertSafeId(pluginId, "pluginId")}.json`,
-      ),
-      state,
+    const filePath = this.collectionPath(
+      collectionId,
+      `plugin-${assertSafeId(pluginId, "pluginId")}.json`,
     );
+    writeJsonAtomic(filePath, state);
+    this.pluginStateCache.invalidate(filePath);
     return state;
   }
 

@@ -234,6 +234,7 @@
 .composer-wrap[data-fill] .composer textarea {
   flex: 1 1 auto;
   min-height: 40px;
+  max-height: none;
 }
 .popover[data-has-thread="true"] .composer-wrap {
   flex: 0 0 auto;
@@ -286,7 +287,7 @@
   width: 100%;
   min-width: 0;
   min-height: 42px;
-  max-height: 168px;
+  max-height: 180px;
   padding: var(--composer-pad, 10px 12px);
   border: 0;
   outline: 0;
@@ -367,6 +368,7 @@
     font-size: 16px;
     line-height: 22px;
     min-height: 22px;
+    max-height: 196px;
   }
 }
 .ov-root[data-vv-short="true"] .popover[data-has-thread="true"] .composer-wrap {

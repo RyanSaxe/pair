@@ -5,7 +5,7 @@ import {
   NotificationCategorySchema,
   OriginRelativeHrefSchema,
 } from "@ryansaxe/pair-protocol";
-import type { Collection } from "@ryansaxe/pair-protocol";
+import type { AgentLease, Collection } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
 export const SessionPhaseSchema = z.enum(["iterate", "plan", "build"]);
@@ -483,4 +483,36 @@ export function composeSession(
     createdAt: collection.createdAt,
     updatedAt: collection.updatedAt,
   });
+}
+
+export interface PairSessionSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly namespace: string;
+  readonly round: number;
+  readonly phase: SessionPhase;
+  readonly archived: boolean;
+  readonly lease: AgentLease | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+function parsePhaseFromMetadata(metadata: unknown): SessionPhase {
+  if (typeof metadata !== "object" || metadata === null) return "iterate";
+  const parsed = SessionPhaseSchema.safeParse(Reflect.get(metadata, "phase"));
+  return parsed.success ? parsed.data : "iterate";
+}
+
+export function toSessionSummary(collection: Collection): PairSessionSummary {
+  return {
+    id: collection.id,
+    title: collection.title,
+    namespace: collection.namespace ?? "pair",
+    round: collection.round,
+    phase: parsePhaseFromMetadata(collection.metadata),
+    archived: collection.archived,
+    lease: collection.lease,
+    createdAt: collection.createdAt,
+    updatedAt: collection.updatedAt,
+  };
 }

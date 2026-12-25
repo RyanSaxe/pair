@@ -387,6 +387,7 @@ function PaneReplyBox(props: {
         </div>
       )}
       <Composer
+        key={key}
         mode="ask"
         value={draft}
         placeholder="Reply…"

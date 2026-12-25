@@ -20,6 +20,7 @@
   width: min(980px, 100%);
   height: min(660px, 100%);
   background: var(--ov-surface-recess, var(--card));
+  isolation: isolate;
   display: grid;
   grid-template: var(
     --cw-grid,
@@ -30,7 +31,15 @@
   --cw-sel: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .ov-root:not([data-vv-narrow="true"]) .cw-list-stage {
-  display: contents;
+  grid-area: 1 / 1 / -1 / -1;
+  display: grid;
+  grid-template: subgrid / subgrid;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+.ov-root:not([data-vv-narrow="true"]) .cw-list-stage > * {
+  pointer-events: auto;
 }
 .ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-list {
   border-bottom-left-radius: calc(var(--ov-radius, 16px) - 1px);

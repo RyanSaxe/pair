@@ -16,6 +16,7 @@ import {
   type HostModalSpec,
 } from "./overlayConfig.ts";
 import { readBool, readOptionalTrimmed, toRecord } from "./lib/decode.ts";
+import { navigateHostOrAssign } from "./route.ts";
 
 export type { HostStatusMessage } from "./overlayConfig.ts";
 
@@ -67,16 +68,17 @@ function hasDialogMutation(
 }
 
 export function promoteOverlayHost(host: HTMLElement): void {
-  let inTopLayer = false;
+  let layerMode: "init" | "fallback" | "top" = "init";
   let reparenting = false;
   let activeDialog: HTMLDialogElement | null = null;
 
   const syncScrollVars = (): void => {
-    if (!inTopLayer) return;
+    if (layerMode !== "top") return;
     host.style.setProperty("--pair-scroll-x", `${-window.scrollX}px`);
     host.style.setProperty("--pair-scroll-y", `${-window.scrollY}px`);
   };
   const applyFallback = (): void => {
+    if (layerMode === "fallback") return;
     try {
       if (host.matches(":popover-open")) host.hidePopover();
     } catch {
@@ -86,19 +88,19 @@ export function promoteOverlayHost(host: HTMLElement): void {
     applyHostLayerStyle(host, FALLBACK_HOST_STYLE);
     host.style.setProperty("--pair-scroll-x", "0px");
     host.style.setProperty("--pair-scroll-y", "0px");
-    inTopLayer = false;
+    layerMode = "fallback";
   };
   const applyLayer = (useTopLayer: boolean): void => {
     if (!useTopLayer || typeof host.showPopover !== "function") {
       applyFallback();
       return;
     }
+    layerMode = "top";
     host.setAttribute("popover", "manual");
     applyHostLayerStyle(host, TOP_LAYER_HOST_STYLE);
     try {
       if (host.matches(":popover-open")) host.hidePopover();
       host.showPopover();
-      inTopLayer = true;
       syncScrollVars();
     } catch {
       applyFallback();
@@ -281,7 +283,7 @@ export function createDockActionRegistry(
       });
       actionCallbacks.get(action.id)?.(action.id);
       const href = parseSafeActionHref(action.href);
-      if (href) window.location.assign(href);
+      if (href) navigateHostOrAssign(href);
     },
     registerSettingsSection: (
       section: SettingsSectionConfig,

@@ -375,10 +375,13 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   const twIdx = tsxHtml.indexOf('id="__pair_tw__"');
   assert.ok(kitIdx > 0 && themeIdx > kitIdx && twIdx > themeIdx);
   assert.match(tsxHtml, /\.p-8\{/);
-  assert.match(tsxHtml, /"@\/ui\/radix":"\/__pair\/vendor\/radix\.js"/);
   assert.match(
     tsxHtml,
-    /"@ryansaxe\/pair-ui\/radix":"\/__pair\/vendor\/radix\.js"/,
+    /"@\/ui\/radix":"\/__pair\/vendor\/radix\.js(?:\?v=[a-f0-9]+)?"/,
+  );
+  assert.match(
+    tsxHtml,
+    /"@ryansaxe\/pair-ui\/radix":"\/__pair\/vendor\/radix\.js(?:\?v=[a-f0-9]+)?"/,
   );
 
   const radixRes = await fetch(`${env.url}/__pair/vendor/radix.js`);

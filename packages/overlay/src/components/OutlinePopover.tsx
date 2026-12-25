@@ -20,6 +20,7 @@ import { useDisclosureSet } from "../hooks/useDomPrimitives.ts";
 import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
 import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
+import { isPlainPrimaryClick } from "../lib/dom.ts";
 import { navigateHostOrAssign, stripRevisionQuery } from "../route.ts";
 import { formatRelativeAge } from "../state/storeUtils.ts";
 import {
@@ -76,9 +77,12 @@ function RevisionTimeline(props: {
               href={revisionHref(rev, page.latestRevision)}
               aria-current={isCurrent ? "true" : undefined}
               onClick={(event) => {
-                if (!isCurrent) return;
+                if (!isPlainPrimaryClick(event.nativeEvent)) return;
                 event.preventDefault();
                 actions.closeSurface();
+                if (!isCurrent) {
+                  navigateHostOrAssign(revisionHref(rev, page.latestRevision));
+                }
               }}
             >
               <span className="outline-ver-head ov-gap-8">
@@ -171,9 +175,12 @@ function CollectionPageRow(props: {
           href={stripRevisionQuery(page.href)}
           aria-current={page.current ? "page" : undefined}
           onClick={(event) => {
-            if (!isCurrentLatest) return;
+            if (!isPlainPrimaryClick(event.nativeEvent)) return;
             event.preventDefault();
             actions.closeSurface();
+            if (!isCurrentLatest) {
+              navigateHostOrAssign(stripRevisionQuery(page.href));
+            }
           }}
         >
           <span className="ov-truncate ov-fill">{page.title}</span>

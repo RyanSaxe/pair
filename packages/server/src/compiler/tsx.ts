@@ -349,6 +349,7 @@ export interface RenderTsxDocumentOptions {
   readonly tailwindCss?: string;
   readonly htmlThemeAttrs?: string;
   readonly overlayHtml?: string;
+  readonly overlayScriptUrl?: string;
   readonly readOnly?: boolean;
   readonly snapshotInputs?: Record<string, unknown>;
 }
@@ -660,6 +661,7 @@ export class TsxCompiler {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
+      overlayScriptUrl: options.overlayScriptUrl,
       readOnly: options.readOnly,
       snapshotInputs: options.snapshotInputs,
     });

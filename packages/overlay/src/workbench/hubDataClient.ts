@@ -362,7 +362,7 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
     run: async () => {
       const [notifs, threads] = await Promise.all([
         requestHub(
-          `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}`,
+          `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}&compact=1`,
         ),
         requestHub(`${hubBase}/__pair/api/threads`),
       ]);
@@ -480,7 +480,7 @@ function createInboxTopics(hubBase: string) {
         ? parseEnrichedThread(toRecord(res.body)?.enrichedThread)
         : existing;
       if (saved) upsertRemoteThread(artifactId, saved);
-      if (res.ok) poll.schedule();
+      else if (res.ok) poll.schedule();
     },
   };
 }

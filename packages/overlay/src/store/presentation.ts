@@ -319,7 +319,7 @@ export function selectDerivedStatus(opts: {
       state.calmNowMs,
     ),
     handoffText,
-    inboxSignal: state.feedback.lastEventId + state.inboxSeq,
+    inboxSignal: state.inboxSeq,
     hubsSignal: state.inboxSeq + state.hubsSeq,
   };
 }

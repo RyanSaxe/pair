@@ -355,9 +355,9 @@ type SortMode = "default" | "inbox" | "search";
 
 function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
   if (isNeedsAnswerItem(item)) return 0;
-  if (item.unread) return 1;
+  if (item.unread || isSticky) return 1;
   if (isWaitingOnYouItem(item)) return 3;
-  return isSticky ? 2 : 4;
+  return 4;
 }
 
 function rankItem(
@@ -418,7 +418,11 @@ function resolveSectionKey(
   input: DeriveWorkbenchInput,
 ): SectionKey {
   if (input.view === "inbox") {
-    return !item.unread && isWaitingOnYouItem(item) ? "waiting" : "unread";
+    const keepInUnread =
+      item.unread ||
+      input.stickyKeys.has(item.key) ||
+      !isWaitingOnYouItem(item);
+    return keepInUnread ? "unread" : "waiting";
   }
   if (input.view === "search" && item.isPinned) return "pinned";
   if (item.targetId !== input.artifactId) return "elsewhere";

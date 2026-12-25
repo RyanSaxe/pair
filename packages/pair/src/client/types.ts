@@ -21,12 +21,14 @@ export type NavigateFn = (
 
 export interface MutableShellBoot {
   readonly sessionId: string;
+  readonly route: string;
   round: number;
   latestRound: number;
   readonly isSnapshot: boolean;
   readonly seenPages: SeenPages;
   readonly pageRevision: number | null;
   readonly tsxModuleUrl: string | null;
+  readonly htmlHash: string | null;
   readonly roundProgress: RoundProgressSummary | null;
   readonly shellVersion: string;
 }
@@ -48,6 +50,7 @@ export interface PairViewFragmentPayload {
   readonly pageRevision?: number | null;
   readonly data?: unknown;
   readonly html: string;
+  readonly htmlHash?: string | null;
   readonly navHtml?: string;
   readonly roundPopHtml?: string;
   readonly tsxModuleUrl?: string | null;
@@ -178,12 +181,14 @@ export function parseShellBoot(raw: unknown): MutableShellBoot {
   const round = typeof rec.round === "number" ? rec.round : 1;
   return {
     sessionId: optStr(rec, "sessionId") ?? "",
+    route: optStr(rec, "route") ?? "",
     round,
     latestRound: typeof rec.latestRound === "number" ? rec.latestRound : round,
     isSnapshot: Boolean(rec.isSnapshot),
     seenPages: parseSeenPagesPayload(rec.seenPages) ?? {},
     pageRevision: parsePositiveRevNumber(rec.pageRevision),
     tsxModuleUrl: nullStr(rec, "tsxModuleUrl"),
+    htmlHash: nullStr(rec, "htmlHash"),
     roundProgress: isRoundProgressSummary(rec.roundProgress)
       ? rec.roundProgress
       : null,
@@ -212,6 +217,7 @@ export function parseViewFragment(
     pageRevision: parsePositiveRevNumber(raw.pageRevision),
     data: raw.data,
     html,
+    htmlHash: nullStr(raw, "htmlHash"),
     navHtml: optStr(raw, "navHtml"),
     roundPopHtml: optStr(raw, "roundPopHtml"),
     tsxModuleUrl: nullStr(raw, "tsxModuleUrl"),

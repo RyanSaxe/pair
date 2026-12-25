@@ -54,6 +54,7 @@ export type {
   PairRound,
   PairSession,
   PairSessionNotification,
+  PairSessionSummary,
   PairWorkStep,
   PairWorkStepStatus,
   ProposalActionInput,
@@ -117,7 +118,10 @@ export {
 } from "./session-helpers.ts";
 export type { PlanBundleResult } from "./session-helpers.ts";
 export { PairSessionStore } from "./session-store.ts";
-export type { PairSessionStoreOptions } from "./session-store.ts";
+export type {
+  GetSessionOptions,
+  PairSessionStoreOptions,
+} from "./session-store.ts";
 export { WORK_TABS, countProposedWorkItems } from "./shell-work.ts";
 export type { WorkTabDefinition, WorkTabId } from "./shell-work.ts";
 

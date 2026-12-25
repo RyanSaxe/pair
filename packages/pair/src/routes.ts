@@ -26,6 +26,7 @@ import {
 } from "./plugin-context.ts";
 import type { PairRoute, PluginState, ViewTarget } from "./plugin-context.ts";
 import { mergeSeenPagesAcrossRounds } from "./session-helpers.ts";
+import type { GetSessionOptions } from "./session-store.ts";
 import {
   CreateWorkItemInputSchema,
   MarkSeenPagesInputSchema,
@@ -45,8 +46,29 @@ import {
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
-function requireSession(state: PluginState, id: string): PairSession {
-  const session = state.sessions.getSession(id);
+function parseRoundParam(raw: string | null | undefined): number | undefined {
+  if (!raw) return undefined;
+  const number = Number(raw);
+  return Number.isInteger(number) && number >= 1 ? number : undefined;
+}
+
+function pageHydrationOptions(
+  pageId: string,
+  rawRound: string | null | undefined,
+): GetSessionOptions {
+  if (!rawRound) return { hydratePageId: pageId };
+  const round = parseRoundParam(rawRound);
+  return round === undefined
+    ? { includeContent: false }
+    : { hydrateRound: round, hydratePageId: pageId };
+}
+
+function requireSession(
+  state: PluginState,
+  id: string,
+  options?: GetSessionOptions,
+): PairSession {
+  const session = state.sessions.getSession(id, options);
   if (!session) throw new HttpError(404, `Session "${id}" not found.`);
   return session;
 }
@@ -73,8 +95,15 @@ async function handleView(
   [sessionId = ""]: readonly string[],
 ): Promise<void> {
   res.setHeader("Cache-Control", "no-store");
+  const pageId = url.searchParams.get("page");
+  const rawRound = url.searchParams.get("round");
+  const kind = url.searchParams.get("view") ?? (pageId ? "page" : "agreed");
+  const hydrateOptions: GetSessionOptions =
+    kind === "page" && pageId
+      ? pageHydrationOptions(pageId, rawRound)
+      : { includeContent: false };
   const target = resolveRequestedView(
-    requireSession(state, sessionId),
+    requireSession(state, sessionId, hydrateOptions),
     url.searchParams,
   );
   const context = await buildViewContext(state, {
@@ -135,17 +164,22 @@ async function handleProposalAction(
     proposalId,
     input,
   );
+  const payload = { session: result.session, proposal: result.proposal };
+  if (!result.changed) {
+    sendJson(res, 200, payload);
+    return;
+  }
   if (result.proposal.state === "declined") {
     closeCompletedProposalRuns(state, sessionId, [result.proposal]);
   }
   emitMutation(state, "proposal:updated", result.session);
   if (input.action) {
     await notifyAgentOfProposalDecision(state, {
-      ...result,
+      ...payload,
       action: input.action,
     });
   }
-  sendJson(res, 200, result);
+  sendJson(res, 200, payload);
 }
 
 async function handleCreateWorkItem(
@@ -333,7 +367,7 @@ async function sendShell(
   });
   const html = renderPairShellPage({
     ...context,
-    allSessions: state.sessions.listSessions(),
+    allSessions: state.sessions.listSessionSummaries(),
     theme,
     userThemeCss: readUserThemeCss(state.configDir, theme),
     overlayScriptUrl: state.overlayScriptUrl,
@@ -347,7 +381,9 @@ async function handleAgreedOrWork(
   ctx: PluginRouteContext,
   [sessionId = "", view]: readonly string[],
 ): Promise<boolean> {
-  const session = state.sessions.getSession(sessionId);
+  const session = state.sessions.getSession(sessionId, {
+    includeContent: false,
+  });
   if (!session) return false;
   const kind = view === "work" ? "work" : "agreed";
   const round = requireRound(session, null);
@@ -360,7 +396,9 @@ async function handleRoundAgreed(
   ctx: PluginRouteContext,
   [sessionId = "", rawRound = ""]: readonly string[],
 ): Promise<boolean> {
-  const session = state.sessions.getSession(sessionId);
+  const session = state.sessions.getSession(sessionId, {
+    includeContent: false,
+  });
   if (!session) return false;
   const round = requireRound(session, rawRound);
   await sendShell(state, ctx, { session, round, view: { kind: "agreed" } });
@@ -372,7 +410,10 @@ async function handlePage(
   ctx: PluginRouteContext,
   [sessionId = "", rawRound = "", pageId = ""]: readonly string[],
 ): Promise<boolean> {
-  const session = state.sessions.getSession(sessionId);
+  const session = state.sessions.getSession(
+    sessionId,
+    pageHydrationOptions(pageId, rawRound || null),
+  );
   if (!session) return false;
   const { round, page } = requirePage(session, pageId, rawRound || null);
   await sendShell(state, ctx, { session, round, view: { kind: "page", page } });
@@ -384,21 +425,27 @@ async function handlePageModule(
   { res, url }: PluginRouteContext,
   [sessionId = "", rawRound = "", pageId = ""]: readonly string[],
 ): Promise<boolean> {
-  const session = state.sessions.getSession(sessionId);
+  const session = state.sessions.getSession(
+    sessionId,
+    pageHydrationOptions(pageId, rawRound || null),
+  );
   if (!session) return false;
   const { round, page } = requirePage(session, pageId, rawRound || null);
-  const code = await compilePageModule(state, {
+  const { code, hash } = await compilePageModule(state, {
     session,
     round,
     page,
     view: { kind: "page", page },
     requestedRevision: parsePositiveRevisionParam(url.searchParams.get("rev")),
   });
+  const pinned = url.searchParams.get("v") === hash;
   res.writeHead(200, {
     "Access-Control-Allow-Origin": "*",
     "Content-Type": "application/javascript; charset=utf-8",
     "Content-Length": Buffer.byteLength(code),
-    "Cache-Control": "no-store",
+    "Cache-Control": pinned
+      ? "public, max-age=31536000, immutable"
+      : "no-store",
   });
   res.end(code);
   return true;
@@ -409,7 +456,9 @@ async function handlePlan(
   { req, res, url }: PluginRouteContext,
   [sessionId = ""]: readonly string[],
 ): Promise<boolean> {
-  const session = state.sessions.getSession(sessionId);
+  const session = state.sessions.getSession(sessionId, {
+    includeContent: false,
+  });
   if (!session) return false;
   const plan = state.sessions.buildPlanBundle(session.id);
   if (

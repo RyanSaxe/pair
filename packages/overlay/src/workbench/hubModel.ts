@@ -204,6 +204,8 @@ export interface CoalescedPollController {
   readonly dispose: () => void;
 }
 
+const BURST_COALESCE_MS = 40;
+
 export function createCoalescedPoll(options: {
   readonly coalesceMs: number;
   readonly run: () => Promise<void>;
@@ -232,13 +234,23 @@ export function createCoalescedPoll(options: {
     });
   };
   const schedule = (immediate = false): void => {
+    const now = Date.now();
     if (phase !== "idle") {
-      phase = "rerun_queued";
+      if (
+        immediate ||
+        options.coalesceMs <= 0 ||
+        now - lastStartedAt >= BURST_COALESCE_MS
+      ) {
+        phase = "rerun_queued";
+      }
       return;
     }
-    const waitMs = lastStartedAt + options.coalesceMs - Date.now();
-    if (immediate || waitMs <= 0) start();
-    else timer ??= setTimeout(start, Math.max(10, waitMs));
+    const waitMs = lastStartedAt + options.coalesceMs - now;
+    if (immediate || options.coalesceMs <= 0 || lastStartedAt === 0) {
+      start();
+      return;
+    }
+    timer ??= setTimeout(start, Math.max(BURST_COALESCE_MS, waitMs));
   };
 
   return {

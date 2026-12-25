@@ -404,14 +404,23 @@ function PopoverComposer(props: {
   const { p } = props;
   const { runtime } = useOverlayContext();
   const { thread, meta, draft } = p;
+  const isOptimisticThread = Boolean(
+    thread?.id.startsWith(OPTIMISTIC_ID_PREFIX),
+  );
+  let rightSlot: ReactElement | undefined;
+  if (p.isEditableNote) rightSlot = <AskNowButton p={p} />;
+  else if (isOptimisticThread) {
+    rightSlot = <span className="hm-upload-status ov-fg-3">Sending…</span>;
+  }
   return (
     <Composer
       mode={meta.mode}
       value={draft.text}
       placeholder={meta.placeholder}
-      submitLabel={meta.submitLabel}
+      submitLabel={isOptimisticThread ? "Sending…" : meta.submitLabel}
       attachments={draft.attachments}
       apiBase={p.apiBase}
+      disabled={p.submitting}
       focusOnOpen={p.popover.autoFocusComposer !== false}
       fill={props.fill}
       includeInReview={thread?.includeInReview}
@@ -437,7 +446,7 @@ function PopoverComposer(props: {
               )
           : undefined
       }
-      rightSlot={p.isEditableNote ? <AskNowButton p={p} /> : undefined}
+      rightSlot={rightSlot}
     />
   );
 }

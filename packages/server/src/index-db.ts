@@ -386,6 +386,26 @@ export class PairIndexDb {
     return validTier;
   }
 
+  private runInTransaction(work: () => void): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      work();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  upsertDocuments(docs: readonly SearchDocument[]): void {
+    if (docs.length === 0) return;
+    this.runInTransaction(() => {
+      for (const doc of docs) {
+        this.upsertDocument(doc);
+      }
+    });
+  }
+
   upsertDocument(rawDoc: SearchDocument): SearchDocument {
     const doc = SearchDocumentSchema.parse(rawDoc);
     this.db
@@ -464,6 +484,15 @@ export class PairIndexDb {
         limit,
       );
     return rows.map((row) => rowToSearchHit(row));
+  }
+
+  upsertNotifications(items: readonly NotificationItem[]): void {
+    if (items.length === 0) return;
+    this.runInTransaction(() => {
+      for (const item of items) {
+        this.upsertNotification(item);
+      }
+    });
   }
 
   upsertNotification(rawItem: NotificationItem): NotificationItem {

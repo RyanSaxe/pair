@@ -10,13 +10,14 @@ import {
   findAgentByAncestorPids,
   getAncestorPids,
   isProcessAlive,
-  isSameProcessSince,
+  readProcessStartMs,
   registerAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
 import type { CreateToolHandlersOptions } from "./tool-schemas.ts";
 
 const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
+const FRESH_LEASE_REMAINING_MS = 15 * 60_000;
 const REGISTER_REVERIFY_MS = 30_000;
 export const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 
@@ -231,14 +232,15 @@ function claimTargetRecord(
  * idle agent goes offline while it waits for the reviewer.
  */
 export function renewRunningAgentLeases(hub: PairServerHandle): void {
-  const running = new Map<string, boolean>();
+  const nowMs = Date.now();
+  const startMsByPid = new Map<number, number | null>();
   const isRunning = (pid: number, startedAt: string): boolean => {
-    const key = `${pid} ${startedAt}`;
-    const known = running.get(key);
-    if (known !== undefined) return known;
-    const result = isSameProcessSince(pid, Date.parse(startedAt));
-    running.set(key, result);
-    return result;
+    let startMs = startMsByPid.get(pid);
+    if (startMs === undefined) {
+      startMs = isProcessAlive(pid) ? readProcessStartMs(pid) : null;
+      startMsByPid.set(pid, startMs);
+    }
+    return startMs !== null && startMs <= Date.parse(startedAt);
   };
   const renew = (
     target: Artifact | Collection,
@@ -251,10 +253,19 @@ export function renewRunningAgentLeases(hub: PairServerHandle): void {
   ): void => {
     const { archived, id, lease } = target;
     if (archived || lease?.pid === undefined) return;
+    const expiresAtMs = Date.parse(lease.expiresAt);
+    if (
+      Number.isFinite(expiresAtMs) &&
+      expiresAtMs - nowMs > FRESH_LEASE_REMAINING_MS
+    ) {
+      return;
+    }
     if (!isRunning(lease.pid, lease.startedAt)) return;
-    const expiresAt = new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString();
-    const next = { ...lease, expiresAt };
-    if (deriveLiveness({ archived, lease }) === "live") {
+    const next = {
+      ...lease,
+      expiresAt: new Date(nowMs + DEFAULT_LEASE_TTL_MS).toISOString(),
+    };
+    if (deriveLiveness({ archived, lease, nowMs }) === "live") {
       update(id, { lease: next });
     } else {
       broadcast(hub, id, next);

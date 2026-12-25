@@ -14,7 +14,12 @@ import {
   resolvePairSendDisabledReason,
 } from "./session-helpers.ts";
 import { getPhaseSendIntents } from "./session-types.ts";
-import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+import type {
+  PairPage,
+  PairRound,
+  PairSession,
+  PairSessionSummary,
+} from "./session-types.ts";
 import { buildSessionRoute, roundRoute } from "./shared/routes.ts";
 import { formatCompactRelativeTime } from "./shared/work-copy.ts";
 import { countProposedWorkItems } from "./shell-work.ts";
@@ -324,7 +329,7 @@ const SESSION_GROUPS = [
 ] as const;
 
 function renderSessionPopover(
-  sessions: readonly PairSession[],
+  sessions: readonly PairSessionSummary[],
   currentId: string,
 ): string {
   return SESSION_GROUPS.map(([liveness, label]) => {
@@ -374,7 +379,7 @@ export function renderRoundPopover(
 
 export function renderRail(
   context: NavContext,
-  allSessions: readonly PairSession[],
+  allSessions: readonly PairSessionSummary[],
 ): string {
   const { session, round } = context;
   const isSnapshot = round.number !== session.round;

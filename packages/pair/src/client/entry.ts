@@ -3,6 +3,7 @@ import {
   parseSameSessionRoute,
 } from "../shared/routes.ts";
 import {
+  dispatchOverlayEvent,
   getInnerScrollPane,
   getOverlayApi,
   hasOpenDialog,
@@ -119,6 +120,9 @@ function bootPairShell(): void {
   work.focusProposal(window.location.hash);
   tickLiveTimes();
   window.setInterval(tickLiveTimes, 15_000);
+  if (!document.querySelector('#__pair_tsx_root__[data-tsx-loading="1"]')) {
+    document.documentElement.removeAttribute("data-pair-nav-loading");
+  }
 
   const syncOverlay = (): void => {
     seen.syncBadges();
@@ -209,6 +213,23 @@ function bootPairShell(): void {
     nav.handleKeydown(evt);
   });
 
+  function startCrossSessionNavigation(
+    evt: MouseEvent,
+    target: Element,
+  ): boolean {
+    const link = target.closest<HTMLAnchorElement>("#pairSessionPop a");
+    if (!link || hasModifier(evt) || link.hasAttribute("download")) {
+      return false;
+    }
+    rail.closeAllPops();
+    try {
+      window.sessionStorage.setItem("pair:nav-pending-ts", String(Date.now()));
+    } catch {}
+    app?.classList.add("loading-view");
+    dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
+    return true;
+  }
+
   function followShellLink(evt: MouseEvent, target: Element): boolean {
     const link = target.closest<HTMLAnchorElement>(
       ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, a.pair-prog-link, a.pg-foot-link",
@@ -242,7 +263,13 @@ function bootPairShell(): void {
     const { target } = evt;
     if (!(target instanceof Element)) return;
     if (!hasModifier(evt)) work.handleDetailsClick(evt, target);
-    if (followShellLink(evt, target) || handleRailClick(target)) return;
+    if (
+      startCrossSessionNavigation(evt, target) ||
+      followShellLink(evt, target) ||
+      handleRailClick(target)
+    ) {
+      return;
+    }
     if (work.handleClick(target)) return;
     if (!target.closest(".pair-prop-split")) work.closeMenu();
     if (!target.closest(".pair-pop")) rail.closeAllPops();
@@ -293,14 +320,14 @@ function installHubEvents(options: {
     if (!isRecord(detail) || !isRecord(detail.payload)) return;
     const { type, payload } = detail;
     if (type === "collection:updated") handleCollectionUpdate(payload);
-    else if (payload.targetId === sessionId) {
-      if (type === "progress:updated") scheduleRefresh();
-      else if (
-        (type === "status:updated" || type === "feedback:created") &&
-        isLiveView(sessionId)
-      ) {
-        scheduleRefresh();
-      }
+    else if (
+      payload.targetId === sessionId &&
+      (type === "progress:updated" ||
+        type === "status:updated" ||
+        type === "feedback:created") &&
+      isLiveView(sessionId)
+    ) {
+      scheduleRefresh();
     }
   });
   window.addEventListener("pair:hub-reconnected", scheduleRefresh);

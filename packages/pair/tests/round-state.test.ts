@@ -39,7 +39,7 @@ void test("transitionPairState owns rounds, phases, pages, agreed, work proposal
     pages: { overview: 1 },
   });
   assert.equal(seen.changed, true);
-  assert.deepEqual(seen.syncScope, { kind: "collection" });
+  assert.deepEqual(seen.syncScope, { kind: "seen_pages" });
   assert.deepEqual(seen.session.seenPages["1"], { overview: 1 });
 
   const seenNoop = transitionPairState(seen.session, {

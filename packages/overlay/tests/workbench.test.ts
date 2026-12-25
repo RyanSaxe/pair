@@ -518,6 +518,46 @@ void test("reduceWorkbenchState owns tab, scope, sticky keys, drafts, replies, a
 
   // Direct store cycleUnread replaces the legacy DOM CustomEvent bounce.
   const store = createWorkbenchStore();
+  let notifications = 0;
+  store.subscribe(() => {
+    notifications += 1;
+  });
+  store.patch({ matchTotal: 0, matchIndex: 0 });
+  assert.equal(notifications, 0);
+  store.patch({ matchTotal: 2, matchIndex: 0 });
+  assert.equal(notifications, 1);
+
+  // latch_selection, set_draft, and enqueue_reply lock selectedKey only when unset.
+  store.patch({ openFilterMenu: "kind" });
+  store.dispatch({ type: "latch_selection", key: "thread:art-1:t-1" });
+  assert.equal(store.getState().selectedKey, "thread:art-1:t-1");
+  assert.equal(store.getState().openFilterMenu, "kind");
+  store.dispatch({ type: "latch_selection", key: "thread:art-1:t-2" });
+  assert.equal(store.getState().selectedKey, "thread:art-1:t-1");
+
+  const draftLatched = reduceWorkbenchState(
+    createInitialWorkbenchState({ initialTab: "updates" }),
+    { type: "set_draft", key: "thread:art-1:t-9", text: "Hi" },
+  );
+  assert.equal(draftLatched.selectedKey, "thread:art-1:t-9");
+
+  const replyLatched = reduceWorkbenchState(
+    createInitialWorkbenchState({ initialTab: "updates" }),
+    {
+      type: "enqueue_reply",
+      entry: {
+        id: "wb-send-2",
+        targetId: "art-1",
+        threadId: "t-8",
+        text: "Go",
+        attachments: [],
+        status: "sending",
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+    },
+  );
+  assert.equal(replyLatched.selectedKey, "thread:art-1:t-8");
+
   const seenScopes: string[] = [];
   store.bindCycleUnreadHandler((scope) => seenScopes.push(scope));
   store.triggerCycleUnread("target");

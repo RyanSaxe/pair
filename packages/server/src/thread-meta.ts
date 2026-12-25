@@ -172,14 +172,52 @@ function resolveCollectionThreadMeta(
   };
 }
 
+export interface ThreadTargetCache {
+  readonly artifacts: Map<string, Artifact | null>;
+  readonly collections: Map<string, Collection | null>;
+}
+
+export function createThreadTargetCache(): ThreadTargetCache {
+  return { artifacts: new Map(), collections: new Map() };
+}
+
+function getCachedArtifact(
+  store: ThreadLookupStore,
+  targetId: string,
+  cache?: ThreadTargetCache,
+): Artifact | null {
+  if (!cache) return store.getArtifact(targetId);
+  if (cache.artifacts.has(targetId)) {
+    return cache.artifacts.get(targetId) ?? null;
+  }
+  const artifact = store.getArtifact(targetId);
+  cache.artifacts.set(targetId, artifact);
+  return artifact;
+}
+
+function getCachedCollection(
+  store: ThreadLookupStore,
+  targetId: string,
+  cache?: ThreadTargetCache,
+): Collection | null {
+  if (!cache) return store.getCollection(targetId);
+  if (cache.collections.has(targetId)) {
+    return cache.collections.get(targetId) ?? null;
+  }
+  const collection = store.getCollection(targetId);
+  cache.collections.set(targetId, collection);
+  return collection;
+}
+
 export function resolveThreadMeta(
   store: ThreadLookupStore,
   thread: Thread,
+  cache?: ThreadTargetCache,
 ): ResolvedThreadMeta {
   if (thread.anchor.type === "external") {
     return resolveExternalMeta(thread);
   }
-  const artifact = store.getArtifact(thread.targetId);
+  const artifact = getCachedArtifact(store, thread.targetId, cache);
   if (artifact) {
     const defaultBase = `/a/${encodeURIComponent(artifact.id)}`;
     const baseHref = resolveAnchoredBaseHref(
@@ -197,7 +235,7 @@ export function resolveThreadMeta(
       providerId: artifact.providerId,
     };
   }
-  const collection = store.getCollection(thread.targetId);
+  const collection = getCachedCollection(store, thread.targetId, cache);
   if (collection) {
     return resolveCollectionThreadMeta(collection, thread);
   }
@@ -214,8 +252,9 @@ export function resolveThreadMeta(
 export function enrichThread(
   store: ThreadLookupStore,
   thread: Thread,
+  cache?: ThreadTargetCache,
 ): EnrichedThread {
-  const meta = resolveThreadMeta(store, thread);
+  const meta = resolveThreadMeta(store, thread, cache);
   return {
     ...thread,
     targetTitle: meta.targetTitle,
@@ -227,7 +266,10 @@ export function enrichThread(
 export function listEnrichedThreads(
   store: ThreadLookupStore,
 ): EnrichedThread[] {
-  return store.listAllThreads().map((thread) => enrichThread(store, thread));
+  const cache = createThreadTargetCache();
+  return store
+    .listAllThreads()
+    .map((thread) => enrichThread(store, thread, cache));
 }
 
 export function shouldIndexThread(thread: Thread): boolean {
@@ -273,9 +315,12 @@ function buildThreadSearchSubtitle(
 export function buildThreadSearchDocument(
   store: ThreadLookupStore,
   thread: Thread,
-  options?: { readonly namespace?: string },
+  options?: {
+    readonly namespace?: string;
+    readonly targetCache?: ThreadTargetCache;
+  },
 ): SearchDocument {
-  const meta = resolveThreadMeta(store, thread);
+  const meta = resolveThreadMeta(store, thread, options?.targetCache);
   const namespace = options?.namespace
     ? toSafeNamespace(options.namespace, meta.namespace)
     : meta.namespace;
@@ -473,9 +518,14 @@ export function collectStoreSearchDocuments(options: {
   for (const collection of collections) {
     docs.push(buildCollectionSearchDoc(collection, nowMs));
   }
+  const threadTargetCache = createThreadTargetCache();
   for (const thread of threads) {
     if (shouldIndexThread(thread)) {
-      docs.push(buildThreadSearchDocument(store, thread));
+      docs.push(
+        buildThreadSearchDocument(store, thread, {
+          targetCache: threadTargetCache,
+        }),
+      );
     }
   }
   return docs;

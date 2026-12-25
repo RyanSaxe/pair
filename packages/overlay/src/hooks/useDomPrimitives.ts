@@ -229,13 +229,18 @@ function measureTextareaHeight(
   return Math.min(cap, Math.max(prevH, minForLines, el.scrollHeight));
 }
 
+const countNewlines = (text: string): number => text.split("\n").length - 1;
+
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
   value: string,
   options: { autoFocus: boolean; fill?: boolean; maxHeight?: number },
 ): void {
   const { autoFocus, fill, maxHeight } = options;
-  const prevLenRef = useRef(value.length);
+  const prevMeasureRef = useRef({
+    len: value.length,
+    newlines: countNewlines(value),
+  });
 
   useEffect(() => {
     const el = ref.current;
@@ -264,15 +269,18 @@ export function useTextareaAutosize(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = value.length;
+    const prev = prevMeasureRef.current;
+    const newlines = countNewlines(value);
+    prevMeasureRef.current = { len: value.length, newlines };
     const apply = (shrinkCheck: boolean): void => {
       const next = fill
         ? "auto"
         : `${measureTextareaHeight(el, value, { maxHeight, shrinkCheck })}px`;
       if (el.style.height !== next) el.style.height = next;
     };
-    apply(value.length < prevLen || value.length === 0);
+    apply(
+      value.length < prev.len || newlines < prev.newlines || value.length === 0,
+    );
     if (typeof ResizeObserver === "undefined") return undefined;
     let lastW = el.clientWidth;
     let rafId: number | null = null;

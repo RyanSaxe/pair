@@ -39,6 +39,7 @@ import {
   validateCsrf,
 } from "./http-utils.ts";
 import type { CurationTier, PairIndexDb } from "./index-db.ts";
+import { capNotificationSummary, compactSearchHit } from "./overlay-wire.ts";
 import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
@@ -60,6 +61,13 @@ export interface HubRpcResponse {
 export type HubRpcHandler = (
   request: HubRpcRequest,
 ) => Promise<HubRpcResponse> | HubRpcResponse;
+
+export interface PluginSyncState {
+  docsDirty: boolean;
+  docsSyncedAtMs: number;
+  notificationsDirty: boolean;
+  notificationsSyncedAtMs: number;
+}
 
 export interface ServerRouteContext {
   readonly req: IncomingMessage;
@@ -86,6 +94,7 @@ export interface ServerRouteContext {
   readonly setConfig: (next: ServerConfig) => void;
   readonly requestShutdown: () => Promise<void>;
   readonly markedReadIds: Set<string>;
+  readonly pluginSync: PluginSyncState;
   readonly rpcHandler?: HubRpcHandler;
   readonly rpcToken?: string;
 }
@@ -230,17 +239,31 @@ export function createTargetNotification(
   return item;
 }
 
+const PLUGIN_SYNC_MAX_AGE_MS = 30_000;
+
+function isPluginSyncStale(dirty: boolean, syncedAtMs: number): boolean {
+  return dirty || Date.now() - syncedAtMs >= PLUGIN_SYNC_MAX_AGE_MS;
+}
+
 export async function syncPluginNotifications(
   ctx: ServerRouteContext,
 ): Promise<void> {
   if (ctx.plugins.listNotificationProviders().length === 0) return;
-  const items = await ctx.plugins.collectNotifications();
-  for (const item of items) {
-    const adjusted = ctx.markedReadIds.has(item.id)
-      ? { ...item, unread: false }
-      : item;
-    ctx.indexDb.upsertNotification(adjusted);
+  const sync = ctx.pluginSync;
+  if (
+    !isPluginSyncStale(sync.notificationsDirty, sync.notificationsSyncedAtMs)
+  ) {
+    return;
   }
+  const adjusted: NotificationItem[] = [];
+  for (const item of await ctx.plugins.collectNotifications()) {
+    adjusted.push(
+      ctx.markedReadIds.has(item.id) ? { ...item, unread: false } : item,
+    );
+  }
+  ctx.indexDb.upsertNotifications(adjusted);
+  sync.notificationsDirty = false;
+  sync.notificationsSyncedAtMs = Date.now();
 }
 
 interface RootTarget {
@@ -355,7 +378,7 @@ async function handleRootRequest(ctx: ServerRouteContext): Promise<void> {
         threadId: ctx.url.searchParams.get("thread"),
         listAllThreads: () => ctx.store.listAllThreads(),
         overlayScriptUrl: ctx.overlayScriptUrl,
-        overlayPrefs: cfg.overlay,
+        overlayPrefs: cfg.overlay ?? {},
       })
     : renderEmptyRootHtml(theme);
   sendHtml(ctx.res, 200, html);
@@ -446,10 +469,11 @@ const CurationBodySchema = z.object({
 
 async function syncPluginDocuments(ctx: ServerRouteContext): Promise<void> {
   if (ctx.plugins.listSearchAdapters().length === 0) return;
-  const docs = await ctx.plugins.collectSearchDocuments();
-  for (const doc of docs) {
-    ctx.indexDb.upsertDocument(doc);
-  }
+  const sync = ctx.pluginSync;
+  if (!isPluginSyncStale(sync.docsDirty, sync.docsSyncedAtMs)) return;
+  ctx.indexDb.upsertDocuments(await ctx.plugins.collectSearchDocuments());
+  sync.docsDirty = false;
+  sync.docsSyncedAtMs = Date.now();
 }
 
 function resolveCurationTier(
@@ -463,15 +487,25 @@ function resolveCurationTier(
 
 async function handleListNotifications(ctx: ServerRouteContext): Promise<void> {
   await syncPluginNotifications(ctx);
-  const currentTargetId = ctx.url.searchParams.get("targetId") ?? undefined;
-  const currentNamespace = ctx.url.searchParams.get("namespace") ?? undefined;
-  const unreadOnly = ctx.url.searchParams.get("unreadOnly") === "true";
   const result = ctx.indexDb.listNotifications({
-    currentTargetId,
-    currentNamespace,
-    unreadOnly,
+    currentTargetId: ctx.url.searchParams.get("targetId") ?? undefined,
+    currentNamespace: ctx.url.searchParams.get("namespace") ?? undefined,
+    unreadOnly: ctx.url.searchParams.get("unreadOnly") === "true",
   });
-  sendJson(ctx.res, 200, result);
+  const items = result.items.map(capNotificationSummary);
+  if (ctx.url.searchParams.get("compact") === "1") {
+    sendJson(ctx.res, 200, { items, unreadCount: result.unreadCount });
+    return;
+  }
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const mapCapped = (item: NotificationItem): NotificationItem =>
+    byId.get(item.id) ?? capNotificationSummary(item);
+  sendJson(ctx.res, 200, {
+    items,
+    here: result.here.map(mapCapped),
+    elsewhere: result.elsewhere.map(mapCapped),
+    unreadCount: result.unreadCount,
+  });
 }
 
 async function handleMarkNotificationRead(
@@ -499,12 +533,9 @@ async function handleSearchQuery(ctx: ServerRouteContext): Promise<void> {
   const rawExcluded = ctx.url.searchParams.get("includeExcluded");
   const includeExcluded = rawExcluded === "true" || rawExcluded === "1";
   const limit = parsePositiveInt(ctx.url.searchParams.get("limit"));
-  const hits = ctx.indexDb.search({
-    text,
-    namespace,
-    includeExcluded,
-    limit,
-  });
+  const hits = ctx.indexDb
+    .search({ text, namespace, includeExcluded, limit })
+    .map(compactSearchHit);
   sendJson(ctx.res, 200, { hits, pinnedIds: ctx.indexDb.listPinnedIds() });
 }
 

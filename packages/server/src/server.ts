@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { getOverlayAssetHash } from "@ryansaxe/pair-overlay";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { ZodError } from "zod";
 import { ShikiHighlightService } from "./compiler/highlight.ts";
@@ -41,7 +42,11 @@ import {
   handleDiscoveryRoutes,
   handleSystemRoutes,
 } from "./routes-system.ts";
-import type { HubRpcHandler, ServerRouteContext } from "./routes-system.ts";
+import type {
+  HubRpcHandler,
+  PluginSyncState,
+  ServerRouteContext,
+} from "./routes-system.ts";
 import { SseBroker } from "./sse.ts";
 import { PairStore } from "./storage.ts";
 import { DEFAULT_MAX_UPLOAD_BYTES, PayloadTooLargeError } from "./uploads.ts";
@@ -182,17 +187,19 @@ function formatErrorResponse(res: ServerResponse, error: unknown): void {
 async function indexRegisteredPlugins(
   plugins: PluginHost,
   indexDb: PairIndexDb,
+  pluginSync: PluginSyncState,
 ): Promise<void> {
   if (plugins.listPlugins().length === 0) return;
   const pluginDocs = await plugins.collectSearchDocuments();
   indexDb.rebuild();
-  for (const doc of pluginDocs) {
-    indexDb.upsertDocument(doc);
-  }
+  indexDb.upsertDocuments(pluginDocs);
   const pluginNotifs = await plugins.collectNotifications();
-  for (const notif of pluginNotifs) {
-    indexDb.upsertNotification(notif);
-  }
+  indexDb.upsertNotifications(pluginNotifs);
+  const now = Date.now();
+  pluginSync.docsDirty = false;
+  pluginSync.docsSyncedAtMs = now;
+  pluginSync.notificationsDirty = false;
+  pluginSync.notificationsSyncedAtMs = now;
 }
 
 function collectPluginSpecifiers(
@@ -210,11 +217,20 @@ async function registerServerPlugins(options: {
   readonly serverOptions: PairServerOptions;
   readonly plugins: PluginHost;
   readonly indexDb: PairIndexDb;
+  readonly pluginSync: PluginSyncState;
   readonly stateDir: string;
   readonly configDir: string;
   readonly env: NodeJS.ProcessEnv;
 }): Promise<void> {
-  const { serverOptions, plugins, indexDb, stateDir, configDir, env } = options;
+  const {
+    serverOptions,
+    plugins,
+    indexDb,
+    pluginSync,
+    stateDir,
+    configDir,
+    env,
+  } = options;
 
   for (const plugin of serverOptions.plugins ?? []) {
     await plugins.registerPlugin(plugin);
@@ -239,7 +255,7 @@ async function registerServerPlugins(options: {
     }
   }
 
-  await indexRegisteredPlugins(plugins, indexDb);
+  await indexRegisteredPlugins(plugins, indexDb, pluginSync);
 }
 
 export interface PairServerHandle {
@@ -297,6 +313,36 @@ function noopAsync(): Promise<void> {
   return Promise.resolve();
 }
 
+function resolveDefaultOverlayScriptUrl(hasCustomBundle: boolean): string {
+  if (hasCustomBundle) return DEFAULT_OVERLAY_SCRIPT_URL;
+  const hash = getOverlayAssetHash("overlay.js");
+  return hash
+    ? `${DEFAULT_OVERLAY_SCRIPT_URL}?v=${encodeURIComponent(hash)}`
+    : DEFAULT_OVERLAY_SCRIPT_URL;
+}
+
+function bindPluginSyncInvalidation(
+  sse: SseBroker,
+  pluginSync: PluginSyncState,
+): void {
+  sse.subscribe((eventName) => {
+    if (
+      eventName === "collection:updated" ||
+      eventName === "artifact:updated" ||
+      eventName === "thread:updated" ||
+      eventName === "feedback:created"
+    ) {
+      pluginSync.docsDirty = true;
+      pluginSync.notificationsDirty = true;
+    } else if (
+      eventName === "notification:created" ||
+      eventName === "notification:read"
+    ) {
+      pluginSync.notificationsDirty = true;
+    }
+  });
+}
+
 export function createPairServer(
   options: PairServerOptions = {},
 ): PairServerHandle {
@@ -310,7 +356,8 @@ export function createPairServer(
   const requestedPort = options.port ?? resolveHubPort(env);
   const maxUploadBytes = options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
   const overlayScriptUrl =
-    options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
+    options.overlayScriptUrl ??
+    resolveDefaultOverlayScriptUrl(options.overlayBundle !== undefined);
   const startedAtMs = Date.now();
   const version = getHubPackageVersion();
   const buildHash = resolveEffectiveBuildHash({
@@ -326,6 +373,12 @@ export function createPairServer(
   let activeRpcHandler = options.rpcHandler;
   let activeRpcToken = options.rpcToken;
   const markedReadIds = new Set<string>();
+  const pluginSync: PluginSyncState = {
+    docsDirty: true,
+    docsSyncedAtMs: 0,
+    notificationsDirty: true,
+    notificationsSyncedAtMs: 0,
+  };
 
   const store = new PairStore(stateDir);
   const indexDb = new PairIndexDb(stateDir, () => ({
@@ -333,9 +386,13 @@ export function createPairServer(
     notifications: store.listNotifications(),
   }));
   const sse = new SseBroker({ heartbeatMs: options.heartbeatMs });
+  bindPluginSyncInvalidation(sse, pluginSync);
   const plugins = new PluginHost();
   plugins.setBuildHash(buildHash);
-  const tsxCompiler = new TsxCompiler({ configDir });
+  const tsxCompiler = new TsxCompiler({
+    configDir,
+    getAssetHash: getOverlayAssetHash,
+  });
   const highlighter = new ShikiHighlightService(configDir);
 
   plugins.setServerContext({
@@ -350,7 +407,7 @@ export function createPairServer(
     buildOverlayHtml: (config, opts) =>
       buildOverlayInjectionHtml(config, {
         scriptUrl: opts?.scriptUrl ?? overlayScriptUrl,
-        overlayPrefs: currentConfig.overlay,
+        overlayPrefs: currentConfig.overlay ?? {},
       }),
   });
 
@@ -412,6 +469,7 @@ export function createPairServer(
         options.onShutdown?.();
       },
       markedReadIds,
+      pluginSync,
       rpcHandler: activeRpcHandler,
       rpcToken: activeRpcToken,
     };
@@ -431,6 +489,7 @@ export function createPairServer(
       serverOptions: options,
       plugins,
       indexDb,
+      pluginSync,
       stateDir,
       configDir,
       env,
