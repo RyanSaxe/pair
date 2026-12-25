@@ -372,6 +372,37 @@ export class PairStore {
     return updated;
   }
 
+  updateArtifactData(id: string, data: unknown): Artifact | null {
+    const existing = this.getArtifact(id);
+    if (!existing) return null;
+    if (existing.kind === "url") {
+      throw new Error(
+        `Cannot update data for URL proxy artifact "${existing.id}".`,
+      );
+    }
+    const idx = findLatestRevisionIndex(existing);
+    const latestRev = existing.revisions[idx];
+    if (!latestRev) return null;
+    const dataPath =
+      latestRev.dataPath ??
+      path.join("revisions", `${latestRev.number}.data.json`);
+    writeJsonAtomic(path.join(this.artifactDir(existing.id), dataPath), data);
+    const nextRevisions = latestRev.dataPath
+      ? existing.revisions
+      : existing.revisions.map((rev, i) =>
+          i === idx ? { ...rev, dataPath } : rev,
+        );
+    const updated = ArtifactSchema.parse({
+      ...existing,
+      revisions: nextRevisions,
+      updatedAt: nowIso(),
+    });
+    const metaPath = this.artifactMetaPath(existing.id);
+    writeJsonAtomic(metaPath, updated);
+    this.artifactCache.invalidate(metaPath);
+    return updated;
+  }
+
   createCollection(rawInput: CreateCollectionInput): Collection {
     return this.records.createCollection(rawInput);
   }

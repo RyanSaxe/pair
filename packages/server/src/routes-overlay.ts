@@ -38,6 +38,11 @@ import {
   resolveRevisionNumber,
   toProtocolAttachments,
 } from "./overlay-submissions.ts";
+import {
+  notifyThreadCreated,
+  notifyThreadReplied,
+  notifyThreadResolved,
+} from "./plugin-thread-hooks.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import {
@@ -178,6 +183,11 @@ async function handleCreateOverlayThread(
   const feedback = buildFeedbackState(ctx.store, targetId);
   const overlayThread = feedback.threads.find((t) => t.id === thread.id);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
+  await notifyThreadCreated(ctx, {
+    targetId,
+    thread,
+    message: thread.messages[0],
+  });
   sendJson(ctx.res, 201, { thread: overlayThread, feedback });
 }
 
@@ -233,6 +243,11 @@ async function handleAddOverlayThreadMessage(options: {
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
+  await notifyThreadReplied(ctx, {
+    targetId,
+    thread: updated,
+    message: updated.messages.at(-1),
+  });
   if (enriched) {
     sendJson(ctx.res, 200, {
       thread: enrichOverlayThread(ctx.store, updated),
@@ -358,6 +373,39 @@ function persistUpdatedThreadSidecar(options: {
   });
 }
 
+async function finalizeUpdatedOverlayThread(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly input: UpdateOverlayThreadInput;
+  readonly wasResolved: boolean;
+}): Promise<void> {
+  const { ctx, targetId, threadId, input, wasResolved } = options;
+  const thread = ctx.store.getThread(targetId, threadId);
+  const isResolvedNow = thread?.state === "resolved";
+  persistUpdatedThreadSidecar({
+    ctx,
+    targetId,
+    threadId,
+    input,
+    isResolvedNow,
+  });
+  const feedback = buildFeedbackState(ctx.store, targetId);
+  ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
+  if (thread && input.resolved !== undefined && wasResolved !== isResolvedNow) {
+    await notifyThreadResolved(ctx, {
+      targetId,
+      thread,
+      resolved: isResolvedNow,
+    });
+  }
+  sendJson(ctx.res, 200, {
+    thread: feedback.threads.find((t) => t.id === threadId),
+    enrichedThread: thread ? enrichOverlayThread(ctx.store, thread) : undefined,
+    feedback,
+  });
+}
+
 async function handleUpdateOverlayThread(
   ctx: ServerRouteContext,
   targetId: string,
@@ -382,24 +430,18 @@ async function handleUpdateOverlayThread(
     sendError(ctx.res, 404, "Thread message not found.");
     return;
   }
+  const wasResolved =
+    ctx.store.getThread(targetId, threadId)?.state === "resolved";
   if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
-  const thread = ctx.store.getThread(targetId, threadId);
-  persistUpdatedThreadSidecar({
+  await finalizeUpdatedOverlayThread({
     ctx,
     targetId,
     threadId,
     input,
-    isResolvedNow: thread?.state === "resolved",
-  });
-  const feedback = buildFeedbackState(ctx.store, targetId);
-  ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
-  sendJson(ctx.res, 200, {
-    thread: feedback.threads.find((t) => t.id === threadId),
-    enrichedThread: thread ? enrichOverlayThread(ctx.store, thread) : undefined,
-    feedback,
+    wasResolved,
   });
 }
 

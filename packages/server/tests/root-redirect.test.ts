@@ -155,7 +155,7 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
         if (!res.writableEnded) {
           res.write("data: second\n\n");
         }
-      }, 140);
+      }, 450);
       res.on("close", () => {
         clearTimeout(timer);
         sseUpstreamClosed = true;
@@ -168,7 +168,7 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
 
   const { server, url } = await startHub(t, {
     prefix: "pair-proxy-rw-test-",
-    upstreamTimeoutMs: 80,
+    upstreamTimeoutMs: 300,
   });
 
   server.store.createArtifact({

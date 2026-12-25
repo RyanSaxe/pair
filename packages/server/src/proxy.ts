@@ -207,6 +207,7 @@ export interface ProxyUpstreamOptions {
   readonly res: ServerResponse;
   readonly upstreamUrl: string;
   readonly overlayScriptTag: string | (() => Promise<string> | string);
+  readonly mountBase?: string;
   readonly mountPrefix?: string;
   readonly bypassPrefixes?: readonly string[];
   readonly subPath?: string;
@@ -436,7 +437,7 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
           upstreamRes,
           res: options.res,
           overlayScriptTag: options.overlayScriptTag,
-          mountPrefix: options.mountPrefix,
+          mountPrefix: options.mountBase ?? options.mountPrefix,
           bypassPrefixes: options.bypassPrefixes,
           upstreamOrigin: target.origin,
         })

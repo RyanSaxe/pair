@@ -26,10 +26,8 @@ import {
 } from "./http-utils.ts";
 import { PairIndexDb } from "./index-db.ts";
 import { PluginHost, loadConfiguredPlugins } from "./plugins.ts";
-import {
-  handleArtifactViewRoutes,
-  handleGenericCollectionFallback,
-} from "./routes-artifact-views.ts";
+import { handleArtifactViewRoutes } from "./routes-artifact-views.ts";
+import { handleGenericCollectionFallback } from "./routes-collection-views.ts";
 import { handleAssetAndComputeRoutes } from "./routes-assets.ts";
 import {
   getHubPackageVersion,

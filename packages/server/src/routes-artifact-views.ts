@@ -1,14 +1,9 @@
 import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
-import type {
-  Artifact,
-  Collection,
-  LivenessState,
-} from "@ryansaxe/pair-protocol";
+import type { Artifact, LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactMeta,
   OverlayConfig,
   OverlayOutlineConfig,
-  OverlayOutlinePage,
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { compileTailwindCss } from "./compiler/tailwind.ts";
@@ -20,11 +15,9 @@ import {
 } from "./html.ts";
 import {
   buildOverlayInjectionHtml,
-  escapeHtml,
   parsePositiveInt,
   sendError,
   sendHtml,
-  sendJson,
 } from "./http-utils.ts";
 import { proxyToUpstream } from "./proxy.ts";
 import {
@@ -43,7 +36,7 @@ function toDataRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function tryOrigin(rawUrl: string | undefined): string | undefined {
+export function tryOrigin(rawUrl: string | undefined): string | undefined {
   if (!rawUrl) return undefined;
   try {
     return new URL(rawUrl).origin;
@@ -181,6 +174,7 @@ async function renderTsxRevisionHtml(options: {
   ctx: ServerRouteContext;
   result: NonNullable<ReturnType<PairStore["readRevision"]>>;
   queryRev: number | undefined;
+  dataUrl: string;
   tailwindCss: string;
   overlayScriptTag: string;
   readOnly: boolean;
@@ -196,6 +190,7 @@ async function renderTsxRevisionHtml(options: {
       ...(queryRev === undefined ? {} : { revision: result.revision.number }),
       hasData: result.hasData,
       rawData: result.data,
+      dataUrl: options.dataUrl,
       userKitCss: formatPageThemeCss(theme),
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
@@ -233,9 +228,10 @@ async function renderStoredHtmlOrTsxResponse(options: {
   ctx: ServerRouteContext;
   result: NonNullable<ReturnType<PairStore["readRevision"]>>;
   queryRev: number | undefined;
+  dataUrl: string;
   overlayConfig?: OverlayConfig;
 }): Promise<void> {
-  const { ctx, result, queryRev, overlayConfig } = options;
+  const { ctx, result, queryRev, dataUrl, overlayConfig } = options;
   const overlayScriptTag = buildArtifactOverlayScriptTag({
     ctx,
     result,
@@ -259,6 +255,7 @@ async function renderStoredHtmlOrTsxResponse(options: {
           ctx,
           result,
           queryRev,
+          dataUrl,
           tailwindCss,
           overlayScriptTag,
           readOnly,
@@ -270,6 +267,7 @@ async function renderStoredHtmlOrTsxResponse(options: {
           overlayScriptTag,
           data: result.data,
           hasData: result.hasData,
+          dataUrl,
           theme: ctx.getConfig().theme,
           tailwindCss,
           readOnly,
@@ -278,11 +276,58 @@ async function renderStoredHtmlOrTsxResponse(options: {
   sendHtml(ctx.res, 200, html);
 }
 
+function proxyStoredUrlArtifact(options: {
+  readonly ctx: ServerRouteContext;
+  readonly result: NonNullable<ReturnType<PairStore["readRevision"]>>;
+  readonly mountBase?: string;
+  readonly subPath?: string;
+  readonly overlayConfig?: OverlayConfig;
+}): Promise<void> {
+  const { ctx, result, subPath } = options;
+  return proxyToUpstream({
+    req: ctx.req,
+    res: ctx.res,
+    upstreamUrl: result.artifact.upstreamUrl ?? result.content.trim(),
+    overlayScriptTag: () =>
+      buildArtifactOverlayScriptTag({
+        ctx,
+        result,
+        liveness: deriveLiveness({
+          archived: result.artifact.archived,
+          lease: result.artifact.lease,
+          upstreamReachable: true,
+        }),
+        override: options.overlayConfig,
+      }),
+    mountBase:
+      options.mountBase ?? `/a/${encodeURIComponent(result.artifact.id)}`,
+    bypassPrefixes: ctx.plugins.listRoutePrefixes(),
+    subPath,
+    search: ctx.url.search,
+    timeoutMs: ctx.upstreamTimeoutMs,
+  });
+}
+
+function resolveArtifactDataUrl(options: {
+  readonly artifactId: string;
+  readonly revisionNumber: number;
+  readonly queryRev: number | undefined;
+  readonly explicitDataUrl?: string;
+}): string {
+  if (options.explicitDataUrl) return options.explicitDataUrl;
+  const encodedId = encodeURIComponent(options.artifactId);
+  return options.queryRev === undefined
+    ? `/a/${encodedId}/data.json`
+    : `/a/${encodedId}/rev/${options.revisionNumber}/data.json`;
+}
+
 export async function renderStoredArtifactResponse(options: {
   ctx: ServerRouteContext;
   artifactId: string;
   revisionNum?: number;
   subPath?: string;
+  mountBase?: string;
+  dataUrl?: string;
   cookieTargetId?: string;
   overlayConfig?: OverlayConfig;
 }): Promise<boolean> {
@@ -303,26 +348,12 @@ export async function renderStoredArtifactResponse(options: {
     );
   }
   if (result.artifact.kind === "url") {
-    await proxyToUpstream({
-      req: ctx.req,
-      res: ctx.res,
-      upstreamUrl: result.artifact.upstreamUrl ?? result.content.trim(),
-      overlayScriptTag: () =>
-        buildArtifactOverlayScriptTag({
-          ctx,
-          result,
-          liveness: deriveLiveness({
-            archived: result.artifact.archived,
-            lease: result.artifact.lease,
-            upstreamReachable: true,
-          }),
-          override: options.overlayConfig,
-        }),
-      mountPrefix: `/a/${encodeURIComponent(result.artifact.id)}`,
-      bypassPrefixes: ctx.plugins.listRoutePrefixes(),
+    await proxyStoredUrlArtifact({
+      ctx,
+      result,
+      mountBase: options.mountBase,
       subPath,
-      search: ctx.url.search,
-      timeoutMs: ctx.upstreamTimeoutMs,
+      overlayConfig: options.overlayConfig,
     });
     return true;
   }
@@ -334,6 +365,12 @@ export async function renderStoredArtifactResponse(options: {
     ctx,
     result,
     queryRev,
+    dataUrl: resolveArtifactDataUrl({
+      artifactId: result.artifact.id,
+      revisionNumber: result.revision.number,
+      queryRev,
+      explicitDataUrl: options.dataUrl,
+    }),
     overlayConfig: options.overlayConfig,
   });
   return true;
@@ -349,7 +386,13 @@ export function serveRevisionDataJson(
     sendError(ctx.res, 404, "Revision data not found.");
     return true;
   }
-  sendJson(ctx.res, 200, read.data);
+  const body = JSON.stringify(read.data);
+  ctx.res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  ctx.res.end(body);
   return true;
 }
 
@@ -434,239 +477,4 @@ export function handleArtifactViewRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   return dispatchRouteRules(ctx, ARTIFACT_VIEW_ROUTES);
-}
-
-const GENERIC_COLLECTION_RE = /^\/s\/([^/]+)$/;
-const GENERIC_COLLECTION_PAGE_RE =
-  /^\/s\/([^/]+)\/p\/([^/]+)(?:\/(module\.js|data\.json))?$/;
-
-export function buildCollectionOutline(options: {
-  ctx: ServerRouteContext;
-  collection: Collection;
-  activePageId: string;
-  activeRevision: number;
-}): OverlayOutlineConfig {
-  const { ctx, collection, activePageId, activeRevision } = options;
-  const cid = encodeURIComponent(collection.id);
-  const pages: OverlayOutlinePage[] = [];
-  let activeLatest = 1;
-  let activeLatestHref = `/s/${cid}/p/${encodeURIComponent(activePageId)}`;
-
-  for (const page of collection.pages) {
-    const pageHref = `/s/${cid}/p/${encodeURIComponent(page.id)}`;
-    const backing = ctx.store.getArtifact(page.artifactId);
-    const isCurrent = page.id === activePageId;
-    const latestRev = backing?.currentRevision ?? 1;
-    const curRev = isCurrent ? activeRevision : latestRev;
-    if (isCurrent) {
-      activeLatest = latestRev;
-      activeLatestHref = pageHref;
-    }
-    const revisions = backing
-      ? buildArtifactRevisionEntries(backing, curRev, (rev, isLatest) =>
-          isLatest ? pageHref : `${pageHref}?rev=${rev}`,
-        )
-      : [
-          {
-            revision: 1,
-            createdAt: collection.updatedAt,
-            href: pageHref,
-            ...(isCurrent ? { current: true } : {}),
-          },
-        ];
-    pages.push({
-      id: page.id,
-      title: page.title,
-      href: pageHref,
-      ...(isCurrent ? { current: true } : {}),
-      latestRevision: latestRev,
-      currentRevision: curRev,
-      revisions,
-    });
-  }
-
-  return {
-    kind: "collection",
-    id: collection.id,
-    title: collection.title,
-    currentRevision: activeRevision,
-    latestRevision: activeLatest,
-    latestHref: activeLatestHref,
-    pages,
-  };
-}
-
-async function applyPluginOverlayConfig(options: {
-  readonly ctx: ServerRouteContext;
-  readonly collection: Collection;
-  readonly pageId?: string;
-  readonly revision: number;
-  readonly liveness: LivenessState;
-  readonly baseConfig: OverlayConfig;
-}): Promise<OverlayConfig> {
-  const { ctx, collection, baseConfig } = options;
-  const plugin = ctx.plugins.getPlugin(collection.providerId);
-  if (!plugin?.getOverlayConfig) return baseConfig;
-  const overrides = await plugin.getOverlayConfig({
-    collection,
-    ...(options.pageId ? { pageId: options.pageId } : {}),
-    revision: options.revision,
-    liveness: options.liveness,
-    baseConfig,
-  });
-  if (!overrides) return baseConfig;
-  return {
-    ...baseConfig,
-    ...overrides,
-    artifactId: baseConfig.artifactId,
-    apiBase: baseConfig.apiBase,
-  };
-}
-
-async function renderEmptyCollectionHtml(
-  ctx: ServerRouteContext,
-  collection: Collection,
-): Promise<void> {
-  const content = `<main style="max-width:780px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
-<h1>${escapeHtml(collection.title)}</h1>
-<p>No pages published yet.</p>
-</main>`;
-  const theme = ctx.getConfig().theme;
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
-  const baseOverlayConfig: OverlayConfig = {
-    artifactId: collection.id,
-    title: collection.title,
-    apiBase: `/__pair/api/artifacts/${encodeURIComponent(collection.id)}`,
-    revision: collection.round,
-    hasPrevious: collection.round > 1,
-    liveness,
-    namespace: resolveNamespace(collection.namespace, collection.providerId),
-    themeCss: formatOverlayThemeCss(theme),
-  };
-  const overlayConfig = await applyPluginOverlayConfig({
-    ctx,
-    collection,
-    revision: collection.round,
-    liveness,
-    baseConfig: baseOverlayConfig,
-  });
-  const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
-    scriptUrl: ctx.overlayScriptUrl,
-    overlayPrefs: ctx.getConfig().overlay ?? {},
-  });
-  const html = renderArtifactHtml({
-    content,
-    title: collection.title,
-    overlayScriptTag,
-    hasData: false,
-    theme,
-  });
-  sendHtml(ctx.res, 200, html);
-}
-
-async function handleGenericCollectionPage(options: {
-  readonly ctx: ServerRouteContext;
-  readonly collectionId: string;
-  readonly pageId: string;
-  readonly subAsset: string | undefined;
-}): Promise<boolean> {
-  const { ctx, collectionId, pageId, subAsset } = options;
-  const collection = ctx.store.getCollection(collectionId);
-  if (!collection) return false;
-  const page = collection.pages.find((entry) => entry.id === pageId);
-  if (!page) return false;
-
-  if (subAsset === "module.js") {
-    await serveTsxModule({ ctx, artifactId: page.artifactId });
-    return true;
-  }
-  if (subAsset === "data.json") {
-    serveRevisionDataJson(
-      ctx,
-      page.artifactId,
-      parsePositiveInt(ctx.url.searchParams.get("rev")),
-    );
-    return true;
-  }
-
-  const queryRev = parsePositiveInt(ctx.url.searchParams.get("rev"));
-  const read = ctx.store.readRevision(page.artifactId, queryRev);
-  if (!read) {
-    sendError(ctx.res, 404, "Collection page revision not found.");
-    return true;
-  }
-  const liveness = deriveLiveness({
-    archived: collection.archived,
-    lease: collection.lease,
-  });
-  const outline = buildCollectionOutline({
-    ctx,
-    collection,
-    activePageId: page.id,
-    activeRevision: read.revision.number,
-  });
-  const isPastRevision = read.revision.number < read.artifact.currentRevision;
-  const baseOverlayConfig: OverlayConfig = {
-    artifactId: collection.id,
-    title: collection.title,
-    apiBase: `/__pair/api/artifacts/${encodeURIComponent(collection.id)}`,
-    revision: read.revision.number,
-    hasPrevious: read.artifact.revisions.length > 1,
-    liveness,
-    namespace: resolveNamespace(collection.namespace, collection.providerId),
-    themeCss: formatOverlayThemeCss(ctx.getConfig().theme),
-    ...(isPastRevision ? { readOnlyNotes: true } : {}),
-    outline,
-  };
-  const overlayConfig = await applyPluginOverlayConfig({
-    ctx,
-    collection,
-    pageId: page.id,
-    revision: read.revision.number,
-    liveness,
-    baseConfig: baseOverlayConfig,
-  });
-  return renderStoredArtifactResponse({
-    ctx,
-    artifactId: page.artifactId,
-    revisionNum: read.revision.number,
-    cookieTargetId: collection.id,
-    overlayConfig,
-  });
-}
-
-export async function handleGenericCollectionFallback(
-  ctx: ServerRouteContext,
-): Promise<boolean> {
-  if (ctx.method !== "GET") return false;
-  const pageMatch = GENERIC_COLLECTION_PAGE_RE.exec(ctx.pathname);
-  if (pageMatch) {
-    return handleGenericCollectionPage({
-      ctx,
-      collectionId: decodeSegment(pageMatch[1] ?? ""),
-      pageId: decodeSegment(pageMatch[2] ?? ""),
-      subAsset: pageMatch[3],
-    });
-  }
-  const match = GENERIC_COLLECTION_RE.exec(ctx.pathname);
-  if (!match) return false;
-  const id = decodeSegment(match[1] ?? "");
-  const collection = ctx.store.getCollection(id);
-  if (!collection) return false;
-
-  const firstPage = collection.pages[0];
-  if (firstPage) {
-    const dest = `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(firstPage.id)}`;
-    ctx.res.writeHead(302, {
-      Location: `${dest}${ctx.url.search}`,
-      "Cache-Control": "no-store",
-    });
-    ctx.res.end();
-    return true;
-  }
-  await renderEmptyCollectionHtml(ctx, collection);
-  return true;
 }

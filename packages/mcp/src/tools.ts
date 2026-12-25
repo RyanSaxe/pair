@@ -1,19 +1,14 @@
 import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
-import type { Artifact, Collection } from "@ryansaxe/pair-protocol";
 import {
   checkUpstreamReachable,
   computeArtifactLiveness,
   isLoopbackUrl,
-  updateTargetStatus,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
-import type { z } from "zod";
 import {
   buildCreateCollectionHandler,
   buildUpdateCollectionHandler,
   createCollectionPageArtifact,
-  findCollectionForArtifact,
-  upsertCollectionPage,
 } from "./collection-tools.ts";
 import {
   buildAskUserHandler,
@@ -28,7 +23,6 @@ import {
   buildTargetUrls,
   createLeaseSessionManager,
   formatWakeResultFields,
-  resolveBaseUrl,
   validateArtifactContent,
 } from "./tool-helpers.ts";
 import type { LeaseSessionManager } from "./tool-helpers.ts";
@@ -40,7 +34,6 @@ import {
   ListCollectionsToolInputSchema,
   ReadArtifactToolInputSchema,
   SearchAllToolInputSchema,
-  UpdateArtifactToolInputSchema,
 } from "./tool-schemas.ts";
 import type {
   CreateArtifactResult,
@@ -49,8 +42,8 @@ import type {
   ListedCollectionSummary,
   PairToolHandlers,
   ReadArtifactResult,
-  UpdateArtifactResult,
 } from "./tool-schemas.ts";
+import { buildUpdateArtifactHandler } from "./update-artifact.ts";
 
 function buildCreateArtifactHandler(
   options: CreateToolHandlersOptions,
@@ -114,178 +107,6 @@ function buildCreateArtifactHandler(
         ...(warnings.length > 0 ? { warnings } : {}),
         ...formatWakeResultFields(leases),
       };
-    },
-  });
-}
-
-function resolveUpdatableArtifact(
-  hub: PairServerHandle,
-  input: z.output<typeof UpdateArtifactToolInputSchema>,
-): Artifact {
-  let existing = hub.store.getArtifact(input.id);
-  if (!existing && input.collectionId) {
-    const col = hub.store.getCollection(input.collectionId);
-    const pageKey = input.pageId ?? input.id;
-    const match = col?.pages.find((p) => p.id === pageKey);
-    if (match) existing = hub.store.getArtifact(match.artifactId);
-  }
-  if (!existing) throw new Error(`Artifact "${input.id}" not found.`);
-  if (existing.kind === "url") {
-    throw new Error(
-      `Cannot update artifact "${existing.id}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
-    );
-  }
-  return existing;
-}
-
-function writeArtifactRevisionAndBroadcast(options: {
-  readonly hub: PairServerHandle;
-  readonly artifactId: string;
-  readonly input: z.output<typeof UpdateArtifactToolInputSchema>;
-  readonly collection?: Collection;
-}): Artifact {
-  const { hub, artifactId, input, collection } = options;
-  const added = hub.store.addRevision(artifactId, {
-    content: input.content,
-    data: input.data,
-    summary: input.summary,
-    title: input.title,
-    kind: input.kind,
-    round: input.round ?? collection?.round,
-  });
-  if (!added) throw new Error(`Artifact "${artifactId}" not found.`);
-  if (!hub.store.isPluginManagedPageArtifact(added.id)) {
-    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(added));
-  }
-  const liveness = deriveLiveness({
-    archived: added.archived,
-    lease: added.lease,
-  });
-  hub.sse.broadcast("artifact:updated", {
-    artifact: added,
-    revision: added.revisions[added.revisions.length - 1],
-    liveness,
-  });
-  if (!collection) {
-    updateTargetStatus(hub, added.id, {
-      text: "Updated artifact",
-      state: "done",
-      runId: "main",
-    });
-  }
-  return added;
-}
-
-function formatUpdateArtifactResult(options: {
-  readonly handlerOptions: CreateToolHandlersOptions;
-  readonly leases: LeaseSessionManager;
-  readonly updated: Artifact;
-  readonly urls: { url: string; phoneUrl?: string; href: string };
-  readonly linked?: { readonly collectionId: string; readonly pageId: string };
-  readonly takenOverFrom?: string;
-  readonly warnings: readonly string[];
-}): UpdateArtifactResult {
-  const { handlerOptions, leases, updated, urls, linked, warnings } = options;
-  const latest = updated.revisions[updated.revisions.length - 1];
-  return {
-    id: updated.id,
-    revision: updated.currentRevision,
-    url: urls.url,
-    ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
-    revisionUrl: `${urls.url}?rev=${updated.currentRevision}`,
-    ...(latest?.dataPath
-      ? {
-          dataUrl: `${resolveBaseUrl(handlerOptions)}/a/${updated.id}/data.json`,
-        }
-      : {}),
-    createdAt: latest?.createdAt ?? updated.updatedAt,
-    ...(linked
-      ? { collectionId: linked.collectionId, pageId: linked.pageId }
-      : {}),
-    ...(warnings.length > 0 ? { warnings } : {}),
-    ...formatWakeResultFields(leases, options.takenOverFrom),
-  };
-}
-
-function buildUpdateArtifactHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["update_artifact"] {
-  const { hub } = options;
-  return withToolLifecycle({
-    hub,
-    leases,
-    schema: UpdateArtifactToolInputSchema,
-    afterTool: {
-      tool: "update_artifact",
-      targetId: (_input, res) => res.collectionId ?? res.id,
-    },
-    run: async (input): Promise<UpdateArtifactResult> => {
-      const existing = resolveUpdatableArtifact(hub, input);
-      const nextKind = input.kind ?? existing.kind;
-      const linked = findCollectionForArtifact({
-        hub,
-        artifactId: existing.id,
-        collectionId: input.collectionId,
-        pageId: input.pageId,
-      });
-      const warnings = await validateArtifactContent({
-        hub,
-        kind: nextKind,
-        content: input.content,
-        status: input.status,
-        pageId: linked?.pageId ?? input.pageId,
-      });
-      if (linked && nextKind !== "url") {
-        const synced = await upsertCollectionPage({
-          hub,
-          leases,
-          collection: linked.collection,
-          pageId: linked.pageId,
-          artifactId: existing.id,
-          title: input.title ?? existing.title,
-          kind: nextKind,
-          content: input.content,
-          data: input.data,
-          summary: input.summary,
-          round: input.round,
-          status: input.status,
-          writeArtifact: (activeCollection) =>
-            writeArtifactRevisionAndBroadcast({
-              hub,
-              artifactId: existing.id,
-              input,
-              collection: activeCollection,
-            }),
-        });
-        return formatUpdateArtifactResult({
-          handlerOptions: options,
-          leases,
-          updated: synced.artifact ?? existing,
-          urls: buildTargetUrls(options, synced.href),
-          linked: {
-            collectionId: synced.collection.id,
-            pageId: synced.pageId,
-          },
-          takenOverFrom: synced.takenOverFrom,
-          warnings,
-        });
-      }
-      const added = writeArtifactRevisionAndBroadcast({
-        hub,
-        artifactId: existing.id,
-        input,
-      });
-      const claim = leases.claimTarget(added.id);
-      const updated = hub.store.getArtifact(added.id) ?? added;
-      return formatUpdateArtifactResult({
-        handlerOptions: options,
-        leases,
-        updated,
-        urls: buildArtifactUrls(options, updated.id),
-        takenOverFrom: claim.takenOverFrom,
-        warnings,
-      });
     },
   });
 }

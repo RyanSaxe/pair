@@ -4,6 +4,9 @@ import type { Anchor, FeedbackBatch, Thread } from "@ryansaxe/pair-protocol";
 import {
   buildThreadSearchDocument,
   formatThreadRunId,
+  notifyThreadCreated,
+  notifyThreadReplied,
+  notifyThreadResolved,
   readTargetLiveStatus,
   shouldIndexThread,
   toSafeNamespace,
@@ -310,6 +313,9 @@ export function buildReplyThreadHandler(
     },
     run: async (input) => {
       await validateThreadReplyBody(hub, input);
+      const wasResolved =
+        hub.store.getThread(input.targetId, input.threadId)?.state ===
+        "resolved";
       const updated = hub.store.addThreadMessage(
         input.targetId,
         input.threadId,
@@ -342,6 +348,19 @@ export function buildReplyThreadHandler(
         targetId: input.targetId,
         thread: updated,
       });
+      await notifyThreadReplied(hub, {
+        targetId: input.targetId,
+        thread: updated,
+        message,
+      });
+      const isResolvedNow = updated.state === "resolved";
+      if (wasResolved !== isResolvedNow) {
+        await notifyThreadResolved(hub, {
+          targetId: input.targetId,
+          thread: updated,
+          resolved: isResolvedNow,
+        });
+      }
       return {
         targetId: input.targetId,
         thread: updated,
@@ -536,6 +555,11 @@ export function buildAskUserHandler(
     hub.sse.broadcast("thread:updated", {
       targetId: target.targetId,
       thread,
+    });
+    await notifyThreadCreated(hub, {
+      targetId: target.targetId,
+      thread,
+      message: thread.messages[0],
     });
     saveAgentReplyNotification({
       hub,

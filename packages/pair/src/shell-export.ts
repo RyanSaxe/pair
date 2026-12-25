@@ -117,16 +117,38 @@ body {
 }
 `;
 
+function renderUrlMarkup(content: string): string {
+  const href = content.trim();
+  try {
+    const parsed = new URL(href);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return `<p><a href="${escapeHtml(parsed.toString())}" rel="noopener noreferrer">${escapeHtml(parsed.toString())}</a></p>`;
+    }
+  } catch {
+    // Fall through to escaped text for non-URL content.
+  }
+  return `<p>${escapeHtml(href)}</p>`;
+}
+
 function renderExportPage(page: PairPage, showLabel: boolean): string {
   const { title, content, data } = page;
   const id = escapeHtml(page.id);
   const label = showLabel
     ? `<div class="pair-export-page-label">${escapeHtml(title)}</div>`
     : "";
-  const body =
-    page.kind === "tsx"
-      ? renderTsxPageForExport({ id: page.id, title, source: content, data })
-      : content;
+  let body: string;
+  if (page.kind === "tsx") {
+    body = renderTsxPageForExport({
+      id: page.id,
+      title,
+      source: content,
+      data,
+    });
+  } else if (page.kind === "url") {
+    body = renderUrlMarkup(content);
+  } else {
+    body = content;
+  }
   return `<section class="pair-export-page" id="page-${id}" data-page-id="${id}">
 ${label}${body}
 </section>`;
@@ -184,10 +206,14 @@ export function renderPlanSnapshotHtml(options: {
   const panel =
     "margin:24px 0;padding:18px;border-radius:10px;border:1px solid var(--line)";
   const pages = plan.bundle.pages.map(({ title: name, kind, content }) => {
-    const body =
-      kind === "tsx"
-        ? `<pre style="overflow-x:auto;padding:12px;border-radius:8px;background:var(--raise)"><code>${escapeHtml(content)}</code></pre>`
-        : content;
+    let body: string;
+    if (kind === "tsx") {
+      body = `<pre style="overflow-x:auto;padding:12px;border-radius:8px;background:var(--raise)"><code>${escapeHtml(content)}</code></pre>`;
+    } else if (kind === "url") {
+      body = renderUrlMarkup(content);
+    } else {
+      body = content;
+    }
     return `<section style="${panel};background:var(--card)">
 <h2>${escapeHtml(name)}</h2>
 ${body}
@@ -222,6 +248,7 @@ export type AssetHashLookup = (relPath: string) => string | undefined;
 export interface TsxMountOptions {
   readonly pageId?: string;
   readonly data?: unknown;
+  readonly dataUrl?: string;
   readonly getAssetHash?: AssetHashLookup;
 }
 
@@ -303,9 +330,13 @@ export function buildTsxRootMarkup(options?: TsxMountOptions): string {
   const pageIdAttr = options?.pageId
     ? ` data-pair-page-id="${escapeHtml(options.pageId)}"`
     : "";
+  const dataUrlAttr = options?.dataUrl
+    ? ` data-url="${escapeHtml(options.dataUrl)}"`
+    : "";
   const dataJson = escapeJsonForScript(options?.data ?? {});
   return `<div id="__pair_tsx_root__" data-tsx-page="1" data-tsx-loading="1" data-tsx-initial="1"${pageIdAttr}></div>
-<script id="__pair_data__" type="application/json">${dataJson}</script>`;
+<script id="__pair_data__" type="application/json"${dataUrlAttr}>${dataJson}</script>
+<script id="pair-revision-data" type="application/json"${dataUrlAttr}>${dataJson}</script>`;
 }
 
 export function buildTsxMountScript(

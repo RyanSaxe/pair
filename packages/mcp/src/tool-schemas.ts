@@ -89,7 +89,7 @@ export type CreateArtifactToolInput = z.input<
 
 export const UpdateArtifactToolShape = {
   id: z.string().min(1),
-  content: z.string(),
+  content: z.string().min(1).optional(),
   data: z.unknown().optional(),
   summary: z.string().optional(),
   title: TargetTitleSchema.optional(),
@@ -104,6 +104,14 @@ export const UpdateArtifactToolObjectSchema = z
   .strict();
 export const UpdateArtifactToolInputSchema =
   UpdateArtifactToolObjectSchema.superRefine((val, ctx) => {
+    if (val.content === undefined && val.data === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["content"],
+        message:
+          'update_artifact requires at least one of "content" or "data".',
+      });
+    }
     if (
       val.collectionId &&
       val.title &&
@@ -123,8 +131,9 @@ export type UpdateArtifactToolInput = z.input<
 export const CollectionPageInputSchema = z.object({
   id: z.string().min(1),
   title: CollectionPageTitleSchema,
-  kind: z.enum(["html", "tsx"]).default("html"),
+  kind: z.enum(["html", "tsx", "url"]).default("html"),
   content: z.string().default(""),
+  url: z.string().url().optional(),
   data: z.unknown().optional(),
   status: z.enum(["pending", "started", "published"]).default("published"),
   progressNote: z.string().optional(),
@@ -364,6 +373,8 @@ export interface UpdateArtifactResult {
   readonly revisionUrl: string;
   readonly dataUrl?: string;
   readonly createdAt: string;
+  readonly updatedAt?: string;
+  readonly dataOnly?: boolean;
   readonly collectionId?: string;
   readonly pageId?: string;
   readonly round?: number;

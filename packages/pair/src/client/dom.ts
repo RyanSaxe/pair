@@ -135,7 +135,11 @@ export function isEventInsideOverlayHost(evt: Event): boolean {
   return evt.target instanceof Node && host.contains(evt.target);
 }
 
-export function syncPairJsonScript(id: string, value: unknown): void {
+export function syncPairJsonScript(
+  id: string,
+  value: unknown,
+  dataUrl?: string | null,
+): void {
   let el = document.getElementById(id);
   if (value === null) {
     el?.remove();
@@ -147,6 +151,8 @@ export function syncPairJsonScript(id: string, value: unknown): void {
     el.setAttribute("type", "application/json");
     document.body.append(el);
   }
+  if (dataUrl) el.setAttribute("data-url", dataUrl);
+  else if (dataUrl === null) el.removeAttribute("data-url");
   el.textContent = JSON.stringify(value);
 }
 
@@ -253,7 +259,11 @@ export function syncPageData(
     "__pair_snapshot_inputs__",
     isReadOnly ? (data.snapshotInputs ?? {}) : null,
   );
-  syncPairJsonScript("__pair_data__", data.data ?? {});
+  const dataUrl = data.pageId
+    ? `${data.route.replace(/\/+$/, "")}/data.json`
+    : null;
+  syncPairJsonScript("__pair_data__", data.data ?? {}, dataUrl);
+  syncPairJsonScript("pair-revision-data", data.data ?? {}, dataUrl);
   if (data.pageId) docEl.setAttribute("data-pair-page-id", data.pageId);
   else docEl.removeAttribute("data-pair-page-id");
 }

@@ -15,6 +15,11 @@ import {
   type PageTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
 import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  createLiveArtifactDataStore,
+  isPlainObject,
+  noopSubscribe,
+} from "./artifactDataStore.ts";
 
 export type FeedbackInputKind = "decision" | "checklist" | "text";
 
@@ -164,14 +169,6 @@ function createInputSyncController<T>(
       clearSettleTimer();
     },
   };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 function readAttrPageId(el: Element | null | undefined): string | undefined {
@@ -421,24 +418,15 @@ function resolveWriteMeta<T>(
   };
 }
 
-function parseEmbeddedData(): Record<string, unknown> {
-  if (typeof document === "undefined") return {};
-  const el = document.getElementById("__pair_data__");
-  if (!el?.textContent) return {};
-  try {
-    const parsed: unknown = JSON.parse(el.textContent);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed)
-    ) {
-      return { ...parsed };
-    }
-    return {};
-  } catch {
-    return {};
-  }
+export interface UseArtifactDataOptions<T = Record<string, unknown>> {
+  readonly live?: boolean;
+  readonly hydrate?: (raw: Record<string, unknown>) => T;
 }
+
+const artifactDataStore = createLiveArtifactDataStore({
+  readPageId,
+  isReadOnly: isReadOnlyDocument,
+});
 
 export function useInputMeta(key: string, meta: InputDescriptor): void {
   const [resolvedPageId] = useState<string | undefined>(() => readPageId());
@@ -533,9 +521,29 @@ export function useFeedbackState<T>(
   return [value, update];
 }
 
-export function useArtifactData(): Record<string, unknown> {
-  const [data] = useState<Record<string, unknown>>(parseEmbeddedData);
-  return data;
+/**
+ * Reads the embedded JSON object for the active artifact or page. Pass
+ * `{ live: true }` to subscribe to `pair:hub-event` updates and refetch
+ * `data.json` in place without reloading the document.
+ */
+export function useArtifactData(
+  options?: Omit<UseArtifactDataOptions, "hydrate">,
+): Record<string, unknown>;
+export function useArtifactData<T>(
+  options: UseArtifactDataOptions<T> & {
+    readonly hydrate: (raw: Record<string, unknown>) => T;
+  },
+): T;
+export function useArtifactData<T = Record<string, unknown>>(
+  options?: UseArtifactDataOptions<T>,
+): T | Record<string, unknown> {
+  const live = options?.live === true;
+  const data = useSyncExternalStore(
+    live ? artifactDataStore.subscribe : noopSubscribe,
+    artifactDataStore.getSnapshot,
+    artifactDataStore.getServerSnapshot,
+  );
+  return options?.hydrate ? options.hydrate(data) : data;
 }
 
 function getPageThemeSnapshot(): PageTheme {

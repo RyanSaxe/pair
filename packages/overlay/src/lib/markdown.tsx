@@ -1,257 +1,9 @@
-import { type ReactElement, type ReactNode, useState } from "react";
+import { Fragment, type ReactElement, type ReactNode, useState } from "react";
+import { Lexer, type Token, type Tokens } from "marked";
 import { Check, Copy } from "lucide-react";
 import { useCopyFeedback } from "../components/OverlayControls.tsx";
 
-/**
- * Splits GFM text into the block kinds overlay messages render: code, tables,
- * headings, rules, quotes, lists, and paragraphs.
- */
-
-type Align = "left" | "center" | "right" | null;
-interface ListItem {
-  line: number;
-  text: string;
-  checked?: boolean;
-}
-interface TableCell {
-  id: string;
-  text: string;
-  align: Align;
-}
-type Block =
-  | { kind: "code"; startLine: number; lang: string; content: string }
-  | { kind: "heading"; startLine: number; level: number; text: string }
-  | { kind: "hr"; startLine: number }
-  | { kind: "quote"; startLine: number; text: string }
-  | {
-      kind: "table";
-      startLine: number;
-      headers: TableCell[];
-      rows: { line: number; cells: TableCell[] }[];
-    }
-  | {
-      kind: "list";
-      startLine: number;
-      ordered?: boolean;
-      start?: number;
-      items: ListItem[];
-    }
-  | { kind: "paragraph"; startLine: number; text: string };
-
-const FENCE_OPEN_RE = /^```([^\s`]*)\s*$/;
-const FENCE_CLOSE_RE = /^```\s*$/;
-const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
-const HR_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const QUOTE_RE = /^\s*>\s?(.*)$/;
-const BULLET_RE = /^\s*[-*+]\s+(.+)$/;
-const ORDERED_RE = /^\s*(\d+)[.)]\s+(.+)$/;
-const TASK_RE = /^\[([ xX])\]\s+(.*)$/;
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
-
-interface ParsedBlock {
-  readonly block: Block;
-  readonly nextIdx: number;
-}
-
-function splitTableCells(line: string): string[] {
-  const s = line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "");
-  const cells: string[] = [];
-  let cur = "";
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i] ?? "";
-    if (ch === "\\" && s[i + 1] === "|") {
-      cur += "|";
-      i += 1;
-    } else if (ch === "|") {
-      cells.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  cells.push(cur.trim());
-  return cells;
-}
-
-function isTableStart(lines: readonly string[], idx: number): boolean {
-  const h = lines[idx] ?? "";
-  const sep = lines[idx + 1] ?? "";
-  if (!h.includes("|") || !sep.includes("-") || !TABLE_SEP_RE.test(sep)) {
-    return false;
-  }
-  const cols = splitTableCells(h).length;
-  return cols >= 2 && splitTableCells(sep).length === cols;
-}
-
-function parseAlign(cell: string): Align {
-  const s = cell.trim();
-  const l = s.startsWith(":");
-  const r = s.endsWith(":");
-  if (l && r) return "center";
-  if (r) return "right";
-  return l ? "left" : null;
-}
-
-/** Matches for the run of lines from `startIdx` that all fit `pattern`. */
-function matchRun(
-  lines: readonly string[],
-  startIdx: number,
-  pattern: RegExp,
-): RegExpExecArray[] {
-  const matches: RegExpExecArray[] = [];
-  for (const line of lines.slice(startIdx)) {
-    const match = pattern.exec(line);
-    if (!match) break;
-    matches.push(match);
-  }
-  return matches;
-}
-
-function parseCodeFence(
-  lines: readonly string[],
-  startLine: number,
-  lang: string,
-): ParsedBlock {
-  const body = lines.slice(startLine + 1);
-  const close = body.findIndex((line) => FENCE_CLOSE_RE.test(line));
-  const code = close === -1 ? body : body.slice(0, close);
-  return {
-    block: { kind: "code", startLine, lang, content: code.join("\n") },
-    nextIdx: startLine + code.length + 2,
-  };
-}
-
-const isTableRow = (line: string): boolean =>
-  line.includes("|") && !FENCE_OPEN_RE.test(line) && !HEADING_RE.test(line);
-
-function parseTable(lines: readonly string[], startLine: number): ParsedBlock {
-  const aligns = splitTableCells(lines[startLine + 1] ?? "").map(parseAlign);
-  const toCells = (line: number): TableCell[] => {
-    const texts = splitTableCells(lines[line] ?? "");
-    return aligns.map((align, col) => ({
-      id: `${line}:${col}`,
-      text: texts[col] ?? "",
-      align,
-    }));
-  };
-  const rows: { line: number; cells: TableCell[] }[] = [];
-  let nextIdx = startLine + 2;
-  while (isTableRow(lines[nextIdx] ?? "")) {
-    rows.push({ line: nextIdx, cells: toCells(nextIdx) });
-    nextIdx += 1;
-  }
-  return {
-    block: { kind: "table", startLine, headers: toCells(startLine), rows },
-    nextIdx,
-  };
-}
-
-function toBulletItem(text: string, line: number): ListItem {
-  const task = TASK_RE.exec(text);
-  return task
-    ? { line, text: task[2] ?? "", checked: task[1]?.toLowerCase() === "x" }
-    : { line, text };
-}
-
-function parseQuoteOrList(
-  lines: readonly string[],
-  startLine: number,
-): ParsedBlock | null {
-  const quoted = matchRun(lines, startLine, QUOTE_RE);
-  if (quoted.length > 0) {
-    const text = quoted.map((m) => m[1] ?? "").join("\n");
-    return {
-      block: { kind: "quote", startLine, text },
-      nextIdx: startLine + quoted.length,
-    };
-  }
-  const bullets = matchRun(lines, startLine, BULLET_RE);
-  if (bullets.length > 0) {
-    const items = bullets.map((m, i) =>
-      toBulletItem(m[1] ?? "", startLine + i),
-    );
-    return {
-      block: { kind: "list", startLine, items },
-      nextIdx: startLine + bullets.length,
-    };
-  }
-  const numbered = matchRun(lines, startLine, ORDERED_RE);
-  if (numbered.length === 0) return null;
-  return {
-    block: {
-      kind: "list",
-      ordered: true,
-      start: Number(numbered[0]?.[1]) || 1,
-      startLine,
-      items: numbered.map((m, i) => ({
-        line: startLine + i,
-        text: m[2] ?? "",
-      })),
-    },
-    nextIdx: startLine + numbered.length,
-  };
-}
-
-/** The block starting on this line, or null when it is paragraph text. */
-function parseStructuredBlock(
-  lines: readonly string[],
-  startLine: number,
-): ParsedBlock | null {
-  const line = lines[startLine] ?? "";
-  const fence = FENCE_OPEN_RE.exec(line);
-  if (fence) return parseCodeFence(lines, startLine, fence[1] ?? "");
-  if (isTableStart(lines, startLine)) return parseTable(lines, startLine);
-  const heading = HEADING_RE.exec(line);
-  if (heading) {
-    const [, marks = "", text = ""] = heading;
-    return {
-      block: { kind: "heading", startLine, level: marks.length, text },
-      nextIdx: startLine + 1,
-    };
-  }
-  if (HR_RE.test(line)) {
-    return { block: { kind: "hr", startLine }, nextIdx: startLine + 1 };
-  }
-  return parseQuoteOrList(lines, startLine);
-}
-
-function parseMarkdownBlocks(text: string): Block[] {
-  const lines = text.split("\n");
-  const blocks: Block[] = [];
-  let paragraph: { startLine: number; lines: string[] } | null = null;
-  const flushParagraph = (): void => {
-    if (!paragraph) return;
-    const { startLine, lines: body } = paragraph;
-    blocks.push({ kind: "paragraph", startLine, text: body.join("\n") });
-    paragraph = null;
-  };
-  let idx = 0;
-  while (idx < lines.length) {
-    const line = lines[idx] ?? "";
-    const parsed = parseStructuredBlock(lines, idx);
-    if (parsed || !line.trim()) flushParagraph();
-    if (parsed) {
-      blocks.push(parsed.block);
-      idx = parsed.nextIdx;
-      continue;
-    }
-    if (line.trim()) {
-      paragraph ??= { startLine: idx, lines: [] };
-      paragraph.lines.push(line);
-    }
-    idx += 1;
-  }
-  flushParagraph();
-  return blocks;
-}
-
-const INLINE_MD_RE =
-  /(`[^`\n]+`|\[[^\]\n]+\]\([^\s)\n]+\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*)/g;
-const INLINE_CODE_RE = /(`[^`\n]+`)/g;
-const LINK_RE = /^\[([^\]\n]+)\]\(([^\s)\n]+)\)$/;
+const GFM_LEXER_OPTS = { gfm: true, breaks: false } as const;
 
 export function isSafeLinkHref(raw: string): boolean {
   try {
@@ -265,70 +17,6 @@ export function isSafeLinkHref(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-function renderCodeSpans(text: string, prefix: string): ReactNode {
-  if (!text.includes("`")) return text;
-  let offset = 0;
-  return text.split(INLINE_CODE_RE).map((part) => {
-    const start = offset;
-    offset += part.length;
-    return part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={`${prefix}:${start}`}>{part.slice(1, -1)}</code>
-    ) : (
-      part
-    );
-  });
-}
-
-function unwrap(part: string, delim: string): string | null {
-  return part.length > delim.length * 2 &&
-    part.startsWith(delim) &&
-    part.endsWith(delim)
-    ? part.slice(delim.length, -delim.length)
-    : null;
-}
-
-function renderLinkToken(part: string, key: string): ReactNode {
-  const m = LINK_RE.exec(part);
-  if (!m?.[1] || !m[2] || !isSafeLinkHref(m[2])) return part;
-  return (
-    <a key={key} href={m[2]} target="_blank" rel="noopener noreferrer">
-      {renderCodeSpans(m[1], key)}
-    </a>
-  );
-}
-
-function renderInlineToken(part: string, key: string): ReactNode {
-  const code = unwrap(part, "`");
-  if (code !== null) return <code key={key}>{code}</code>;
-  if (part.startsWith("[") && part.endsWith(")")) {
-    return renderLinkToken(part, key);
-  }
-  const bold = unwrap(part, "**");
-  if (bold !== null) {
-    return <strong key={key}>{renderCodeSpans(bold, key)}</strong>;
-  }
-  const strike = unwrap(part, "~~");
-  if (strike !== null) {
-    return <del key={key}>{renderCodeSpans(strike, key)}</del>;
-  }
-  const italic = unwrap(part, "*");
-  return italic === null ? (
-    part
-  ) : (
-    <em key={key}>{renderCodeSpans(italic, key)}</em>
-  );
-}
-
-export function renderInlineMarkdown(text: string): ReactNode {
-  if (!/[`*[~]/.test(text)) return text;
-  let offset = 0;
-  return text.split(INLINE_MD_RE).map((part) => {
-    const start = offset;
-    offset += part.length;
-    return renderInlineToken(part, `${start}:${part}`);
-  });
 }
 
 function selectAll(el: HTMLTextAreaElement | null): void {
@@ -387,127 +75,295 @@ function MarkdownCodeBlock(props: {
   );
 }
 
-function renderListItem(item: ListItem): ReactElement {
-  if (item.checked === undefined) {
-    return <li key={`li:${item.line}`}>{renderInlineMarkdown(item.text)}</li>;
-  }
+function isTokenRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readString(token: Token, key: string): string {
+  if (!isTokenRecord(token)) return "";
+  const val: unknown = Reflect.get(token, key);
+  return typeof val === "string" ? val : "";
+}
+
+function readTokens(token: Token): readonly Token[] | undefined {
+  if (!isTokenRecord(token)) return undefined;
+  const val: unknown = Reflect.get(token, "tokens");
+  return Array.isArray(val) ? val : undefined;
+}
+
+function renderLinkToken(token: Token, key: string): ReactNode {
+  const href = readString(token, "href");
+  if (!href || !isSafeLinkHref(href)) return token.raw;
+  const nested = readTokens(token);
+  const label =
+    nested && nested.length > 0
+      ? renderInlineTokens(nested, key)
+      : readString(token, "text") || href;
   return (
-    <li
-      key={`li:${item.line}`}
-      className="md-task-item ov-gap-6"
-      data-checked={item.checked ? "true" : "false"}
-    >
-      <span className="md-task-box ov-glyph" aria-hidden="true">
-        {item.checked ? <Check size={10} /> : null}
-      </span>
-      <span>{renderInlineMarkdown(item.text)}</span>
-    </li>
+    <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
   );
 }
 
-const renderCells = (Tag: "th" | "td", cells: readonly TableCell[]) =>
-  cells.map((cell) => (
-    <Tag
-      key={cell.id}
-      style={cell.align ? { textAlign: cell.align } : undefined}
-    >
-      {renderInlineMarkdown(cell.text)}
-    </Tag>
-  ));
+function renderTextToken(token: Token, key: string): ReactNode {
+  const nested = readTokens(token);
+  if (nested && nested.length > 0) {
+    return <Fragment key={key}>{renderInlineTokens(nested, key)}</Fragment>;
+  }
+  return readString(token, "text") || token.raw;
+}
 
-function renderTableBlock(
-  block: Extract<Block, { kind: "table" }>,
-): ReactElement {
+function renderWrappedInline(token: Token, key: string): ReactNode {
+  const inner =
+    renderInlineTokens(readTokens(token), key) ?? readString(token, "text");
+  if (token.type === "strong") return <strong key={key}>{inner}</strong>;
+  if (token.type === "em") return <em key={key}>{inner}</em>;
+  if (token.type === "del") return <del key={key}>{inner}</del>;
+  return null;
+}
+
+function renderInlineToken(token: Token, key: string): ReactNode {
+  const wrapped = renderWrappedInline(token, key);
+  if (wrapped !== null) return wrapped;
+  switch (token.type) {
+    case "codespan":
+      return <code key={key}>{readString(token, "text")}</code>;
+    case "link":
+      return renderLinkToken(token, key);
+    case "br":
+      return <br key={key} />;
+    case "escape":
+      return readString(token, "text");
+    case "text":
+      return renderTextToken(token, key);
+    default:
+      return token.raw;
+  }
+}
+
+function renderInlineTokens(
+  tokens: readonly Token[] | undefined,
+  prefix: string,
+): ReactNode {
+  if (!tokens || tokens.length === 0) return null;
+  let offset = 0;
+  return tokens.map((tok) => {
+    const start = offset;
+    offset += Math.max(1, tok.raw.length);
+    return renderInlineToken(tok, `${prefix}:${start}:${tok.type}`);
+  });
+}
+
+export function renderInlineMarkdown(text: string): ReactNode {
+  const tokens = Lexer.lexInline(text, GFM_LEXER_OPTS);
+  if (
+    tokens.length === 1 &&
+    tokens[0]?.type === "text" &&
+    !readTokens(tokens[0])
+  ) {
+    return readString(tokens[0], "text") || text;
+  }
+  return renderInlineTokens(tokens, "in");
+}
+
+function renderHeading(token: Token, key: string): ReactElement {
+  const depthVal: unknown = isTokenRecord(token)
+    ? Reflect.get(token, "depth")
+    : 3;
+  const depth = typeof depthVal === "number" ? depthVal : 3;
+  let Tag: "h3" | "h4" | "h5" = "h5";
+  if (depth <= 2) Tag = "h3";
+  else if (depth === 3) Tag = "h4";
   return (
-    <div key={`table:${block.startLine}`} className="md-table-wrap">
+    <Tag key={key} className="md-h ov-fg" data-level={String(depth)}>
+      {renderInlineTokens(readTokens(token), key) ?? readString(token, "text")}
+    </Tag>
+  );
+}
+
+function renderTableCells(
+  Tag: "th" | "td",
+  cells: readonly Tokens.TableCell[],
+  prefix: string,
+): ReactElement[] {
+  let offset = 0;
+  return cells.map((cell) => {
+    const cellKey = `${prefix}:${offset}:${cell.text.slice(0, 12)}`;
+    offset += Math.max(1, cell.text.length + 1);
+    return (
+      <Tag
+        key={cellKey}
+        style={cell.align ? { textAlign: cell.align } : undefined}
+      >
+        {renderInlineTokens(cell.tokens, cellKey)}
+      </Tag>
+    );
+  });
+}
+
+function isTableToken(token: Token): token is Tokens.Table {
+  return (
+    token.type === "table" &&
+    isTokenRecord(token) &&
+    Array.isArray(Reflect.get(token, "header")) &&
+    Array.isArray(Reflect.get(token, "rows"))
+  );
+}
+
+function renderTableBlock(token: Tokens.Table, key: string): ReactElement {
+  let rowOffset = 0;
+  return (
+    <div key={key} className="md-table-wrap">
       <table className="md-table ov-num">
         <thead>
-          <tr>{renderCells("th", block.headers)}</tr>
+          <tr>{renderTableCells("th", token.header, `${key}:h`)}</tr>
         </thead>
         <tbody>
-          {block.rows.map((row) => (
-            <tr key={`tr:${row.line}`}>{renderCells("td", row.cells)}</tr>
-          ))}
+          {token.rows.map((row) => {
+            const rowKey = `${key}:r:${rowOffset}`;
+            rowOffset +=
+              row.reduce((sum, cell) => sum + cell.text.length + 1, 0) + 1;
+            return <tr key={rowKey}>{renderTableCells("td", row, rowKey)}</tr>;
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-function renderHeading(
-  startLine: number,
-  level: number,
-  text: string,
-): ReactElement {
-  let Tag: "h3" | "h4" | "h5" = "h5";
-  if (level <= 2) Tag = "h3";
-  else if (level === 3) Tag = "h4";
+function renderListItemBody(tokens: readonly Token[], key: string): ReactNode {
+  const visible = tokens.filter(
+    (t) => t.type !== "checkbox" && t.type !== "space",
+  );
+  if (visible.length === 1 && visible[0]?.type === "text") {
+    return renderTextToken(visible[0], `${key}:t`);
+  }
+  let offset = 0;
+  return visible.map((child) => {
+    const childKey = `${key}:${offset}:${child.type}`;
+    offset += Math.max(1, child.raw.length);
+    return child.type === "text" ? (
+      <span key={childKey}>{renderTextToken(child, childKey)}</span>
+    ) : (
+      renderBlockToken(child, childKey)
+    );
+  });
+}
+
+function renderListItem(item: Tokens.ListItem, key: string): ReactElement {
+  const body = renderListItemBody(item.tokens, key);
+  if (!item.task) return <li key={key}>{body}</li>;
   return (
-    <Tag
-      key={`h:${startLine}`}
-      className="md-h ov-fg"
-      data-level={String(level)}
+    <li
+      key={key}
+      className="md-task-item ov-gap-6"
+      data-checked={item.checked ? "true" : "false"}
     >
-      {renderInlineMarkdown(text)}
-    </Tag>
+      <span className="md-task-box ov-glyph" aria-hidden="true">
+        {item.checked ? <Check size={10} /> : null}
+      </span>
+      <span>{body}</span>
+    </li>
   );
 }
 
-function renderBlock(block: Block): ReactElement {
-  if (block.kind === "code") {
+function isListToken(token: Token): token is Tokens.List {
+  return (
+    token.type === "list" &&
+    isTokenRecord(token) &&
+    Array.isArray(Reflect.get(token, "items"))
+  );
+}
+
+function renderListBlock(token: Tokens.List, key: string): ReactElement {
+  let offset = 0;
+  const items = token.items.map((item) => {
+    const itemKey = `${key}:i:${offset}`;
+    offset += Math.max(1, item.raw.length);
+    return renderListItem(item, itemKey);
+  });
+  if (!token.ordered) {
     return (
-      <MarkdownCodeBlock
-        key={`code:${block.startLine}:${block.lang}`}
-        lang={block.lang}
-        content={block.content}
-      />
+      <ul key={key} className="md-list">
+        {items}
+      </ul>
     );
   }
-  if (block.kind === "table") return renderTableBlock(block);
-  if (block.kind === "heading") {
-    return renderHeading(block.startLine, block.level, block.text);
-  }
-  if (block.kind === "hr") {
-    return <hr key={`hr:${block.startLine}`} className="md-hr" />;
-  }
-  if (block.kind === "quote") {
+  const start =
+    typeof token.start === "number" && token.start !== 1
+      ? token.start
+      : undefined;
+  return (
+    <ol key={key} className="md-list md-ol" start={start}>
+      {items}
+    </ol>
+  );
+}
+
+function renderContainerBlock(token: Token, key: string): ReactNode {
+  if (isTableToken(token)) return renderTableBlock(token, key);
+  if (isListToken(token)) return renderListBlock(token, key);
+  if (token.type === "blockquote") {
     return (
-      <blockquote key={`q:${block.startLine}`} className="md-quote ov-fg-2">
-        {renderInlineMarkdown(block.text)}
+      <blockquote key={key} className="md-quote ov-fg-2">
+        {renderBlockTokens(readTokens(token), key)}
       </blockquote>
     );
   }
-  if (block.kind === "list") {
-    const items = block.items.map(renderListItem);
-    const key = `list:${block.startLine}`;
-    if (!block.ordered) {
-      return (
-        <ul key={key} className="md-list">
-          {items}
-        </ul>
-      );
-    }
+  return null;
+}
+
+function renderBlockToken(token: Token, key: string): ReactNode {
+  if (token.type === "space" || token.type === "def") return null;
+  const container = renderContainerBlock(token, key);
+  if (container !== null) return container;
+  if (token.type === "code") {
     return (
-      <ol
+      <MarkdownCodeBlock
         key={key}
-        className="md-list md-ol"
-        start={block.start === 1 ? undefined : block.start}
-      >
-        {items}
-      </ol>
+        lang={readString(token, "lang")}
+        content={readString(token, "text")}
+      />
     );
   }
+  if (token.type === "heading") return renderHeading(token, key);
+  if (token.type === "hr") return <hr key={key} className="md-hr" />;
+  const content =
+    token.type === "paragraph"
+      ? (renderInlineTokens(readTokens(token), key) ??
+        readString(token, "text"))
+      : token.raw;
   return (
-    <p key={`p:${block.startLine}`} className="md-p">
-      {renderInlineMarkdown(block.text)}
+    <p key={key} className="md-p">
+      {content}
     </p>
   );
 }
 
+function renderBlockTokens(
+  tokens: readonly Token[] | undefined,
+  prefix: string,
+): ReactNode {
+  if (!tokens || tokens.length === 0) return null;
+  let offset = 0;
+  return tokens.map((tok) => {
+    const start = offset;
+    offset += Math.max(1, tok.raw.length);
+    return renderBlockToken(tok, `${prefix}:${start}:${tok.type}`);
+  });
+}
+
 export function renderBlockMarkdown(text: string): ReactNode {
   const normalized = text.replaceAll("\r\n", "\n");
-  const blocks = parseMarkdownBlocks(normalized);
-  return blocks.every((block) => block.kind === "paragraph")
-    ? renderInlineMarkdown(normalized)
-    : blocks.map(renderBlock);
+  const tokens = Lexer.lex(normalized, GFM_LEXER_OPTS);
+  const meaningful = tokens.filter((t) => t.type !== "space");
+  if (
+    meaningful.length === 1 &&
+    meaningful[0]?.type === "paragraph" &&
+    !normalized.includes("\n\n")
+  ) {
+    return renderInlineTokens(readTokens(meaningful[0]), "p0");
+  }
+  return renderBlockTokens(tokens, "md");
 }

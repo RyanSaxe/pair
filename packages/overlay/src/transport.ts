@@ -21,6 +21,7 @@ const VALID_EVENT_TYPES = new Set<unknown>([
   "feedback",
   "status",
   "updated",
+  "artifact_data_updated",
   "liveness",
   "thread_reply",
   "reply_feedback",
@@ -61,6 +62,26 @@ function readEventJson(event: Event): unknown {
   }
 }
 
+function artifactDataEventKey(raw: unknown): string | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const updatedAt = readFirstString(rec, ["updatedAt"]);
+  const artifactId = readFirstString(rec, ["artifactId", "targetId"]);
+  const rev = typeof rec.revision === "number" ? String(rec.revision) : "";
+  return updatedAt && artifactId ? `${artifactId}:${rev}:${updatedAt}` : null;
+}
+
+function dispatchArtifactHubEvent(
+  type: "artifact:data-updated" | "artifact:updated",
+  raw: unknown,
+): void {
+  const record = toRecord(raw);
+  const detail = record
+    ? { ...record, type, payload: record }
+    : { type, payload: raw };
+  window.dispatchEvent(new CustomEvent("pair:hub-event", { detail }));
+}
+
 function forwardHubEvent(type: string, event: Event): void {
   const payload = readEventJson(event);
   if (payload === undefined) return;
@@ -89,6 +110,7 @@ function subscribeSse(
   let pausedForHidden = isDocumentHidden();
   let reconnectPending = false;
   let lastResumeAt = Date.now();
+  let lastDataEventKey: string | null = null;
   let source: EventSource | null = null;
   let sourceListeners = new AbortController();
   const lifetime = new AbortController();
@@ -141,13 +163,31 @@ function subscribeSse(
     }, delay);
   };
 
+  const forwardDataUpdate = (payload: unknown): void => {
+    const key = artifactDataEventKey(payload);
+    if (key && key === lastDataEventKey) return;
+    lastDataEventKey = key;
+    dispatchArtifactHubEvent("artifact:data-updated", payload);
+  };
+  const onArtifactDataEvent = (event: Event): void => {
+    const payload = readEventJson(event);
+    if (payload !== undefined) forwardDataUpdate(payload);
+  };
+
   const onMessage = (event: Event): void => {
     graceTimer.clear();
     consecutiveErrors = 0;
     backoffIndex = 0;
     setState("connected");
     const parsed = readEventJson(event);
-    if (isServerEvent(parsed)) listener(parsed);
+    if (isServerEvent(parsed)) {
+      listener(parsed);
+      if (parsed.type === "artifact_data_updated") {
+        forwardDataUpdate(parsed);
+      } else if (parsed.type === "updated") {
+        dispatchArtifactHubEvent("artifact:updated", parsed);
+      }
+    }
   };
   const onOpen = (): void => {
     clearReconnect();
@@ -182,6 +222,22 @@ function subscribeSse(
     const { signal } = sourceListeners;
     next.addEventListener("message", onMessage, { signal });
     next.addEventListener("config:updated", applyConfigEvent, { signal });
+    next.addEventListener("artifact_data_updated", onArtifactDataEvent, {
+      signal,
+    });
+    next.addEventListener("artifact:data-updated", onArtifactDataEvent, {
+      signal,
+    });
+    next.addEventListener(
+      "updated",
+      (event) => {
+        const payload = readEventJson(event);
+        if (payload !== undefined) {
+          dispatchArtifactHubEvent("artifact:updated", payload);
+        }
+      },
+      { signal },
+    );
     next.addEventListener("open", onOpen, { signal });
     next.addEventListener("error", () => onError(next), { signal });
     for (const type of FORWARDED_HUB_EVENTS) {

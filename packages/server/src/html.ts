@@ -388,6 +388,7 @@ export interface RenderArtifactHtmlOptions {
   readonly overlayScriptTag: string;
   readonly data?: unknown;
   readonly hasData: boolean;
+  readonly dataUrl?: string;
   readonly theme: ThemeConfig;
   readonly tailwindCss?: string;
   readonly readOnly?: boolean;
@@ -487,9 +488,13 @@ export function buildArtifactExportContent(options: {
 }
 
 export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
-  const dataTag = options.hasData
-    ? `<script type="application/json" id="pair-revision-data">${escapeJsonForScript(options.data)}</script>`
+  const dataUrlAttr = options.dataUrl
+    ? ` data-url="${escapeHtml(options.dataUrl)}"`
     : "";
+  const dataTag =
+    options.hasData || options.dataUrl
+      ? `<script type="application/json" id="pair-revision-data"${dataUrlAttr}>${escapeJsonForScript(options.hasData ? options.data : {})}</script>`
+      : "";
   const snapshotInputsTag =
     options.snapshotInputs === undefined
       ? ""

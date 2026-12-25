@@ -175,6 +175,36 @@ function isLiveTsxPage(options: RenderPairViewFragmentOptions): boolean {
   );
 }
 
+function parseSafeHttpUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderUrlPageView(
+  page: PairPage,
+  options: RenderPairViewFragmentOptions,
+): string {
+  const safeUrl = parseSafeHttpUrl(page.content);
+  if (!safeUrl) {
+    return `<section class="pair-card"><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.content)}</p></section>`;
+  }
+  const backingId = page.artifactId ?? `${options.session.id}--${page.id}`;
+  const proxyHref = `/a/${encodeURIComponent(backingId)}/`;
+  return `<div class="pair-url-page" data-pair-url-page="1">
+  <div class="pair-url-bar" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;font-size:13px;color:var(--fg-3)">
+    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(safeUrl)}</span>
+    <a href="${escapeHtml(proxyHref)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);flex-shrink:0">Open standalone</a>
+  </div>
+  <iframe src="${escapeHtml(proxyHref)}" title="${escapeHtml(page.title)}" style="width:100%;min-height:70vh;border:1px solid var(--line);border-radius:10px;background:var(--card)"></iframe>
+</div>`;
+}
+
 function renderPageView(
   page: PairPage,
   options: RenderPairViewFragmentOptions,
@@ -184,14 +214,16 @@ function renderPageView(
   if (page.status !== "published") {
     return renderInProgressPageCard(resolveLivePageCardInput(page, live));
   }
+  if (page.kind === "url") return renderUrlPageView(page, options);
   if (page.kind !== "tsx") return scopeFragmentBodyStyles(page.content);
   if (tsxCompileError) return buildTsxCompileErrorMarkup(tsxCompileError);
   if (!tsxModuleUrl) return scopeFragmentBodyStyles(page.content);
+  const dataUrl = `${roundRoute(options.session, options.round.number, page.id)}/data.json`;
   // Fragment mode lets the client mount TSX; SSR emits the mount script after
   // the overlay and shell modules so the dock never waits on React.
   return isFragment
     ? `<div id="__pair_tsx_root__" data-tsx-page="1" data-pair-page-id="${escapeHtml(page.id)}"></div>`
-    : buildTsxRootMarkup({ pageId: page.id, data: page.data });
+    : buildTsxRootMarkup({ pageId: page.id, data: page.data, dataUrl });
 }
 
 function renderViewBody(

@@ -164,6 +164,14 @@ export type ServerEvent =
       outline?: OverlayOutlineConfig;
       liveness?: "live" | "offline" | "archived";
     }
+  | {
+      type: "artifact_data_updated";
+      targetId: string;
+      artifactId: string;
+      pageId?: string;
+      revision: number;
+      updatedAt: string;
+    }
   | { type: "liveness"; liveness: "live" | "offline" | "archived" }
   | { type: "thread_reply"; threadId: string; message: OverlayThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }

@@ -287,6 +287,20 @@ function isLiveView(sessionId: string): boolean {
   );
 }
 
+const LIVE_REFRESH_EVENT_TYPES = new Set<unknown>([
+  "progress:updated",
+  "status:updated",
+  "feedback:created",
+]);
+
+function isDataOnlyCollectionUpdate(payload: Record<string, unknown>): boolean {
+  return (
+    payload.kind === "artifact:data-updated" ||
+    payload.kind === "data:updated" ||
+    payload.dataOnly === true
+  );
+}
+
 /** Refreshes the view when the hub reports a change it shows. */
 function installHubEvents(options: {
   readonly sessionId: string;
@@ -306,6 +320,7 @@ function installHubEvents(options: {
 
   function handleCollectionUpdate(payload: Record<string, unknown>): void {
     if (payload.collectionId !== sessionId) return;
+    if (isDataOnlyCollectionUpdate(payload)) return;
     const pages =
       payload.kind === "pages:seen"
         ? parseSeenPagesPayload(payload.seenPages)
@@ -317,14 +332,13 @@ function installHubEvents(options: {
 
   window.addEventListener("pair:hub-event", (evt) => {
     const detail: unknown = evt instanceof CustomEvent ? evt.detail : null;
-    if (!isRecord(detail) || !isRecord(detail.payload)) return;
+    if (!isRecord(detail) || detail.type === "artifact:data-updated") return;
+    if (!isRecord(detail.payload)) return;
     const { type, payload } = detail;
     if (type === "collection:updated") handleCollectionUpdate(payload);
     else if (
       payload.targetId === sessionId &&
-      (type === "progress:updated" ||
-        type === "status:updated" ||
-        type === "feedback:created") &&
+      LIVE_REFRESH_EVENT_TYPES.has(type) &&
       isLiveView(sessionId)
     ) {
       scheduleRefresh();

@@ -16,10 +16,8 @@ import {
   protocolMessageToOverlay,
   readOverlaySidecar,
 } from "./target-state.ts";
-import {
-  buildArtifactOutlineConfig,
-  buildCollectionOutline,
-} from "./routes-artifact-views.ts";
+import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
+import { buildCollectionOutline } from "./routes-collection-views.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { SseBroker, SseEventName } from "./sse.ts";
 
@@ -388,6 +386,28 @@ function emitCrossTargetHubChange(
   }
 }
 
+function forwardArtifactDataUpdatedEvent(options: {
+  targetId: string;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { targetId, payload, writeEvent } = options;
+  if (extractStringField(payload, "targetId") !== targetId) return;
+  const artifactId = extractStringField(payload, "artifactId");
+  const updatedAt = extractStringField(payload, "updatedAt");
+  const rawRevision = extractRecordField(payload, "revision");
+  if (!artifactId || !updatedAt || typeof rawRevision !== "number") return;
+  const pageId = extractStringField(payload, "pageId");
+  writeEvent({
+    type: "artifact_data_updated",
+    targetId,
+    artifactId,
+    ...(pageId ? { pageId } : {}),
+    revision: rawRevision,
+    updatedAt,
+  });
+}
+
 function forwardHubEventToOverlay(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -406,6 +426,10 @@ function forwardHubEventToOverlay(options: {
       viewedRevision,
       writeEvent,
     });
+    return;
+  }
+  if (eventName === "artifact:data-updated") {
+    forwardArtifactDataUpdatedEvent({ targetId, payload, writeEvent });
     return;
   }
   if (eventName === "collection:updated") {
@@ -460,7 +484,9 @@ function forwardNamedTargetEvent(options: {
     return;
   }
   if (
-    (eventName === "progress:updated" || eventName === "feedback:created") &&
+    (eventName === "progress:updated" ||
+      eventName === "feedback:created" ||
+      eventName === "artifact:data-updated") &&
     extractRecordField(payload, "targetId") === targetId
   ) {
     writeNamedEvent(eventName, payload);

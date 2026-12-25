@@ -191,7 +191,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     name: "update_artifact",
     title: "Update Artifact",
     description:
-      'Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
+      'Append a new revision and optional JSON data to an existing HTML or TSX artifact, or omit content and pass only data to update the latest revision\'s data.json in place without incrementing the revision or recompiling TSX (for live dashboards). Syncs its collection page when linked or when collectionId/pageId is provided. Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
     shape: UpdateArtifactToolShape,
     inputSchema: UpdateArtifactToolObjectSchema,
     schema: UpdateArtifactToolInputSchema,
@@ -201,7 +201,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     name: "create_collection",
     title: "Create Collection",
     description:
-      "Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId).",
+      'Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId). Pages support kind: "html", "tsx", or "url" (mixing live proxied local apps with HTML/TSX pages in one collection).',
     shape: CreateCollectionToolShape,
     inputSchema: CreateCollectionToolInputSchema,
     schema: CreateCollectionToolInputSchema,
@@ -211,7 +211,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     name: "update_collection",
     title: "Update Collection",
     description:
-      "Update a collection's title, round, pages, metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.",
+      'Update a collection\'s title, round, pages (including kind: "html", "tsx", or "url" proxied local apps), metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.',
     shape: UpdateCollectionToolShape,
     inputSchema: UpdateCollectionToolInputSchema,
     schema: UpdateCollectionToolInputSchema,

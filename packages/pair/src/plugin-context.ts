@@ -296,6 +296,13 @@ async function resolveTsxProps(
   return { tsxModuleUrl: `${route}/module.js?v=${hash}${rev}` };
 }
 
+async function compilePageTailwindCss(
+  page: PairPage | undefined,
+): Promise<string> {
+  if (!page || page.status !== "published" || page.kind === "url") return "";
+  return compileTailwindCss(page.content);
+}
+
 /** Everything the shell page and the in-place view fragment both render from. */
 export async function buildViewContext(
   state: PluginState,
@@ -323,10 +330,7 @@ export async function buildViewContext(
     ...(page
       ? await resolveTsxProps(state, { ...target, page, revision })
       : {}),
-    tailwindCss:
-      page?.status === "published"
-        ? await compileTailwindCss(page.content)
-        : "",
+    tailwindCss: await compilePageTailwindCss(page),
     live: readSessionLiveContext(state, target),
     pageRevisions: buildSessionPageRevisions({
       pairStore,

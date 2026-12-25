@@ -182,9 +182,13 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 
 ### Bridge hooks
 
-- `useArtifactData()`: Returns the current revision's `data` payload from
-  `<script id="__pair_data__">` as a plain JSON object. Arrays, null, and
-  primitives return `{}`.
+- `useArtifactData(options?)`: Returns the current revision's `data` payload
+  from `<script id="__pair_data__">` as a plain JSON object. Arrays, null, and
+  primitives return `{}`. Pass `{ live: true }` to subscribe to
+  `artifact:data-updated` hub events and re-fetch `data.json` in place when the
+  agent calls data-only `update_artifact({ id, data })`, without reloading the
+  page or remounting the component. Pass optional `hydrate` to normalize or
+  validate the object.
 - `useFeedbackState(key, initialValue, options?)`: Returns `[value, setValue]`
   and includes the value in the reviewer's next feedback batch. `options` takes
   `label`, `kind` (`"decision"`, `"checklist"`, `"text"`), `pageId`,

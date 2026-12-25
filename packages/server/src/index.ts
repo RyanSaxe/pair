@@ -171,6 +171,13 @@ export type {
 export { normalizeReplyTheme } from "./compiler/reply-render.ts";
 export type { ReplyTheme } from "./compiler/reply-render.ts";
 
+export {
+  notifyThreadCreated,
+  notifyThreadReplied,
+  notifyThreadResolved,
+} from "./plugin-thread-hooks.ts";
+export type { ThreadHookContext } from "./plugin-thread-hooks.ts";
+
 export { buildArtifactRevisionEntries } from "./routes-artifact-views.ts";
 export { buildArtifactIndexEntries } from "./overlay-index.ts";
 export { buildSnapshotSummaries } from "./overlay-actions.ts";

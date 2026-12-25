@@ -345,6 +345,7 @@ export interface RenderTsxDocumentOptions {
   readonly revision?: number;
   readonly hasData?: boolean;
   readonly rawData?: unknown;
+  readonly dataUrl?: string;
   readonly userKitCss?: string;
   readonly tailwindCss?: string;
   readonly htmlThemeAttrs?: string;
@@ -649,11 +650,17 @@ export class TsxCompiler {
         ? errorHtml.replace(/<\/body>/i, `  ${options.overlayHtml}\n</body>`)
         : errorHtml;
     }
+    const dataUrl =
+      options.dataUrl ??
+      (options.revision === undefined
+        ? `/a/${encodedId}/data.json`
+        : `/a/${encodedId}/rev/${options.revision}/data.json`);
     return buildTsxShellHtml({
       meta,
       data: options.data,
       hasData: options.hasData,
       rawData: options.rawData,
+      dataUrl,
       moduleUrl,
       vendorEntries: VENDOR_IMPORT_ENTRIES,
       getAssetHash: this.getAssetHash,

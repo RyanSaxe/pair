@@ -341,14 +341,18 @@ export function createNavigationController(deps: NavigationDeps) {
     return false;
   }
 
+  function isTsxAlreadyShown(data: PairViewFragmentPayload): boolean {
+    if (data.tsxModuleUrl !== shownModuleUrl) return false;
+    const nextDataJson = JSON.stringify(data.data ?? {});
+    if (nextDataJson === shownDataJson) return true;
+    if (nextDataJson !== readInitialDataJson()) return false;
+    shownDataJson = nextDataJson;
+    return true;
+  }
+
   function isAlreadyShown(data: PairViewFragmentPayload): boolean {
     if (data.tsxCompileError || data.round !== boot.round) return false;
-    if (data.tsxModuleUrl) {
-      return (
-        data.tsxModuleUrl === shownModuleUrl &&
-        JSON.stringify(data.data ?? {}) === shownDataJson
-      );
-    }
+    if (data.tsxModuleUrl) return isTsxAlreadyShown(data);
     if (shownHtmlHash && data.htmlHash) {
       return (
         data.route === shownRoute &&

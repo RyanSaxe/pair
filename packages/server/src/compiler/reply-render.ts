@@ -91,6 +91,7 @@ export function buildTsxShellHtml(options: {
   data: Record<string, unknown>;
   hasData?: boolean;
   rawData?: unknown;
+  dataUrl?: string;
   moduleUrl: string;
   vendorEntries: ReadonlyArray<readonly [string, string]>;
   getAssetHash?: (relPath: string) => string | undefined;
@@ -106,9 +107,13 @@ export function buildTsxShellHtml(options: {
     buildImportMap(options.vendorEntries, options.getAssetHash),
   );
   const dataJson = escapeJsonForScript(options.data);
-  const revisionDataTag = options.hasData
-    ? `<script id="pair-revision-data" type="application/json">${escapeJsonForScript(options.rawData ?? options.data)}</script>`
-    : undefined;
+  const dataUrlAttr = options.dataUrl
+    ? ` data-url="${escapeHtml(options.dataUrl)}"`
+    : "";
+  const revisionDataTag =
+    options.hasData || options.dataUrl
+      ? `<script id="pair-revision-data" type="application/json"${dataUrlAttr}>${escapeJsonForScript(options.hasData ? (options.rawData ?? options.data) : {})}</script>`
+      : undefined;
   const snapshotInputsTag =
     options.snapshotInputs === undefined
       ? undefined

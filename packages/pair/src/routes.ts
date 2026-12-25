@@ -13,6 +13,7 @@ import {
 import type { PluginRouteContext } from "@ryansaxe/pair-server";
 import {
   parsePositiveRevisionParam,
+  resolvePairPageRevision,
   resolvePairSnapshotInputs,
 } from "./page-persistence.ts";
 import {
@@ -420,6 +421,34 @@ async function handlePage(
   return true;
 }
 
+function handlePageData(
+  state: PluginState,
+  { res, url }: PluginRouteContext,
+  [sessionId = "", rawRound = "", pageId = ""]: readonly string[],
+): boolean {
+  const session = state.sessions.getSession(
+    sessionId,
+    pageHydrationOptions(pageId, rawRound || null),
+  );
+  if (!session) return false;
+  const { round, page } = requirePage(session, pageId, rawRound || null);
+  const resolved = resolvePairPageRevision({
+    pairStore: state.pairStore,
+    session,
+    round,
+    page,
+    requestedRevision: parsePositiveRevisionParam(url.searchParams.get("rev")),
+  });
+  const body = JSON.stringify(resolved.page.data ?? {});
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+  return true;
+}
+
 async function handlePageModule(
   state: PluginState,
   { res, url }: PluginRouteContext,
@@ -503,6 +532,11 @@ export const BROWSER_ROUTES: readonly PairRoute[] = [
     method: "GET",
     pattern: /^\/s\/([^/]+)(?:\/r\/(\d+))?\/p\/([^/]+)$/,
     handle: handlePage,
+  },
+  {
+    method: "GET",
+    pattern: /^\/s\/([^/]+)(?:\/r\/(\d+))?\/p\/([^/]+)\/data\.json$/,
+    handle: handlePageData,
   },
   {
     method: "GET",

@@ -24,8 +24,15 @@ import type {
 
 export const PAIR_PLUGIN_ID = "pair";
 
-function toBackingKind(kind: ArtifactKind): "html" | "tsx" {
-  return kind === "tsx" ? "tsx" : "html";
+function parseOptionalHttpUrl(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function sameOptionalJson(left: unknown, right: unknown): boolean {
@@ -37,7 +44,7 @@ function sameOptionalJson(left: unknown, right: unknown): boolean {
 function revisionMatchesPage(
   read: RevisionReadResult,
   page: PairPage,
-  backingKind: "html" | "tsx",
+  backingKind: ArtifactKind,
 ): boolean {
   return (
     read.content === page.content &&
@@ -174,10 +181,13 @@ function canReplaceLatestRevisionInPlace(options: {
 
 function buildRevisionBody(page: PairPage, round: number) {
   const { title, content, data, summary } = page;
+  const upstreamUrl =
+    page.kind === "url" ? parseOptionalHttpUrl(content) : undefined;
   return {
     title,
-    kind: toBackingKind(page.kind),
+    kind: page.kind,
     content,
+    ...(upstreamUrl ? { upstreamUrl } : {}),
     ...(data === undefined ? {} : { data }),
     ...(summary === undefined ? {} : { summary }),
     round,
@@ -379,7 +389,7 @@ function buildEffectivePairPage(
   return {
     ...page,
     title: read.title || page.title,
-    kind: read.revision.kind === "tsx" ? "tsx" : "html",
+    kind: read.revision.kind,
     content: read.content,
     ...(read.hasData ? { data: read.data } : {}),
   };

@@ -2,11 +2,14 @@ import { z } from "zod";
 import type { OverlayConfig, SnapshotSummary } from "./overlay-types.ts";
 import type {
   AgentLease,
+  Artifact,
   ArtifactKind,
   Collection,
   CollectionPage,
   FeedbackBatch,
   LivenessState,
+  Thread,
+  ThreadMessage,
 } from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
@@ -85,6 +88,7 @@ export interface PluginCollectionPageInput {
   readonly title: string;
   readonly kind?: ArtifactKind;
   readonly content?: string;
+  readonly url?: string;
   readonly data?: unknown;
   readonly status?: CollectionPage["status"];
   readonly progressNote?: string;
@@ -198,6 +202,30 @@ export interface PluginFeedbackSubmittedInput {
   readonly batch: FeedbackBatch;
 }
 
+export interface PluginThreadCreatedInput {
+  readonly targetId: string;
+  readonly collection?: Collection;
+  readonly artifact?: Artifact;
+  readonly thread: Thread;
+  readonly message: ThreadMessage;
+}
+
+export interface PluginThreadRepliedInput {
+  readonly targetId: string;
+  readonly collection?: Collection;
+  readonly artifact?: Artifact;
+  readonly thread: Thread;
+  readonly message: ThreadMessage;
+}
+
+export interface PluginThreadResolvedInput {
+  readonly targetId: string;
+  readonly collection?: Collection;
+  readonly artifact?: Artifact;
+  readonly thread: Thread;
+  readonly resolved: boolean;
+}
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
@@ -240,6 +268,9 @@ export interface PairPlugin {
   onFeedbackSubmitted?(
     input: PluginFeedbackSubmittedInput,
   ): Promise<void> | void;
+  onThreadCreated?(input: PluginThreadCreatedInput): Promise<void> | void;
+  onThreadReplied?(input: PluginThreadRepliedInput): Promise<void> | void;
+  onThreadResolved?(input: PluginThreadResolvedInput): Promise<void> | void;
   afterTool?(
     event: PluginAfterToolEvent,
   ): Promise<string | undefined> | string | undefined;
