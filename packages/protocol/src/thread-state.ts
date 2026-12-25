@@ -48,14 +48,6 @@ export type ThreadTransitionEvent =
     }
   | { readonly type: "resolve"; readonly now: string }
   | { readonly type: "reopen"; readonly now: string }
-  | {
-      readonly type: "agree";
-      readonly messageId?: string;
-      readonly text?: string;
-      readonly generatedMessageId?: string;
-      readonly now: string;
-    }
-  | { readonly type: "unagree"; readonly now: string }
   | { readonly type: "mark_read"; readonly now?: string }
   | { readonly type: "mark_unread"; readonly now: string }
   | {
@@ -82,8 +74,7 @@ function deriveAppendMessageState(
   explicitState?: ThreadState,
 ): ThreadState {
   if (message.author === "reviewer") {
-    if (explicitState) return explicitState;
-    return message.agreed ? "resolved" : "waiting";
+    return explicitState ?? "waiting";
   }
   const hasBody = Boolean(message.text || message.html || message.tsx);
   if (hasBody) {
@@ -193,77 +184,6 @@ function applyReactionMutation(
   });
 }
 
-function findAgreeTargetIndex(
-  messages: readonly ThreadMessage[],
-  messageId?: string,
-): number {
-  if (messageId) {
-    return messages.findIndex((msg) => msg.id === messageId);
-  }
-  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-    if (messages[idx]?.author === "agent") return idx;
-  }
-  return -1;
-}
-
-function applyAgreeMutation(
-  thread: Thread,
-  event: Extract<ThreadTransitionEvent, { type: "agree" }>,
-): Thread {
-  const messages = thread.messages;
-  const targetIdx = findAgreeTargetIndex(messages, event.messageId);
-  let nextMessages: ThreadMessage[];
-  if (targetIdx >= 0 && messages[targetIdx]) {
-    nextMessages = replaceMessageAt(messages, targetIdx, {
-      ...messages[targetIdx],
-      agreed: true,
-    });
-  } else if (event.messageId) {
-    nextMessages = [...messages];
-  } else if (event.text?.trim()) {
-    const agreedMsg = ThreadMessageSchema.parse({
-      id: event.generatedMessageId ?? "msg-agreed",
-      author: "reviewer",
-      agreed: true,
-      text: event.text.trim(),
-      createdAt: event.now,
-    });
-    nextMessages = [...messages, agreedMsg];
-  } else {
-    const lastIdx = messages.length - 1;
-    const last = messages[lastIdx];
-    nextMessages = last
-      ? replaceMessageAt(messages, lastIdx, { ...last, agreed: true })
-      : [...messages];
-  }
-  return ThreadSchema.parse({
-    ...thread,
-    state: "resolved",
-    messages: nextMessages,
-    updatedAt: event.now,
-  });
-}
-
-function applyUnagreeMutation(
-  thread: Thread,
-  event: Extract<ThreadTransitionEvent, { type: "unagree" }>,
-): Thread {
-  const nextMessages = thread.messages.map((msg) => {
-    const { agreed: _agreed, ...rest } = msg;
-    return rest;
-  });
-  const nextState: ThreadState =
-    thread.state === "resolved"
-      ? deriveReopenThreadState(nextMessages)
-      : thread.state;
-  return ThreadSchema.parse({
-    ...thread,
-    state: nextState,
-    messages: nextMessages,
-    updatedAt: event.now,
-  });
-}
-
 function applyStateChange(
   thread: Thread,
   nextState: ThreadState,
@@ -341,10 +261,6 @@ function transitionThreadLifecycle(
         deriveReopenThreadState(thread.messages),
         event.now,
       );
-    case "agree":
-      return applyAgreeMutation(thread, event);
-    case "unagree":
-      return applyUnagreeMutation(thread, event);
     case "mark_read":
       return applyMarkRead(thread, event.now);
     case "mark_unread":
@@ -443,32 +359,19 @@ export function buildSubmissionThreadExtras(
   return next;
 }
 
-export function buildAgreedExtraPatch(
-  agreedMessageId: string | null | undefined,
-  nowIso: string = new Date().toISOString(),
-): Record<string, string | undefined> {
-  if (agreedMessageId === undefined) return {};
-  return {
-    agreedMessageId: agreedMessageId ?? undefined,
-    agreedAt: agreedMessageId ? nowIso : undefined,
-  };
-}
-
 export function buildThreadReviewPatch(options: {
   readonly prev: ThreadExtra;
   readonly resolved?: boolean;
-  readonly agreedMessageId?: string | null;
   readonly toggleReaction?: boolean;
   readonly includeInReview?: boolean;
   readonly nowIso: string;
   readonly isResolvedNow: boolean;
 }): Partial<ThreadExtra> {
-  const { resolved, agreedMessageId, toggleReaction, includeInReview, nowIso } =
-    options;
-  if (resolved === true || typeof agreedMessageId === "string") {
+  const { resolved, toggleReaction, includeInReview, nowIso } = options;
+  if (resolved === true) {
     return { includeInReview: false, resolvedAt: nowIso };
   }
-  if (resolved === false || agreedMessageId === null) {
+  if (resolved === false) {
     return { includeInReview: true, resolvedAt: undefined };
   }
   if (includeInReview !== undefined) {

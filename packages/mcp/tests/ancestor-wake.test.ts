@@ -37,7 +37,7 @@ async function writeAgentRecord(
   return filePath;
 }
 
-function writeV0AntigravityAgent(
+function writeV1AntigravityAgent(
   agentsDir: string,
   conversationId: string,
   pid: number,
@@ -49,10 +49,10 @@ function writeV0AntigravityAgent(
     directory: "/repo/pair",
     branch: "feat/v1",
     pid,
-    processStart: "Mon Dec 15 20:00:00 2026",
-    target: {
-      harness: "antigravity",
-      conversation: conversationId,
+    identity: {
+      cli: "antigravity",
+      id: conversationId,
+      conversationId,
       address: "127.0.0.1:46123",
       token: "csrf-parent-tok",
       agentapi: "/usr/local/bin/agy",
@@ -106,7 +106,7 @@ function seedPriorTargets(
 void test("createToolHandlers with stripped env discovers parent CLI via fallback default dir, mirrors into hub stateDir preserving parent PID, and leases first artifact as antigravity:<id>", async (t) => {
   const envCtx = await startAncestorHub(t);
   const parentPid = resolveTestParentPid();
-  const fallbackFile = await writeV0AntigravityAgent(
+  const fallbackFile = await writeV1AntigravityAgent(
     envCtx.fallbackAgentsDir,
     "conv-parent-first",
     parentPid,
@@ -192,7 +192,7 @@ void test("late PreInvocation hook registration upgrades earlier mcp-* targets w
     /^mcp-/,
   );
 
-  await writeV0AntigravityAgent(
+  await writeV1AntigravityAgent(
     envCtx.fallbackAgentsDir,
     "conv-late-hook",
     parentPid,
@@ -263,8 +263,9 @@ void test("Copilot sessionId-only env enriches {port, sdk} from ancestor registr
       directory: process.cwd(),
       branch: null,
       pid: parentPid,
-      target: {
-        harness: "copilot",
+      identity: {
+        cli: "copilot",
+        id: copilotSessionId,
         sessionId: copilotSessionId,
         port: 54321,
         sdk: "/fake/copilot-sdk/index.js",
@@ -310,9 +311,10 @@ void test("shared Codex daemon re-resolves from stale mirrored non-cwd thread to
     directory: "/tmp/some-other-repo",
     branch: null,
     pid: parentPid,
-    target: {
-      harness: "codex",
-      thread: "old-other-dir",
+    identity: {
+      cli: "codex",
+      id: "old-other-dir",
+      threadId: "old-other-dir",
       socket: "/tmp/codex.sock",
     },
     registeredAt: new Date(Date.now() - 5_000).toISOString(),
@@ -335,9 +337,10 @@ void test("shared Codex daemon re-resolves from stale mirrored non-cwd thread to
     directory: process.cwd(),
     branch: null,
     pid: parentPid,
-    target: {
-      harness: "codex",
-      thread: "cwd-thread",
+    identity: {
+      cli: "codex",
+      id: "cwd-thread",
+      threadId: "cwd-thread",
       socket: "/tmp/codex.sock",
     },
     registeredAt: new Date().toISOString(),

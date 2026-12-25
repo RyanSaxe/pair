@@ -13,10 +13,10 @@ const PACKAGES = [
     dir: "protocol",
     entries: [
       "src/index.ts",
-      "src/compat/types.ts",
-      "src/compat/theme.ts",
-      "src/compat/format.ts",
-      "src/compat/user-theme.ts",
+      "src/overlay-types.ts",
+      "src/page-theme.ts",
+      "src/format.ts",
+      "src/user-theme.ts",
     ],
   },
   { dir: "wake", entries: ["src/index.ts"] },
@@ -45,16 +45,14 @@ export const WORKSPACE_PACKAGE_DIRS = PACKAGES.map((pkg) => pkg.dir);
 const PATH_MAP = {
   "@ryansaxe/pair-protocol": ["./packages/protocol/src/index.ts"],
   "@ryansaxe/pair-protocol/overlay-types": [
-    "./packages/protocol/src/compat/types.ts",
+    "./packages/protocol/src/overlay-types.ts",
   ],
   "@ryansaxe/pair-protocol/page-theme": [
-    "./packages/protocol/src/compat/theme.ts",
+    "./packages/protocol/src/page-theme.ts",
   ],
-  "@ryansaxe/pair-protocol/format": [
-    "./packages/protocol/src/compat/format.ts",
-  ],
+  "@ryansaxe/pair-protocol/format": ["./packages/protocol/src/format.ts"],
   "@ryansaxe/pair-protocol/user-theme": [
-    "./packages/protocol/src/compat/user-theme.ts",
+    "./packages/protocol/src/user-theme.ts",
   ],
   "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
   "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],

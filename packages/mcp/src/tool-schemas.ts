@@ -4,27 +4,25 @@ import {
   ThreadOptionSchema,
   ThreadStateSchema,
 } from "@ryansaxe/pair-protocol";
-import type {
-  Artifact,
-  FeedbackBatch,
-  FeedbackItem,
-  LivenessState,
-  SearchHit,
-  Thread,
-  ThreadMessage,
-} from "@ryansaxe/pair-protocol";
-import type {
-  LiveRun,
-  StatusLine,
-} from "@ryansaxe/pair-protocol/overlay-types";
-import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
+
+export type * from "./tool-types.ts";
 
 export const MAX_COLLECTION_PAGE_TITLE_CHARS = 40;
 export const MAX_TARGET_TITLE_CHARS = 60;
 
 const PAGE_TITLE_TOO_LONG_MSG = `Collection page title must be at most ${MAX_COLLECTION_PAGE_TITLE_CHARS} characters. Keep sidebar/outline titles short and subject-first; put the full headline inside <Page title="...">.`;
 const TARGET_TITLE_TOO_LONG_MSG = `Title must be at most ${MAX_TARGET_TITLE_CHARS} characters. Keep hub/outline titles concise; put the full headline inside <Page title="...">.`;
+
+const COLLECTION_METADATA_HINT_ERROR_MAP: z.ZodErrorMap = (issue, ctx) => {
+  if (issue.code === z.ZodIssueCode.unrecognized_keys) {
+    const keys = issue.keys.map((key) => `"${key}"`).join(", ");
+    return {
+      message: `Unrecognized top-level key(s): ${keys}. Pass provider-specific or custom fields inside "metadata" instead.`,
+    };
+  }
+  return { message: ctx.defaultError };
+};
 
 const TargetTitleSchema = z
   .string()
@@ -57,9 +55,11 @@ export const CreateArtifactToolShape = {
   status: z.enum(["pending", "started", "published"]).optional(),
   lease: AgentLeaseSchema.nullable().optional(),
 };
-export const CreateArtifactToolInputSchema = z
+export const CreateArtifactToolObjectSchema = z
   .object(CreateArtifactToolShape)
-  .superRefine((val, ctx) => {
+  .strict();
+export const CreateArtifactToolInputSchema =
+  CreateArtifactToolObjectSchema.superRefine((val, ctx) => {
     if (
       val.collectionId &&
       val.title.length > MAX_COLLECTION_PAGE_TITLE_CHARS
@@ -87,9 +87,11 @@ export const UpdateArtifactToolShape = {
   round: z.number().int().positive().optional(),
   status: z.enum(["pending", "started", "published"]).optional(),
 };
-export const UpdateArtifactToolInputSchema = z
+export const UpdateArtifactToolObjectSchema = z
   .object(UpdateArtifactToolShape)
-  .superRefine((val, ctx) => {
+  .strict();
+export const UpdateArtifactToolInputSchema =
+  UpdateArtifactToolObjectSchema.superRefine((val, ctx) => {
     if (
       val.collectionId &&
       val.title &&
@@ -130,9 +132,11 @@ export const CreateCollectionToolShape = {
   openBrowser: z.boolean().default(false),
   lease: AgentLeaseSchema.nullable().optional(),
 };
-export const CreateCollectionToolInputSchema = z.object(
-  CreateCollectionToolShape,
-);
+export const CreateCollectionToolInputSchema = z
+  .object(CreateCollectionToolShape, {
+    errorMap: COLLECTION_METADATA_HINT_ERROR_MAP,
+  })
+  .strict();
 export type CreateCollectionToolInput = z.input<
   typeof CreateCollectionToolInputSchema
 >;
@@ -146,9 +150,11 @@ export const UpdateCollectionToolShape = {
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().optional(),
 };
-export const UpdateCollectionToolInputSchema = z.object(
-  UpdateCollectionToolShape,
-);
+export const UpdateCollectionToolInputSchema = z
+  .object(UpdateCollectionToolShape, {
+    errorMap: COLLECTION_METADATA_HINT_ERROR_MAP,
+  })
+  .strict();
 export type UpdateCollectionToolInput = z.input<
   typeof UpdateCollectionToolInputSchema
 >;
@@ -157,7 +163,9 @@ export const ReadArtifactToolShape = {
   artifactId: z.string().min(1),
   revision: z.number().int().positive().optional(),
 };
-export const ReadArtifactToolInputSchema = z.object(ReadArtifactToolShape);
+export const ReadArtifactToolInputSchema = z
+  .object(ReadArtifactToolShape)
+  .strict();
 export type ReadArtifactToolInput = z.input<typeof ReadArtifactToolInputSchema>;
 
 export const AttachUrlToolShape = {
@@ -169,14 +177,16 @@ export const AttachUrlToolShape = {
   providerId: z.string().min(1).default("artifact"),
   lease: AgentLeaseSchema.nullable().optional(),
 };
-export const AttachUrlToolInputSchema = z.object(AttachUrlToolShape);
+export const AttachUrlToolInputSchema = z.object(AttachUrlToolShape).strict();
 export type AttachUrlToolInput = z.input<typeof AttachUrlToolInputSchema>;
 
 export const ReadFeedbackToolShape = {
   targetId: z.string().min(1),
   includeReplied: z.boolean().default(false),
 };
-export const ReadFeedbackToolInputSchema = z.object(ReadFeedbackToolShape);
+export const ReadFeedbackToolInputSchema = z
+  .object(ReadFeedbackToolShape)
+  .strict();
 export type ReadFeedbackToolInput = z.input<typeof ReadFeedbackToolInputSchema>;
 
 export const ReplyFeedbackToolShape = {
@@ -186,7 +196,9 @@ export const ReplyFeedbackToolShape = {
   text: z.string().optional(),
   summary: z.string().optional(),
 };
-export const ReplyFeedbackToolInputSchema = z.object(ReplyFeedbackToolShape);
+export const ReplyFeedbackToolInputSchema = z
+  .object(ReplyFeedbackToolShape)
+  .strict();
 export type ReplyFeedbackToolInput = z.input<
   typeof ReplyFeedbackToolInputSchema
 >;
@@ -195,7 +207,7 @@ export const ReadThreadToolShape = {
   targetId: z.string().min(1),
   threadId: z.string().min(1).optional(),
 };
-export const ReadThreadToolInputSchema = z.object(ReadThreadToolShape);
+export const ReadThreadToolInputSchema = z.object(ReadThreadToolShape).strict();
 export type ReadThreadToolInput = z.input<typeof ReadThreadToolInputSchema>;
 
 export const ReplyThreadToolShape = {
@@ -209,13 +221,17 @@ export const ReplyThreadToolShape = {
     'Optional next thread state. Omit for normal replies: substantive agent replies automatically mark the thread "unread" for the reviewer (and "waiting" is ignored on substantive agent replies). Pass "resolved" only to close a settled thread.',
   ),
 };
-export const ReplyThreadToolInputSchema = z.object(ReplyThreadToolShape);
+export const ReplyThreadToolInputSchema = z
+  .object(ReplyThreadToolShape)
+  .strict();
 export type ReplyThreadToolInput = z.input<typeof ReplyThreadToolInputSchema>;
 
 export const ListArtifactsToolShape = {
   namespace: NamespaceSchema.optional(),
 };
-export const ListArtifactsToolInputSchema = z.object(ListArtifactsToolShape);
+export const ListArtifactsToolInputSchema = z
+  .object(ListArtifactsToolShape)
+  .strict();
 export type ListArtifactsToolInput = z.input<
   typeof ListArtifactsToolInputSchema
 >;
@@ -223,9 +239,9 @@ export type ListArtifactsToolInput = z.input<
 export const ListCollectionsToolShape = {
   namespace: NamespaceSchema.optional(),
 };
-export const ListCollectionsToolInputSchema = z.object(
-  ListCollectionsToolShape,
-);
+export const ListCollectionsToolInputSchema = z
+  .object(ListCollectionsToolShape)
+  .strict();
 export type ListCollectionsToolInput = z.input<
   typeof ListCollectionsToolInputSchema
 >;
@@ -242,6 +258,9 @@ export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
 export const GetComponentReferenceToolShape = {
   component: z.string().trim().min(1).optional(),
 };
+export const GetComponentReferenceToolInputSchema = z
+  .object(GetComponentReferenceToolShape)
+  .strict();
 
 export const AskUserContextSchema = z.object({
   source: z.string().min(1),
@@ -262,7 +281,7 @@ export const AskUserToolShape = {
   tsx: z.string().optional(),
   openBrowser: z.boolean().default(true),
 };
-export const AskUserToolInputSchema = z.object(AskUserToolShape);
+export const AskUserToolInputSchema = z.object(AskUserToolShape).strict();
 export type AskUserToolInput = z.input<typeof AskUserToolInputSchema>;
 
 export const SetStatusToolShape = {
@@ -273,10 +292,9 @@ export const SetStatusToolShape = {
   state: z.enum(["running", "done", "error"]).optional(),
   threadId: z.string().min(1).optional(),
 };
-export const SetStatusToolInputSchema = z
-  .object(SetStatusToolShape)
-  .strict()
-  .superRefine((val, ctx) => {
+export const SetStatusToolObjectSchema = z.object(SetStatusToolShape).strict();
+export const SetStatusToolInputSchema = SetStatusToolObjectSchema.superRefine(
+  (val, ctx) => {
     if (
       val.state === "running" &&
       (val.text === undefined ||
@@ -289,321 +307,6 @@ export const SetStatusToolInputSchema = z
           'Provide a short non-empty `text` progress update when setting state to "running".',
       });
     }
-  });
+  },
+);
 export type SetStatusToolInput = z.input<typeof SetStatusToolInputSchema>;
-
-export interface CreateToolHandlersOptions {
-  readonly hub: PairServerHandle;
-  readonly baseUrl?: string;
-  readonly phoneBaseUrl?: string;
-  readonly upstreamTimeoutMs?: number;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly openBrowserUrl?: (url: string) => void;
-  readonly ancestorPids?: readonly number[];
-  readonly callerPid?: number;
-  readonly callerCwd?: string;
-  readonly allowDefaultAgentsFallback?: boolean;
-  readonly unconfiguredWakeHint?: string;
-}
-
-export interface CreateArtifactResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly href: string;
-  readonly namespace: string;
-  readonly liveness: LivenessState;
-  readonly collectionId?: string;
-  readonly pageId?: string;
-  readonly round?: number;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-  readonly takenOverFrom?: string;
-  readonly warnings?: readonly string[];
-  readonly guidance?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface UpdateArtifactResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly revisionUrl: string;
-  readonly dataUrl?: string;
-  readonly createdAt: string;
-  readonly collectionId?: string;
-  readonly pageId?: string;
-  readonly round?: number;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-  readonly takenOverFrom?: string;
-  readonly warnings?: readonly string[];
-  readonly guidance?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface CreateCollectionResult {
-  readonly id: string;
-  readonly collectionId: string;
-  readonly title: string;
-  readonly providerId: string;
-  readonly namespace: string;
-  readonly round: number;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly liveness: LivenessState;
-  readonly pageCount: number;
-  readonly metadata?: Record<string, unknown>;
-  readonly openedBrowser: boolean;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-  readonly takenOverFrom?: string;
-  readonly warnings?: readonly string[];
-  readonly guidance?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface UpdateCollectionResult {
-  readonly id: string;
-  readonly collectionId: string;
-  readonly title: string;
-  readonly providerId: string;
-  readonly namespace: string;
-  readonly round: number;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly liveness: LivenessState;
-  readonly pageCount: number;
-  readonly metadata?: Record<string, unknown>;
-  readonly archived: boolean;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-  readonly takenOverFrom?: string;
-  readonly warnings?: readonly string[];
-  readonly guidance?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface ReadArtifactResult {
-  readonly artifactId: string;
-  readonly title: string;
-  readonly kind: Artifact["kind"];
-  readonly revision: number;
-  readonly currentRevision: number;
-  readonly content: string | null;
-  readonly data?: unknown;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly liveness: LivenessState;
-  readonly upstreamUrl?: string;
-}
-
-export interface AttachUrlResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly href: string;
-  readonly upstreamUrl: string;
-  readonly reachable: boolean;
-  readonly liveness: LivenessState;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-}
-
-export interface ResolvedAttachmentInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly bytes: number;
-  readonly kind: "image" | "file";
-  readonly path: string;
-  readonly relativePath: string;
-  readonly createdAt: string;
-}
-
-export interface ResolvedFeedbackItem extends Omit<
-  FeedbackItem,
-  "attachments"
-> {
-  readonly attachments?: readonly ResolvedAttachmentInfo[];
-}
-
-export interface ResolvedFeedbackBatch extends Omit<
-  FeedbackBatch,
-  "items" | "attachments"
-> {
-  readonly items: readonly ResolvedFeedbackItem[];
-  readonly attachments: readonly ResolvedAttachmentInfo[];
-}
-
-export interface McpTextContent {
-  readonly type: "text";
-  readonly text: string;
-}
-
-export interface McpImageContent {
-  readonly type: "image";
-  readonly data: string;
-  readonly mimeType: string;
-}
-
-export type McpContentBlock = McpTextContent | McpImageContent;
-
-export interface ReadFeedbackResult {
-  readonly targetId: string;
-  readonly pendingCount: number;
-  readonly batches: readonly ResolvedFeedbackBatch[];
-  readonly attachments: readonly ResolvedAttachmentInfo[];
-  readonly imageBlocks: readonly McpImageContent[];
-  readonly content: readonly McpContentBlock[];
-  readonly guidance?: string;
-}
-
-export interface ReplyFeedbackResult {
-  readonly feedback: FeedbackBatch;
-  readonly text?: string;
-  readonly summary?: string;
-  readonly takenOverFrom?: string;
-  readonly guidance?: string;
-}
-
-export interface ReadThreadResult {
-  readonly targetId: string;
-  readonly thread?: Thread;
-  readonly threads: readonly Thread[];
-  readonly guidance?: string;
-}
-
-export interface ReplyThreadResult {
-  readonly targetId: string;
-  readonly thread: Thread;
-  readonly message: ThreadMessage;
-  readonly takenOverFrom?: string;
-  readonly guidance?: string;
-}
-
-export interface ListedArtifactSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly kind: Artifact["kind"];
-  readonly namespace: string;
-  readonly revision: number;
-  readonly liveness: LivenessState;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly upstreamUrl?: string;
-  readonly updatedAt: string;
-}
-
-export interface ListArtifactsResult {
-  readonly live: readonly ListedArtifactSummary[];
-  readonly offline: readonly ListedArtifactSummary[];
-  readonly archived: readonly ListedArtifactSummary[];
-  readonly total: number;
-}
-
-export interface ListedCollectionPageSummary {
-  readonly id: string;
-  readonly artifactId: string;
-  readonly title: string;
-  readonly kind: Artifact["kind"];
-  readonly status: "pending" | "started" | "published";
-}
-
-export interface ListedCollectionSummary {
-  readonly id: string;
-  readonly collectionId: string;
-  readonly title: string;
-  readonly namespace: string;
-  readonly round: number;
-  readonly metadata?: Record<string, unknown>;
-  readonly liveness: LivenessState;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly pageCount: number;
-  readonly pages: readonly ListedCollectionPageSummary[];
-  readonly updatedAt: string;
-}
-
-export interface ListCollectionsResult {
-  readonly collections: readonly ListedCollectionSummary[];
-  readonly total: number;
-}
-
-export interface SearchAllResult {
-  readonly query: string;
-  readonly namespace?: string;
-  readonly includeExcluded: boolean;
-  readonly total: number;
-  readonly hits: readonly SearchHit[];
-}
-
-export interface AskUserResult {
-  readonly threadId: string;
-  readonly targetId: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly openedBrowser: boolean;
-}
-
-export interface SetStatusResult {
-  readonly ok: true;
-  readonly targetId: string;
-  readonly status?: StatusLine;
-  readonly runs: Record<string, LiveRun>;
-  readonly warning?: string;
-}
-
-export interface PairToolHandlers {
-  readonly create_artifact: (
-    rawInput: CreateArtifactToolInput,
-  ) => Promise<CreateArtifactResult>;
-  readonly update_artifact: (
-    rawInput: UpdateArtifactToolInput,
-  ) => Promise<UpdateArtifactResult>;
-  readonly create_collection: (
-    rawInput: CreateCollectionToolInput,
-  ) => Promise<CreateCollectionResult>;
-  readonly update_collection: (
-    rawInput: UpdateCollectionToolInput,
-  ) => Promise<UpdateCollectionResult>;
-  readonly read_artifact: (
-    rawInput: ReadArtifactToolInput,
-  ) => Promise<ReadArtifactResult>;
-  readonly attach_url: (
-    rawInput: AttachUrlToolInput,
-  ) => Promise<AttachUrlResult>;
-  readonly read_feedback: (
-    rawInput: ReadFeedbackToolInput,
-  ) => Promise<ReadFeedbackResult>;
-  readonly reply_feedback: (
-    rawInput: ReplyFeedbackToolInput,
-  ) => Promise<ReplyFeedbackResult>;
-  readonly read_thread: (
-    rawInput: ReadThreadToolInput,
-  ) => Promise<ReadThreadResult>;
-  readonly reply_thread: (
-    rawInput: ReplyThreadToolInput,
-  ) => Promise<ReplyThreadResult>;
-  readonly ask_user: (rawInput: AskUserToolInput) => Promise<AskUserResult>;
-  readonly list_artifacts: (
-    rawInput?: ListArtifactsToolInput,
-  ) => Promise<ListArtifactsResult>;
-  readonly list_collections: (
-    rawInput?: ListCollectionsToolInput,
-  ) => Promise<ListCollectionsResult>;
-  readonly search_all: (
-    rawInput?: SearchAllToolInput,
-  ) => Promise<SearchAllResult>;
-  readonly set_status: (
-    rawInput: SetStatusToolInput,
-  ) => Promise<SetStatusResult>;
-  readonly releaseLeases: () => void;
-}

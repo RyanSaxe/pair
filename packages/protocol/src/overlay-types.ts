@@ -3,7 +3,7 @@
  * feedback, wake handles, delivery receipts, SSE connection states, and
  * overlay events exchanged between the MCP server, HTTP layer, and browser.
  */
-import type { ThreadOption } from "../domain.ts";
+import type { ThreadOption } from "./domain.ts";
 import type {
   DeliveryReceipt,
   DeliveryState,
@@ -26,7 +26,7 @@ import type {
   SourceRef,
   StatusLine,
   StepRef,
-} from "../overlay.ts";
+} from "./overlay.ts";
 import type { HighlightColorTokens } from "./user-theme.ts";
 
 export type {

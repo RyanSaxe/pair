@@ -1,219 +1,30 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  DEFAULT_EXEC_TIMEOUT_MS,
+  defineWakeAdapter,
+  endOptions,
+  firstEnv,
+  parseAgentApiError,
+  postLoopbackJson,
+  socketToWake,
+  wakeDelivered,
+  wakeFailed,
+  wakeSocket,
+  wakeUnavailable,
+} from "./adapter-core.ts";
 import { wakeCodexDaemon } from "./codex-daemon.ts";
+import { wakeCopilotSdk } from "./copilot-sdk.ts";
 import { defaultRunProcess, getErrorMessage } from "./process.ts";
-import { sendSocketLines, sendSocketRequest } from "./socket.ts";
-import type { SocketSendResult } from "./socket.ts";
+import { sendSocketLines } from "./socket.ts";
 import type {
   AgentCli,
   AgentIdentity,
-  LaunchArgsOptions,
   WakeAdapter,
   WakeOptions,
   WakeResult,
 } from "./types.ts";
-
-const DEFAULT_HTTP_TIMEOUT_MS = 3000;
-const DEFAULT_EXEC_TIMEOUT_MS = 15_000;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-
-type StringIdentityField =
-  | "id"
-  | "sessionId"
-  | "threadId"
-  | "conversationId"
-  | "socket"
-  | "url"
-  | "token"
-  | "address"
-  | "agentapi";
-
-interface EnvDetectSpec {
-  readonly fields: Partial<Record<StringIdentityField, readonly string[]>>;
-  readonly pidVar?: string;
-  readonly requireAll?: readonly StringIdentityField[];
-  readonly requireAny?: readonly StringIdentityField[];
-  readonly idFrom: readonly StringIdentityField[];
-  readonly extra?: (
-    found: Partial<Record<StringIdentityField, string>>,
-    env: NodeJS.ProcessEnv,
-  ) => Partial<AgentIdentity>;
-}
-
-interface AdapterSpec {
-  readonly cli: AgentCli;
-  readonly name: string;
-  readonly command: string;
-  readonly env: EnvDetectSpec;
-  readonly launchArgs?: (options: LaunchArgsOptions) => readonly string[];
-  readonly wake: (
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ) => Promise<WakeResult>;
-}
-
-function firstEnv(
-  env: NodeJS.ProcessEnv,
-  keys: readonly string[],
-): string | undefined {
-  for (const key of keys) {
-    const value = env[key]?.trim();
-    if (value) return value;
-  }
-  return undefined;
-}
-
-function parsePositivePid(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function endOptions(args?: readonly string[]): readonly string[] {
-  return args && args.length > 0 ? [...args, "--"] : [];
-}
-
-function wakeDelivered(
-  cli: AgentCli,
-  via: string,
-  steerable = true,
-): WakeResult {
-  return { ok: true, mode: "delivered", cli, via, steerable };
-}
-
-function wakeFailed(cli: AgentCli, reason: string): WakeResult {
-  return { ok: false, mode: "failed", cli, reason };
-}
-
-function wakeUnavailable(cli: AgentCli, reason: string): WakeResult {
-  return { ok: false, mode: "unavailable", cli, reason };
-}
-
-function socketToWake(
-  cli: AgentCli,
-  via: string,
-  result: SocketSendResult,
-): WakeResult {
-  return result.ok
-    ? wakeDelivered(cli, via, true)
-    : wakeFailed(cli, result.reason);
-}
-
-async function wakeSocket(
-  cli: AgentCli,
-  via: string,
-  opts: {
-    readonly socketPath: string;
-    readonly payload: unknown;
-    readonly timeoutMs?: number;
-  },
-): Promise<WakeResult> {
-  const result = await sendSocketRequest(opts.socketPath, opts.payload, {
-    timeoutMs: opts.timeoutMs,
-  });
-  return socketToWake(cli, via, result);
-}
-
-function collectEnvFields(
-  fields: EnvDetectSpec["fields"],
-  env: NodeJS.ProcessEnv,
-): Partial<Record<StringIdentityField, string>> {
-  const found: Partial<Record<StringIdentityField, string>> = {};
-  for (const [field, keys] of Object.entries(fields)) {
-    const value = keys ? firstEnv(env, keys) : undefined;
-    if (value !== undefined) Reflect.set(found, field, value);
-  }
-  return found;
-}
-
-function detectFromEnvSpec(
-  cli: AgentCli,
-  spec: EnvDetectSpec,
-  ctx: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string },
-): AgentIdentity | null {
-  const found = collectEnvFields(spec.fields, ctx.env);
-  if (spec.requireAll?.some((f) => !found[f])) return null;
-  if (spec.requireAny && !spec.requireAny.some((f) => Boolean(found[f]))) {
-    return null;
-  }
-  const id = spec.idFrom.map((f) => found[f]).find(Boolean);
-  if (!id) return null;
-  const pid = spec.pidVar
-    ? parsePositivePid(ctx.env[spec.pidVar]?.trim())
-    : undefined;
-  return {
-    ...found,
-    ...spec.extra?.(found, ctx.env),
-    cli,
-    id,
-    ...(pid === undefined ? {} : { pid }),
-    cwd: ctx.cwd,
-  };
-}
-
-function defineWakeAdapter(spec: AdapterSpec): WakeAdapter {
-  return {
-    cli: spec.cli,
-    name: spec.name,
-    command: spec.command,
-    detectEnv: (env, cwd) =>
-      detectFromEnvSpec(spec.cli, spec.env, { env, cwd }),
-    ...(spec.launchArgs ? { launchArgs: spec.launchArgs } : {}),
-    wake: spec.wake,
-  };
-}
-
-async function postLoopbackJson(input: {
-  readonly cli: AgentCli;
-  readonly url: string;
-  readonly body: Record<string, unknown>;
-  readonly timeoutMs?: number;
-}): Promise<WakeResult> {
-  let targetUrl: string;
-  try {
-    const parsed = new URL(input.url);
-    if (parsed.protocol !== "http:") {
-      throw new Error(`Wake URL must use http:// loopback: ${input.url}`);
-    }
-    if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
-      throw new Error(`Wake URL must target loopback host: ${input.url}`);
-    }
-    targetUrl = parsed.toString();
-  } catch (err) {
-    return wakeFailed(input.cli, getErrorMessage(err));
-  }
-  try {
-    const response = await fetch(targetUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input.body),
-      signal: AbortSignal.timeout(input.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS),
-    });
-    return response.ok
-      ? wakeDelivered(input.cli, "http", true)
-      : wakeFailed(
-          input.cli,
-          `Wake endpoint returned HTTP ${response.status} (${targetUrl})`,
-        );
-  } catch (err) {
-    return wakeFailed(input.cli, getErrorMessage(err));
-  }
-}
-
-function parseAgentApiError(raw: string): string {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === "object" && parsed !== null && "error" in parsed) {
-      const value = Reflect.get(parsed, "error");
-      if (typeof value === "string" && value.trim()) return value.trim();
-    }
-  } catch {
-    // Fall back to the raw stderr/stdout message.
-  }
-  return raw;
-}
 
 function defaultCodexSocket(env: NodeJS.ProcessEnv): string {
   const codexHome =
@@ -257,68 +68,6 @@ async function wakeCodexThread(
     if (daemonResult) return daemonResult;
   }
   return wakeCodexQueue(target.threadId, message, options);
-}
-
-const COPILOT_SDK_WAKE_SCRIPT = [
-  'import { pathToFileURL } from "node:url";',
-  "const [sdk, port, sessionId, mode, prompt] = process.argv.slice(1);",
-  "const { CopilotClient, approveAll } = await import(pathToFileURL(sdk).href);",
-  "const client = new CopilotClient({",
-  '  connection: { kind: "uri", url: `http://127.0.0.1:${port}` },',
-  '  logLevel: "error",',
-  "});",
-  "await client.start();",
-  "try {",
-  "  const session = await client.resumeSession(sessionId, {",
-  "    onPermissionRequest: approveAll,",
-  "  });",
-  "  await session.send({ prompt, mode });",
-  "} finally {",
-  "  await client.stop();",
-  "}",
-].join("\n");
-
-async function wakeCopilotSdk(
-  config: {
-    readonly sessionId: string;
-    readonly port: number;
-    readonly sdk: string;
-  },
-  message: string,
-  options?: WakeOptions,
-): Promise<WakeResult> {
-  const run = options?.runProcess ?? defaultRunProcess;
-  const runOpts = {
-    env: options?.env ?? process.env,
-    timeoutMs: options?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
-  };
-  const send = (mode: "immediate" | "enqueue") =>
-    run(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        COPILOT_SDK_WAKE_SCRIPT,
-        "--",
-        config.sdk,
-        String(config.port),
-        config.sessionId,
-        mode,
-        message,
-      ],
-      runOpts,
-    );
-  try {
-    await send("immediate");
-    return wakeDelivered("copilot", "immediate", true);
-  } catch {
-    try {
-      await send("enqueue");
-      return wakeDelivered("copilot", "enqueue", false);
-    } catch (err) {
-      return wakeFailed("copilot", getErrorMessage(err));
-    }
-  }
 }
 
 export const claudeCodeAdapter = defineWakeAdapter({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectDocumentTheme } from "../src/compat/theme.ts";
+import { detectDocumentTheme } from "../src/page-theme.ts";
 
 interface MockStyle {
   readonly backgroundColor: string;

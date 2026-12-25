@@ -78,7 +78,7 @@ void test("transitionThread keeps emoji reactions quiet without resolving and re
   );
 });
 
-void test("transitionThread handles edit, delete guard, agree/unagree, resolve/reopen, mark_read, and pin", () => {
+void test("transitionThread handles edit, delete guard, resolve/reopen, mark_read, and pin", () => {
   const twoMsg = makeThread({
     state: "unread",
     messages: [
@@ -116,13 +116,11 @@ void test("transitionThread handles edit, delete guard, agree/unagree, resolve/r
   assert.equal(read.state, "waiting");
   assert.equal(read.updatedAt, T1);
 
-  const agreed = transitionThread(twoMsg, { type: "agree", now: T2 });
-  assert.equal(agreed.state, "resolved");
-  assert.equal(agreed.messages[1]?.agreed, true);
+  const resolved = transitionThread(twoMsg, { type: "resolve", now: T2 });
+  assert.equal(resolved.state, "resolved");
 
-  const unagreed = transitionThread(agreed, { type: "unagree", now: T2 });
-  assert.equal(unagreed.state, "unread");
-  assert.equal(unagreed.messages[1]?.agreed, undefined);
+  const reopened = transitionThread(resolved, { type: "reopen", now: T2 });
+  assert.equal(reopened.state, "unread");
 
   const pinned = transitionThread(twoMsg, {
     type: "pin",

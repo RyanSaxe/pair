@@ -10,12 +10,15 @@ export interface HighlightColorTokens {
   darkNote?: string;
 }
 
+export function escapeInlineStyleCss(css: string): string {
+  return css.replace(/<\/(style)/gi, "<\\/$1");
+}
+
 export function formatInlineStyleTag(
   css: string | undefined,
   id?: string,
 ): string {
   if (!css) return "";
   const idAttr = id ? ` id="${id}"` : "";
-  const safeCss = css.replaceAll(/<\/style/gi, "<\\/style");
-  return `\n  <style${idAttr}>${safeCss}</style>`;
+  return `<style${idAttr}>${escapeInlineStyleCss(css)}</style>`;
 }

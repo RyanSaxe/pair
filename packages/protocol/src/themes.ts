@@ -1,217 +1,32 @@
 import { z } from "zod";
+import {
+  THEME_PRESETS,
+  THEME_TOKEN_KEYS,
+  ThemeModeSchema,
+  ThemePresetIdSchema,
+} from "./theme-presets.ts";
+import type {
+  ThemeMode,
+  ThemePresetId,
+  ThemeTokenKey,
+  ThemeTokens,
+} from "./theme-presets.ts";
 
-export const THEME_TOKEN_KEYS = [
-  "page",
-  "card",
-  "raise",
-  "fg",
-  "fg-2",
-  "fg-3",
-  "accent",
-  "on-accent",
-  "note",
-  "warn",
-  "ok",
-  "red",
-  "ink",
-] as const;
-
-export type ThemeTokenKey = (typeof THEME_TOKEN_KEYS)[number];
-export type ThemeTokens = Readonly<Record<ThemeTokenKey, string>>;
-
-export const THEME_PRESET_IDS = [
-  "catppuccin",
-  "warm",
-  "neutral",
-  "tokyo-night",
-  "rose-pine",
-] as const;
-
-export type ThemePresetId = (typeof THEME_PRESET_IDS)[number];
-
-export const ThemePresetIdSchema = z.enum(THEME_PRESET_IDS);
-export const ThemeModeSchema = z.enum(["system", "light", "dark"]);
-export type ThemeMode = z.infer<typeof ThemeModeSchema>;
-
-export interface ThemePreset {
-  readonly id: ThemePresetId;
-  readonly label: string;
-  readonly light: ThemeTokens;
-  readonly dark: ThemeTokens;
-}
-
-export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
-  catppuccin: {
-    id: "catppuccin",
-    label: "Catppuccin",
-    light: {
-      page: "#eff1f5",
-      card: "#f8f9fb",
-      raise: "#fdfdfe",
-      fg: "#4c4f69",
-      "fg-2": "#5c5f77",
-      "fg-3": "#6c6f85",
-      accent: "#1e66f5",
-      "on-accent": "#ffffff",
-      note: "#8839ef",
-      warn: "#df8e1d",
-      ok: "#40a02b",
-      red: "#d20f39",
-      ink: "#fdfdfe",
-    },
-    dark: {
-      page: "#1a1a27",
-      card: "#1e1e2e",
-      raise: "#262637",
-      fg: "#cdd6f4",
-      "fg-2": "#a6adc8",
-      "fg-3": "#868ba3",
-      accent: "#89b4fa",
-      "on-accent": "#1e1e2e",
-      note: "#cba6f7",
-      warn: "#f9e2af",
-      ok: "#a6e3a1",
-      red: "#f38ba8",
-      ink: "#2b2c3d",
-    },
-  },
-  warm: {
-    id: "warm",
-    label: "Warm",
-    light: {
-      page: "#f8f6f2",
-      card: "#fdfcf9",
-      raise: "#ffffff",
-      fg: "#292524",
-      "fg-2": "#57534e",
-      "fg-3": "#78716c",
-      accent: "#0284c7",
-      "on-accent": "#ffffff",
-      note: "#7c3aed",
-      warn: "#b45309",
-      ok: "#15803d",
-      red: "#b91c1c",
-      ink: "#ffffff",
-    },
-    dark: {
-      page: "#171513",
-      card: "#1e1b18",
-      raise: "#27231f",
-      fg: "#f5f5f4",
-      "fg-2": "#a8a29e",
-      "fg-3": "#918a84",
-      accent: "#38bdf8",
-      "on-accent": "#171513",
-      note: "#c4b5fd",
-      warn: "#fbbf24",
-      ok: "#4ade80",
-      red: "#f87171",
-      ink: "#292524",
-    },
-  },
-  neutral: {
-    id: "neutral",
-    label: "Neutral",
-    light: {
-      page: "#f6f6f7",
-      card: "#ffffff",
-      raise: "#ffffff",
-      fg: "#18181b",
-      "fg-2": "#52525b",
-      "fg-3": "#71717a",
-      accent: "#2563eb",
-      "on-accent": "#ffffff",
-      note: "#7c3aed",
-      warn: "#d97706",
-      ok: "#16a34a",
-      red: "#dc2626",
-      ink: "#ffffff",
-    },
-    dark: {
-      page: "#09090b",
-      card: "#141417",
-      raise: "#1c1c21",
-      fg: "#f4f4f5",
-      "fg-2": "#a1a1aa",
-      "fg-3": "#858590",
-      accent: "#60a5fa",
-      "on-accent": "#09090b",
-      note: "#a78bfa",
-      warn: "#fbbf24",
-      ok: "#4ade80",
-      red: "#f87171",
-      ink: "#1f1f25",
-    },
-  },
-  "tokyo-night": {
-    id: "tokyo-night",
-    label: "Tokyo Night",
-    light: {
-      page: "#e1e2e7",
-      card: "#e9e9ed",
-      raise: "#f5f5f7",
-      fg: "#2c50a3",
-      "fg-2": "#4c5b9b",
-      "fg-3": "#5c6794",
-      accent: "#1c5cc4",
-      "on-accent": "#ffffff",
-      note: "#7847bd",
-      warn: "#8c6c3e",
-      ok: "#587539",
-      red: "#c2184b",
-      ink: "#f5f5f7",
-    },
-    dark: {
-      page: "#1a1b26",
-      card: "#1f2335",
-      raise: "#24283b",
-      fg: "#c0caf5",
-      "fg-2": "#a9b1d6",
-      "fg-3": "#828ab5",
-      accent: "#7aa2f7",
-      "on-accent": "#1a1b26",
-      note: "#bb9af7",
-      warn: "#e0af68",
-      ok: "#9ece6a",
-      red: "#f7768e",
-      ink: "#292e42",
-    },
-  },
-  "rose-pine": {
-    id: "rose-pine",
-    label: "Rose Pine",
-    light: {
-      page: "#faf4ed",
-      card: "#fffaf3",
-      raise: "#ffffff",
-      fg: "#575279",
-      "fg-2": "#656180",
-      "fg-3": "#75708a",
-      accent: "#286983",
-      "on-accent": "#ffffff",
-      note: "#907aa9",
-      warn: "#ea9d34",
-      ok: "#56949f",
-      red: "#b4637a",
-      ink: "#fffaf3",
-    },
-    dark: {
-      page: "#191724",
-      card: "#1f1d2e",
-      raise: "#26233a",
-      fg: "#e0def4",
-      "fg-2": "#9d99b8",
-      "fg-3": "#8782a0",
-      accent: "#9ccfd8",
-      "on-accent": "#191724",
-      note: "#c4a7e7",
-      warn: "#f6c177",
-      ok: "#4e9eb9",
-      red: "#eb6f92",
-      ink: "#26233a",
-    },
-  },
-};
+export {
+  THEME_PRESETS,
+  THEME_PRESET_IDS,
+  THEME_TOKEN_KEYS,
+  ThemeModeSchema,
+  ThemePresetIdSchema,
+} from "./theme-presets.ts";
+export type {
+  ThemeMode,
+  ThemePreset,
+  ThemePresetId,
+  ThemeTokenKey,
+  ThemeTokens,
+} from "./theme-presets.ts";
+export { escapeInlineStyleCss, formatInlineStyleTag } from "./user-theme.ts";
 
 const SAFE_CSS_VALUE_RE = /^[^;{}<>\\]+$/;
 const SAFE_CSS_FILE_RE = /^[a-zA-Z0-9._/-]+$/;
@@ -450,12 +265,4 @@ export function formatFullThemeCss(
     ? "@layer theme, base, components, utilities;\n"
     : "";
   return `${prefix}${blocks.join("\n")}`;
-}
-
-export function escapeInlineStyleCss(css: string): string {
-  return css.replace(/<\/(style)/gi, "<\\/$1");
-}
-
-export function formatInlineStyleTag(css: string): string {
-  return `<style>${escapeInlineStyleCss(css)}</style>`;
 }

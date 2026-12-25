@@ -1,159 +1,34 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { z } from "zod";
 import { getErrorCode, isProcessAlive } from "./process.ts";
 import {
   ProviderListResponseSchema,
   ProviderRegisterResponseSchema,
   tryWakeProvider,
 } from "./provider.ts";
+import {
+  buildPidOrderMap,
+  matchAgent,
+  pickNearestAncestorMatch,
+  resolveTargetCwd,
+} from "./registry-match.ts";
 import { RegisteredAgentSchema } from "./types.ts";
-import type { AgentCli, AgentIdentity, RegisteredAgent } from "./types.ts";
+import type { AgentIdentity, RegisteredAgent } from "./types.ts";
+
+export { matchAgent } from "./registry-match.ts";
 
 const execFileAsync = promisify(execFile);
 const AGENT_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
-
-const LegacyHarnessSchema = z.enum([
-  "antigravity",
-  "claude-code",
-  "claude",
-  "codex",
-  "opencode",
-  "pi",
-  "copilot",
-  "generic",
-]);
-const LegacyV0Schema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  cli: LegacyHarnessSchema.optional(),
-  directory: z.string().min(1),
-  branch: z.string().nullable().optional().default(null),
-  pid: z.number().int().positive(),
-  registeredAt: z.string().datetime(),
-  target: z.object({
-    harness: LegacyHarnessSchema,
-    conversation: z.string().min(1).optional(),
-    address: z.string().min(1).optional(),
-    token: z.string().min(1).optional(),
-    agentapi: z.string().min(1).optional(),
-    socket: z.string().min(1).optional(),
-    thread: z.string().min(1).optional(),
-    session: z.string().min(1).optional(),
-    sessionId: z.string().min(1).optional(),
-    url: z.string().min(1).optional(),
-    port: z.number().int().positive().optional(),
-    sdk: z.string().min(1).optional(),
-    subagent: z.string().min(1).optional(),
-    id: z.string().min(1).optional(),
-  }),
-});
-type LegacyTarget = z.output<typeof LegacyV0Schema>["target"];
-
-const LEGACY_NORMALIZERS: Record<
-  AgentCli,
-  (t: LegacyTarget) => Partial<AgentIdentity> & { id?: string }
-> = {
-  antigravity: (t) => ({
-    id: t.conversation,
-    conversationId: t.conversation,
-    address: t.address,
-    token: t.token,
-    agentapi: t.agentapi,
-  }),
-  "claude-code": (t) => {
-    const sessionId = t.session ?? t.sessionId;
-    return {
-      id: sessionId ?? t.socket,
-      sessionId,
-      socket: t.socket,
-      token: t.token,
-    };
-  },
-  codex: (t) => {
-    const sessionId = t.session ?? t.sessionId ?? t.thread;
-    return {
-      id: t.thread ?? sessionId ?? t.socket,
-      sessionId,
-      threadId: t.thread,
-      socket: t.socket,
-    };
-  },
-  opencode: (t) => {
-    const sessionId = t.session ?? t.sessionId;
-    return {
-      id: sessionId ?? t.socket ?? t.url,
-      sessionId,
-      socket: t.socket,
-      url: t.url,
-      subagent: t.subagent,
-    };
-  },
-  pi: (t) => {
-    const sessionId = t.session ?? t.sessionId;
-    return { id: sessionId ?? t.socket, sessionId, socket: t.socket };
-  },
-  copilot: (t) => {
-    const sessionId = t.sessionId ?? t.session;
-    return {
-      id: sessionId ?? t.socket,
-      sessionId,
-      port: t.port,
-      sdk: t.sdk,
-      socket: t.socket,
-    };
-  },
-  generic: (t) => ({ id: t.id ?? t.session ?? t.socket, socket: t.socket }),
-};
 
 function canonicalAgentId(identity: AgentIdentity): string {
   const prefix = `${identity.cli}:`;
   return identity.id.startsWith(prefix)
     ? identity.id
     : `${prefix}${identity.id}`;
-}
-
-function normalizeLegacyCli(
-  harness: z.output<typeof LegacyHarnessSchema>,
-): AgentCli {
-  return harness === "claude" ? "claude-code" : harness;
-}
-
-function parseRegisteredAgentData(raw: unknown): RegisteredAgent | null {
-  const v1 = RegisteredAgentSchema.safeParse(raw);
-  if (v1.success) return v1.data;
-  const parsed = LegacyV0Schema.safeParse(raw);
-  if (!parsed.success) return null;
-  const legacy = parsed.data;
-  const cli = normalizeLegacyCli(legacy.target.harness);
-  if (legacy.cli !== undefined && normalizeLegacyCli(legacy.cli) !== cli) {
-    return null;
-  }
-  const fields = LEGACY_NORMALIZERS[cli](legacy.target);
-  if (!fields.id) return null;
-  const identity: AgentIdentity = {
-    ...fields,
-    cli,
-    id: fields.id,
-    pid: legacy.pid,
-    cwd: legacy.directory,
-  };
-  const res = RegisteredAgentSchema.safeParse({
-    id: canonicalAgentId(identity),
-    name: legacy.name,
-    cli,
-    directory: legacy.directory,
-    branch: legacy.branch ?? null,
-    pid: legacy.pid,
-    identity,
-    registeredAt: legacy.registeredAt,
-  });
-  return res.success ? res.data : null;
 }
 
 export interface StateDirOptions {
@@ -259,7 +134,8 @@ async function parseAgentFile(
 ): Promise<RegisteredAgent | null> {
   try {
     const raw = await fs.readFile(filePath, "utf8");
-    return parseRegisteredAgentData(JSON.parse(raw));
+    const parsed = RegisteredAgentSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -279,116 +155,6 @@ async function scanAgentsDirReadOnly(
     }
   }
   return alive;
-}
-
-function buildPidOrderMap(pids: readonly number[]): Map<number, number> {
-  const order = new Map<number, number>();
-  for (const pid of pids) {
-    if (Number.isInteger(pid) && pid > 0 && !order.has(pid)) {
-      order.set(pid, order.size);
-    }
-  }
-  return order;
-}
-
-function canonicalizeDir(dir: string): string {
-  const resolved = path.resolve(dir);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-function containedDepth(parent: string, child: string): number | null {
-  const rel = path.relative(parent, child);
-  if (
-    !rel ||
-    rel === ".." ||
-    rel.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(rel)
-  ) {
-    return null;
-  }
-  return rel.split(path.sep).length;
-}
-
-interface DirectoryMatchScore {
-  readonly dirRank: 0 | 1 | 2;
-  readonly dirDistance: number;
-}
-
-function scoreDirectoryMatch(
-  entryDir: string,
-  targetCwd: string | null,
-): DirectoryMatchScore {
-  if (targetCwd === null) {
-    return { dirRank: 0, dirDistance: 0 };
-  }
-  const canonicalEntry = canonicalizeDir(entryDir);
-  if (canonicalEntry === targetCwd) {
-    return { dirRank: 0, dirDistance: 0 };
-  }
-  const distance =
-    containedDepth(canonicalEntry, targetCwd) ??
-    containedDepth(targetCwd, canonicalEntry);
-  if (distance !== null) {
-    return { dirRank: 1, dirDistance: distance };
-  }
-  return { dirRank: 2, dirDistance: Number.POSITIVE_INFINITY };
-}
-
-interface AncestorMatchCandidate {
-  readonly entry: RegisteredAgent;
-  readonly pidRank: number;
-  readonly dirRank: 0 | 1 | 2;
-  readonly dirDistance: number;
-}
-
-function isBetterAncestorCandidate(
-  candidate: AncestorMatchCandidate,
-  currentBest: AncestorMatchCandidate | null,
-): boolean {
-  if (!currentBest) return true;
-  if (candidate.pidRank !== currentBest.pidRank) {
-    return candidate.pidRank < currentBest.pidRank;
-  }
-  if (candidate.dirRank !== currentBest.dirRank) {
-    return candidate.dirRank < currentBest.dirRank;
-  }
-  if (candidate.dirDistance !== currentBest.dirDistance) {
-    return candidate.dirDistance < currentBest.dirDistance;
-  }
-  return (
-    candidate.entry.registeredAt.localeCompare(currentBest.entry.registeredAt) >
-    0
-  );
-}
-
-function pickNearestAncestorMatch(
-  entries: readonly RegisteredAgent[],
-  pidOrder: ReadonlyMap<number, number>,
-  targetCwd: string | null,
-): RegisteredAgent | null {
-  let best: AncestorMatchCandidate | null = null;
-  for (const entry of entries) {
-    const pidRank = pidOrder.get(entry.pid);
-    if (pidRank === undefined) continue;
-    const { dirRank, dirDistance } = scoreDirectoryMatch(
-      entry.directory,
-      targetCwd,
-    );
-    const candidate: AncestorMatchCandidate = {
-      entry,
-      pidRank,
-      dirRank,
-      dirDistance,
-    };
-    if (isBetterAncestorCandidate(candidate, best)) {
-      best = candidate;
-    }
-  }
-  return best?.entry ?? null;
 }
 
 function resolveDefaultAgentsDir(env?: NodeJS.ProcessEnv): string {
@@ -438,52 +204,12 @@ export async function listAgents(
   return alive.toSorted((a, b) => b.registeredAt.localeCompare(a.registeredAt));
 }
 
-export function matchAgent(
-  entries: readonly RegisteredAgent[],
-  query: string,
-): RegisteredAgent | null {
-  const trimmed = query.trim();
-  if (!trimmed) return null;
-
-  const exactById = entries.find((entry) => entry.id === trimmed);
-  if (exactById) return exactById;
-
-  const exactByName = entries.find((entry) => entry.name === trimmed);
-  if (exactByName) return exactByName;
-
-  const prefixMatches = entries.filter((entry) => {
-    const colon = entry.id.indexOf(":");
-    const sessionPart = colon >= 0 ? entry.id.slice(colon + 1) : "";
-    return (
-      entry.id.startsWith(trimmed) ||
-      entry.name.startsWith(trimmed) ||
-      sessionPart.startsWith(trimmed)
-    );
-  });
-
-  if (prefixMatches.length > 1) {
-    const summary = prefixMatches
-      .map((entry) => `${entry.name} (${entry.id})`)
-      .join(", ");
-    throw new Error(
-      `Ambiguous agent reference "${trimmed}" matches ${prefixMatches.length} agents: ${summary}.`,
-    );
-  }
-
-  return prefixMatches[0] ?? null;
-}
-
 export async function findAgent(
   query: string,
   options?: RegistryOptions,
 ): Promise<RegisteredAgent | null> {
   const running = await listAgents(options);
   return matchAgent(running, query);
-}
-
-function resolveTargetCwd(cwd?: string): string | null {
-  const trimmed = cwd?.trim();
-  return trimmed ? canonicalizeDir(trimmed) : null;
 }
 
 export async function findAgentByAncestorPids(

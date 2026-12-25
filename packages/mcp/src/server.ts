@@ -12,7 +12,7 @@ import {
   defaultReferencesDir,
   toErrorToolResult,
 } from "./tool-registry.ts";
-import { GetComponentReferenceToolShape } from "./tool-schemas.ts";
+import { GetComponentReferenceToolInputSchema } from "./tool-schemas.ts";
 import type { PairToolHandlers } from "./tool-schemas.ts";
 import { assertValidToolOptions, createToolHandlers } from "./tools.ts";
 
@@ -92,7 +92,7 @@ function registerHandlerTools(server: McpServer, runner: ToolRunner): void {
       {
         title: spec.title,
         description: spec.description,
-        inputSchema: spec.shape,
+        inputSchema: spec.inputSchema,
       },
       (args) => runner.run(spec.name, args, (h) => spec.invoke(h, args)),
     );
@@ -114,7 +114,7 @@ function registerComponentReference(
     {
       title: GET_COMPONENT_REFERENCE_SPEC.title,
       description: GET_COMPONENT_REFERENCE_SPEC.description,
-      inputSchema: GetComponentReferenceToolShape,
+      inputSchema: GetComponentReferenceToolInputSchema,
     },
     async ({ component }): Promise<CallToolResult> => {
       try {

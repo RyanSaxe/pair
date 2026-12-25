@@ -36,7 +36,6 @@ import {
 import {
   AddRevisionInputSchema,
   AddThreadMessageInputSchema,
-  AgreeThreadInputSchema,
   CollectionContentMetaSchema,
   CreateArtifactInputSchema,
   CreateCollectionInputSchema,
@@ -59,7 +58,6 @@ import {
 import type {
   AddRevisionInput,
   AddThreadMessageInput,
-  AgreeThreadInput,
   CreateArtifactInput,
   CreateCollectionInput,
   CreateFeedbackInput,
@@ -93,7 +91,6 @@ export { extractIndexableText } from "./text-extract.ts";
 export {
   AddRevisionInputSchema,
   AddThreadMessageInputSchema,
-  AgreeThreadInputSchema,
   CreateArtifactInputSchema,
   CreateCollectionInputSchema,
   CreateFeedbackInputSchema,
@@ -106,7 +103,6 @@ export {
 export type {
   AddRevisionInput,
   AddThreadMessageInput,
-  AgreeThreadInput,
   CreateArtifactInput,
   CreateCollectionInput,
   CreateFeedbackInput,
@@ -760,25 +756,6 @@ export class PairStore {
     return updated;
   }
 
-  agreeThread(
-    targetId: string,
-    threadId: string,
-    rawInput?: AgreeThreadInput,
-  ): Thread | null {
-    const existing = this.getThread(targetId, threadId);
-    if (!existing) return null;
-    const input = AgreeThreadInputSchema.parse(rawInput ?? {});
-    const updated = transitionThread(existing, {
-      type: "agree",
-      ...(input.messageId ? { messageId: input.messageId } : {}),
-      ...(input.text === undefined ? {} : { text: input.text }),
-      generatedMessageId: generateId("msg"),
-      now: nowIso(),
-    });
-    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
-    return updated;
-  }
-
   updateThreadState(
     targetId: string,
     threadId: string,
@@ -789,17 +766,6 @@ export class PairStore {
     const updated = transitionThread(existing, {
       type: "set_state",
       state,
-      now: nowIso(),
-    });
-    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
-    return updated;
-  }
-
-  unagreeThread(targetId: string, threadId: string): Thread | null {
-    const existing = this.getThread(targetId, threadId);
-    if (!existing) return null;
-    const updated = transitionThread(existing, {
-      type: "unagree",
       now: nowIso(),
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);

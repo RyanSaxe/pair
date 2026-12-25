@@ -14,20 +14,20 @@
       "default": "./dist/index.js"
     },
     "./overlay-types": {
-      "types": "./dist/compat/types.d.ts",
-      "default": "./dist/compat/types.js"
+      "types": "./dist/overlay-types.d.ts",
+      "default": "./dist/overlay-types.js"
     },
     "./page-theme": {
-      "types": "./dist/compat/theme.d.ts",
-      "default": "./dist/compat/theme.js"
+      "types": "./dist/page-theme.d.ts",
+      "default": "./dist/page-theme.js"
     },
     "./format": {
-      "types": "./dist/compat/format.d.ts",
-      "default": "./dist/compat/format.js"
+      "types": "./dist/format.d.ts",
+      "default": "./dist/format.js"
     },
     "./user-theme": {
-      "types": "./dist/compat/user-theme.d.ts",
-      "default": "./dist/compat/user-theme.js"
+      "types": "./dist/user-theme.d.ts",
+      "default": "./dist/user-theme.js"
     }
   },
   "engines": {

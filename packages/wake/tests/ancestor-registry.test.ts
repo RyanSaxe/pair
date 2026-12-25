@@ -16,7 +16,7 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-function v0CodexRecord(
+function v1CodexRecord(
   id: string,
   opts: {
     readonly name: string;
@@ -34,17 +34,18 @@ function v0CodexRecord(
     directory: opts.directory,
     branch: opts.branch ?? null,
     pid: opts.pid,
-    target: {
-      harness: "codex",
-      thread: id,
+    identity: {
+      cli: "codex",
+      id,
+      threadId: id,
       ...(opts.socket ? { socket: opts.socket } : {}),
     },
     registeredAt: opts.registeredAt,
   };
 }
 
-void test("registry reads v0 target files (antigravity, claude, codex) alongside v1 identity files and ignores corrupt files", async (t) => {
-  const stateDir = createTempDir(t, "pair-wake-v0-parse-");
+void test("registry reads v1 identity files and ignores corrupt or invalid files", async (t) => {
+  const stateDir = createTempDir(t, "pair-wake-v1-parse-");
   const agentsDir = path.join(stateDir, "agents");
 
   await registerAgent({
@@ -55,42 +56,27 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     isPidAlive: () => true,
     identity: { cli: "pi", id: "pi-v1-sess", socket: "/tmp/pi-v1.sock" },
   });
-  await writeJson(path.join(agentsDir, "antigravity-conv-v0.json"), {
-    id: "antigravity:conv-v0",
-    name: "agy-v0",
+  await writeJson(path.join(agentsDir, "antigravity-conv-v1.json"), {
+    id: "antigravity:conv-v1",
+    name: "agy-v1",
     cli: "antigravity",
     directory: "/repo/pair",
     branch: "feat/v1",
     pid: 41002,
-    processStart: "Mon Dec 15 20:00:00 2026",
-    target: {
-      harness: "antigravity",
-      conversation: "conv-v0",
+    identity: {
+      cli: "antigravity",
+      id: "conv-v1",
+      conversationId: "conv-v1",
       address: "127.0.0.1:45555",
-      token: "csrf-v0",
+      token: "csrf-v1",
       agentapi: "/usr/local/bin/agy",
     },
     registeredAt: "2026-12-16T01:00:00.000Z",
   });
-  await writeJson(path.join(agentsDir, "claude-sess-v0.json"), {
-    id: "claude:cc-v0",
-    name: "claude-v0",
-    cli: "claude",
-    directory: "/repo/pair",
-    branch: null,
-    pid: 41003,
-    target: {
-      harness: "claude",
-      session: "cc-v0",
-      socket: "/tmp/claude-inbox.sock",
-      token: "claude-tok",
-    },
-    registeredAt: "2026-12-16T01:01:00.000Z",
-  });
   await writeJson(
-    path.join(agentsDir, "codex-thr-v0.json"),
-    v0CodexRecord("thr-v0", {
-      name: "codex-v0",
+    path.join(agentsDir, "codex-thr-v1.json"),
+    v1CodexRecord("thr-v1", {
+      name: "codex-v1",
       directory: "/repo/pair",
       branch: "main",
       pid: 41004,
@@ -105,48 +91,42 @@ void test("registry reads v0 target files (antigravity, claude, codex) alongside
     "{ not valid json",
     "utf8",
   );
-  await writeJson(path.join(agentsDir, "unknown-harness.json"), {
+  await writeJson(path.join(agentsDir, "unknown-cli.json"), {
     id: "mystery:1",
     name: "bad-cli",
+    cli: "mystery",
     directory: "/repo/pair",
+    branch: null,
     pid: 41005,
-    target: { harness: "mystery", session: "1" },
+    identity: { cli: "mystery", id: "1" },
     registeredAt: "2026-12-16T01:03:00.000Z",
   });
-  await writeJson(path.join(agentsDir, "missing-antigravity-conv.json"), {
+  await writeJson(path.join(agentsDir, "missing-identity.json"), {
     id: "antigravity:empty",
     name: "bad-agy",
     cli: "antigravity",
     directory: "/repo/pair",
+    branch: null,
     pid: 41006,
-    target: { harness: "antigravity", address: "127.0.0.1:1" },
     registeredAt: "2026-12-16T01:04:00.000Z",
   });
 
   const opts = { stateDir, isPidAlive: () => true };
-  assert.equal((await listAgents(opts)).length, 4);
+  assert.equal((await listAgents(opts)).length, 3);
 
-  const agy = await findAgent("antigravity:conv-v0", opts);
+  const agy = await findAgent("antigravity:conv-v1", opts);
   assert.ok(agy);
   assert.equal(agy.cli, "antigravity");
   assert.equal(agy.pid, 41002);
-  assert.equal(agy.identity.conversationId, "conv-v0");
+  assert.equal(agy.identity.conversationId, "conv-v1");
   assert.equal(agy.identity.address, "127.0.0.1:45555");
-  assert.equal(agy.identity.token, "csrf-v0");
+  assert.equal(agy.identity.token, "csrf-v1");
   assert.equal(agy.identity.agentapi, "/usr/local/bin/agy");
 
-  const claude = await findAgent("claude-code:cc-v0", opts);
-  assert.ok(claude);
-  assert.equal(claude.cli, "claude-code");
-  assert.equal(claude.id, "claude-code:cc-v0");
-  assert.equal(claude.identity.sessionId, "cc-v0");
-  assert.equal(claude.identity.socket, "/tmp/claude-inbox.sock");
-  assert.equal(claude.identity.token, "claude-tok");
-
-  const codex = await findAgent("codex:thr-v0", opts);
+  const codex = await findAgent("codex:thr-v1", opts);
   assert.ok(codex);
   assert.equal(codex.cli, "codex");
-  assert.equal(codex.identity.threadId, "thr-v0");
+  assert.equal(codex.identity.threadId, "thr-v1");
   assert.equal(codex.identity.socket, "/tmp/codex.sock");
 });
 
@@ -168,7 +148,7 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
   const deadFallbackFile = path.join(fallbackAgentsDir, "dead-entry.json");
   await writeJson(
     deadFallbackFile,
-    v0CodexRecord("dead-1", {
+    v1CodexRecord("dead-1", {
       name: "dead-codex",
       directory: root,
       pid: 50999,
@@ -177,7 +157,7 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
   );
   await writeJson(
     path.join(fallbackAgentsDir, "grandparent.json"),
-    v0CodexRecord("gp-1", {
+    v1CodexRecord("gp-1", {
       name: "gp-codex",
       directory: root,
       pid: 50002,
@@ -207,9 +187,10 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
       directory: root,
       branch: null,
       pid: 50001,
-      target: {
-        harness: "antigravity",
-        conversation: conv,
+      identity: {
+        cli: "antigravity",
+        id: conv,
+        conversationId: conv,
         address: `127.0.0.1:${port}`,
         token: tok,
         agentapi: "/bin/agy",
@@ -279,7 +260,7 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
 
   await writeJson(
     path.join(agentsDir, "codex-work.json"),
-    v0CodexRecord("thr-work", {
+    v1CodexRecord("thr-work", {
       name: "work-5d",
       directory: workDir,
       branch: "main",
@@ -289,7 +270,7 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
   );
   await writeJson(
     path.join(agentsDir, "codex-memories.json"),
-    v0CodexRecord("thr-memories", {
+    v1CodexRecord("thr-memories", {
       name: "memories-5d",
       directory: memoriesDir,
       pid: 60001,
@@ -298,7 +279,7 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
   );
   await writeJson(
     path.join(agentsDir, "codex-root.json"),
-    v0CodexRecord("thr-root", {
+    v1CodexRecord("thr-root", {
       name: "root-5d",
       directory: root,
       pid: 60001,
@@ -330,7 +311,7 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
 
   await writeJson(
     path.join(agentsDir, "codex-closer-pid.json"),
-    v0CodexRecord("thr-closer", {
+    v1CodexRecord("thr-closer", {
       name: "closer-pid",
       directory: memoriesDir,
       pid: 60002,

@@ -18,6 +18,7 @@ import type { ExtendedPluginContext } from "@ryansaxe/pair-server";
 import { findAgent } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import { createTempDir, startHub } from "../../../tests/helpers/hub.ts";
+import { connectMcpClient } from "../../../tests/helpers/mcp.ts";
 import {
   createToolHandlers,
   runPairMcpCli,
@@ -707,4 +708,86 @@ void test("create_artifact and create_collection enforce 40-char page title and 
       }),
     /at most 40 characters/i,
   );
+});
+
+void test("McpServer rejects unknown top-level keys with metadata hints and preserves strict JSON schemas", async (t) => {
+  const mcp = await connectMcpClient(t, {
+    hubOptions: { prefix: "pair-mcp-strict-keys-" },
+    clientName: "strict-keys-client",
+  });
+
+  const listed = await mcp.client.listTools();
+  const byName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+  for (const name of [
+    "create_artifact",
+    "update_artifact",
+    "create_collection",
+    "update_collection",
+    "set_status",
+    "get_component_reference",
+  ]) {
+    const tool = byName.get(name);
+    assert.ok(tool, `Expected tool ${name} in tools/list`);
+    assert.equal(tool.inputSchema.additionalProperties, false);
+    assert.ok(
+      Object.keys(tool.inputSchema.properties ?? {}).length > 0,
+      `Expected non-empty properties schema for ${name}`,
+    );
+  }
+
+  const readErrorText = (
+    res: Awaited<ReturnType<typeof mcp.client.callTool>>,
+  ): string => {
+    assert.equal(res.isError, true, "Expected MCP tool error result");
+    const blocks = z
+      .array(z.object({ type: z.string(), text: z.string().optional() }))
+      .parse(res.content);
+    return blocks.map((b) => b.text ?? "").join("\n");
+  };
+
+  const createBad = await mcp.client.callTool({
+    name: "create_collection",
+    arguments: {
+      id: "strict-col",
+      title: "Strict Collection",
+      proposals: [{ id: "p1" }],
+      agreed: { items: [] },
+      phase: "iterate",
+    },
+  });
+  const createErr = readErrorText(createBad);
+  assert.match(createErr, /proposals/);
+  assert.match(createErr, /agreed/);
+  assert.match(createErr, /phase/);
+  assert.match(createErr, /metadata/i);
+  assert.equal(mcp.hub.store.getCollection("strict-col"), null);
+
+  await mcp.callToolJson("create_collection", {
+    id: "strict-col",
+    title: "Strict Collection",
+    metadata: { phase: "iterate" },
+  });
+
+  const updateBad = await mcp.client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "strict-col",
+      proposals: [{ id: "p2" }],
+      phase: "review",
+    },
+  });
+  const updateErr = readErrorText(updateBad);
+  assert.match(updateErr, /proposals/);
+  assert.match(updateErr, /phase/);
+  assert.match(updateErr, /metadata/i);
+
+  const artifactBad = await mcp.client.callTool({
+    name: "create_artifact",
+    arguments: {
+      title: "Strict Artifact",
+      content: "<p>ok</p>",
+      unknownExtraKey: true,
+    },
+  });
+  assert.match(readErrorText(artifactBad), /unknownExtraKey/);
 });

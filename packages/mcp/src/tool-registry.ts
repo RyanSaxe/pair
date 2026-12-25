@@ -12,9 +12,11 @@ import {
   AttachUrlToolInputSchema,
   AttachUrlToolShape,
   CreateArtifactToolInputSchema,
+  CreateArtifactToolObjectSchema,
   CreateArtifactToolShape,
   CreateCollectionToolInputSchema,
   CreateCollectionToolShape,
+  GetComponentReferenceToolInputSchema,
   GetComponentReferenceToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
@@ -33,8 +35,10 @@ import {
   SearchAllToolInputSchema,
   SearchAllToolShape,
   SetStatusToolInputSchema,
+  SetStatusToolObjectSchema,
   SetStatusToolShape,
   UpdateArtifactToolInputSchema,
+  UpdateArtifactToolObjectSchema,
   UpdateArtifactToolShape,
   UpdateCollectionToolInputSchema,
   UpdateCollectionToolShape,
@@ -112,6 +116,7 @@ export interface ToolSpecBase {
   readonly title: string;
   readonly description: string;
   readonly shape: z.ZodRawShape;
+  readonly inputSchema: z.AnyZodObject;
 }
 
 export interface RegisteredHandlerToolSpec extends ToolSpecBase {
@@ -126,6 +131,7 @@ function defineHandlerTool<TInput, TOutput, TResult>(spec: {
   readonly title: string;
   readonly description: string;
   readonly shape: z.ZodRawShape;
+  readonly inputSchema: z.AnyZodObject;
   readonly schema: z.ZodType<TOutput, z.ZodTypeDef, TInput>;
   readonly optionalInput?: boolean;
   readonly run: (
@@ -139,6 +145,7 @@ function defineHandlerTool<TInput, TOutput, TResult>(spec: {
     title: spec.title,
     description: spec.description,
     shape: spec.shape,
+    inputSchema: spec.inputSchema,
     invoke: async (handlers, rawArgs): Promise<CallToolResult> => {
       const parsed =
         spec.optionalInput && rawArgs === undefined
@@ -156,6 +163,7 @@ export const GET_COMPONENT_REFERENCE_SPEC: ToolSpecBase = {
   description:
     'Read exact props, examples, and craft rules for the built-in "@/ui" components and hooks. Call before writing TSX for create_artifact, update_artifact, or a collection page. Pass component (for example: "Diagram" or "Decision", in any case) for one entry, or omit it for the component list and the full reference, including theme tokens and Tailwind utilities.',
   shape: GetComponentReferenceToolShape,
+  inputSchema: GetComponentReferenceToolInputSchema,
 };
 
 export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
@@ -165,6 +173,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Call get_component_reference (or read pair://references/components.md) for exact props and examples before writing TSX.',
     shape: CreateArtifactToolShape,
+    inputSchema: CreateArtifactToolObjectSchema,
     schema: CreateArtifactToolInputSchema,
     run: (h, input) => h.create_artifact(input),
   }),
@@ -174,6 +183,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Read an existing artifact's metadata, stored HTML or TSX source, and optional revision JSON data (defaults to latest revision). Call before update_artifact to preserve existing code and imports.",
     shape: ReadArtifactToolShape,
+    inputSchema: ReadArtifactToolInputSchema,
     schema: ReadArtifactToolInputSchema,
     run: (h, input) => h.read_artifact(input),
   }),
@@ -183,6 +193,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       'Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
     shape: UpdateArtifactToolShape,
+    inputSchema: UpdateArtifactToolObjectSchema,
     schema: UpdateArtifactToolInputSchema,
     run: (h, input) => h.update_artifact(input),
   }),
@@ -192,6 +203,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId).",
     shape: CreateCollectionToolShape,
+    inputSchema: CreateCollectionToolInputSchema,
     schema: CreateCollectionToolInputSchema,
     run: (h, input) => h.create_collection(input),
   }),
@@ -201,6 +213,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Update a collection's title, round, pages, metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.",
     shape: UpdateCollectionToolShape,
+    inputSchema: UpdateCollectionToolInputSchema,
     schema: UpdateCollectionToolInputSchema,
     run: (h, input) => h.update_collection(input),
   }),
@@ -210,6 +223,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Register a local loopback server URL behind the pair reverse proxy with overlay injection.",
     shape: AttachUrlToolShape,
+    inputSchema: AttachUrlToolInputSchema,
     schema: AttachUrlToolInputSchema,
     run: (h, input) => h.attach_url(input),
   }),
@@ -219,6 +233,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "List artifacts grouped by derived live, offline, and archived liveness.",
     shape: ListArtifactsToolShape,
+    inputSchema: ListArtifactsToolInputSchema,
     schema: ListArtifactsToolInputSchema,
     optionalInput: true,
     run: (h, input) => h.list_artifacts(input),
@@ -229,6 +244,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Read pending feedback batches for a target, including local disk paths for general file attachments and native MCP image blocks for images.",
     shape: ReadFeedbackToolShape,
+    inputSchema: ReadFeedbackToolInputSchema,
     schema: ReadFeedbackToolInputSchema,
     run: (h, input) => h.read_feedback(input),
     rawResult: (result) => ({ content: [...result.content] }),
@@ -239,6 +255,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Record an updated, answered, or acknowledged outcome on a feedback batch. Outcome updated requires a newer revision created after the batch.",
     shape: ReplyFeedbackToolShape,
+    inputSchema: ReplyFeedbackToolInputSchema,
     schema: ReplyFeedbackToolInputSchema,
     run: (h, input) => h.reply_feedback(input),
   }),
@@ -248,6 +265,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Read one thread or all inline review threads for a target artifact or collection.",
     shape: ReadThreadToolShape,
+    inputSchema: ReadThreadToolInputSchema,
     schema: ReadThreadToolInputSchema,
     run: (h, input) => h.read_thread(input),
   }),
@@ -257,6 +275,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Post an agent reply on a review thread with ack, plain text, or arbitrary HTML or TSX.",
     shape: ReplyThreadToolShape,
+    inputSchema: ReplyThreadToolInputSchema,
     schema: ReplyThreadToolInputSchema,
     run: (h, input) => h.reply_thread(input),
   }),
@@ -266,6 +285,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Open an agent-started question thread with optional quick-pick options, external context, or a targetId. Wakes this agent on each reviewer reply and continues via read_thread and reply_thread.",
     shape: AskUserToolShape,
+    inputSchema: AskUserToolInputSchema,
     schema: AskUserToolInputSchema,
     run: (h, input) => h.ask_user(input),
   }),
@@ -275,6 +295,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass threadId to update a thread's own run directly, or pass runId to track parallel runs.",
     shape: SetStatusToolShape,
+    inputSchema: SetStatusToolObjectSchema,
     schema: SetStatusToolInputSchema,
     run: (h, input) => h.set_status(input),
   }),
@@ -284,6 +305,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "Search across indexed pair artifacts and collections with optional namespace and excluded filtering.",
     shape: SearchAllToolShape,
+    inputSchema: SearchAllToolInputSchema,
     schema: SearchAllToolInputSchema,
     optionalInput: true,
     run: (h, input) => h.search_all(input),
@@ -294,6 +316,7 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     description:
       "List collections with their round, liveness, and collectionId.",
     shape: ListCollectionsToolShape,
+    inputSchema: ListCollectionsToolInputSchema,
     schema: ListCollectionsToolInputSchema,
     optionalInput: true,
     run: (h, input) => h.list_collections(input),

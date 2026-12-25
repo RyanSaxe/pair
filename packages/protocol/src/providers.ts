@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { OverlayConfig, SnapshotSummary } from "./compat/types.ts";
+import type { OverlayConfig, SnapshotSummary } from "./overlay-types.ts";
 import type {
   AgentLease,
   ArtifactKind,
@@ -10,14 +10,7 @@ import type {
 } from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
-export const NotificationCategorySchema = z.enum([
-  "reply",
-  "feedback",
-  "round",
-  "proposal",
-  "progress",
-  "status",
-]);
+export const NotificationCategorySchema = z.string().min(1);
 export type NotificationCategory = z.infer<typeof NotificationCategorySchema>;
 
 export const NotificationItemSchema = z.object({

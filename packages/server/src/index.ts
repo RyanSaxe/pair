@@ -31,7 +31,6 @@ export type {
 export {
   AddRevisionInputSchema,
   AddThreadMessageInputSchema,
-  AgreeThreadInputSchema,
   CreateArtifactInputSchema,
   CreateCollectionInputSchema,
   CreateFeedbackInputSchema,
@@ -46,7 +45,6 @@ export {
 export type {
   AddRevisionInput,
   AddThreadMessageInput,
-  AgreeThreadInput,
   CreateArtifactInput,
   CreateCollectionInput,
   CreateFeedbackInput,

@@ -476,13 +476,13 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
     thread: replied,
   });
 
-  const agreed = env.server.store.agreeThread("t-here", createdThread.id, {});
-  assert.equal(agreed?.state, "resolved");
-  assert.equal(agreed?.messages.length, 3);
-  assert.equal(
-    agreed?.messages.some((m) => m.agreed === true),
-    true,
+  const resolved = env.server.store.updateThreadState(
+    "t-here",
+    createdThread.id,
+    "resolved",
   );
+  assert.equal(resolved?.state, "resolved");
+  assert.equal(resolved?.messages.length, 3);
 
   const notifListSchema = z.object({
     items: z.array(NotificationItemSchema),

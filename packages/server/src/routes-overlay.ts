@@ -10,7 +10,6 @@ import {
   ReactionSchema,
   type Attachment as ProtocolAttachment,
   applyPinOffsetToAnchor,
-  buildAgreedExtraPatch,
   buildSubmissionThreadExtras,
   buildThreadReviewPatch,
   deriveReopenThreadState,
@@ -108,7 +107,6 @@ const UpdateOverlayThreadBodySchema = z.object({
   toggleReaction: z
     .object({ messageId: z.string().min(1), emoji: ReactionSchema })
     .optional(),
-  agreedMessageId: z.string().nullable().optional(),
   pinOffset: PinOffsetSchema.optional(),
 });
 
@@ -437,17 +435,6 @@ function applyThreadStatePatch(options: {
   const { ctx, targetId, threadId, input } = options;
   const current = ctx.store.getThread(targetId, threadId);
   if (!current) return false;
-  if (typeof input.agreedMessageId === "string") {
-    ctx.store.agreeThread(targetId, threadId, {
-      messageId: input.agreedMessageId,
-    });
-    markThreadNotificationsRead(ctx, targetId, threadId);
-    return true;
-  }
-  if (input.agreedMessageId === null) {
-    ctx.store.unagreeThread(targetId, threadId);
-    return true;
-  }
   if (input.resolved !== undefined) {
     ctx.store.updateThreadState(
       targetId,
@@ -492,7 +479,6 @@ function hasThreadPatchMutation(input: UpdateOverlayThreadInput): boolean {
     input.resolved !== undefined ||
     input.unread !== undefined ||
     input.toggleReaction !== undefined ||
-    input.agreedMessageId !== undefined ||
     input.pinOffset !== undefined
   );
 }
@@ -532,7 +518,6 @@ function persistUpdatedThreadSidecar(options: {
   const reviewPatch = buildThreadReviewPatch({
     prev: prevExtra,
     resolved: input.resolved,
-    agreedMessageId: input.agreedMessageId,
     toggleReaction: Boolean(input.toggleReaction),
     includeInReview: input.includeInReview,
     nowIso: new Date().toISOString(),
@@ -547,7 +532,6 @@ function persistUpdatedThreadSidecar(options: {
         ...prevExtra,
         ...reviewPatch,
         ...(nextAnchor ? { anchor: nextAnchor } : {}),
-        ...buildAgreedExtraPatch(input.agreedMessageId),
       },
     },
   });

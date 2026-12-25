@@ -181,7 +181,6 @@ function applyThreadTimestamps(
   if (lastSentAt) result.lastSentAt = lastSentAt;
   if (extra?.resolvedAt) result.resolvedAt = extra.resolvedAt;
   if (extra?.acknowledgedAt) result.acknowledgedAt = extra.acknowledgedAt;
-  if (extra?.agreedAt) result.agreedAt = extra.agreedAt;
 }
 
 function applyThreadMarkerIds(
@@ -190,10 +189,7 @@ function applyThreadMarkerIds(
   extra: ThreadExtra | undefined,
 ): OverlayThread {
   const ackMsgId = resolveAckMessageId(thread, extra);
-  const agreedId =
-    extra?.agreedMessageId ?? thread.messages.findLast((m) => m.agreed)?.id;
   if (ackMsgId) result.acknowledgedMessageId = ackMsgId;
-  if (agreedId) result.agreedMessageId = agreedId;
   return result;
 }
 

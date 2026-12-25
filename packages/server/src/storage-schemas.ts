@@ -112,7 +112,6 @@ export const CreateThreadInputSchema = z.object({
   html: z.string().optional(),
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
-  agreed: z.boolean().optional(),
   selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
 });
@@ -125,18 +124,11 @@ export const AddThreadMessageInputSchema = z.object({
   html: z.string().optional(),
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
-  agreed: z.boolean().optional(),
   selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   state: ThreadStateSchema.optional(),
 });
 export type AddThreadMessageInput = z.input<typeof AddThreadMessageInputSchema>;
-
-export const AgreeThreadInputSchema = z.object({
-  messageId: z.string().min(1).optional(),
-  text: z.string().optional(),
-});
-export type AgreeThreadInput = z.input<typeof AgreeThreadInputSchema>;
 
 export const CreateFeedbackInputSchema = z
   .object({
@@ -258,7 +250,6 @@ export function buildThreadMessage(
     ...(input.html === undefined ? {} : { html: input.html }),
     ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
     ...(input.ack === undefined ? {} : { ack: input.ack }),
-    ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
     ...(input.selectedOptionId === undefined
       ? {}
       : { selectedOptionId: input.selectedOptionId }),

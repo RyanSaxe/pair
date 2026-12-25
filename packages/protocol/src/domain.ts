@@ -100,7 +100,6 @@ export const ThreadMessageSchema = z.object({
     .array(ReactionSchema)
     .refine((values) => new Set(values).size === values.length)
     .optional(),
-  agreed: z.boolean().optional(),
   selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   createdAt: z.string().datetime(),

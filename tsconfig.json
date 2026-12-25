@@ -4,16 +4,14 @@
     "paths": {
       "@ryansaxe/pair-protocol": ["./packages/protocol/src/index.ts"],
       "@ryansaxe/pair-protocol/overlay-types": [
-        "./packages/protocol/src/compat/types.ts"
+        "./packages/protocol/src/overlay-types.ts"
       ],
       "@ryansaxe/pair-protocol/page-theme": [
-        "./packages/protocol/src/compat/theme.ts"
+        "./packages/protocol/src/page-theme.ts"
       ],
-      "@ryansaxe/pair-protocol/format": [
-        "./packages/protocol/src/compat/format.ts"
-      ],
+      "@ryansaxe/pair-protocol/format": ["./packages/protocol/src/format.ts"],
       "@ryansaxe/pair-protocol/user-theme": [
-        "./packages/protocol/src/compat/user-theme.ts"
+        "./packages/protocol/src/user-theme.ts"
       ],
       "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
       "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],

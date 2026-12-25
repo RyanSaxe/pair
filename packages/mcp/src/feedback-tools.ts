@@ -1,0 +1,360 @@
+import type { FeedbackBatch } from "@ryansaxe/pair-protocol";
+import {
+  buildThreadSearchDocument,
+  formatThreadRunId,
+  readTargetLiveStatus,
+  shouldIndexThread,
+  updateTargetStatus,
+  validateHtmlContent,
+} from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
+import type { z } from "zod";
+import { findCollectionForArtifact } from "./collection-tools.ts";
+import {
+  assertUpdatedRevisionAfterBatch,
+  buildImageContentBlocks,
+  buildReadFeedbackNextHint,
+  collectBatchAttachments,
+  runPluginAfterTool,
+  saveAgentReplyNotification,
+} from "./tool-helpers.ts";
+import type { LeaseSessionManager } from "./tool-helpers.ts";
+import { withToolLifecycle } from "./tool-registry.ts";
+import {
+  ReadFeedbackToolInputSchema,
+  ReadThreadToolInputSchema,
+  ReplyFeedbackToolInputSchema,
+  ReplyThreadToolInputSchema,
+  SetStatusToolInputSchema,
+} from "./tool-schemas.ts";
+import type {
+  CreateToolHandlersOptions,
+  McpContentBlock,
+  PairToolHandlers,
+  ResolvedAttachmentInfo,
+  SetStatusResult,
+} from "./tool-schemas.ts";
+
+function isBatchPending(batch: FeedbackBatch): boolean {
+  return batch.repliedAt === undefined && batch.outcome === undefined;
+}
+
+export function buildReadFeedbackHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["read_feedback"] {
+  const { hub } = options;
+  return withToolLifecycle({
+    hub,
+    leases,
+    schema: ReadFeedbackToolInputSchema,
+    run: async (input) => {
+      const allBatches = hub.store.listFeedback(input.targetId);
+      const pendingCount = allBatches.filter(isBatchPending).length;
+      const owningCollectionId =
+        allBatches.length === 0
+          ? (findCollectionForArtifact({ hub, artifactId: input.targetId })
+              ?.collection.id ?? null)
+          : null;
+      const selected = input.includeReplied
+        ? allBatches
+        : allBatches.filter(isBatchPending);
+      const deduped = new Map<string, ResolvedAttachmentInfo>();
+      const resolvedBatches = selected.map((batch) =>
+        collectBatchAttachments(hub.store.stateDir, batch, deduped),
+      );
+      const attachments = [...deduped.values()];
+      const imageBlocks = buildImageContentBlocks(attachments);
+      if (pendingCount > 0) {
+        updateTargetStatus(hub, input.targetId, {
+          text: "Read feedback",
+          state: "running",
+          runId: "main",
+        });
+      }
+      const guidance = await runPluginAfterTool({
+        hub,
+        tool: "read_feedback",
+        targetId: input.targetId,
+        input: { ...input },
+        result: {
+          targetId: input.targetId,
+          pendingCount,
+          batches: resolvedBatches,
+        },
+      });
+      const next = buildReadFeedbackNextHint({
+        pendingCount,
+        guidance,
+        targetId: input.targetId,
+        owningCollectionId,
+      });
+      const textPayload = {
+        targetId: input.targetId,
+        pendingCount,
+        batches: resolvedBatches,
+        attachments,
+        ...(next ? { next } : {}),
+        ...(guidance ? { guidance } : {}),
+      };
+      const content: McpContentBlock[] = [
+        { type: "text", text: JSON.stringify(textPayload, null, 2) },
+        ...imageBlocks,
+      ];
+      return {
+        targetId: input.targetId,
+        pendingCount,
+        batches: resolvedBatches,
+        attachments,
+        imageBlocks,
+        content,
+        ...(guidance ? { guidance } : {}),
+      };
+    },
+  });
+}
+
+export function buildReplyFeedbackHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["reply_feedback"] {
+  const { hub } = options;
+  return withToolLifecycle({
+    hub,
+    leases,
+    schema: ReplyFeedbackToolInputSchema,
+    afterTool: {
+      tool: "reply_feedback",
+      targetId: (input) => input.targetId,
+    },
+    run: async (input) => {
+      const existing = hub.store.getFeedback(input.targetId, input.batchId);
+      if (!existing) {
+        throw new Error(
+          `Feedback batch "${input.batchId}" not found for target "${input.targetId}".`,
+        );
+      }
+      if (input.outcome === "updated") {
+        assertUpdatedRevisionAfterBatch(hub, input.targetId, existing);
+      }
+      const updated = hub.store.replyFeedback(input.targetId, input.batchId, {
+        outcome: input.outcome,
+        text: input.text,
+        summary: input.summary,
+      });
+      if (!updated) {
+        throw new Error(
+          `Feedback batch "${input.batchId}" not found for target "${input.targetId}".`,
+        );
+      }
+      const claim = leases.claimTarget(input.targetId);
+      const replySummary = input.summary ?? input.text;
+      updateTargetStatus(hub, input.targetId, {
+        text: "Replied to feedback",
+        state: "done",
+        runId: "main",
+      });
+      hub.sse.broadcast("feedback:created", {
+        targetId: input.targetId,
+        feedback: updated,
+      });
+      saveAgentReplyNotification({
+        hub,
+        targetId: input.targetId,
+        title: "Feedback replied",
+        summary: replySummary ?? `Outcome: ${input.outcome}`,
+        fragment: updated.id,
+      });
+      return {
+        feedback: updated,
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(replySummary === undefined ? {} : { summary: replySummary }),
+        ...(claim.takenOverFrom ? { takenOverFrom: claim.takenOverFrom } : {}),
+      };
+    },
+  });
+}
+
+function advanceRunningThreadReadMilestone(
+  hub: PairServerHandle,
+  targetId: string,
+  threadId: string,
+): void {
+  const runId = formatThreadRunId(threadId);
+  const existing = readTargetLiveStatus(hub.store, targetId).runs[runId];
+  if (!existing || existing.state !== "running") return;
+  if (existing.steps.at(-1)?.text !== "Sent to agent") return;
+  updateTargetStatus(hub, targetId, {
+    text: "Reading thread",
+    state: "running",
+    runId,
+    threadId,
+  });
+}
+
+export function buildReadThreadHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["read_thread"] {
+  const { hub } = options;
+  return withToolLifecycle({
+    hub,
+    leases,
+    schema: ReadThreadToolInputSchema,
+    afterTool: {
+      tool: "read_thread",
+      targetId: (input) => input.targetId,
+    },
+    run: async (input) => {
+      if (input.threadId) {
+        const thread = hub.store.getThread(input.targetId, input.threadId);
+        if (!thread) {
+          throw new Error(
+            `Thread "${input.threadId}" not found for target "${input.targetId}".`,
+          );
+        }
+        advanceRunningThreadReadMilestone(hub, input.targetId, input.threadId);
+        return { targetId: input.targetId, thread, threads: [thread] };
+      }
+      return {
+        targetId: input.targetId,
+        threads: hub.store.listThreads(input.targetId),
+      };
+    },
+  });
+}
+
+function recordThreadReplyStatus(options: {
+  readonly hub: PairServerHandle;
+  readonly input: z.output<typeof ReplyThreadToolInputSchema>;
+  readonly updated: ReturnType<PairServerHandle["store"]["addThreadMessage"]>;
+}): void {
+  const { hub, input, updated } = options;
+  if (!updated) return;
+  if (input.text || input.html || input.tsx) {
+    updateTargetStatus(hub, input.targetId, {
+      text: "Replied to thread",
+      state: "done",
+      runId: formatThreadRunId(input.threadId),
+      threadId: input.threadId,
+    });
+    saveAgentReplyNotification({
+      hub,
+      targetId: input.targetId,
+      title: "Agent replied",
+      summary: input.text ?? "Agent responded on thread",
+      thread: updated,
+    });
+    return;
+  }
+  if (input.ack) {
+    updateTargetStatus(hub, input.targetId, {
+      text: "Acknowledged",
+      state: "done",
+      runId: formatThreadRunId(input.threadId),
+      threadId: input.threadId,
+    });
+  }
+}
+
+async function validateThreadReplyBody(
+  hub: PairServerHandle,
+  input: z.output<typeof ReplyThreadToolInputSchema>,
+): Promise<void> {
+  if (!input.ack && !input.text && !input.html && !input.tsx) {
+    throw new Error(
+      "reply_thread requires at least one of ack: true, text, html, or tsx.",
+    );
+  }
+  if (input.tsx !== undefined) {
+    await hub.tsxCompiler.compile(input.tsx, undefined, { kind: "reply" });
+  }
+  if (input.html !== undefined) validateHtmlContent(input.html);
+}
+
+export function buildReplyThreadHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["reply_thread"] {
+  const { hub } = options;
+  return withToolLifecycle({
+    hub,
+    leases,
+    schema: ReplyThreadToolInputSchema,
+    afterTool: {
+      tool: "reply_thread",
+      targetId: (input) => input.targetId,
+    },
+    run: async (input) => {
+      await validateThreadReplyBody(hub, input);
+      const updated = hub.store.addThreadMessage(
+        input.targetId,
+        input.threadId,
+        {
+          author: "agent",
+          ack: input.ack,
+          text: input.text,
+          html: input.html,
+          tsx: input.tsx,
+          state: input.state,
+        },
+      );
+      if (!updated) {
+        throw new Error(
+          `Thread "${input.threadId}" not found for target "${input.targetId}".`,
+        );
+      }
+      const claim = leases.claimTarget(input.targetId);
+      const message = updated.messages[updated.messages.length - 1];
+      if (!message) {
+        throw new Error(`Thread "${input.threadId}" has no messages.`);
+      }
+      if (shouldIndexThread(updated)) {
+        hub.indexDb.upsertDocument(
+          buildThreadSearchDocument(hub.store, updated),
+        );
+      }
+      recordThreadReplyStatus({ hub, input, updated });
+      hub.sse.broadcast("thread:updated", {
+        targetId: input.targetId,
+        thread: updated,
+      });
+      return {
+        targetId: input.targetId,
+        thread: updated,
+        message,
+        ...(claim.takenOverFrom ? { takenOverFrom: claim.takenOverFrom } : {}),
+      };
+    },
+  });
+}
+
+export function buildSetStatusHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["set_status"] {
+  const { hub } = options;
+  return withToolLifecycle({
+    hub,
+    leases,
+    schema: SetStatusToolInputSchema,
+    run: async (input): Promise<SetStatusResult> => {
+      leases.claimTarget(input.targetId, { onlyIfDeadOrUnowned: true });
+      const result = updateTargetStatus(hub, input.targetId, {
+        text: input.text,
+        runId: input.runId,
+        label: input.label,
+        state: input.state,
+        threadId: input.threadId,
+        guardUnansweredThread: true,
+      });
+      return {
+        ok: true,
+        targetId: input.targetId,
+        ...(result.status ? { status: result.status } : {}),
+        runs: result.runs,
+        ...(result.warning ? { warning: result.warning } : {}),
+      };
+    },
+  });
+}

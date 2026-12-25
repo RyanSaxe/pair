@@ -276,7 +276,7 @@ void test("codexAdapter wakes an idle Codex thread via thread/queue/add + thread
   ]);
 });
 
-void test("v0 Copilot agent parses port/sdk cleanly and copilotAdapter wakes via SDK child process with immediate-to-enqueue fallback", async (t) => {
+void test("Copilot agent parses port/sdk cleanly and copilotAdapter wakes via SDK child process with immediate-to-enqueue fallback", async (t) => {
   const root = createTempDir(t, "pw-cop-");
   const stateDir = path.join(root, "state");
   const agentsDir = path.join(stateDir, "agents");
@@ -321,7 +321,7 @@ export class CopilotClient {
 
   await fs.mkdir(agentsDir, { recursive: true });
   await fs.writeFile(
-    path.join(agentsDir, "copilot-v0.json"),
+    path.join(agentsDir, "copilot-v1.json"),
     `${JSON.stringify(
       {
         id: "copilot:cop-sess-42",
@@ -330,8 +330,9 @@ export class CopilotClient {
         directory: root,
         branch: null,
         pid: process.pid,
-        target: {
-          harness: "copilot",
+        identity: {
+          cli: "copilot",
+          id: "cop-sess-42",
           sessionId: "cop-sess-42",
           port: 43210,
           sdk: fakeSdkPath,
