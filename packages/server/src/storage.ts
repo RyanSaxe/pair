@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import path from "node:path";
-import { deriveLiveness } from "@ryansaxe/pair-protocol";
+import { ArtifactSchema, deriveLiveness } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   Attachment,
@@ -7,55 +9,30 @@ import type {
   FeedbackBatch,
   LivenessState,
   NotificationItem,
+  Revision,
   SearchDocument,
   Thread,
   ThreadState,
 } from "@ryansaxe/pair-protocol";
-import { readStoredRevisionInputs } from "./revision-inputs.ts";
 import {
-  addArtifactRevision,
-  createArtifactRecord,
-  getArtifactRecord,
-  listArtifactRecords,
-  readArtifactRevision,
-  readArtifactRevisionTitle,
-  replaceLatestArtifactRevision,
-  updateArtifactRecord,
-} from "./storage-artifacts.ts";
+  assertSafeId,
+  listDirNames,
+  readJsonIfExists,
+  readTextIfExists,
+  writeFileAtomic,
+  writeJsonAtomic,
+} from "./fs-utils.ts";
+import { StoreRecordOps } from "./storage-records.ts";
 import {
-  createCollectionRecord,
-  getCollectionContentUpdatedAtRecord,
-  getCollectionRecord,
-  listCollectionIdsWithPluginStateRecord,
-  listCollectionRecords,
-  readCollectionPluginStateRecord,
-  updateCollectionRecord,
-  writeCollectionPluginStateRecord,
-} from "./storage-collections.ts";
-import {
-  addThreadMessageRecord,
-  createFeedbackRecord,
-  createThreadRecord,
-  deleteThreadRecord,
-  getAttachmentRecord,
-  getFeedbackRecord,
-  getFeedbackReplyMetaRecord,
-  getThreadRecord,
-  listAllThreadRecords,
-  listAttachmentRecords,
-  listFeedbackRecords,
-  listNotificationRecords,
-  listThreadRecords,
-  markNotificationReadRecord,
-  replyFeedbackRecord,
-  saveAttachmentRecord,
-  saveNotificationRecord,
-  toggleThreadReactionRecord,
-  updateThreadStateRecord,
-} from "./storage-records.ts";
-import {
+  AddRevisionInputSchema,
+  CreateArtifactInputSchema,
   LeaseHeartbeatInputSchema,
+  RevisionMetaSidecarSchema,
+  UpdateArtifactInputSchema,
   buildLeaseFromHeartbeat,
+  buildReplacedRevisionEntry,
+  findLatestRevisionIndex,
+  isLeaseOnlyArtifactPatch,
 } from "./storage-schemas.ts";
 import type {
   AddRevisionInput,
@@ -78,7 +55,7 @@ import {
   buildPlainCollectionPageMap,
   collectPluginPageArtifactIds,
   collectStoreSearchDocuments,
-} from "./search-docs.ts";
+} from "./thread-meta.ts";
 
 export { extractIndexableText } from "./text-extract.ts";
 export {
@@ -109,76 +86,292 @@ export type {
   UpdateCollectionInput,
 } from "./storage-schemas.ts";
 
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
 export class PairStore {
   readonly stateDir: string;
+  private readonly records: StoreRecordOps;
 
   constructor(stateDir: string) {
     this.stateDir = path.resolve(stateDir);
+    this.records = new StoreRecordOps(this.stateDir);
+  }
+
+  private artifactDir(id: string): string {
+    return path.join(
+      this.stateDir,
+      "artifacts",
+      assertSafeId(id, "artifactId"),
+    );
+  }
+
+  private artifactMetaPath(id: string): string {
+    return path.join(this.artifactDir(id), "meta.json");
+  }
+
+  private revisionMetaPath(artifactId: string, revNum: number): string {
+    return path.join(
+      this.artifactDir(artifactId),
+      "revisions",
+      `${revNum}.meta.json`,
+    );
+  }
+
+  private writeRevisionFiles(options: {
+    readonly artifactId: string;
+    readonly revNum: number;
+    readonly title: string;
+    readonly content: string;
+    readonly data?: unknown;
+  }): { contentPath: string; dataPath?: string } {
+    const dir = this.artifactDir(options.artifactId);
+    const revRelContent = path.join("revisions", `${options.revNum}.content`);
+    writeFileAtomic(path.join(dir, revRelContent), options.content);
+    writeJsonAtomic(this.revisionMetaPath(options.artifactId, options.revNum), {
+      title: options.title,
+    });
+    if (options.data === undefined) return { contentPath: revRelContent };
+    const revRelData = path.join("revisions", `${options.revNum}.data.json`);
+    writeJsonAtomic(path.join(dir, revRelData), options.data);
+    return { contentPath: revRelContent, dataPath: revRelData };
   }
 
   createArtifact(rawInput: CreateArtifactInput): Artifact {
-    return createArtifactRecord(this.stateDir, rawInput);
+    const input = CreateArtifactInputSchema.parse(rawInput);
+    const id = assertSafeId(
+      input.id ?? `art-${randomUUID().slice(0, 12)}`,
+      "artifactId",
+    );
+    const timestamp = nowIso();
+    const files = this.writeRevisionFiles({
+      artifactId: id,
+      revNum: 1,
+      title: input.title,
+      content: input.content,
+      data: input.data,
+    });
+    const artifact = ArtifactSchema.parse({
+      id,
+      title: input.title,
+      kind: input.kind,
+      providerId: input.providerId,
+      ...(input.namespace ? { namespace: input.namespace } : {}),
+      ...(input.upstreamUrl ? { upstreamUrl: input.upstreamUrl } : {}),
+      archived: input.archived,
+      lease: input.lease,
+      currentRevision: 1,
+      revisions: [
+        {
+          number: 1,
+          kind: input.kind,
+          ...(input.summary ? { summary: input.summary } : {}),
+          ...(input.round === undefined ? {} : { round: input.round }),
+          contentPath: files.contentPath,
+          ...(files.dataPath ? { dataPath: files.dataPath } : {}),
+          createdAt: timestamp,
+        },
+      ],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    writeJsonAtomic(this.artifactMetaPath(id), artifact);
+    return artifact;
   }
 
   getArtifact(id: string): Artifact | null {
-    return getArtifactRecord(this.stateDir, id);
+    const raw = readJsonIfExists(this.artifactMetaPath(id));
+    return raw === null ? null : ArtifactSchema.parse(raw);
   }
 
   listArtifacts(): Artifact[] {
-    return listArtifactRecords(this.stateDir);
+    const root = path.join(this.stateDir, "artifacts");
+    const items: Artifact[] = [];
+    for (const id of listDirNames(root)) {
+      const raw = readJsonIfExists(path.join(root, id, "meta.json"));
+      if (raw !== null) items.push(ArtifactSchema.parse(raw));
+    }
+    return items.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   addRevision(id: string, rawInput: AddRevisionInput): Artifact | null {
-    return addArtifactRevision(this.stateDir, id, rawInput);
+    const existing = this.getArtifact(id);
+    if (!existing) return null;
+    this.records.snapshotCurrentInputsForRevision(
+      existing.id,
+      existing.currentRevision,
+      this.listCollections(),
+    );
+    const input = AddRevisionInputSchema.parse(rawInput);
+    const nextNum = existing.currentRevision + 1;
+    const nextKind = input.kind ?? existing.kind;
+    const nextTitle = input.title ?? existing.title;
+    const timestamp = nowIso();
+    const files = this.writeRevisionFiles({
+      artifactId: existing.id,
+      revNum: nextNum,
+      title: nextTitle,
+      content: input.content,
+      data: input.data,
+    });
+    const nextRevision: Revision = {
+      number: nextNum,
+      kind: nextKind,
+      ...(input.summary ? { summary: input.summary } : {}),
+      ...(input.round === undefined ? {} : { round: input.round }),
+      contentPath: files.contentPath,
+      ...(files.dataPath ? { dataPath: files.dataPath } : {}),
+      createdAt: timestamp,
+    };
+    const updated = ArtifactSchema.parse({
+      ...existing,
+      kind: nextKind,
+      title: nextTitle,
+      upstreamUrl: input.upstreamUrl ?? existing.upstreamUrl,
+      currentRevision: nextNum,
+      revisions: [...existing.revisions, nextRevision],
+      updatedAt: timestamp,
+    });
+    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    return updated;
   }
 
   replaceLatestRevision(
     id: string,
     rawInput: AddRevisionInput,
   ): Artifact | null {
-    return replaceLatestArtifactRevision(this.stateDir, id, rawInput);
+    const existing = this.getArtifact(id);
+    if (!existing) return null;
+    const idx = findLatestRevisionIndex(existing);
+    const latestRev = existing.revisions[idx];
+    if (!latestRev) return null;
+    const input = AddRevisionInputSchema.parse(rawInput);
+    const nextKind = input.kind ?? existing.kind;
+    const nextTitle = input.title ?? existing.title;
+    const files = this.writeRevisionFiles({
+      artifactId: existing.id,
+      revNum: latestRev.number,
+      title: nextTitle,
+      content: input.content,
+      data: input.data,
+    });
+    if (latestRev.dataPath && !files.dataPath) {
+      rmSync(path.join(this.artifactDir(existing.id), latestRev.dataPath), {
+        force: true,
+      });
+    }
+    const replacedRev = buildReplacedRevisionEntry({
+      existing,
+      latestRev,
+      input,
+      files,
+    });
+    const updated = ArtifactSchema.parse({
+      ...existing,
+      kind: nextKind,
+      title: nextTitle,
+      upstreamUrl: input.upstreamUrl ?? existing.upstreamUrl,
+      revisions: existing.revisions.map((r, i) =>
+        i === idx ? replacedRev : r,
+      ),
+      updatedAt: nowIso(),
+    });
+    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    return updated;
   }
 
   readRevisionInputs(
     artifactId: string,
     revNum: number,
   ): Record<string, unknown> | null {
-    return readStoredRevisionInputs(this.stateDir, artifactId, revNum);
+    return this.records.readRevisionInputs(artifactId, revNum);
   }
 
   readRevisionTitle(artifact: Artifact, revNum: number): string {
-    return readArtifactRevisionTitle(this.stateDir, artifact, revNum);
+    const rawMeta = readJsonIfExists(
+      this.revisionMetaPath(artifact.id, revNum),
+    );
+    if (rawMeta !== null) {
+      const parsed = RevisionMetaSidecarSchema.safeParse(rawMeta);
+      if (parsed.success) return parsed.data.title;
+    }
+    return artifact.title;
   }
 
   readRevision(id: string, revisionNumber?: number): RevisionReadResult | null {
-    return readArtifactRevision(this.stateDir, id, revisionNumber);
+    const artifact = this.getArtifact(id);
+    if (!artifact) return null;
+    const targetNum = revisionNumber ?? artifact.currentRevision;
+    const revision = artifact.revisions.find((r) => r.number === targetNum);
+    if (!revision) return null;
+    const dir = this.artifactDir(artifact.id);
+    const content = readTextIfExists(path.join(dir, revision.contentPath));
+    if (content === null) return null;
+    const title = this.readRevisionTitle(artifact, revision.number);
+    if (!revision.dataPath) {
+      return {
+        artifact,
+        revision,
+        title,
+        content,
+        data: undefined,
+        hasData: false,
+      };
+    }
+    const rawData = readJsonIfExists(path.join(dir, revision.dataPath));
+    return {
+      artifact,
+      revision,
+      title,
+      content,
+      data: rawData,
+      hasData: rawData !== null,
+    };
   }
 
   updateArtifact(id: string, rawPatch: UpdateArtifactInput): Artifact | null {
-    return updateArtifactRecord(this.stateDir, id, rawPatch);
+    const existing = this.getArtifact(id);
+    if (!existing) return null;
+    const patch = UpdateArtifactInputSchema.parse(rawPatch);
+    const updated = ArtifactSchema.parse({
+      ...existing,
+      ...(patch.title === undefined ? {} : { title: patch.title }),
+      ...(patch.namespace === undefined ? {} : { namespace: patch.namespace }),
+      ...(patch.upstreamUrl === undefined
+        ? {}
+        : { upstreamUrl: patch.upstreamUrl }),
+      ...(patch.archived === undefined ? {} : { archived: patch.archived }),
+      ...(patch.lease === undefined ? {} : { lease: patch.lease }),
+      updatedAt: isLeaseOnlyArtifactPatch(patch)
+        ? existing.updatedAt
+        : nowIso(),
+    });
+    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    return updated;
   }
 
   createCollection(rawInput: CreateCollectionInput): Collection {
-    return createCollectionRecord(this.stateDir, rawInput);
+    return this.records.createCollection(rawInput);
   }
 
   getCollectionContentUpdatedAt(id: string): string | null {
-    return getCollectionContentUpdatedAtRecord(this.stateDir, id);
+    return this.records.getCollectionContentUpdatedAt(id);
   }
 
   getCollection(id: string): Collection | null {
-    return getCollectionRecord(this.stateDir, id);
+    return this.records.getCollection(id);
   }
 
   listCollections(): Collection[] {
-    return listCollectionRecords(this.stateDir);
+    return this.records.listCollections();
   }
 
   updateCollection(
     id: string,
     rawPatch: UpdateCollectionInput,
   ): Collection | null {
-    return updateCollectionRecord(this.stateDir, id, rawPatch);
+    return this.records.updateCollection(id, rawPatch);
   }
 
   readCollectionPluginState(collectionId: string, pluginId: string): unknown;
@@ -192,11 +385,7 @@ export class PairStore {
     pluginId: string,
     parse?: (raw: unknown) => T,
   ): unknown {
-    const raw = readCollectionPluginStateRecord(
-      this.stateDir,
-      collectionId,
-      pluginId,
-    );
+    const raw = this.records.readCollectionPluginState(collectionId, pluginId);
     if (raw === null) return null;
     return parse ? parse(raw) : raw;
   }
@@ -206,16 +395,15 @@ export class PairStore {
     pluginId: string,
     state: T,
   ): T {
-    return writeCollectionPluginStateRecord({
-      stateDir: this.stateDir,
+    return this.records.writeCollectionPluginState(
       collectionId,
       pluginId,
       state,
-    });
+    );
   }
 
   listCollectionIdsWithPluginState(pluginId: string): string[] {
-    return listCollectionIdsWithPluginStateRecord(this.stateDir, pluginId);
+    return this.records.listCollectionIdsWithPluginState(pluginId);
   }
 
   heartbeatLease(
@@ -224,35 +412,19 @@ export class PairStore {
   ): LeaseResult | null {
     const input = LeaseHeartbeatInputSchema.parse(rawInput);
     const lease = buildLeaseFromHeartbeat(input);
-    const artifact = this.getArtifact(targetId);
-    if (artifact) {
-      const updated = this.updateArtifact(targetId, { lease });
-      if (!updated) return null;
-      return {
-        targetId,
-        targetKind: "artifact",
-        lease,
-        liveness: deriveLiveness({
-          archived: updated.archived,
-          lease: updated.lease,
-        }),
-      };
-    }
-    const collection = this.getCollection(targetId);
-    if (collection) {
-      const updated = this.updateCollection(targetId, { lease });
-      if (!updated) return null;
-      return {
-        targetId,
-        targetKind: "collection",
-        lease,
-        liveness: deriveLiveness({
-          archived: updated.archived,
-          lease: updated.lease,
-        }),
-      };
-    }
-    return null;
+    const updatedArtifact = this.updateArtifact(targetId, { lease });
+    const updated =
+      updatedArtifact ?? this.updateCollection(targetId, { lease });
+    if (!updated) return null;
+    return {
+      targetId,
+      targetKind: updatedArtifact ? "artifact" : "collection",
+      lease,
+      liveness: deriveLiveness({
+        archived: updated.archived,
+        lease: updated.lease,
+      }),
+    };
   }
 
   getTargetLiveness(
@@ -270,19 +442,19 @@ export class PairStore {
   }
 
   listThreads(targetId: string): Thread[] {
-    return listThreadRecords(this.stateDir, targetId);
+    return this.records.listThreads(targetId);
   }
 
   listAllThreads(): Thread[] {
-    return listAllThreadRecords(this.stateDir);
+    return this.records.listAllThreads();
   }
 
   getThread(targetId: string, threadId: string): Thread | null {
-    return getThreadRecord(this.stateDir, targetId, threadId);
+    return this.records.getThread(targetId, threadId);
   }
 
   createThread(targetId: string, rawInput: CreateThreadInput): Thread {
-    return createThreadRecord(this.stateDir, targetId, rawInput);
+    return this.records.createThread(targetId, rawInput);
   }
 
   addThreadMessage(
@@ -290,12 +462,7 @@ export class PairStore {
     threadId: string,
     rawInput: AddThreadMessageInput,
   ): Thread | null {
-    return addThreadMessageRecord({
-      stateDir: this.stateDir,
-      targetId,
-      threadId,
-      rawInput,
-    });
+    return this.records.addThreadMessage(targetId, threadId, rawInput);
   }
 
   toggleReaction(
@@ -303,12 +470,7 @@ export class PairStore {
     threadId: string,
     input: { messageId: string; emoji: string },
   ): Thread | null {
-    return toggleThreadReactionRecord({
-      stateDir: this.stateDir,
-      targetId,
-      threadId,
-      input,
-    });
+    return this.records.toggleReaction(targetId, threadId, input);
   }
 
   updateThreadState(
@@ -316,31 +478,26 @@ export class PairStore {
     threadId: string,
     state: ThreadState,
   ): Thread | null {
-    return updateThreadStateRecord({
-      stateDir: this.stateDir,
-      targetId,
-      threadId,
-      state,
-    });
+    return this.records.updateThreadState(targetId, threadId, state);
   }
 
   deleteThread(targetId: string, threadId: string): boolean {
-    return deleteThreadRecord(this.stateDir, targetId, threadId);
+    return this.records.deleteThread(targetId, threadId);
   }
 
   listFeedback(targetId: string): FeedbackBatch[] {
-    return listFeedbackRecords(this.stateDir, targetId);
+    return this.records.listFeedback(targetId);
   }
 
   getFeedback(targetId: string, batchId: string): FeedbackBatch | null {
-    return getFeedbackRecord(this.stateDir, targetId, batchId);
+    return this.records.getFeedback(targetId, batchId);
   }
 
   createFeedback(
     targetId: string,
     rawInput: CreateFeedbackInput,
   ): FeedbackBatch {
-    return createFeedbackRecord(this.stateDir, targetId, rawInput);
+    return this.records.createFeedback(targetId, rawInput);
   }
 
   replyFeedback(
@@ -348,43 +505,38 @@ export class PairStore {
     batchId: string,
     rawInput: ReplyFeedbackInput,
   ): FeedbackBatch | null {
-    return replyFeedbackRecord({
-      stateDir: this.stateDir,
-      targetId,
-      batchId,
-      rawInput,
-    });
+    return this.records.replyFeedback(targetId, batchId, rawInput);
   }
 
   getFeedbackReplyMeta(
     targetId: string,
     batchId: string,
   ): FeedbackReplyMeta | null {
-    return getFeedbackReplyMetaRecord(this.stateDir, targetId, batchId);
+    return this.records.getFeedbackReplyMeta(targetId, batchId);
   }
 
   saveAttachment(targetId: string, attachment: Attachment): Attachment {
-    return saveAttachmentRecord(this.stateDir, targetId, attachment);
+    return this.records.saveAttachment(targetId, attachment);
   }
 
   getAttachment(targetId: string, attachmentId: string): Attachment | null {
-    return getAttachmentRecord(this.stateDir, targetId, attachmentId);
+    return this.records.getAttachment(targetId, attachmentId);
   }
 
   listAttachments(targetId: string): Attachment[] {
-    return listAttachmentRecords(this.stateDir, targetId);
+    return this.records.listAttachments(targetId);
   }
 
   saveNotification(item: NotificationItem): NotificationItem {
-    return saveNotificationRecord(this.stateDir, item);
+    return this.records.saveNotification(item);
   }
 
   listNotifications(): NotificationItem[] {
-    return listNotificationRecords(this.stateDir);
+    return this.records.listNotifications();
   }
 
   markNotificationRead(id: string): NotificationItem | null {
-    return markNotificationReadRecord(this.stateDir, id);
+    return this.records.markNotificationRead(id);
   }
 
   buildArtifactSearchDocument(

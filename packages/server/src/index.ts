@@ -90,32 +90,32 @@ export type {
   SseEventName,
 } from "./sse.ts";
 
-export { PluginHost, computeHubFingerprint } from "./plugins.ts";
+export {
+  PluginHost,
+  computeHubFingerprint,
+  loadConfiguredPlugins,
+  loadPluginFromSpecifier,
+} from "./plugins.ts";
 export type {
   ExtendedPluginContext,
+  LoadConfiguredPluginsOptions,
+  LoadedPluginEntry,
+  PairPluginFactory,
+  PairPluginFactoryContext,
   PluginDescriptor,
   PluginRoute,
   PluginRouteContext,
   PluginServerContext,
 } from "./plugins.ts";
 
-export {
-  loadConfiguredPlugins,
-  loadPluginFromSpecifier,
-} from "./plugin-loader.ts";
-export type {
-  LoadConfiguredPluginsOptions,
-  LoadedPluginEntry,
-  PairPluginFactory,
-  PairPluginFactoryContext,
-} from "./plugin-loader.ts";
-
 export { writeJsonAtomic } from "./fs-utils.ts";
 
 export {
   getHubPackageVersion,
   readPackageVersion,
+  resolveEffectiveBuildHash,
 } from "./routes-lifecycle.ts";
+export type { ResolveBuildHashOptions } from "./routes-lifecycle.ts";
 
 export {
   DEFAULT_OVERLAY_SCRIPT_URL,
@@ -219,9 +219,6 @@ export {
   wakeTargetWithMessage,
 } from "./thread-wake.ts";
 export type { TargetWakeContext } from "./thread-wake.ts";
-
-export { resolveEffectiveBuildHash } from "./build-fingerprint.ts";
-export type { ResolveBuildHashOptions } from "./build-fingerprint.ts";
 
 export { createPairServer } from "./server.ts";
 export type {

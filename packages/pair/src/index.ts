@@ -66,57 +66,65 @@ export {
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
-} from "./tsx-mount.ts";
+  renderPairRoundExportHtml,
+} from "./shell-export.ts";
+export type { RenderPairRoundExportOptions } from "./shell-export.ts";
 
 export {
+  PlanBundleSchema,
+  PlanPageSnapshotSchema,
+  SendIntentSchema,
+  SessionPhaseSchema,
   StoredPairPagePointerSchema,
   StoredPairPluginStateSchema,
   StoredPairRoundSchema,
+  getPhaseSendIntents,
   stripPageToPointer,
   stripSessionToPluginState,
-} from "./plugin-state.ts";
+} from "./session-types.ts";
 export type {
+  PhaseSendIntentOption,
+  PlanBundle,
+  PlanPageSnapshot,
+  SendIntent,
+  SessionPhase,
   StoredPairPagePointer,
   StoredPairPluginState,
   StoredPairRound,
-} from "./plugin-state.ts";
+} from "./session-types.ts";
 export {
+  assertSafeSessionId,
+  createInitialPairState,
   findFallbackRoundForPage,
   findLatestRound,
   findLatestRoundWithPage,
   transitionPairState,
 } from "./round-state.ts";
-export { createInitialPairState } from "./round-transitions.ts";
-export { assertSafeSessionId } from "./state-events.ts";
 export type {
   PairStateEvent,
   PairStateTransitionResult,
   PairSyncScope,
-} from "./state-events.ts";
+} from "./round-state.ts";
 
 export { ReviewerProposalError } from "./proposal-helpers.ts";
 export {
+  PlanSnapshotError,
   buildOfflineHandoffPrompt,
+  buildPlanHandoffPrompt,
   countOpenDecisions,
   countRoundOpenDecisions,
-} from "./session-helpers.ts";
-export {
-  PlanSnapshotError,
-  buildPlanHandoffPrompt,
   renderAgreedStaticHtml,
-} from "./plan-bundle.ts";
-export type { PlanBundleResult } from "./plan-bundle.ts";
+} from "./session-helpers.ts";
+export type { PlanBundleResult } from "./session-helpers.ts";
 export { PairSessionStore } from "./session-store.ts";
 export type { PairSessionStoreOptions } from "./session-store.ts";
-export { WORK_TABS, countProposedWorkItems } from "./work-tabs.ts";
-export type { WorkTabDefinition, WorkTabId } from "./work-tabs.ts";
+export { WORK_TABS, countProposedWorkItems } from "./shell-work.ts";
+export type { WorkTabDefinition, WorkTabId } from "./shell-work.ts";
 
 export type {
   RoundProgressSummary,
   ShellClientBootstrap,
 } from "./shared/work-copy.ts";
-export { renderPairRoundExportHtml } from "./shell-export.ts";
-export type { RenderPairRoundExportOptions } from "./shell-export.ts";
 export { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
 export type {
   PairViewFragment,
@@ -134,21 +142,6 @@ export type {
 } from "./plugin.ts";
 
 export { buildPairAfterToolGuidance } from "./plugin-guidance.ts";
-
-export {
-  PlanBundleSchema,
-  PlanPageSnapshotSchema,
-  SendIntentSchema,
-  SessionPhaseSchema,
-  getPhaseSendIntents,
-} from "./workflow.ts";
-export type {
-  PhaseSendIntentOption,
-  PlanBundle,
-  PlanPageSnapshot,
-  SendIntent,
-  SessionPhase,
-} from "./workflow.ts";
 
 export { runPairCli } from "./cli.ts";
 export type { PairCliIo } from "./cli.ts";

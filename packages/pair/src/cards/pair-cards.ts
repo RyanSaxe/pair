@@ -11,6 +11,8 @@ import {
   PROPOSAL_MENU_OPTIONS,
   PROPOSAL_PRIMARY_LABELS,
   WORK_CARD_STATUS_LABELS,
+  formatDurationMs,
+  formatRelativeAge,
   resolveWorkCardBadgeClass,
 } from "../shared/work-copy.ts";
 import type {
@@ -18,18 +20,71 @@ import type {
   WorkCardStatusKind,
   WorkTabId,
 } from "../shared/work-copy.ts";
-import {
-  CHEVRON,
-  PULSE,
-  countLabel,
-  elapsedTime,
-  iconSvg,
-  paragraph,
-  relativeTime,
-  statusDot,
-} from "./markup.ts";
+
+const ICON_BODIES = {
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  cross: '<path d="M18 6 6 18M6 6l12 12"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  updown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  download:
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+} as const;
+
+export type IconName = keyof typeof ICON_BODIES;
+
+export function iconSvg(name: IconName): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON_BODIES[name]}</svg>`;
+}
+
+const PULSE = '<span class="pk-pulse" aria-hidden="true"></span>';
+const CHEVRON = `<span class="pair-disclosure-chevron" aria-hidden="true">${iconSvg("down")}</span>`;
+
+const DOT_ICONS: Readonly<Record<string, IconName>> = {
+  done: "check",
+  error: "cross",
+  clock: "clock",
+};
+
+/** The status mark beside a step or page: a pulse while it runs, else an icon. */
+function statusDot(
+  kind: "pair-step-ic" | "pair-prog-ic",
+  status: "running" | "done" | "error" | "queued" | "clock" | "idle",
+): string {
+  if (status === "running") return PULSE;
+  const icon = DOT_ICONS[status];
+  return `<span class="${kind} ${status}" aria-hidden="true">${icon ? iconSvg(icon) : ""}</span>`;
+}
+
+/** Elapsed time that the client keeps ticking. Empty for a missing date. */
+function elapsedTime(
+  className: string,
+  startedAt: string | undefined,
+  nowMs = Date.now(),
+): string {
+  const start = startedAt ? Date.parse(startedAt) : Number.NaN;
+  if (!startedAt || Number.isNaN(start)) return "";
+  return `<time class="${className}" data-started-at="${escapeHtml(startedAt)}">${escapeHtml(formatDurationMs(nowMs - start))}</time>`;
+}
+
+function relativeTime(className: string, at: string): string {
+  return at
+    ? `<time class="${className}" data-rel-at="${escapeHtml(at)}">${formatRelativeAge(at)}</time>`
+    : "";
+}
+
+function paragraph(className: string, text: string | undefined): string {
+  return text ? `<p class="${className}">${escapeHtml(text)}</p>` : "";
+}
+
+export function countLabel(count: number, noun: string): string {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
 
 const MAX_ACTIVITY_ROWS = 20;
+const MAX_LOG_ROWS = 8;
 
 export interface AgreedCardInput {
   readonly task?: PairAgreedTask;
@@ -240,5 +295,204 @@ export function renderProposalCard(input: ProposalCardInput): string {
     ${aside}
   </div>
   ${body.join("\n  ")}
+</section>`;
+}
+
+export interface RoundProgressItem {
+  readonly id: string;
+  readonly title: string;
+  readonly state: "done" | "now" | "queued";
+  readonly href?: string;
+  readonly note?: string;
+  readonly startedAt?: string;
+  readonly updatedAt?: string;
+}
+
+export interface RoundProgressCardInput {
+  readonly roundNumber?: number;
+  readonly title?: string;
+  readonly startedAt?: string;
+  readonly items: readonly RoundProgressItem[];
+  readonly threadItems?: readonly RoundProgressItem[];
+  readonly nowMs?: number;
+}
+
+export interface RoundTimingSummaryInput {
+  readonly roundNumber: number;
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly pages: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly startedAt?: string;
+    readonly publishedAt?: string;
+  }>;
+}
+
+export interface InProgressPageCardInput {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly progressNote?: string;
+  readonly startedAt?: string;
+  readonly updatedAt: string;
+  readonly progressLog?: ReadonlyArray<{
+    readonly at: string;
+    readonly note: string;
+  }>;
+}
+
+function isSafeHref(href: string): boolean {
+  return /^(?:\/(?!\/)|https?:\/\/)/i.test(href);
+}
+
+function renderRowMeta(item: RoundProgressItem, nowMs: number): string {
+  const label = { done: "Done", queued: "Queued", now: "Building" }[item.state];
+  const elapsed =
+    item.state === "now"
+      ? elapsedTime("pair-prog-meta", item.startedAt ?? item.updatedAt, nowMs)
+      : "";
+  return elapsed || `<span class="pair-prog-meta">${label}</span>`;
+}
+
+function renderRow(item: RoundProgressItem, nowMs: number): string {
+  const { state } = item;
+  const id = escapeHtml(item.id);
+  const title = escapeHtml(item.title);
+  const href = item.href?.trim() ?? "";
+  const titleEl =
+    state !== "queued" && isSafeHref(href)
+      ? `<a class="pair-prog-title pair-prog-link" href="${escapeHtml(href)}">${title}</a>`
+      : `<span class="pair-prog-title">${title}</span>`;
+  const note = state === "now" ? item.note?.trim() : "";
+  return `<li class="pair-prog-row" data-page-id="${id}" data-state="${state}" data-key="${id}">
+  ${statusDot("pair-prog-ic", state === "now" ? "running" : state)}${titleEl}${renderRowMeta(item, nowMs)}${paragraph("pair-prog-note", note)}
+</li>`;
+}
+
+function renderRows(
+  items: readonly RoundProgressItem[],
+  nowMs: number,
+  extraClass = "",
+): string {
+  if (items.length === 0) return "";
+  const rows = items.map((item) => renderRow(item, nowMs)).join("\n");
+  return `<ul class="pair-prog-list${extraClass}">${rows}</ul>`;
+}
+
+export function renderIdleWorkProgressCard(
+  recentItems: readonly RoundProgressItem[],
+): string {
+  const label = `${statusDot("pair-prog-ic", "idle")}
+    <span class="pair-round-progress-title is-idle">No agents currently working</span>`;
+  if (recentItems.length === 0) {
+    return `<div class="pair-card pair-round-progress is-idle" data-round-progress="idle" data-key="idle">
+  <div class="pair-round-progress-head is-idle">
+    ${label}
+  </div>
+</div>`;
+  }
+  return `<details class="pair-card pair-round-progress is-idle" data-round-progress="idle" data-key="idle-recent">
+  <summary class="pair-round-progress-head">
+    ${label}
+    <span class="pair-round-progress-count">${recentItems.length} recent</span>
+    ${CHEVRON}
+  </summary>
+  ${renderRows(recentItems, Date.now())}
+</details>`;
+}
+
+function resolveProgressTitle(input: RoundProgressCardInput): string {
+  const { title, roundNumber } = input;
+  if (title) return title;
+  return roundNumber === undefined
+    ? "Building round"
+    : `Building Round ${roundNumber}`;
+}
+
+export function renderRoundProgressCard(input: RoundProgressCardInput): string {
+  const { items, roundNumber, nowMs = Date.now(), threadItems = [] } = input;
+  const all = [...items, ...threadItems];
+  const isRunning = all.some((item) => item.state === "now");
+  const count =
+    all.length > 1
+      ? `<span class="pair-round-progress-count">${all.length} items</span>`
+      : "";
+  const divider =
+    items.length > 0 && threadItems.length > 0
+      ? '<div class="pair-prog-divider"><span>Threads</span></div>'
+      : "";
+  const idAttr =
+    roundNumber === undefined ? "" : ` id="round-progress-r${roundNumber}"`;
+  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active" data-key="active"${isRunning ? " open" : ""}>
+  <summary class="pair-round-progress-head">
+    ${statusDot("pair-prog-ic", isRunning ? "running" : "done")}
+    <span class="pair-round-progress-title">${escapeHtml(resolveProgressTitle(input))}</span>
+    ${count}
+    ${elapsedTime("pair-round-elapsed", input.startedAt, nowMs)}
+    ${CHEVRON}
+  </summary>
+  ${renderRows(items, nowMs)}${divider}${renderRows(threadItems, nowMs, " pair-prog-threads")}
+</details>`;
+}
+
+function formatSpan(
+  startedAt: string | undefined,
+  endedAt: string | undefined,
+  fallback: string,
+): string {
+  const ms = Date.parse(endedAt ?? "") - Date.parse(startedAt ?? "");
+  return escapeHtml(ms >= 0 ? formatDurationMs(ms) : fallback);
+}
+
+export function renderRoundTimingSummary(
+  input: RoundTimingSummaryInput,
+): string {
+  const { roundNumber, pages } = input;
+  const total = formatSpan(input.startedAt, input.completedAt, "< 1s");
+  const done = statusDot("pair-step-ic", "done");
+  const rows = pages.map(
+    (page) =>
+      `<li class="pair-round-summary-row">${done}<span class="pair-prog-title">${escapeHtml(page.title)}</span><span class="pair-prog-meta">${formatSpan(page.startedAt, page.publishedAt, "published")}</span></li>`,
+  );
+  return `<details id="round-timing-r${roundNumber}" class="pair-round-summary" data-key="summary">
+  <summary class="pair-round-summary-head">
+    ${done}
+    <span class="pair-round-summary-label">Round ${roundNumber} · ${countLabel(pages.length, "page")} built in ${total}</span>
+    ${CHEVRON}
+  </summary>
+  <ul class="pair-round-summary-list">${rows.join("\n")}</ul>
+</details>`;
+}
+
+/** Stands in for a page the agent has queued or is still writing. */
+export function renderInProgressPageCard(
+  page: InProgressPageCardInput,
+): string {
+  const isStarted = page.status === "started";
+  const note =
+    page.progressNote ??
+    (isStarted
+      ? "The agent is writing this page now."
+      : "This page is queued for the current round.");
+  const startedAt = page.startedAt ?? (isStarted ? page.updatedAt : undefined);
+  const elapsed =
+    elapsedTime("pair-loading-elapsed", startedAt) ||
+    '<span class="pair-loading-state">Queued</span>';
+  const rows = (page.progressLog ?? [])
+    .slice(-MAX_LOG_ROWS)
+    .map(
+      (entry) =>
+        `<li class="pair-loading-log-row" data-key="${escapeHtml(`${entry.at}:${entry.note}`)}">${relativeTime("pair-loading-log-time", entry.at)}<span class="pair-loading-log-note">${escapeHtml(entry.note)}</span></li>`,
+    )
+    .join("");
+  return `<section class="pair-loading-card" data-page-id="${escapeHtml(page.id)}" data-page-status="${escapeHtml(page.status)}">
+  <div class="pair-loading-head">
+    ${statusDot("pair-step-ic", isStarted ? "running" : "clock")}
+    <h2>${escapeHtml(page.title)}</h2>
+    ${elapsed}
+  </div>
+  ${paragraph("pair-loading-note", note)}
+  ${rows ? `<ul class="pair-loading-log">${rows}</ul>` : ""}
 </section>`;
 }

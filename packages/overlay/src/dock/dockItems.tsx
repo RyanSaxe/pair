@@ -1,26 +1,70 @@
-/**
- * Builds the dock's icon items from host actions and overlay state.
- */
-import type { ReactElement } from "react";
+import { type ReactElement, Fragment, type RefObject } from "react";
 import {
+  Home,
+  Layers,
+  Menu,
+  PanelLeft,
+  Sparkles,
+  type LucideIcon,
   Bell,
   Camera,
   LayoutGrid,
   MessageSquareText,
   MousePointerClick,
-  PanelLeft,
   Plus,
   Settings,
+  MoreHorizontal,
+  Send,
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { formatSendBadgeCount } from "../store/presentation.ts";
 import type { OverlayState } from "../store/overlayStore.ts";
-import { formatSendBadgeCount } from "../store/reviewHelpers.ts";
 import {
   DOCK_ICON_PRIORITIES,
   formatActionTip,
   HIGH_PRIORITY_HOST_THRESHOLD,
-} from "./dockPacking.ts";
-import { formatHostBadge, HostActionIcon } from "./hostActionIcon.tsx";
+} from "./dockGeometry.ts";
+
+const NAMED_ICONS: Readonly<Record<string, LucideIcon>> = {
+  sidebar: PanelLeft,
+  menu: Menu,
+  home: Home,
+  layers: Layers,
+};
+
+export function formatHostBadge(
+  badge: DockActionConfig["badge"],
+): string | undefined {
+  return typeof badge === "number"
+    ? formatSendBadgeCount(badge)
+    : badge?.trim() || undefined;
+}
+
+export function HostActionIcon(props: {
+  readonly icon: DockActionConfig["icon"];
+  readonly size: number;
+  readonly svgPath?: string;
+}): ReactElement {
+  const { icon, size, svgPath } = props;
+  // A custom path is illegible at summary-chip size.
+  const Named = NAMED_ICONS[icon ?? ""] ?? (size < 16 ? Sparkles : null);
+  if (Named) return <Named size={size} aria-hidden="true" />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={svgPath ?? "M4 6h16M4 12h16M4 18h16"} />
+    </svg>
+  );
+}
 
 type DockItemGroup = "nav" | "tools" | "meta";
 
@@ -288,4 +332,141 @@ export function buildDockIconItems(
     .filter((a) => a.position === "end")
     .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
   return [...startItems, ...buildCoreItems(props, overlay), ...endItems];
+}
+
+function DockIconButton(props: {
+  readonly item: DockOverflowItem;
+  readonly folded: boolean;
+}): ReactElement {
+  const { item, folded } = props;
+  return (
+    <button
+      type="button"
+      className={item.className}
+      data-act={item.id}
+      data-tip={item.tip}
+      aria-label={item.ariaLabel}
+      aria-pressed={item.ariaPressed}
+      aria-expanded={item.ariaExpanded}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={item.onClick}
+    >
+      <span className="ic">
+        {item.icon}
+        {!folded && item.badge && (
+          <span
+            className="bell-cnt"
+            data-wide={item.badge.length > 1 ? "true" : undefined}
+          >
+            {item.badge}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function DockSendButton(props: {
+  readonly reviewCount: number;
+  readonly folded: boolean;
+  readonly readOnlyNotes?: boolean;
+  readonly onOpenSend: () => void;
+}): ReactElement {
+  const readonly = props.readOnlyNotes === true;
+  const badge = readonly ? undefined : formatSendBadgeCount(props.reviewCount);
+  return (
+    <button
+      type="button"
+      className={badge ? "pill primary has-drafts" : "pill primary"}
+      data-act="send"
+      data-tip={readonly ? "Read-only snapshot" : "Send · ⌘↵"}
+      aria-label={
+        badge ? `Send feedback (${props.reviewCount})` : "Send feedback"
+      }
+      disabled={readonly}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={props.onOpenSend}
+    >
+      <span className="ic">
+        <Send size={15} />
+      </span>
+      {!props.folded && badge && (
+        <span
+          className="send-cnt"
+          data-wide={badge.length > 1 ? "true" : undefined}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function DockItemsStrip(props: {
+  readonly folded: boolean;
+  readonly visibleItems: readonly DockOverflowItem[];
+  readonly hasOverflow: boolean;
+  readonly showOverflowMenu: boolean;
+  readonly overflowTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly reviewCount: number;
+  readonly readOnlyNotes?: boolean;
+  readonly onToggleOverflow: () => void;
+  readonly onOpenSend: () => void;
+}): ReactElement {
+  const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
+  const endItems = props.visibleItems.filter((item) => item.slot === "end");
+  return (
+    <div
+      className="dock-items ov-row"
+      aria-hidden={props.folded || undefined}
+      inert={props.folded || undefined}
+    >
+      <div className="dock-items-inner ov-row ov-min0 ov-gap-2">
+        {startAndCore.map((item, idx) => {
+          const prev = idx > 0 ? startAndCore[idx - 1] : undefined;
+          const showSep = prev !== undefined && prev.group !== item.group;
+          return (
+            <Fragment key={item.id}>
+              {showSep && (
+                <span className="dock-group-sep ov-fixed" aria-hidden="true" />
+              )}
+              <DockIconButton item={item} folded={props.folded} />
+            </Fragment>
+          );
+        })}
+        {props.hasOverflow && (
+          <button
+            ref={props.overflowTriggerRef}
+            type="button"
+            className={
+              props.showOverflowMenu
+                ? "pill overflow-btn on"
+                : "pill overflow-btn"
+            }
+            data-act="more"
+            data-tip="More actions"
+            aria-label="More dock actions"
+            aria-haspopup="menu"
+            aria-expanded={props.showOverflowMenu}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={props.onToggleOverflow}
+          >
+            <span className="ic">
+              <MoreHorizontal size={16} />
+            </span>
+          </button>
+        )}
+        <span className="dock-sep" aria-hidden="true" />
+        <DockSendButton
+          reviewCount={props.reviewCount}
+          folded={props.folded}
+          readOnlyNotes={props.readOnlyNotes}
+          onOpenSend={props.onOpenSend}
+        />
+        {endItems.map((item) => (
+          <DockIconButton key={item.id} item={item} folded={props.folded} />
+        ))}
+      </div>
+    </div>
+  );
 }

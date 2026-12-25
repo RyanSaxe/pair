@@ -1,21 +1,19 @@
 /**
  * Unified Code, Unified Diff, and Split Diff viewer for @/ui.
- * Owns header controls, Shiki loading, and view mode switching while
- * delegating body layouts to CodeDiffBodies.
  */
-import type { CSSProperties, ReactElement } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { useState } from "react";
-import { computeLineDiff, trimSingleTrailingNewline } from "../diff.ts";
+import {
+  computeLineDiff,
+  pairSplitRows,
+  trimSingleTrailingNewline,
+  type DiffRow,
+} from "../diff.ts";
+import { annotateElement } from "../hooks/useArtifactBridge.ts";
 import { useCompactMedia } from "../hooks/useCompactMedia.ts";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.ts";
-import { useShikiTokens } from "../hooks/useShikiTokens.ts";
+import { useShikiTokens, type CodeToken } from "../hooks/useShikiTokens.ts";
 import { cx } from "./classNames.ts";
-import {
-  PlainCodeBody,
-  SplitDiffBody,
-  UnifiedDiffBody,
-  type DiffBodyProps,
-} from "./CodeDiffBodies.tsx";
 
 export type CodeViewMode = "code" | "unified" | "split";
 
@@ -37,6 +35,349 @@ export interface CodeViewProps {
   startLine?: number;
   className?: string;
   style?: CSSProperties;
+}
+
+interface CodeLineRowProps {
+  file: string;
+  lineNumber?: number;
+  side?: "old" | "new";
+  kind?: "ctx" | "add" | "del";
+  text: string;
+  tokens?: CodeToken[];
+  emphasis?: { start: number; end: number };
+}
+
+interface DiffBodyProps {
+  file: string;
+  rows: DiffRow[];
+  startLine: number;
+  beforeTokens: CodeToken[][] | null;
+  afterTokens: CodeToken[][] | null;
+}
+
+interface SplitLineProps {
+  file: string;
+  row?: DiffRow;
+  lineOffset: number;
+  tokens: CodeToken[][] | null;
+  side: "old" | "new";
+}
+
+function tokenStyle(tok: CodeToken): CSSProperties | undefined {
+  if (!tok.color && !tok.fontStyle) return undefined;
+  return {
+    color: tok.color,
+    fontStyle:
+      tok.fontStyle && (tok.fontStyle & 1) === 1 ? "italic" : undefined,
+    fontWeight: tok.fontStyle && (tok.fontStyle & 2) === 2 ? 600 : undefined,
+  };
+}
+
+function sliceTokenForEmphasis(
+  tok: CodeToken,
+  start: number,
+  mark: { start: number; end: number; cls: string },
+): ReactNode {
+  const end = start + tok.content.length;
+  const hitStart = Math.max(start, mark.start);
+  const hitEnd = Math.min(end, mark.end);
+  const style = tokenStyle(tok);
+  if (hitStart >= hitEnd) {
+    return (
+      <span key={`${start}:${tok.content}`} style={style}>
+        {tok.content}
+      </span>
+    );
+  }
+  const before = tok.content.slice(0, hitStart - start);
+  const mid = tok.content.slice(hitStart - start, hitEnd - start);
+  const after = tok.content.slice(hitEnd - start);
+  return (
+    <span key={`${start}:${tok.content}`} style={style}>
+      {before}
+      <mark className={mark.cls}>{mid}</mark>
+      {after}
+    </span>
+  );
+}
+
+function renderTokenText(opts: {
+  text: string;
+  tokens?: CodeToken[];
+  emphasis?: { start: number; end: number };
+  kind?: "ctx" | "add" | "del";
+}): ReactNode {
+  const { text, tokens, emphasis, kind } = opts;
+  let cls: string | null = null;
+  if (kind === "add") cls = "pk-code-word-add";
+  else if (kind === "del") cls = "pk-code-word-del";
+  const mark = emphasis && cls ? { ...emphasis, cls } : null;
+
+  if (!tokens || tokens.length === 0) {
+    if (mark) {
+      return (
+        <>
+          {text.slice(0, mark.start)}
+          <mark className={mark.cls}>{text.slice(mark.start, mark.end)}</mark>
+          {text.slice(mark.end)}
+        </>
+      );
+    }
+    return text || " ";
+  }
+  let offset = 0;
+  return tokens.map((tok) => {
+    const start = offset;
+    offset += tok.content.length;
+    if (mark) return sliceTokenForEmphasis(tok, start, mark);
+    return (
+      <span key={`${start}:${tok.content}`} style={tokenStyle(tok)}>
+        {tok.content}
+      </span>
+    );
+  });
+}
+
+function signGlyph(kind?: "ctx" | "add" | "del"): string {
+  if (kind === "add") return "+";
+  if (kind === "del") return "−";
+  return "";
+}
+
+function CodeLineRow(props: CodeLineRowProps): ReactElement {
+  const ln = props.lineNumber;
+  const side = props.side ?? (props.kind === "del" ? "old" : "new");
+  const escaped = props.file.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  const selector =
+    ln === undefined
+      ? `[data-code-file="${escaped}"]`
+      : `[data-code-file="${escaped}"] [data-code-line="${ln}"][data-code-side="${side}"]`;
+  const label = ln === undefined ? props.file : `${props.file}:${ln}`;
+
+  return (
+    <div
+      className="pk-code-line"
+      data-code-line={ln}
+      data-code-side={ln === undefined ? undefined : side}
+      data-diff={props.kind === "ctx" ? undefined : props.kind}
+    >
+      {ln === undefined ? (
+        <span data-pair-ignore="true" aria-hidden="true" />
+      ) : (
+        <button
+          type="button"
+          className="pk-code-add-btn"
+          data-pair-ignore="true"
+          tabIndex={-1}
+          aria-hidden="true"
+          title={`Add note on ${label}`}
+          onClick={() => annotateElement(selector, label)}
+        >
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 12 12"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M6 2.5v7M2.5 6h7"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      )}
+      {ln === undefined ? (
+        <span className="pk-code-ln" data-pair-ignore="true" />
+      ) : (
+        <button
+          type="button"
+          className="pk-code-ln"
+          data-pair-ignore="true"
+          aria-label={`Annotate ${label}`}
+          title={`Add note on ${label}`}
+          onClick={() => annotateElement(selector, label)}
+        >
+          {ln}
+        </button>
+      )}
+      <span className="pk-code-sign" data-pair-ignore="true" aria-hidden="true">
+        {signGlyph(props.kind)}
+      </span>
+      <span className="pk-code-text">
+        {renderTokenText({
+          text: props.text,
+          tokens: props.tokens,
+          emphasis: props.emphasis,
+          kind: props.kind,
+        })}
+      </span>
+    </div>
+  );
+}
+
+function resolveSplitLine(input: SplitLineProps): {
+  lineNumber?: number;
+  lineTokens?: CodeToken[];
+} {
+  const rawLine =
+    input.side === "old" ? input.row?.oldLine : input.row?.newLine;
+  if (rawLine === undefined) return {};
+  return {
+    lineNumber: rawLine + input.lineOffset,
+    lineTokens: input.tokens?.[rawLine - 1],
+  };
+}
+
+function SplitPaneLine(props: SplitLineProps): ReactElement {
+  const { lineNumber, lineTokens } = resolveSplitLine(props);
+  return (
+    <CodeLineRow
+      file={props.file}
+      lineNumber={lineNumber}
+      side={props.side}
+      kind={props.row?.kind}
+      text={props.row?.text ?? ""}
+      tokens={lineTokens}
+      emphasis={props.row?.emphasis}
+    />
+  );
+}
+
+function SplitPane(props: {
+  file: string;
+  pairs: Array<{ left?: DiffRow; right?: DiffRow }>;
+  lineOffset: number;
+  tokens: CodeToken[][] | null;
+  side: "old" | "new";
+}): ReactElement {
+  return (
+    <div className="pk-split-pane">
+      <div className="pk-code-lines">
+        {props.pairs.map((pair) => (
+          <SplitPaneLine
+            key={`${props.side}-${pair.left?.oldLine ?? "x"}-${pair.right?.newLine ?? "x"}`}
+            file={props.file}
+            row={props.side === "old" ? pair.left : pair.right}
+            lineOffset={props.lineOffset}
+            tokens={props.tokens}
+            side={props.side}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UnifiedDiffBody(props: DiffBodyProps): ReactElement {
+  const offset = props.startLine - 1;
+  return (
+    <div className="pk-code-scroll">
+      <div className="pk-code-lines">
+        {props.rows.map((row) => {
+          const rawLine = row.newLine ?? row.oldLine;
+          const lineNum = rawLine === undefined ? undefined : rawLine + offset;
+          const tokens =
+            row.kind === "del"
+              ? props.beforeTokens?.[Math.max(0, (row.oldLine ?? 1) - 1)]
+              : props.afterTokens?.[Math.max(0, (row.newLine ?? 1) - 1)];
+          return (
+            <CodeLineRow
+              key={`u-${row.kind}-${row.oldLine ?? 0}-${row.newLine ?? 0}`}
+              file={props.file}
+              lineNumber={lineNum}
+              kind={row.kind}
+              text={row.text}
+              tokens={tokens}
+              emphasis={row.emphasis}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SplitDiffBody(props: DiffBodyProps & { wrap: boolean }): ReactElement {
+  const pairs = pairSplitRows(props.rows);
+  const lineOffset = props.startLine - 1;
+  if (!props.wrap) {
+    return (
+      <div className="pk-split-panes">
+        <SplitPane
+          file={props.file}
+          pairs={pairs}
+          lineOffset={lineOffset}
+          tokens={props.beforeTokens}
+          side="old"
+        />
+        <SplitPane
+          file={props.file}
+          pairs={pairs}
+          lineOffset={lineOffset}
+          tokens={props.afterTokens}
+          side="new"
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="pk-split pk-code-scroll">
+      {pairs.map((pair) => (
+        <div
+          key={`p-${pair.left?.oldLine ?? "x"}-${pair.right?.newLine ?? "x"}`}
+          className="pk-split-row"
+        >
+          <div className="pk-split-cell">
+            <SplitPaneLine
+              file={props.file}
+              row={pair.left}
+              lineOffset={lineOffset}
+              tokens={props.beforeTokens}
+              side="old"
+            />
+          </div>
+          <div className="pk-split-cell">
+            <SplitPaneLine
+              file={props.file}
+              row={pair.right}
+              lineOffset={lineOffset}
+              tokens={props.afterTokens}
+              side="new"
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PlainCodeBody(props: {
+  file: string;
+  code: string;
+  startLine: number;
+  tokens: CodeToken[][] | null;
+}): ReactElement {
+  return (
+    <div className="pk-code-scroll">
+      <div className="pk-code-lines">
+        {props.code.split("\n").map((text, offset) => {
+          const lineNumber = props.startLine + offset;
+          return (
+            <CodeLineRow
+              key={`c-${lineNumber}`}
+              file={props.file}
+              lineNumber={lineNumber}
+              text={text}
+              tokens={props.tokens?.[offset]}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function diffCssVars(overrides?: Record<string, string>): CSSProperties {

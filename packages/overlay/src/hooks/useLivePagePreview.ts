@@ -1,15 +1,17 @@
-/**
- * Live page preview for Search and Hubs: keeps the last three page frames warm
- * so revisiting one shows at once, and drives search highlights inside them.
- */
 import {
   useEffect,
   useEffectEvent,
   useRef,
   useState,
   type RefObject,
+  useCallback,
+  useLayoutEffect,
 } from "react";
-import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import {
+  type PageTheme,
+  detectDocumentTheme,
+  subscribeDocumentTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import { readFiniteNumber, readFiniteOr, toRecord } from "../lib/decode.ts";
 import {
   PREVIEW_ESCAPE_MSG,
@@ -20,9 +22,22 @@ import {
   type PreviewHighlightMessage,
   type PreviewStepMessage,
 } from "../previewBridge.ts";
-import { buildCanonicalPreviewSrc } from "../workbench/workbenchModel.ts";
-import { useWindowEvents } from "./events.ts";
-import { useSingleTimer } from "./scheduling.ts";
+import {
+  buildCanonicalPreviewSrc,
+  type PageVersionEntry,
+  type WorkbenchPageItem,
+  applyDomSearchHighlights,
+  centerMatchInsideScroll,
+  setActiveDomHighlight,
+} from "../workbench/workbenchModel.ts";
+import {
+  useWindowEvents,
+  readEventDetail,
+  useSingleTimer,
+} from "./useDomPrimitives.ts";
+import { fetchPageVersions } from "../workbench/hubDataClient.ts";
+import { isPaneReturnSearchKey } from "../workbench/workbenchStore.ts";
+import { OVERLAY_THEME_CHANGED_EVENT } from "../store/overlayTheme.ts";
 
 const MAX_WARM_FRAMES = 3;
 const UNCACHED_DEBOUNCE_MS = 65;
@@ -232,5 +247,260 @@ export function useLivePagePreview(opts: {
         if (activeReqRef.current.key === key) setShownKey(key);
       }, LOAD_REVEAL_FALLBACK_MS);
     },
+  };
+}
+
+export function useDocumentThemeState(): PageTheme {
+  const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
+  useEffect(() => subscribeDocumentTheme(setTheme), []);
+  return theme;
+}
+
+export function usePaneReturnKey(
+  paneRef: RefObject<HTMLElement | null>,
+  onReturnToSearch: (() => void) | undefined,
+): void {
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || !onReturnToSearch) return undefined;
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.isComposing || !isPaneReturnSearchKey(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      onReturnToSearch();
+    };
+    pane.addEventListener("keydown", onKeyDown);
+    return (): void => pane.removeEventListener("keydown", onKeyDown);
+  }, [paneRef, onReturnToSearch]);
+}
+
+export function useDomSearchMatchStepper(opts: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly enabled: boolean;
+  readonly itemKey: string;
+  readonly query: string;
+  readonly contentVersion: number;
+  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+}): void {
+  const {
+    scrollRef,
+    enabled,
+    itemKey,
+    query,
+    contentVersion,
+    matchStep,
+    onMatchStateChange,
+  } = opts;
+  const matchesRef = useRef({ total: 0, active: 0 });
+  const lastSeqRef = useRef(matchStep?.seq ?? 0);
+  const report = useEffectEvent((total: number, active: number): void => {
+    matchesRef.current = { total, active };
+    onMatchStateChange?.({ total, active });
+  });
+  const trimmed = query.trim();
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!enabled || !el || !trimmed || !itemKey || contentVersion < 0) {
+      matchesRef.current = { total: 0, active: 0 };
+      if (enabled || !itemKey) report(0, 0);
+      return undefined;
+    }
+    const { total, activeEl, cleanup } = applyDomSearchHighlights(
+      el,
+      trimmed,
+      0,
+    );
+    report(total, 0);
+    const rafId = window.requestAnimationFrame(() => {
+      if (activeEl && el.isConnected) centerMatchInsideScroll(el, activeEl);
+    });
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+      cleanup();
+    };
+  }, [scrollRef, enabled, itemKey, trimmed, contentVersion]);
+
+  useEffect(() => {
+    if (!enabled || !matchStep || matchStep.seq === lastSeqRef.current) return;
+    lastSeqRef.current = matchStep.seq;
+    const el = scrollRef.current;
+    const { total, active } = matchesRef.current;
+    if (!el || total <= 0) return;
+    const next = (active + matchStep.delta + total) % total;
+    const activeEl = setActiveDomHighlight(el, next);
+    if (activeEl) centerMatchInsideScroll(el, activeEl);
+    report(total, next);
+  }, [scrollRef, enabled, matchStep]);
+}
+
+export function usePageVersions(opts: {
+  readonly item: WorkbenchPageItem;
+  readonly targetBase: string;
+  readonly latestRev: number;
+  readonly hasPrevious: boolean;
+  readonly proxy: boolean;
+}): readonly PageVersionEntry[] {
+  const { item, targetBase, latestRev, hasPrevious, proxy } = opts;
+  const [versions, setVersions] = useState<PageVersionEntry[]>([]);
+  useEffect(() => {
+    if (proxy) return undefined;
+    let active = true;
+    void fetchPageVersions({ item, targetBase, latestRev, hasPrevious }).then(
+      (entries) => {
+        if (active) setVersions(entries);
+      },
+    );
+    return (): void => {
+      active = false;
+    };
+  }, [proxy, item, targetBase, latestRev, hasPrevious]);
+  return proxy ? [] : versions;
+}
+
+const frameHeightCache = new Map<string, { height: number; width: number }>();
+
+function readCachedFrame(frameId: string) {
+  const hit = frameHeightCache.get(frameId);
+  if (!hit) return null;
+  frameHeightCache.delete(frameId);
+  frameHeightCache.set(frameId, hit);
+  return hit;
+}
+
+function writeCachedFrame(
+  frameId: string,
+  height: number,
+  width: number,
+): void {
+  frameHeightCache.delete(frameId);
+  frameHeightCache.set(frameId, { height, width });
+  if (frameHeightCache.size > 200) {
+    const oldest = frameHeightCache.keys().next().value;
+    if (typeof oldest === "string") frameHeightCache.delete(oldest);
+  }
+}
+
+function parseReplyHeightMessage(
+  data: unknown,
+  frameId: string,
+): number | null {
+  const rec = toRecord(data);
+  if (rec?.type !== "pair-reply-height" || rec.frameId !== frameId) return null;
+  const h = readFiniteNumber(rec.height);
+  return h !== null && h > 0
+    ? Math.min(2400, Math.max(24, Math.ceil(h)))
+    : null;
+}
+
+function initialFrameState(frameId: string) {
+  const cached = readCachedFrame(frameId);
+  return cached
+    ? { frameId, height: cached.height, measured: true, revealed: true }
+    : { frameId, height: 48, measured: false, revealed: false };
+}
+
+export function useReplyFrame(
+  iframeRef: RefObject<HTMLIFrameElement | null>,
+  frameId: string,
+  theme: "light" | "dark",
+): {
+  height: number;
+  measured: boolean;
+  revealed: boolean;
+  onLoaded: () => void;
+} {
+  const [state, setState] = useState(() => initialFrameState(frameId));
+  const effective =
+    state.frameId === frameId ? state : initialFrameState(frameId);
+  if (state.frameId !== frameId) setState(effective);
+
+  useLayoutEffect(() => {
+    const width = Math.round(iframeRef.current?.clientWidth ?? 0);
+    const cached = readCachedFrame(frameId);
+    if (
+      cached &&
+      width > 0 &&
+      cached.width > 0 &&
+      Math.abs(cached.width - width) > 24
+    ) {
+      setState((prev) =>
+        prev.frameId === frameId && prev.measured
+          ? { ...prev, measured: false }
+          : prev,
+      );
+    }
+    const onMessage = (event: MessageEvent): void => {
+      const clamped = parseReplyHeightMessage(event.data, frameId);
+      if (clamped === null) return;
+      writeCachedFrame(
+        frameId,
+        clamped,
+        Math.round(iframeRef.current?.clientWidth ?? 0),
+      );
+      setState((prev) =>
+        prev.frameId === frameId &&
+        prev.measured &&
+        prev.revealed &&
+        prev.height === clamped
+          ? prev
+          : { frameId, height: clamped, measured: true, revealed: true },
+      );
+    };
+    window.addEventListener("message", onMessage);
+    return (): void => window.removeEventListener("message", onMessage);
+  }, [frameId, iframeRef]);
+
+  useEffect(() => {
+    if (effective.revealed) return undefined;
+    const timer = window.setTimeout(() => {
+      setState((prev) =>
+        prev.frameId === frameId && !prev.revealed
+          ? { ...prev, revealed: true }
+          : prev,
+      );
+    }, 1200);
+    return (): void => window.clearTimeout(timer);
+  }, [effective.revealed, frameId]);
+
+  const onLoaded = useCallback((): void => {
+    window.setTimeout(() => {
+      setState((prev) =>
+        prev.frameId === frameId && !prev.revealed
+          ? { ...prev, revealed: true }
+          : prev,
+      );
+    }, 280);
+  }, [frameId]);
+
+  useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "pair-reply-theme", theme },
+      "*",
+    );
+    const onThemeChange = (event: Event): void => {
+      const themeCss = readEventDetail(event)?.themeCss;
+      if (typeof themeCss === "string" && themeCss.trim()) {
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: "pair-reply-theme", theme, themeCss },
+          "*",
+        );
+      }
+    };
+    window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
+    return (): void =>
+      window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
+  }, [iframeRef, theme]);
+
+  return {
+    height: effective.height,
+    measured: effective.measured,
+    revealed: effective.revealed,
+    onLoaded,
   };
 }

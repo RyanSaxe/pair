@@ -2,15 +2,21 @@
  * External synchronization for the floating Dock and its overflow menu:
  * measurement, frame seam, clearance variables, fold timing, and morphing.
  */
-import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   estimateDockSize,
   resolveDockAnchorOffsets,
   resolveDockClearancePx,
   resolveDockTargetCoord,
 } from "../dock/dockGeometry.ts";
-import { subscribeHostMutations } from "../lib/hostObserver.ts";
+import { subscribeHostMutations } from "../lib/dom.ts";
 import { subscribeOverlayPrefs } from "../state/overlayPrefs.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
@@ -19,12 +25,13 @@ import {
   subscribeFrameSeam,
   writeAnchoredTranslate,
   type DockRuntimeContext,
-} from "./dockDom.ts";
-import { useBoxMorph } from "./motion/boxMorph.ts";
-import { afterFirstPaint } from "./motion/waapi.ts";
-import { createFrameTask } from "./scheduling.ts";
-import { useDismissOnOutsideOrEscape } from "./useDismiss.ts";
-import { useDockDrag } from "./useDockDrag.ts";
+  useDockDrag,
+} from "./useDockDrag.ts";
+import { useBoxMorph, afterFirstPaint } from "./surfaceMotion.ts";
+import {
+  createFrameTask,
+  useDismissOnOutsideOrEscape,
+} from "./useDomPrimitives.ts";
 
 const FOLD_CLICK_GUARD_MS = 220;
 const FOLD_ANIM_MS = 210;

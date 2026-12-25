@@ -10,8 +10,10 @@ import {
   protocolMessageToOverlay,
   readOverlaySidecar,
 } from "./target-state.ts";
-import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
-import { buildCollectionOutline } from "./routes-collections.ts";
+import {
+  buildArtifactOutlineConfig,
+  buildCollectionOutline,
+} from "./routes-artifact-views.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { SseEventName } from "./sse.ts";
 

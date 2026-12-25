@@ -3,8 +3,7 @@
  * standalone artifact) with its revision timeline, unviewed and unread marks,
  * prev/next steps (`[` / `]`), Compare on wide viewports, and HTML export.
  */
-import type { ReactElement } from "react";
-import { useRef } from "react";
+import { type ReactElement, useRef } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -17,20 +16,19 @@ import type {
   OverlayOutlineConfig,
   OverlayOutlinePage,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { useDisclosureSet } from "../hooks/useDisclosureSet.ts";
-import { useDockAnchoredSurface } from "../hooks/useDockAnchoredSurface.ts";
+import { useDisclosureSet } from "../hooks/useDomPrimitives.ts";
+import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
 import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
-import { navigateHostOrAssign } from "../hostNavigation.ts";
-import { stripRevisionQuery } from "../route.ts";
-import { formatRelativeAge } from "../state/timeFormat.ts";
+import { navigateHostOrAssign, stripRevisionQuery } from "../route.ts";
+import { formatRelativeAge } from "../state/storeUtils.ts";
 import {
   buildOutlineExportHref,
   countUnreadRepliesForPage,
   isOutlinePageNew,
   resolveOutlineBadgeState,
   revisionHref,
-} from "../store/outline.ts";
+} from "../store/syncEffects.ts";
 import { COMPARE_SURFACE } from "../store/overlayStore.ts";
 import {
   COMPARE_MIN_VIEWPORT_WIDTH,

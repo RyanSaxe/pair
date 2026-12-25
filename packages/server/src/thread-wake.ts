@@ -241,23 +241,6 @@ export async function wakeTargetWithMessage(
   }
 }
 
-export async function wakeTargetAgent(
-  ctx: ThreadWakeContext,
-  options: {
-    readonly targetId: string;
-    readonly thread: Thread;
-    readonly text: string;
-    readonly selectedOptionId?: string;
-  },
-): Promise<WakeResult | null> {
-  const { result } = await wakeTargetWithMessage(ctx, {
-    targetId: options.targetId,
-    thread: options.thread,
-    message: formatThreadReplyWakeMessage(options),
-  });
-  return result;
-}
-
 export function findThreadDeliveryMessageId(
   thread: Thread | null | undefined,
   requestedId?: string,

@@ -7,7 +7,7 @@ import {
   SearchDocumentSchema,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
-import { renderRoundProgressCard } from "../src/cards/round-cards.ts";
+import { renderRoundProgressCard } from "../src/cards/pair-cards.ts";
 import {
   PlanBundleSchema,
   countOpenDecisions,

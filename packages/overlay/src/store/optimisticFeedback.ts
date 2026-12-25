@@ -1,14 +1,17 @@
-/**
- * Locally pending notes, threads, and replies: optimistic ids, their aliases
- * to server ids, and merging them over server feedback until it catches up.
- */
 import type {
   Attachment,
   FeedbackState,
   Note,
   Thread,
   ThreadMessage,
+  DeliveryReceipt,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  isDeliveredReviewerFallback,
+  resolveThreadActiveStatus,
+} from "@ryansaxe/pair-protocol/format";
+import { type OverlayTransport, HttpTransportError } from "../transport.ts";
+import { isExplicitPreviewUrl } from "../route.ts";
 
 export const OPTIMISTIC_ID_PREFIX = "opt-";
 let optimisticSeq = 0;
@@ -213,4 +216,144 @@ export function applyOptimisticSentState(
       },
     ],
   };
+}
+
+interface DeliveredMessage {
+  readonly author: "reviewer" | "agent";
+  readonly delivery?: DeliveryReceipt;
+}
+
+/** Statuses that stop being news once the agent has replied. */
+const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
+  "Sent to agent",
+  "Woke agent",
+  "Waiting for agent…",
+]);
+
+export function isWakeDeliveryFailed(
+  msg: DeliveredMessage | undefined,
+): boolean {
+  const state = msg?.author === "reviewer" ? msg.delivery?.state : undefined;
+  return state === "wake_failed" || state === "wake_unavailable";
+}
+
+export function resolveVisibleStatusText(
+  messages: readonly DeliveredMessage[],
+  statusText?: string,
+): string | undefined {
+  const lastMsg = messages.at(-1);
+  if (!statusText || isWakeDeliveryFailed(lastMsg)) return undefined;
+  return lastMsg?.author === "agent" &&
+    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
+    ? undefined
+    : statusText;
+}
+
+type StatusSource = Pick<
+  NonNullable<FeedbackState["status"]>,
+  "targetId" | "text" | "state"
+>;
+interface StatusContext {
+  readonly artifactId?: string;
+  readonly runs?: FeedbackState["runs"];
+}
+
+export function activeThreadStatus(
+  target:
+    | { readonly kind: "thread"; readonly thread: Thread }
+    | { readonly kind: "new" | "note" }
+    | null,
+  status?: StatusSource,
+  context?: StatusContext,
+): string | undefined {
+  return target?.kind === "thread"
+    ? resolveThreadStatus(target.thread, status, context)
+    : undefined;
+}
+
+function resolveThreadStatus(
+  thread: Thread,
+  status: StatusSource | undefined,
+  context: StatusContext | undefined,
+): string | undefined {
+  if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return "Sending…";
+  const lastMsg = thread.messages.at(-1);
+  if (isWakeDeliveryFailed(lastMsg)) return undefined;
+  const author = lastMsg?.author;
+  const deliveryState = lastMsg?.delivery?.state;
+  if (lastMsg?.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
+    return isDeliveredReviewerFallback(author, deliveryState)
+      ? "Sent to agent"
+      : undefined;
+  }
+  return resolveThreadActiveStatus({
+    threadId: thread.id,
+    lastAuthor: author,
+    lastDeliveryState: deliveryState,
+    status,
+    ...context,
+  });
+}
+
+const ackedByTransport = new WeakMap<OverlayTransport, Map<string, string>>();
+
+export const shouldSendThreadReadAck = (options: {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly isUnread: boolean;
+  readonly ackedByThread: ReadonlyMap<string, string>;
+}): boolean =>
+  options.isUnread &&
+  options.ackedByThread.get(options.threadId) !== options.messageId;
+
+/** Tells the hub a thread was read up to its latest message; retries later. */
+export function ackThreadRead(
+  transport: OverlayTransport,
+  read: {
+    readonly threadId: string;
+    readonly messageId: string;
+    readonly isUnread: boolean;
+  },
+): void {
+  const { threadId, messageId } = read;
+  const ackedByThread =
+    ackedByTransport.get(transport) ?? new Map<string, string>();
+  ackedByTransport.set(transport, ackedByThread);
+  if (
+    isExplicitPreviewUrl() ||
+    !shouldSendThreadReadAck({ ...read, ackedByThread })
+  ) {
+    return;
+  }
+  ackedByThread.set(threadId, messageId);
+  void transport
+    .send({ type: "update_thread", threadId, unread: false })
+    .catch(() => {
+      if (ackedByThread.get(threadId) === messageId) {
+        ackedByThread.delete(threadId);
+      }
+    });
+}
+
+export const latestMessageKey = (
+  thread:
+    | {
+        readonly messages: readonly { readonly id: string }[];
+        readonly updatedAt?: string;
+      }
+    | undefined,
+): string => thread?.messages.at(-1)?.id ?? thread?.updatedAt ?? "unread";
+
+export const SAVE_ERROR_TEXT =
+  "Could not save. Check connection and try again.";
+export const STALE_SUBMISSION_ERROR_TEXT =
+  "This round was already sent from another tab or device. Refresh to see the latest round.";
+
+export function formatSubmissionError(err: unknown): string {
+  if (err instanceof HttpTransportError && err.status === 409) {
+    return err.serverError || STALE_SUBMISSION_ERROR_TEXT;
+  }
+  return err instanceof Error && err.message.includes("(409)")
+    ? STALE_SUBMISSION_ERROR_TEXT
+    : SAVE_ERROR_TEXT;
 }

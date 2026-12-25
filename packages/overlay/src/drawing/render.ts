@@ -6,11 +6,7 @@ import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import {
-  createCanvas2d,
-  loadImageElement,
-  svgToDataUrl,
-} from "./canvasImage.ts";
+import { createCanvas2d, loadImageElement, svgToDataUrl } from "./capture.ts";
 import {
   getDiagramPalette,
   resolveDrawingTheme,

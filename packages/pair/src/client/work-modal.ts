@@ -1,6 +1,6 @@
 import { isProposalPrimaryAction } from "../shared/work-copy.ts";
 import type { ProposalPrimaryAction, WorkTabId } from "../shared/work-copy.ts";
-import { closeOverlayModal, openOverlayModal } from "./overlay-bridge.ts";
+import { closeOverlayModal, openOverlayModal } from "./dom.ts";
 import type { OverlayModalState, OverlayModalSubmitResult } from "./types.ts";
 import { isRecord } from "./types.ts";
 

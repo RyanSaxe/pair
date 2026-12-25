@@ -1,11 +1,263 @@
-/**
- * Multi-route pathname normalization, anchor route tagging, route-based
- * pin/highlight matching, preview/read-only environment detection, and
- * cross-route URLs.
- */
-import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import { OVERLAY_HOST_ID } from "./lib/dom.ts";
+import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { VALID_ATT_KINDS } from "./overlayConfig.ts";
+import {
+  readEnum,
+  readFiniteOr,
+  readList,
+  readNonEmptyString,
+  readOptionalFiniteNumber,
+  toRecord,
+} from "./lib/decode.ts";
+import {
+  consumeStorageJson,
+  removeStorageKey,
+  writeStorageJson,
+} from "./state/storeUtils.ts";
 
-export { navigateHostOrAssign } from "./hostNavigation.ts";
+function notifyOverlayNavPending(pending: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("pair-overlay:nav-pending", { detail: { pending } }),
+  );
+}
+
+export function tryHostNavigate(href: string): boolean {
+  if (typeof window === "undefined") return false;
+  notifyOverlayNavPending(true);
+  return !window.dispatchEvent(
+    new CustomEvent("pair-overlay:navigate", {
+      detail: { href },
+      cancelable: true,
+    }),
+  );
+}
+
+export function navigateHostOrAssign(href: string): void {
+  if (typeof window === "undefined") return;
+  if (!tryHostNavigate(href)) {
+    notifyOverlayNavPending(true);
+    window.location.assign(href);
+  }
+}
+
+export function reloadLatestRevision(): void {
+  const { pathname, search } = window.location;
+  const artMatch = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(pathname);
+  if (artMatch?.[1]) {
+    window.location.assign(artMatch[1]);
+    return;
+  }
+  const roundMatch = /^(\/[^/]+\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
+  if (roundMatch?.[1]) {
+    const suffix = roundMatch[2] && roundMatch[2] !== "/" ? roundMatch[2] : "";
+    window.location.assign(`${roundMatch[1]}${suffix}`);
+    return;
+  }
+  const params = new URLSearchParams(search);
+  if (params.has("rev")) {
+    params.delete("rev");
+    const qs = params.toString();
+    window.location.assign(qs ? `${pathname}?${qs}` : pathname);
+    return;
+  }
+  window.location.reload();
+}
+
+function normalizeUrlPathAndSearch(url: URL): string {
+  const path =
+    url.pathname.length > 1
+      ? url.pathname.replace(/\/+$/, "") || "/"
+      : url.pathname;
+  return `${path}${url.search}`;
+}
+
+function isMatchingHostAnchor(
+  el: Element,
+  targetKey: string,
+): el is HTMLAnchorElement {
+  if (!(el instanceof HTMLAnchorElement)) return false;
+  if (
+    el.closest(`#${OVERLAY_HOST_ID}`) ||
+    el.hasAttribute("download") ||
+    (el.target && el.target !== "_self")
+  ) {
+    return false;
+  }
+  try {
+    const linkUrl = new URL(el.href, window.location.origin);
+    return (
+      linkUrl.origin === window.location.origin &&
+      normalizeUrlPathAndSearch(linkUrl) === targetKey
+    );
+  } catch {
+    return false;
+  }
+}
+
+function findMatchingHostNavLink(href: string): HTMLAnchorElement | null {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return null;
+  }
+  let target: URL;
+  try {
+    target = new URL(href, window.location.origin);
+  } catch {
+    return null;
+  }
+  if (target.origin !== window.location.origin) return null;
+  const targetKey = normalizeUrlPathAndSearch(target);
+  let fallback: HTMLAnchorElement | null = null;
+  for (const el of Array.from(document.querySelectorAll("a[href]"))) {
+    if (!isMatchingHostAnchor(el, targetKey)) continue;
+    if (el.closest('nav, aside, [role="navigation"]')) return el;
+    fallback ??= el;
+  }
+  return fallback;
+}
+
+export function tryInPlaceHostNavigation(href: string): {
+  dispatched: boolean;
+  prevented: boolean;
+} {
+  const match = findMatchingHostNavLink(href);
+  if (!match) return { dispatched: false, prevented: false };
+  const notCanceled = match.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      button: 0,
+    }),
+  );
+  return { dispatched: true, prevented: !notCanceled };
+}
+
+const openKey = (artifactId: string): string =>
+  `pair-mcp:pending-open:${artifactId}`;
+const draftKey = (artifactId: string): string =>
+  `pair-mcp:pending-draft:${artifactId}`;
+
+export interface PendingOpenItem {
+  kind: "note" | "thread";
+  id: string;
+}
+
+export function savePendingOpen(
+  artifactId: string,
+  item: PendingOpenItem,
+): void {
+  writeStorageJson("session", openKey(artifactId), item);
+}
+
+export function clearPendingOpen(artifactId: string): void {
+  removeStorageKey("session", openKey(artifactId));
+}
+
+export function consumePendingOpen(artifactId: string): PendingOpenItem | null {
+  const rec = toRecord(consumeStorageJson("session", openKey(artifactId)));
+  if (!rec) return null;
+  const id = readNonEmptyString(rec, "id");
+  if ((rec.kind === "note" || rec.kind === "thread") && id) {
+    return { kind: rec.kind, id };
+  }
+  return null;
+}
+
+export interface PendingNewDraft {
+  mode: "note" | "ask";
+  anchor: Anchor;
+  rect: { left: number; top: number; width: number; height: number };
+  draft: { text: string; attachments: Attachment[] };
+  route?: string;
+}
+
+const VALID_ANCHOR_KINDS = new Set(["text", "element", "region", "page"]);
+
+function isValidAnchor(raw: unknown): raw is Anchor {
+  const rec = toRecord(raw);
+  return Boolean(
+    rec && typeof rec.kind === "string" && VALID_ANCHOR_KINDS.has(rec.kind),
+  );
+}
+
+function parsePendingRect(raw: unknown) {
+  const rec = toRecord(raw);
+  if (
+    !rec ||
+    typeof rec.left !== "number" ||
+    typeof rec.top !== "number" ||
+    typeof rec.width !== "number" ||
+    typeof rec.height !== "number"
+  ) {
+    return null;
+  }
+  return { left: rec.left, top: rec.top, width: rec.width, height: rec.height };
+}
+
+function parseDraftAttachment(raw: unknown): Attachment | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const id = readNonEmptyString(rec, "id");
+  const kind = readEnum(rec.kind, VALID_ATT_KINDS);
+  const mimeType = readNonEmptyString(rec, "mimeType");
+  const fileName = readNonEmptyString(rec, "fileName");
+  const filePath = readNonEmptyString(rec, "filePath");
+  if (!id || !kind || !mimeType || !fileName || !filePath) return null;
+  return {
+    id,
+    kind,
+    mimeType,
+    fileName,
+    filePath,
+    width: readFiniteOr(rec.width, 0),
+    height: readFiniteOr(rec.height, 0),
+    bytes: readOptionalFiniteNumber(rec.bytes),
+    scene: rec.scene,
+  };
+}
+
+function parsePendingNewDraft(raw: unknown): PendingNewDraft | null {
+  const rec = toRecord(raw);
+  if (!rec || (rec.mode !== "note" && rec.mode !== "ask")) return null;
+  const rect = parsePendingRect(rec.rect);
+  const draftRec = toRecord(rec.draft);
+  if (
+    !isValidAnchor(rec.anchor) ||
+    !rect ||
+    !draftRec ||
+    typeof draftRec.text !== "string" ||
+    !Array.isArray(draftRec.attachments)
+  ) {
+    return null;
+  }
+  return {
+    mode: rec.mode,
+    anchor: rec.anchor,
+    rect,
+    draft: {
+      text: draftRec.text,
+      attachments: readList(draftRec.attachments, parseDraftAttachment),
+    },
+    route: typeof rec.route === "string" ? rec.route : undefined,
+  };
+}
+
+export function savePendingDraft(
+  artifactId: string,
+  pending: PendingNewDraft,
+): void {
+  writeStorageJson("session", draftKey(artifactId), pending);
+}
+
+export function clearPendingDraft(artifactId: string): void {
+  removeStorageKey("session", draftKey(artifactId));
+}
+
+export const consumePendingDraft = (
+  artifactId: string,
+): PendingNewDraft | null =>
+  parsePendingNewDraft(consumeStorageJson("session", draftKey(artifactId)));
 
 function stripLegacyRev(rest: string): string {
   const match = /^\/rev\/\d+(\/.*)?$/.exec(rest);

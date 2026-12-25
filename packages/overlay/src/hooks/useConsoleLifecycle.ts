@@ -25,10 +25,11 @@ import type {
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { HttpTransportError } from "../transport.ts";
-import { useBoxMorph } from "./motion/boxMorph.ts";
-import { usePresencePhase } from "./motion/presence.ts";
-import { useSingleTimer } from "./scheduling.ts";
-import { useDismissOnOutsideOrEscape } from "./useDismiss.ts";
+import { useBoxMorph, usePresencePhase } from "./surfaceMotion.ts";
+import {
+  useSingleTimer,
+  useDismissOnOutsideOrEscape,
+} from "./useDomPrimitives.ts";
 
 const PING_CONFIRM_MS = 2500;
 const PING_ERROR_MS = 4500;

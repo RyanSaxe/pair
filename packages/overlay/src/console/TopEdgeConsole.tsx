@@ -3,8 +3,7 @@
  * `ConsoleStore`, `useOverlayPrefsLive`, and `useVisualViewport`, with all
  * external DOM/browser synchronization in `hooks/useConsoleLifecycle.ts`.
  */
-import type { ReactElement } from "react";
-import { useMemo, useRef } from "react";
+import { type ReactElement, useMemo, useRef } from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import {
@@ -18,7 +17,7 @@ import {
   readActiveStatusVisibility,
   type ActivityBarMode,
 } from "../state/overlayPrefs.ts";
-import { useReducerStore } from "../state/reducerStore.ts";
+import { useReducerStore } from "../state/storeUtils.ts";
 import { useOverlayStore } from "../store/overlayStore.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { useVisualViewport } from "../viewport.ts";
@@ -39,11 +38,10 @@ import {
   StatusActionButtons,
   StatusPips,
   type ConsoleItemActions,
-} from "./consoleParts.tsx";
-import { ConsoleShelves } from "./ConsoleShelves.tsx";
+  ConsoleShelves,
+} from "./ConsoleShelves.tsx";
 import { RunDrawer } from "./RunDrawer.tsx";
-import type { CalmRunSummary } from "./statusRuns.ts";
-import type { StatusPillModel } from "./statusTypes.ts";
+import type { CalmRunSummary, StatusPillModel } from "./statusTypes.ts";
 
 interface TopEdgeConsoleProps extends Omit<
   ConsoleItemActions,

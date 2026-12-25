@@ -16,7 +16,7 @@ import type {
   HostModalRadioCardsField,
   HostModalSpec,
   HostModalTextField,
-} from "../hostModalSpec.ts";
+} from "../overlayConfig.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import type { HostModalSurface } from "../store/overlayStore.ts";
 import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";

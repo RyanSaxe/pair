@@ -89,54 +89,41 @@ export class SseBroker {
   }
 
   close(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-    }
-    for (const client of this.clients) {
-      try {
-        client.end();
-      } catch {
-        // Ignore already-closed sockets.
+    if (this.timer) clearInterval(this.timer);
+    for (const set of [this.clients, this.rawClients]) {
+      for (const client of set) {
+        try {
+          client.end();
+        } catch {
+          // Ignore already-closed sockets.
+        }
       }
+      set.clear();
     }
-    for (const client of this.rawClients) {
-      try {
-        client.end();
-      } catch {
-        // Ignore already-closed sockets.
-      }
-    }
-    this.clients.clear();
-    this.rawClients.clear();
     this.listeners.clear();
   }
 
   private sendHeartbeat(): void {
-    for (const client of this.clients) {
-      this.writeSafe(client, ": heartbeat\n\n");
-    }
-    for (const client of this.rawClients) {
-      if (client.writableEnded || client.destroyed) {
-        this.rawClients.delete(client);
-        continue;
-      }
-      try {
-        client.write(": heartbeat\n\n");
-      } catch {
-        this.rawClients.delete(client);
+    for (const set of [this.clients, this.rawClients]) {
+      for (const client of set) {
+        this.writeSafe(client, ": heartbeat\n\n", set);
       }
     }
   }
 
-  private writeSafe(client: ServerResponse, chunk: string): void {
+  private writeSafe(
+    client: ServerResponse,
+    chunk: string,
+    pool: Set<ServerResponse> = this.clients,
+  ): void {
     if (client.writableEnded || client.destroyed) {
-      this.clients.delete(client);
+      pool.delete(client);
       return;
     }
     try {
       client.write(chunk);
     } catch {
-      this.clients.delete(client);
+      pool.delete(client);
     }
   }
 }

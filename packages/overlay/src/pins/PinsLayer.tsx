@@ -21,12 +21,10 @@ import {
   readMarkViewport,
   type MarkItem,
   type MarkViewport,
-} from "./markGeometry.ts";
-import {
   collectMarkItems,
   computeMarksLayout,
   type MarkCluster,
-} from "./markLayout.ts";
+} from "./markGeometry.ts";
 import type { PinEngine } from "./pinEngine.ts";
 
 interface PinsLayerProps {

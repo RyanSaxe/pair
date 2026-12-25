@@ -14,7 +14,7 @@ import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
   setStageAttachStatus,
   useStageAttachStatus,
-} from "../drawing/attachStatus.ts";
+} from "../drawing/stageSession.ts";
 import { renderSvgElement } from "../drawing/render.ts";
 import {
   cropRegionSceneForExport,
@@ -25,8 +25,6 @@ import {
   undoSceneHistory,
   type ExcalidrawScene,
   type SceneHistory,
-} from "../drawing/scene.ts";
-import {
   commitTextToScene,
   createDraftElement,
   expandStageCanvas,
@@ -37,12 +35,10 @@ import {
   updateDraftElement,
   type DrawTool,
   type ResizeHandle,
-} from "../drawing/sceneEdit.ts";
+} from "../drawing/scene.ts";
 import {
   safeCanvasDimensions,
   StageTextInput,
-} from "../drawing/StageTextInput.tsx";
-import {
   formatStageTitle,
   IDLE,
   resolveHistoryKeyAction,
@@ -51,8 +47,9 @@ import {
   StageResizeHandles,
   svgPoint,
   type StageInteraction,
-} from "../drawing/stageParts.tsx";
-import { STAGE_SWATCHES, StageToolbar } from "../drawing/StageToolbar.tsx";
+  STAGE_SWATCHES,
+  StageToolbar,
+} from "../drawing/StageToolbar.tsx";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import type { StageEdit, StageMode } from "../store/overlayStore.ts";
 

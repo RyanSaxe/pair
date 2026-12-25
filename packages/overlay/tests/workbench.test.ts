@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
-import { openFeedbackSelection } from "../src/store/reviewHelpers.ts";
+import { openFeedbackSelection } from "../src/store/anchorReveal.ts";
 import {
   appendInboxThreadQuery,
   parseOverlayHashTarget,
@@ -24,8 +24,6 @@ import {
 import {
   includeInitialThread,
   resolveSelectedWorkbenchItem,
-} from "../src/workbench/workbenchNav.ts";
-import {
   createInitialWorkbenchState,
   createWorkbenchStore,
   reduceWorkbenchState,

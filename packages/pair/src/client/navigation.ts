@@ -1,3 +1,4 @@
+import type { TsxRootHandle } from "@ryansaxe/pair-ui/mount";
 import {
   parseSameSessionRoute,
   preservePreviewHref,
@@ -5,41 +6,36 @@ import {
 } from "../shared/routes.ts";
 import type { ParsedSessionRoute } from "../shared/routes.ts";
 import {
+  canMorph,
+  dispatchOverlayEvent,
+  findPageKeyLink,
+  getInnerScrollPane,
   isEditableElement,
   isMobileViewport,
   keepOpenDetails,
-  syncTailwindCss,
-} from "./dom.ts";
-import { createViewHistory, currentHref } from "./history.ts";
-import type { ApplyOptions } from "./history.ts";
-import { tickLiveTimes } from "./live-times.ts";
-import { morphHtml, replaceServerHtml } from "./morph.ts";
-import { trackMotion } from "./motion.ts";
-import type { MorphMotion } from "./motion.ts";
-import {
-  dispatchOverlayEvent,
+  morphPageStrips,
+  setText,
   syncOverlayIntents,
   syncOverlayRoute,
-} from "./overlay-bridge.ts";
-import type { RailController } from "./rail.ts";
-import type { SeenPagesController } from "./seen-pages.ts";
-import { createTsxStage, loadTsxPage } from "./tsx-stage.ts";
-import type { LoadedTsxPage } from "./tsx-stage.ts";
+  syncPageData,
+  syncTailwindCss,
+  tickLiveTimes,
+} from "./dom.ts";
+import { morphHtml, replaceServerHtml, trackMotion } from "./morph.ts";
+import type { MorphMotion } from "./morph.ts";
+import type { RailController, SeenPagesController } from "./rail.ts";
 import type {
   MutableShellBoot,
   NavMode,
   NavigateModeOrOptions,
   PairViewFragmentPayload,
 } from "./types.ts";
-import { isPastOutlineRevision, isRecord, optStr } from "./types.ts";
-import { fetchView } from "./view-api.ts";
 import {
-  canMorph,
-  findPageKeyLink,
-  morphPageStrips,
-  setText,
-  syncPageData,
-} from "./view-dom.ts";
+  isPastOutlineRevision,
+  isRecord,
+  optStr,
+  parseViewFragment,
+} from "./types.ts";
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
@@ -394,6 +390,222 @@ export function createNavigationController(deps: NavigationDeps) {
       const mode: NavMode =
         window.location.pathname === workPath ? "refresh" : "push";
       void navigateInPlace(workPath, { view: "work" }, mode);
+    },
+  };
+}
+
+interface ApplyOptions {
+  readonly seq: number;
+  readonly href: string;
+  readonly history: "push" | "replace" | "keep";
+  /** The same view again, so everything the reader set up stays in place. */
+  readonly inPlace?: boolean;
+  readonly popstate?: boolean;
+  readonly fromHub?: boolean;
+  readonly trustedGesture?: boolean;
+}
+
+function readHistoryEntry(): number {
+  const state: unknown = window.history.state;
+  return isRecord(state) && typeof state.pairEntry === "number"
+    ? state.pairEntry
+    : 0;
+}
+
+function currentHref(): string {
+  const { pathname, search, hash } = window.location;
+  return `${pathname}${search}${hash}`;
+}
+
+/** Owns the address bar and the scroll position kept for each history entry. */
+function createViewHistory() {
+  const scrollPositions = new Map<number, number>();
+  let displayedEntry = readHistoryEntry();
+  window.history.scrollRestoration = "manual";
+
+  return {
+    /** Moves the address to the view now shown, and returns its hash. */
+    update(route: string, options: ApplyOptions): string {
+      const dest = new URL(options.href, window.location.origin);
+      const search = preservePreviewSearch(dest.search, window.location.search);
+      const target = `${route}${search}${dest.hash}`;
+      if (target === currentHref() || options.history === "keep") {
+        return dest.hash;
+      }
+      const isPush = options.history === "push";
+      if (isPush) displayedEntry = readHistoryEntry() + 1;
+      const state = { route, pairEntry: displayedEntry };
+      if (isPush) window.history.pushState(state, "", target);
+      else window.history.replaceState(state, "", target);
+      return dest.hash;
+    },
+    /** Remembers where the reader was, and returns how to settle the new view. */
+    trackScroll(options: ApplyOptions): () => void {
+      const previous = getInnerScrollPane()?.scrollTop ?? window.scrollY;
+      scrollPositions.set(displayedEntry, previous);
+      if (options.popstate) displayedEntry = readHistoryEntry();
+      return (): void => {
+        if (options.href.includes("#") && !options.inPlace) return;
+        let top = 0;
+        if (options.inPlace) top = previous;
+        else if (options.popstate) {
+          top = scrollPositions.get(displayedEntry) ?? 0;
+        }
+        const pane = getInnerScrollPane();
+        if (pane) pane.scrollTop = top;
+        else window.scrollTo(0, top);
+      };
+    },
+  };
+}
+
+function buildViewUrl(
+  sessionId: string,
+  { view, page, round }: ParsedSessionRoute,
+  search: string,
+): string {
+  const current = new URLSearchParams(
+    preservePreviewSearch(search, window.location.search),
+  );
+  const params = new URLSearchParams({ view });
+  for (const key of ["rev", "pair_preview", "__pair_preview"]) {
+    const value = current.get(key);
+    if (value) params.set(key, value);
+  }
+  if (page) params.set("page", page);
+  if (round !== undefined) params.set("round", String(round));
+  return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
+}
+
+/** Fetches one view. `data` is null when the hub refused or sent nothing usable. */
+async function fetchView(options: {
+  readonly sessionId: string;
+  readonly route: ParsedSessionRoute;
+  readonly search: string;
+  readonly signal?: AbortSignal;
+}): Promise<{
+  readonly status: number;
+  readonly data: PairViewFragmentPayload | null;
+}> {
+  const res = await fetch(
+    buildViewUrl(options.sessionId, options.route, options.search),
+    {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: options.signal,
+    },
+  );
+  return {
+    status: res.status,
+    data: res.ok ? parseViewFragment(await res.json()) : null,
+  };
+}
+
+const TSX_ROOT_ID = "__pair_tsx_root__";
+const TSX_ROOT_GLOBAL = "__PAIR_TSX_ROOT__";
+
+type MountModule = typeof import("@ryansaxe/pair-ui/mount");
+
+interface LoadedTsxPage {
+  readonly mount: MountModule;
+  readonly module?: unknown;
+  readonly error?: unknown;
+}
+
+/** Loads a page's module up front, so the old page stays until it is ready. */
+async function loadTsxPage(
+  data: PairViewFragmentPayload,
+): Promise<LoadedTsxPage | null> {
+  if (!data.tsxModuleUrl || data.tsxCompileError) return null;
+  const mounting = import("@ryansaxe/pair-ui/mount");
+  const loaded = await import(data.tsxModuleUrl)
+    .then((module: unknown) => ({ module }))
+    .catch((error: unknown) => ({ error }));
+  return { ...loaded, mount: await mounting };
+}
+
+function unmountQuietly(root: unknown): void {
+  const unmount: unknown = isRecord(root)
+    ? Reflect.get(root, "unmount")
+    : undefined;
+  if (typeof unmount !== "function") return;
+  try {
+    Reflect.apply(unmount, root, []);
+  } catch {}
+}
+
+/** Mounts the next TSX page off screen, then swaps it in once it has rendered. */
+function createTsxStage() {
+  let pending: { stage: HTMLElement; root: TsxRootHandle | null } | null = null;
+
+  function discardPending(): void {
+    if (!pending) return;
+    unmountQuietly(pending.root);
+    pending.stage.remove();
+    pending = null;
+  }
+
+  return {
+    unmount(): void {
+      discardPending();
+      unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
+      Reflect.set(window, TSX_ROOT_GLOBAL, null);
+    },
+    mount(options: {
+      readonly docEl: Element;
+      readonly page: LoadedTsxPage;
+      readonly fragment: PairViewFragmentPayload;
+      readonly isCurrent: () => boolean;
+      readonly onCommitted: () => void;
+    }): void {
+      const { docEl, page, fragment } = options;
+      discardPending();
+      const stage = document.createElement("div");
+      // The UI kit reads the page ID off this marker, so inputs on the incoming
+      // page are not saved under the page still on screen.
+      stage.setAttribute("data-pair-tsx-stage", "1");
+      stage.setAttribute("aria-hidden", "true");
+      stage.style.cssText =
+        "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;overflow:hidden";
+      stage.innerHTML = fragment.html;
+      const rootEl = stage.querySelector<HTMLElement>(`#${TSX_ROOT_ID}`);
+      if (!rootEl) return;
+      // The page on screen still owns the ID until this one takes its place.
+      rootEl.removeAttribute("id");
+      document.body.append(stage);
+      const entry: NonNullable<typeof pending> = { stage, root: null };
+      pending = entry;
+
+      const commit = (root: TsxRootHandle | null): void => {
+        if (pending === entry) pending = null;
+        if (!options.isCurrent() || !docEl.isConnected) {
+          unmountQuietly(root);
+          stage.remove();
+          return;
+        }
+        unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
+        Reflect.set(window, TSX_ROOT_GLOBAL, root);
+        rootEl.id = TSX_ROOT_ID;
+        docEl.replaceChildren(...stage.childNodes);
+        stage.remove();
+        options.onCommitted();
+      };
+
+      if ("error" in page) {
+        rootEl.replaceChildren(page.mount.buildTsxErrorCallout(page.error));
+        commit(null);
+        return;
+      }
+      void page.mount
+        .mountTsxModule({
+          rootEl,
+          loadedModule: page.module,
+          data: fragment.data ?? {},
+          onCommitted: commit,
+        })
+        .then((root) => {
+          entry.root = root;
+        });
     },
   };
 }

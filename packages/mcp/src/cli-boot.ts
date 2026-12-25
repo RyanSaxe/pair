@@ -17,9 +17,8 @@ import type {
   PairServerHandle,
 } from "@ryansaxe/pair-server";
 import { getErrorCode } from "@ryansaxe/pair-wake";
-import { computeDaemonFingerprintContext } from "./daemon-fingerprint.ts";
-import { createDaemonProxyExecutor } from "./daemon-rpc.ts";
 import {
+  computeDaemonFingerprintContext,
   createEnsureFreshDaemon,
   ensureDaemonHub,
   instantiatePlugins,
@@ -28,6 +27,7 @@ import {
   requestHubShutdown,
   resolveEnvWithHubUrl,
 } from "./daemon.ts";
+import { createDaemonProxyExecutor } from "./daemon-rpc.ts";
 import { createPairMcpServer } from "./server.ts";
 
 export interface StartPairMcpCliOptions {
@@ -64,9 +64,6 @@ interface DaemonBootResult {
   readonly restarted: boolean;
   readonly pid?: number;
 }
-
-export { computeDaemonFingerprintContext } from "./daemon-fingerprint.ts";
-export type { DaemonFingerprintContext } from "./daemon-fingerprint.ts";
 
 function isAddrInUseError(error: unknown): boolean {
   return getErrorCode(error) === "EADDRINUSE";

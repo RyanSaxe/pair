@@ -2,23 +2,25 @@
  * "Comments on this page" jump drawer: current-route comments in document
  * order with search filtering and keyboard navigation.
  */
-import type {
-  CSSProperties,
-  KeyboardEvent,
-  ReactElement,
-  RefObject,
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactElement,
+  type RefObject,
+  useMemo,
+  useRef,
+  useState,
 } from "react";
-import { useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
-import { useFinePointerFocus } from "../hooks/useAnnotationLifecycle.ts";
-import { useDockAnchoredSurface } from "../hooks/useDockAnchoredSurface.ts";
+import { useFinePointerFocus } from "../hooks/usePinLifecycle.ts";
+import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
 import { useHandlerRef } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   collectPageComments,
   filterPageComments,
   type PageCommentEntry,
-} from "../pins/pageComments.ts";
+} from "../pins/pinEngine.ts";
 import { useSurfaceMode, type SurfaceMode } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
 import {

@@ -1,10 +1,84 @@
-/** Root component for the Shadow DOM annotation overlay. */
-import type { ReactElement } from "react";
-import { useRef, useState } from "react";
-import { measureSelectorBox } from "./anchors.ts";
-import { NavProgressBar } from "./components/NavProgressBar.tsx";
-import { SelectionBar } from "./components/SelectionBar.tsx";
 import {
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactElement,
+  useState,
+} from "react";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { createConsoleStore } from "./console/consoleMachine.ts";
+import {
+  createDockStore,
+  useActiveDockSlot,
+  useDockStore,
+} from "./dock/dockMachine.ts";
+import { useSafeRect } from "./dock/dockAnchor.ts";
+import { scrollAndPulseFindQuery } from "./highlights.ts";
+import {
+  useHashTarget,
+  useHostModalCommands,
+  usePendingOpen,
+  useSendFileUploads,
+  useCloseDockPopoverOnRouteChange,
+  useMarkOutlineSeen,
+  useOverlayShortcuts,
+  useOverlaySyncRuntime,
+  usePageImageLightbox,
+  useSyncVisualViewportVars,
+  useWindowEscapeGuard,
+  useOverlayRouteConfig,
+  useSidebarOpen,
+} from "./hooks/useOverlayEffects.ts";
+import {
+  useHubUnseenSummary,
+  useInboxDataSync,
+} from "./hooks/useWorkbenchLifecycle.ts";
+import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
+import { useRoutePath } from "./lib/navigation.ts";
+import { createOverlayActions } from "./overlayActions.ts";
+import { type OverlayContextValue, OverlayContext } from "./OverlayContext.tsx";
+import {
+  createPinEngine,
+  countCurrentRouteComments,
+} from "./pins/pinEngine.ts";
+import {
+  filterItemsByRevision,
+  attachRouteToAnchor,
+  currentNormalizedRoute,
+} from "./route.ts";
+import {
+  resolveHubBase,
+  countUnifiedInboxItems,
+} from "./state/notifications.ts";
+import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
+import { createOverlayCommands } from "./store/commands.ts";
+import {
+  shouldShowOutlineTrigger,
+  resolveOutlineBadgeState,
+  createOverlaySyncRuntime,
+} from "./store/syncEffects.ts";
+import {
+  createOverlayStore,
+  IDLE_SURFACE,
+  isUntouchedNewPopover,
+  OverlayStoreContext,
+  stableItemKey,
+} from "./store/overlayStore.ts";
+import {
+  selectDerivedStatus,
+  deriveOverlayPresentation,
+  selectViewportLayoutKey,
+  toDataFlag,
+  countSendItems,
+} from "./store/presentation.ts";
+import { createPointerStore } from "./targeting/domTarget.ts";
+import type { OverlayTransport } from "./transport.ts";
+import { createFileUploader } from "./store/feedbackSubmit.ts";
+import { createWorkbenchStore } from "./workbench/workbenchStore.ts";
+import { measureSelectorBox } from "./anchors.ts";
+import {
+  NavProgressBar,
+  SelectionBar,
   OverlayInteractionBoxes,
   SurfaceHost,
 } from "./components/SurfaceHost.tsx";
@@ -15,44 +89,168 @@ import {
   useHostDrawerOpen,
   usePinEngineLifecycle,
 } from "./hooks/usePinLifecycle.ts";
-import {
-  useCloseDockPopoverOnRouteChange,
-  useMarkOutlineSeen,
-  useOverlayShortcuts,
-  useOverlaySyncRuntime,
-  usePageImageLightbox,
-  useSyncVisualViewportVars,
-  useWindowEscapeGuard,
-} from "./hooks/useOverlayEffects.ts";
 import { usePointerLifecycle } from "./hooks/usePointerLifecycle.ts";
-import { useSidebarOpen } from "./hooks/useRouteConfig.ts";
-import { OverlayContext } from "./OverlayContext.tsx";
-import {
-  createOverlayKernel,
-  useDeepLinks,
-  useOverlayModel,
-  type OverlayAppProps,
-} from "./overlayModel.ts";
-import { countCurrentRouteComments } from "./pins/pageComments.ts";
 import { PinsLayer } from "./pins/PinsLayer.tsx";
-import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
-import { countUnifiedInboxItems } from "./state/notifications.ts";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
-import { resolveOutlineBadgeState } from "./store/outline.ts";
-import {
-  IDLE_SURFACE,
-  isUntouchedNewPopover,
-  OverlayStoreContext,
-  stableItemKey,
-} from "./store/overlayStore.ts";
-import {
-  deriveOverlayPresentation,
-  selectViewportLayoutKey,
-  toDataFlag,
-} from "./store/presentation.ts";
-import { countSendItems } from "./store/reviewHelpers.ts";
 import { useSurfaceMode, useVisualViewportSelect } from "./viewport.ts";
 import { summarizeUnifiedThreads } from "./workbench/workbenchModel.ts";
+
+interface OverlayAppProps {
+  readonly config: OverlayConfig;
+  readonly transport: OverlayTransport;
+  readonly hostElement: HTMLElement;
+  readonly dockActionRegistry: DockActionRegistry;
+}
+
+type OverlayKernel = ReturnType<typeof createOverlayKernel>;
+
+function createOverlayKernel({ config, transport }: OverlayAppProps) {
+  const store = createOverlayStore(config);
+  const runtime = createOverlaySyncRuntime({ store, config, transport });
+  return {
+    store,
+    runtime,
+    commands: createOverlayCommands({ store, runtime, config, transport }),
+    dockStore: createDockStore(config.artifactId),
+    consoleStore: createConsoleStore(),
+    workbenchStore: createWorkbenchStore(),
+    pointerStore: createPointerStore(),
+    pinEngine: createPinEngine(),
+  };
+}
+
+/** Server, route, and dock data behind every surface, plus their actions. */
+function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
+  const { config, transport, hostElement } = props;
+  const { store, runtime, commands, workbenchStore } = kernel;
+  const { artifactId } = config;
+  const state = useSyncExternalStore(
+    store.subscribe,
+    store.getState,
+    store.getState,
+  );
+  const currentRoute = useRoutePath(artifactId);
+  const hubBase = resolveHubBase(config);
+  const dockActions = useDockActionsState(props.dockActionRegistry);
+  useHostModalCommands(props.dockActionRegistry, store);
+  const route = useOverlayRouteConfig(config, () =>
+    store.dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true }),
+  );
+  const { readOnlyNotes, loadedRevision } = route;
+  const derived = selectDerivedStatus({
+    state,
+    config,
+    loadedRevision,
+    readOnlyNotes,
+    hostStatus: dockActions.hostStatus,
+  });
+  const notifications = useInboxDataSync({
+    hubBase,
+    artifactId,
+    refreshSignal: derived.inboxSignal,
+  });
+  const hubsSummary = useHubUnseenSummary({
+    hubBase,
+    currentArtifactId: artifactId,
+    refreshSignal: derived.hubsSignal,
+  });
+  const uploadFile = useMemo(
+    () => createFileUploader({ hubBase, artifactId, transport }),
+    [hubBase, artifactId, transport],
+  );
+  const sendUploads = useSendFileUploads(uploadFile);
+  const showOutlineTrigger = shouldShowOutlineTrigger(config, route.outline);
+  const actions = createOverlayActions({
+    config,
+    transport,
+    hostElement,
+    store,
+    runtime,
+    commands,
+    workbenchStore,
+    readOnlyNotes,
+    showOutlineTrigger,
+    notifications,
+    hubsSummary,
+    dockActions,
+    sendUploads,
+    uploadFile,
+  });
+  const context: OverlayContextValue = {
+    config,
+    hubBase,
+    hostElement,
+    transport,
+    store,
+    state,
+    runtime,
+    commands,
+    actions,
+    workbenchStore,
+    route,
+    currentRoute,
+    routeComments: filterItemsByRevision({
+      notes: state.feedback.notes,
+      threads: state.feedback.threads,
+      revision: loadedRevision,
+      scopeByRevision: route.scopeCommentsByRevision,
+      readOnlyNotes,
+    }),
+    notifications,
+    sendUploads,
+    dockActions,
+    dockSlot: useActiveDockSlot(),
+    dockFolded: useDockStore(kernel.dockStore).folded,
+    dockSafe: useSafeRect(),
+    handoffText: derived.handoffText,
+    sendSubmitRef: useRef<(() => void) | null>(null),
+    sheetEscapeRef: useRef<(() => boolean) | null>(null),
+  };
+  return { context, derived, hubsSummary, showOutlineTrigger };
+}
+
+/** Restores work after a navigation: pending opens, drafts, and hash links. */
+function useDeepLinks(ctx: OverlayContextValue): void {
+  const { config, state, store, commands, actions, currentRoute } = ctx;
+  const { artifactId } = config;
+  const openItem = (kind: "note" | "thread", id: string): void => {
+    actions.resetModes();
+    commands.openFeedbackItem(kind, id);
+  };
+  usePendingOpen({
+    artifactId,
+    feedback: state.feedback,
+    onOpen: openItem,
+    onRestoreDraft: ({ mode, anchor, rect, draft }) => {
+      actions.resetModes();
+      scrollAnchorIfOffscreen(anchor);
+      store.setSurface({
+        kind: "popover",
+        selection: { kind: "new", mode, anchor, rect },
+        draft,
+      });
+    },
+  });
+  useHashTarget({
+    artifactId,
+    currentRoute,
+    feedback: state.feedback,
+    hydrated: state.hydrated,
+    onOpenItem: openItem,
+    onOpenWorkbenchThread: (initialThreadId) => {
+      actions.resetModes();
+      actions.openUpdatesSheet({ initialThreadId });
+    },
+    onFindText: (query) => {
+      store.dispatch({
+        type: "set_surface",
+        next: IDLE_SURFACE,
+        onlyIfKind: "sheet",
+      });
+      scrollAndPulseFindQuery(query, ctx.hostElement);
+    },
+  });
+}
 
 /** Opening from a press must outlast that same press's outside-click check. */
 const DISMISS_GUARD_MS = 150;

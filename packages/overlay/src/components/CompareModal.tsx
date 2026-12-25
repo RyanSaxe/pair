@@ -4,8 +4,7 @@
  * nested overlay hidden) with pane headers (version `<select>` + `Open vN ↗`),
  * Swap, and re-entrancy-guarded percentage Sync scroll.
  */
-import type { ReactElement } from "react";
-import { useRef, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpRight, Link2 } from "lucide-react";
 import type {
   OverlayOutlineConfig,
@@ -15,10 +14,9 @@ import {
   useCompareMinWidthClose,
   useSyncedCompareFrames,
 } from "../hooks/useSurfaceLifecycle.ts";
-import { navigateHostOrAssign } from "../hostNavigation.ts";
-import { appendPreviewParam } from "../route.ts";
+import { navigateHostOrAssign, appendPreviewParam } from "../route.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
-import { revisionHref } from "../store/outline.ts";
+import { revisionHref } from "../store/syncEffects.ts";
 import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStore.ts";
 import {
   COMPARE_MIN_VIEWPORT_WIDTH,

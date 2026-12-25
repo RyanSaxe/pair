@@ -12,16 +12,15 @@ import {
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
 import { usePingRun } from "../hooks/useConsoleLifecycle.ts";
-import { formatUpdatedAgo } from "../state/timeFormat.ts";
+import { formatUpdatedAgo } from "../state/storeUtils.ts";
 import {
   isRunCurrentlyOpen,
   isRunJumpable,
   resolveRunFreshness,
   type RunFreshness,
 } from "./consoleMachine.ts";
-import { FoldShelf, resolveChipClass } from "./consoleParts.tsx";
-import type { CalmRunSummary } from "./statusRuns.ts";
-import type { StatusPillModel } from "./statusTypes.ts";
+import { FoldShelf, resolveChipClass } from "./ConsoleShelves.tsx";
+import type { CalmRunSummary, StatusPillModel } from "./statusTypes.ts";
 
 type PingRun = ReturnType<typeof usePingRun>;
 

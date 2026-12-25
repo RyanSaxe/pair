@@ -1,9 +1,5 @@
-/**
- * Async drawing stage session helpers: region and element screenshot capture,
- * popover-anchored diagram/element/blank stage launch, editable scene
- * hydration from attachments, PNG upload, and stage dispatch.
- */
-import type { Dispatch } from "react";
+import { useSyncExternalStore, type Dispatch } from "react";
+import { createListenerSet } from "../state/storeUtils.ts";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Anchor,
@@ -20,7 +16,7 @@ import {
   type StageSurface,
   type SurfaceAction,
 } from "../store/overlayStore.ts";
-import { resolvePopoverTarget } from "../store/reviewHelpers.ts";
+import { resolvePopoverTarget } from "../store/anchorReveal.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
 import {
   attachmentUrl,
@@ -29,7 +25,6 @@ import {
   type OverlayTransport,
 } from "../transport.ts";
 import { readViewportSize } from "../viewport.ts";
-import { getStageAttachStatus, setStageAttachStatus } from "./attachStatus.ts";
 import {
   captureRegionToDataUrl,
   loadImageUrlToDataUrl,
@@ -43,6 +38,29 @@ import {
   isExcalidrawScene,
   type ExcalidrawScene,
 } from "./scene.ts";
+
+type StageAttachStatus =
+  | { readonly kind: "idle" }
+  | { readonly kind: "attaching" }
+  | { readonly kind: "error"; readonly message: string };
+
+let status: StageAttachStatus = { kind: "idle" };
+const listeners = createListenerSet();
+
+export const getStageAttachStatus = (): StageAttachStatus => status;
+
+export function setStageAttachStatus(next: StageAttachStatus): void {
+  if (next.kind === status.kind && next.kind !== "error") return;
+  status = next;
+  listeners.emit();
+}
+
+export const useStageAttachStatus = (): StageAttachStatus =>
+  useSyncExternalStore(
+    listeners.subscribe,
+    getStageAttachStatus,
+    getStageAttachStatus,
+  );
 
 export interface StageEnv {
   artifactId: string;

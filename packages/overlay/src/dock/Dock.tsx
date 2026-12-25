@@ -24,8 +24,14 @@ import {
   resolveDockPlacement,
   resolveDockTargetCoord,
   resolvedDockSize,
+  computeDockVisibleLimit,
+  partitionByPriority,
 } from "./dockGeometry.ts";
-import { buildDockIconItems, type DockItemsSource } from "./dockItems.tsx";
+import {
+  buildDockIconItems,
+  type DockItemsSource,
+  DockItemsStrip,
+} from "./dockItems.tsx";
 import {
   toggleDockPlacementWithSeam,
   useDockStore,
@@ -37,28 +43,22 @@ import {
   DockDragPreviewGhost,
   DockOverflowMenu,
   DockSelectionPill,
+  buildDockSummaryChips,
+  buildDockSummaryKey,
+  DockGripButton,
 } from "./DockMenus.tsx";
-import { computeDockVisibleLimit, partitionByPriority } from "./dockPacking.ts";
 import {
   dockEdgeMargin,
   estimateDockSize,
   isCoarseOrNarrowHorizontalOnly,
   resolveEffectiveDockSlot,
   type DockSize,
-} from "./dockSlots.ts";
-import {
-  buildDockSummaryChips,
-  buildDockSummaryKey,
-  DockGripButton,
-} from "./dockSummary.tsx";
-import {
   DEFAULT_FRAME_SEAM_EDGES,
   resolveSeamDerived,
   slotToFrameSeamEdge,
   type FrameSeamEdge,
-} from "./frameSeam.ts";
-import { DockItemsStrip } from "./DockItemsStrip.tsx";
-import { useSafeRect } from "./safeRect.ts";
+} from "./dockSlots.ts";
+import { useSafeRect } from "./dockAnchor.ts";
 
 interface DockProps extends DockItemsSource {
   readonly dockStore: DockStore;

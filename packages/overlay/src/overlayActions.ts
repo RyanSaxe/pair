@@ -16,7 +16,7 @@ import {
   isSummaryOnlyNotification,
   navigateToNotification,
 } from "./lib/navigation.ts";
-import { navigateHostOrAssign } from "./hostNavigation.ts";
+import { navigateHostOrAssign } from "./route.ts";
 import {
   isOriginRelativeHref,
   notificationMatchesThread,
@@ -53,7 +53,7 @@ import {
 import type { OverlaySyncRuntime } from "./store/syncEffects.ts";
 import type { BoxRect } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
-import type { FileUploader } from "./uploads.ts";
+import type { FileUploader } from "./store/feedbackSubmit.ts";
 import type {
   HubUnseenSummary,
   NotificationsController,

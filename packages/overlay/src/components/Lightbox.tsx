@@ -2,8 +2,7 @@
  * Full-screen image and drawing preview with click-to-zoom (fit vs zoomed) and
  * a direct edit/annotate action for attachments that can be redrawn.
  */
-import type { ReactElement, ReactNode } from "react";
-import { useRef } from "react";
+import { type ReactElement, type ReactNode, useRef } from "react";
 import { Pencil, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { isExcalidrawScene } from "../drawing/scene.ts";

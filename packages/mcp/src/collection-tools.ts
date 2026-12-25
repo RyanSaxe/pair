@@ -13,7 +13,7 @@ import {
   getCollectionPlugin,
   resolveRequiredPlugin,
   validateCollectionPages,
-} from "./collection-backing.ts";
+} from "./collection-pages.ts";
 import {
   buildTargetUrls,
   formatWakeResultFields,
@@ -33,9 +33,9 @@ import type {
   UpdateCollectionResult,
 } from "./tool-schemas.ts";
 
-export { findCollectionForArtifact } from "./collection-backing.ts";
 export {
   createCollectionPageArtifact,
+  findCollectionForArtifact,
   upsertCollectionPage,
 } from "./collection-pages.ts";
 export type {

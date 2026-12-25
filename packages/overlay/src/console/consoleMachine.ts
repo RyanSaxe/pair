@@ -10,18 +10,16 @@ import {
   type ActionHandlers,
   type ActionOf,
   type ReducerStore,
-} from "../state/reducerStore.ts";
+} from "../state/storeUtils.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import {
   extractThreadIdFromRunId,
   parseTs,
   type CalmRunSummary,
-} from "./statusRuns.ts";
-import type {
-  StatusPillAction,
-  StatusPillModel,
-  StatusPillTone,
-  StatusShelfItem,
+  type StatusPillAction,
+  type StatusPillModel,
+  type StatusPillTone,
+  type StatusShelfItem,
 } from "./statusTypes.ts";
 
 export type ConsoleShortcutKind = "toggle_drawer" | "toggle_tuck";

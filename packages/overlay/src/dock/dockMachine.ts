@@ -22,8 +22,9 @@ import {
   type ActionHandlers,
   type ActionOf,
   type ReducerStore,
-} from "../state/reducerStore.ts";
-import { readStorageJson, writeStorageJson } from "../state/storage.ts";
+  readStorageJson,
+  writeStorageJson,
+} from "../state/storeUtils.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   nextSettledExpandedSizes,
@@ -36,12 +37,10 @@ import {
   type DockOrientation,
   type DockSize,
   type DockSlot,
-} from "./dockSlots.ts";
-import {
   frameSeamEdgeToSlot,
   type FrameSeamEdge,
   type FrameSeamSnapshot,
-} from "./frameSeam.ts";
+} from "./dockSlots.ts";
 
 export interface DockDragSession {
   readonly active: boolean;

@@ -10,8 +10,11 @@ import type {
   ReactNode,
 } from "react";
 import { useRef, useState } from "react";
-import { scrollTabsByPage, useTabOverflow } from "../hooks/useTabOverflow.ts";
-import { useTabReveal } from "../hooks/useTabReveal.ts";
+import {
+  scrollTabsByPage,
+  useTabOverflow,
+  useTabReveal,
+} from "../hooks/useTabOverflow.ts";
 import { cx } from "./classNames.ts";
 
 export interface PageProps {

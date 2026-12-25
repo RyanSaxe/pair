@@ -1,17 +1,150 @@
-/**
- * Zero-effect message emoji reactions bar and floating viewport-clamped emoji
- * picker popover. Reactions stay quiet and separate from thread Resolve.
- */
-import type { ReactElement, RefObject } from "react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { readStorageJson, writeStorageJson } from "../state/storeUtils.ts";
+import {
+  type ReactElement,
+  type RefObject,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Search, SmilePlus } from "lucide-react";
-import { useEmojiPickerPosition } from "../hooks/useAnnotationLifecycle.ts";
-import { usePopupMenu } from "../hooks/useDismiss.ts";
+import { useEmojiPickerPosition } from "../hooks/usePinLifecycle.ts";
+import { usePopupMenu } from "../hooks/useDomPrimitives.ts";
 import {
   readQuickReactions,
   subscribeOverlayPrefs,
 } from "../state/overlayPrefs.ts";
-import { categories, recentEmojis, rememberEmoji } from "./emoji.ts";
+
+const categories = {
+  Reactions: {
+    "👍": "thumbs up yes agree",
+    "👎": "thumbs down no disagree",
+    "👀": "eyes look review",
+    "🎉": "party celebrate tada",
+    "❤️": "red heart love",
+    "🔥": "fire hot",
+    "👏": "clap applause",
+    "💯": "100 hundred perfect",
+    "✨": "sparkles shine",
+    "🙏": "thanks please pray",
+    "🙌": "hooray celebrate hands",
+    "🤝": "handshake deal agree",
+    "💪": "strong muscle",
+    "👌": "ok perfect",
+    "🤞": "fingers crossed luck",
+    "🫶": "heart hands",
+    "⭐": "star favorite",
+    "🏆": "trophy win",
+    "💜": "purple heart",
+    "💚": "green heart",
+    "💙": "blue heart",
+    "🤍": "white heart",
+    "💥": "boom impact",
+    "⚡": "lightning fast",
+  },
+  Status: {
+    "✅": "check done yes pass",
+    "❌": "cross no fail",
+    "❓": "question unclear",
+    "❗": "important exclamation",
+    "⚠️": "warning caution",
+    "🚨": "alert urgent",
+    "🟢": "green ready go",
+    "🟡": "yellow pending",
+    "🔴": "red blocked",
+    "🚧": "construction in progress wip",
+    "⏳": "hourglass waiting",
+    "⏸️": "pause hold",
+    "🛑": "stop blocker",
+    "🔄": "retry refresh loop",
+    "🔜": "soon next",
+    "🆕": "new",
+    "🆗": "ok approved",
+    "☑️": "check box",
+    "🎯": "target goal",
+    "📌": "pin priority",
+    "🔒": "lock private",
+    "🔓": "unlock open",
+    "💤": "sleep later",
+    "🏁": "finish complete",
+  },
+  "Work / Dev": {
+    "🚀": "rocket ship launch deploy",
+    "🐛": "bug issue",
+    "🛠️": "tools fix build",
+    "💡": "idea light bulb",
+    "🔍": "search investigate review",
+    "🧪": "test experiment",
+    "💻": "laptop code dev",
+    "📱": "phone mobile",
+    "🎨": "art design",
+    "📝": "note write docs",
+    "📋": "clipboard list",
+    "📦": "package release",
+    "🔧": "wrench repair",
+    "⚙️": "gear settings config",
+    "🧹": "broom cleanup",
+    "🧩": "puzzle piece",
+    "📈": "chart growth up",
+    "📉": "chart down",
+    "🔗": "link",
+    "💬": "comment discuss",
+    "📣": "announcement",
+    "🗓️": "calendar schedule",
+    "🧠": "brain smart",
+    "☕": "coffee break",
+  },
+  Faces: {
+    "😀": "grin happy",
+    "😊": "smile blush",
+    "😂": "laugh tears joy",
+    "🤣": "rolling laugh lol",
+    "😍": "heart eyes love",
+    "🥳": "party celebrate",
+    "🤔": "thinking consider",
+    "🧐": "monocle curious review",
+    "😅": "sweat nervous",
+    "😬": "grimace awkward",
+    "😮": "wow surprise",
+    "🤯": "mind blown",
+    "😉": "wink",
+    "😎": "cool sunglasses",
+    "🥰": "love hearts",
+    "🤩": "star struck",
+    "😢": "sad tear",
+    "😭": "cry sob",
+    "🙃": "upside down",
+    "😐": "neutral",
+    "😕": "confused",
+    "😱": "shock scream",
+    "😴": "sleep tired",
+    "🤦": "facepalm",
+  },
+};
+
+const defaults = ["👍", "👀", "🎉", "❓", "❤️", "🔥"];
+const recentKey = "pair-overlay:recent-emojis";
+const catalog = new Set(Object.values(categories).flatMap(Object.keys));
+
+function recentEmojis(): string[] {
+  const saved = readStorageJson("local", recentKey);
+  if (Array.isArray(saved)) {
+    const valid = saved.filter(
+      (value): value is string =>
+        typeof value === "string" && catalog.has(value),
+    );
+    return [...new Set([...valid, ...defaults])].slice(0, defaults.length);
+  }
+  return defaults;
+}
+
+function rememberEmoji(emoji: string): void {
+  const recent = recentEmojis().filter((item) => item !== emoji);
+  writeStorageJson(
+    "local",
+    recentKey,
+    [emoji, ...recent].slice(0, defaults.length),
+  );
+}
 
 interface ReactionProps {
   message: { id: string; reactions?: readonly string[] };

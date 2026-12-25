@@ -8,7 +8,7 @@ import {
 } from "@ryansaxe/pair-protocol";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { toRecord } from "../lib/decode.ts";
-import { readStorageJson, writeStorageJson } from "../state/storage.ts";
+import { readStorageJson, writeStorageJson } from "../state/storeUtils.ts";
 
 const OVERLAY_THEME_STORAGE_KEY = "pair-overlay:theme";
 const LIVE_THEME_STYLE_ID = "__pair_live_theme__";

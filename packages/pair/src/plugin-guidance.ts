@@ -3,8 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PluginAfterToolEvent } from "@ryansaxe/pair-protocol";
 import { resolveConfigDir } from "@ryansaxe/pair-server";
-import type { PairProposal } from "./session-types.ts";
-import type { SessionPhase } from "./workflow.ts";
+import type { PairProposal, SessionPhase } from "./session-types.ts";
 
 const SAFE_MOMENT_RE = /^[a-z0-9-]+$/;
 

@@ -19,24 +19,25 @@ import {
   navigateHostOrAssign,
   reloadLatestRevision,
   tryHostNavigate,
-} from "../hostNavigation.ts";
-import {
-  isDifferentNotificationRoute,
-  navigateToNotification,
-} from "../lib/navigation.ts";
-import { savePendingOpen } from "../pendingOpen.ts";
-import {
+  savePendingOpen,
   anchorMatchesRoute,
   buildArtifactRouteUrl,
   currentNormalizedRoute,
   parseOverlayHashTarget,
   resolveAnchorRoute,
 } from "../route.ts";
+import {
+  isDifferentNotificationRoute,
+  navigateToNotification,
+} from "../lib/navigation.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
 import type { OverlayTransport } from "../transport.ts";
-import { waitForAnchorThenRun } from "./anchorReveal.ts";
-import { scrollAnchorToCenter } from "./anchorScroll.ts";
+import {
+  waitForAnchorThenRun,
+  scrollAnchorToCenter,
+  openFeedbackSelection,
+} from "./anchorReveal.ts";
 import { closePopoverDraft, createFeedbackSubmit } from "./feedbackSubmit.ts";
 import {
   EMPTY_DRAFT,
@@ -47,12 +48,10 @@ import {
   type PopoverSurface,
   type SurfaceAction,
 } from "./overlayStore.ts";
-import { openFeedbackSelection } from "./popoverTarget.ts";
 import type { OverlaySyncRuntime } from "./syncEffects.ts";
 
 export { closePopoverDraft } from "./feedbackSubmit.ts";
-export * from "./reviewHelpers.ts";
-export * from "./submitErrors.ts";
+export * from "./optimisticFeedback.ts";
 
 export type OverlayCommands = ReturnType<typeof createOverlayCommands>;
 

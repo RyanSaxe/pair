@@ -21,7 +21,7 @@ import {
   type DockSlot,
   type StatusSlot,
 } from "../dock/dockSlots.ts";
-import { createListenerSet } from "./reducerStore.ts";
+import { createListenerSet } from "./storeUtils.ts";
 
 export type ActivityBarMode = OverlayActivityBarMode;
 export type DefaultCommentMode = OverlayCommentMode;

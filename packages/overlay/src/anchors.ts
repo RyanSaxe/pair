@@ -1,41 +1,244 @@
-/**
- * W3C TextQuoteSelector capture and resolution (with LaTeX and multi-cell table
- * quoting), anchor geometry, and human-readable anchor labels.
- */
-import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  nodeToElement,
+  computeStableSelector,
+  safeQuerySelector,
   clipRectToAncestors,
   hasArea,
-  isDisclosed,
   type PlainRect,
   toPlainRect,
-} from "./anchorClip.ts";
-import {
-  computeStableSelector,
-  nodeToElement,
-  safeQuerySelector,
-} from "./anchorSelector.ts";
-import {
-  closestFormula,
-  findFormulaRangeHost,
-  readFormulaTex,
-  resolveFormulaAnchor,
-} from "./formulaAnchors.ts";
-import { isElementVisible } from "./lib/dom.ts";
-import {
-  extractTableSelectionQuote,
-  resolveMultiCellTableAnchor,
-} from "./tableAnchors.ts";
-import {
+  unionDomRects,
+  isDisclosed,
   buildTextIndex,
   getTextIndex,
-  rangeFromTextOffsets,
   rangeOffsetsInIndex,
-} from "./textIndex.ts";
+  rangeFromTextOffsets,
+} from "./anchorPrimitives.ts";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import { isElementVisible } from "./lib/dom.ts";
 
-export { clipRectToAncestors } from "./anchorClip.ts";
-export { computeStableSelector } from "./anchorSelector.ts";
-export { invalidateAnchorTextCache } from "./textIndex.ts";
+export { clipRectToAncestors } from "./anchorPrimitives.ts";
+export { computeStableSelector } from "./anchorPrimitives.ts";
+export { invalidateAnchorTextCache } from "./anchorPrimitives.ts";
+
+const FORMULA_SELECTOR =
+  "[data-formula-tex], .pk-formula-stage, .pk-math, math";
+const RENDERED_MATH_SELECTOR = "math, .pk-formula-stage, .pk-math";
+
+function readBraceGroup(
+  src: string,
+  openIdx: number,
+): { body: string; end: number } | null {
+  if (src[openIdx] !== "{") return null;
+  let depth = 0;
+  for (let i = openIdx; i < src.length; i += 1) {
+    if (src[i] === "\\") i += 1;
+    else if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return { body: src.slice(openIdx + 1, i), end: i + 1 };
+    }
+  }
+  return null;
+}
+
+/** Drops the `\part{id}{body}` wrappers pages use to address a sub-formula. */
+function stripFormulaPartWrappers(tex: string): string {
+  let out = "";
+  let i = 0;
+  while (i < tex.length) {
+    if (tex.startsWith("\\part{", i)) {
+      const idGroup = readBraceGroup(tex, i + 5);
+      const bodyGroup = idGroup ? readBraceGroup(tex, idGroup.end) : null;
+      if (bodyGroup) {
+        out += stripFormulaPartWrappers(bodyGroup.body);
+        i = bodyGroup.end;
+        continue;
+      }
+    }
+    out += tex[i] ?? "";
+    i += 1;
+  }
+  return out.trim();
+}
+
+function readFormulaTex(el: Element): string | null {
+  const attrTex = el
+    .closest("[data-formula-tex]")
+    ?.getAttribute("data-formula-tex")
+    ?.trim();
+  const math = el.closest("math") ?? el.querySelector("math");
+  const tex =
+    attrTex ||
+    math
+      ?.querySelector('annotation[encoding="application/x-tex"]')
+      ?.textContent?.trim();
+  return tex ? stripFormulaPartWrappers(tex) : null;
+}
+
+/** The outer of two hosts when one contains the other, otherwise null. */
+function commonHost(
+  a: Element | null | undefined,
+  b: Element | null | undefined,
+): Element | null {
+  if (!a || !b) return null;
+  if (a.contains(b)) return a;
+  return b.contains(a) ? b : null;
+}
+
+function formulaHostOf(node: Node): Element | null {
+  const el = nodeToElement(node);
+  return !el || el.closest("figcaption") ? null : el.closest(FORMULA_SELECTOR);
+}
+
+const findFormulaRangeHost = (range: Range): Element | null =>
+  commonHost(
+    formulaHostOf(range.startContainer),
+    formulaHostOf(range.endContainer),
+  );
+
+export const isRangeInsideMath = (range: Range): boolean =>
+  commonHost(
+    nodeToElement(range.startContainer)?.closest(RENDERED_MATH_SELECTOR),
+    nodeToElement(range.endContainer)?.closest(RENDERED_MATH_SELECTOR),
+  ) !== null;
+
+const closestFormula = (el: Element): Element | null =>
+  el.closest(`${FORMULA_SELECTOR}, .pk-formula`);
+
+function resolveFormulaAnchor(
+  container: Element | null,
+  quote: string,
+): Range | null {
+  const el = [
+    ...(container ? [container] : []),
+    ...document.querySelectorAll("[data-formula-tex], math"),
+  ].find((candidate) => readFormulaTex(candidate) === quote);
+  if (!el) return null;
+  const range = document.createRange();
+  range.selectNodeContents(
+    el.tagName.toLowerCase() === "math" ? el : (el.querySelector("math") ?? el),
+  );
+  return range;
+}
+
+const collapseSpace = (text: string): string =>
+  text.trim().replaceAll(/\s+/g, " ");
+
+function collectRowSelectionParts(
+  tr: Element,
+  range: Range,
+): { parts: string[]; count: number } {
+  const parts: string[] = [];
+  let count = 0;
+  for (const cell of Array.from(tr.children)) {
+    if (cell.tagName !== "TD" && cell.tagName !== "TH") continue;
+    if (!range.intersectsNode(cell)) continue;
+    count += 1;
+    const extracted = rangeOffsetsInIndex(buildTextIndex(cell), range);
+    const text = extracted ? collapseSpace(extracted.quote) : "";
+    if (text) parts.push(text);
+  }
+  return { parts, count };
+}
+
+function extractTableSelectionQuote(range: Range): string | null {
+  const table = nodeToElement(range.commonAncestorContainer)?.closest("table");
+  if (!table) return null;
+  const rows: string[] = [];
+  let cellCount = 0;
+  for (const tr of Array.from(table.querySelectorAll("tr"))) {
+    const row = collectRowSelectionParts(tr, range);
+    cellCount += row.count;
+    if (row.parts.length > 0) rows.push(row.parts.join(" | "));
+  }
+  return cellCount >= 2 && rows.length > 0 ? rows.join("\n") : null;
+}
+
+function findTableForContainer(container: Element | null): Element | null {
+  if (!container) return null;
+  if (container.tagName === "TABLE") return container;
+  return container.closest("table") ?? container.querySelector("table");
+}
+
+function buildRangeAcrossCells(first: Element, last: Element): Range | null {
+  const firstNode = getTextIndex(first).nodes[0];
+  const lastNode = getTextIndex(last).nodes.at(-1);
+  if (!firstNode || !lastNode) return null;
+  const range = document.createRange();
+  range.setStart(firstNode, 0);
+  range.setEnd(lastNode, lastNode.data.length);
+  return range;
+}
+
+function splitTableQuoteTokens(quote: string): string[] {
+  if (!quote.includes(" | ") && !quote.includes("\n")) return [];
+  return quote
+    .split("\n")
+    .flatMap((row) => row.split(" | "))
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function resolveMultiCellTableAnchor(
+  container: Element | null,
+  quote: string,
+): Range | null {
+  const tokens = splitTableQuoteTokens(quote);
+  const table = tokens.length >= 2 ? findTableForContainer(container) : null;
+  if (!table) return null;
+  const cells = Array.from(table.querySelectorAll("td, th")).map((el) => ({
+    el,
+    text: collapseSpace(el.textContent ?? ""),
+  }));
+  for (let i = 0; i <= cells.length - tokens.length; i += 1) {
+    if (!tokens.every((tok, j) => (cells[i + j]?.text ?? "").includes(tok))) {
+      continue;
+    }
+    const first = cells[i]?.el;
+    const last = cells[i + tokens.length - 1]?.el;
+    if (first && last) return buildRangeAcrossCells(first, last);
+  }
+  return null;
+}
+
+function collectCellTextRects(cell: Element, range: Range): DOMRect[] {
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  const subRects: DOMRect[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (
+      !(node instanceof Text) ||
+      node.data.trim().length === 0 ||
+      !range.intersectsNode(node)
+    ) {
+      continue;
+    }
+    const s = node === range.startContainer ? range.startOffset : 0;
+    const e = node === range.endContainer ? range.endOffset : node.data.length;
+    if (e <= s) continue;
+    const sub = document.createRange();
+    sub.setStart(node, s);
+    sub.setEnd(node, e);
+    subRects.push(...Array.from(sub.getClientRects()));
+  }
+  return subRects;
+}
+
+export function multiCellTableRects(range: Range): PlainRect[] | null {
+  const table = nodeToElement(range.commonAncestorContainer)?.closest("table");
+  if (!table) return null;
+  const cells = Array.from(table.querySelectorAll("td, th")).filter((cell) =>
+    range.intersectsNode(cell),
+  );
+  if (cells.length < 2) return null;
+  const boxes = cells
+    .map((cell) => {
+      const merged = unionDomRects(collectCellTextRects(cell, range));
+      return merged ? clipRectToAncestors(cell, merged, true) : null;
+    })
+    .filter(hasArea)
+    .map(toPlainRect);
+  return boxes.length > 0 ? boxes : null;
+}
 
 export type TextAnchor = Extract<Anchor, { kind: "text" }>;
 

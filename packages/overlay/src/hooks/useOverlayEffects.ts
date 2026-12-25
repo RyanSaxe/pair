@@ -1,25 +1,26 @@
-/**
- * Root overlay subscriptions: store runtime, host modal commands, Send file
- * uploads, pending-open and hash deep links, image lightbox, global keyboard
- * shortcuts, and the `--vv-*` viewport variables.
- */
 import {
-  useCallback,
   useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
   useState,
+  useEffectEvent,
+  useRef,
+  useCallback,
+  useLayoutEffect,
 } from "react";
 import type {
+  OverlayConfig,
+  OverlayOutlineConfig,
+  SendIntentOption,
   Attachment,
   FeedbackState,
-  OverlayOutlineConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import type { DockActionRegistry } from "../hostBridge.ts";
-import { createInitialHostModalValues } from "../hostModalSpec.ts";
-import { ensureWindowGuard } from "../lib/dom.ts";
 import {
+  readBool,
+  readFiniteOr,
+  readOptionalTrimmed,
+  toRecord,
+} from "../lib/decode.ts";
+import {
+  recordHubVisit,
   buildLightboxReturnSurface,
   clearOverlayHash,
   findMatchedFeedbackItem,
@@ -27,6 +28,16 @@ import {
   parseReplyZoomMessage,
   resolveZoomablePageImage,
 } from "../lib/navigation.ts";
+import { readEventDetail, useWindowEvents } from "./useDomPrimitives.ts";
+import type { ThemeMode, ThemePresetId } from "@ryansaxe/pair-protocol";
+import {
+  applyOverlayThemeToDom,
+  parseThemeConfigResponse,
+  readInitialOverlayTheme,
+} from "../store/overlayTheme.ts";
+import type { DockActionRegistry } from "../hostBridge.ts";
+import { createInitialHostModalValues } from "../overlayConfig.ts";
+import { ensureWindowGuard } from "../lib/dom.ts";
 import {
   handleOverlayCaptureKey,
   handleOverlayShortcutKey,
@@ -37,21 +48,21 @@ import {
   consumePendingOpen,
   type PendingNewDraft,
   type PendingOpenItem,
-} from "../pendingOpen.ts";
-import {
   anchorMatchesRoute,
   currentNormalizedRoute,
   parseOverlayHashTarget,
 } from "../route.ts";
-import { markOutlinePageSeen } from "../store/outline.ts";
+import {
+  markOutlinePageSeen,
+  type OverlaySyncRuntime,
+} from "../store/syncEffects.ts";
 import {
   IDLE_SURFACE,
   isDockPopoverSurface,
   type OverlayState,
   type OverlayStore,
 } from "../store/overlayStore.ts";
-import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
-import type { FileUploader } from "../uploads.ts";
+import type { FileUploader } from "../store/feedbackSubmit.ts";
 import {
   COMPACT_HEIGHT_MAX_PX,
   COMPACT_WIDTH_MAX_PX,
@@ -61,7 +72,206 @@ import {
   subscribeVisualViewport,
   type VisualViewportSnapshot,
 } from "../viewport.ts";
-import { useWindowEvents } from "./events.ts";
+
+export interface RouteConfigState {
+  readonly readOnlyNotes: boolean;
+  readonly sendDisabledReason: string | undefined;
+  readonly scopeCommentsByRevision: boolean;
+  readonly suppressStatusPill: boolean;
+  readonly loadedRevision: number;
+  readonly outline: OverlayOutlineConfig | undefined;
+  readonly sendIntents: readonly SendIntentOption[] | undefined;
+}
+
+const isOutlineConfig = (raw: unknown): raw is OverlayOutlineConfig =>
+  Array.isArray(toRecord(raw)?.pages);
+
+function isSendIntentOption(raw: unknown): raw is SendIntentOption {
+  const rec = toRecord(raw);
+  return typeof rec?.id === "string" && typeof rec.label === "string";
+}
+
+/** Keeps the page being read current while the rest of the outline updates. */
+function mergeLiveOutline(
+  prev: OverlayOutlineConfig | undefined,
+  next: OverlayOutlineConfig,
+): OverlayOutlineConfig {
+  const currentId = prev?.pages.find((p) => p.current)?.id;
+  const matched = next.pages.find((p) => p.id === currentId);
+  if (!prev || !matched || next.kind !== "collection") return next;
+  return {
+    ...next,
+    currentRevision: prev.currentRevision,
+    latestRevision: matched.latestRevision,
+    latestHref: matched.href,
+    pages: next.pages.map((p) => ({ ...p, current: p.id === currentId })),
+  };
+}
+
+/** Null clears an optional field, a wrong type leaves the previous value. */
+function nextOptional<T>(
+  raw: unknown,
+  prev: T | undefined,
+  parse: { readonly accepts: boolean; readonly value: T | undefined },
+): T | undefined {
+  if (raw === null) return undefined;
+  return parse.accepts ? parse.value : prev;
+}
+
+function applyRouteDetail(
+  prev: RouteConfigState,
+  detail: Record<string, unknown>,
+): RouteConfigState {
+  const { outline, sendDisabledReason } = detail;
+  const intents = Array.isArray(detail.sendIntents)
+    ? detail.sendIntents.filter(isSendIntentOption)
+    : null;
+  return {
+    readOnlyNotes: readBool(detail, "readOnlyNotes") ?? prev.readOnlyNotes,
+    scopeCommentsByRevision:
+      readBool(detail, "scopeCommentsByRevision") ??
+      prev.scopeCommentsByRevision,
+    suppressStatusPill:
+      readBool(detail, "suppressStatusPill") ?? prev.suppressStatusPill,
+    loadedRevision: readFiniteOr(detail.round, prev.loadedRevision),
+    outline: nextOptional(outline, prev.outline, {
+      accepts: isOutlineConfig(outline),
+      value: isOutlineConfig(outline) ? outline : undefined,
+    }),
+    sendIntents: nextOptional(detail.sendIntents, prev.sendIntents, {
+      accepts: intents !== null,
+      value: intents?.length ? intents : undefined,
+    }),
+    sendDisabledReason: nextOptional(
+      sendDisabledReason,
+      prev.sendDisabledReason,
+      {
+        accepts: typeof sendDisabledReason === "string",
+        value: readOptionalTrimmed(sendDisabledReason),
+      },
+    ),
+  };
+}
+
+export function useOverlayRouteConfig(
+  config: OverlayConfig,
+  onReadOnlyEnabled: () => void,
+): RouteConfigState {
+  const [state, setState] = useState<RouteConfigState>(() => ({
+    readOnlyNotes: config.readOnlyNotes === true,
+    sendDisabledReason: config.sendDisabledReason,
+    scopeCommentsByRevision: config.scopeCommentsByRevision === true,
+    suppressStatusPill: config.suppressStatusPill === true,
+    loadedRevision: config.revision,
+    outline: config.outline,
+    sendIntents: config.sendIntents,
+  }));
+  useEffect(() => {
+    recordHubVisit(config.artifactId);
+  }, [config.artifactId]);
+  useWindowEvents(["pair-overlay:route-changed"], (event) => {
+    const detail = readEventDetail(event);
+    if (!detail) return;
+    if (detail.readOnlyNotes === true) onReadOnlyEnabled();
+    setState((prev) => applyRouteDetail(prev, detail));
+  });
+  useWindowEvents(["pair-overlay:outline-updated"], (event) => {
+    const next = readEventDetail(event);
+    if (!isOutlineConfig(next)) return;
+    setState((prev) => ({
+      ...prev,
+      outline: mergeLiveOutline(prev.outline, next),
+    }));
+  });
+  return state;
+}
+
+const readSidebarOpen = (): boolean =>
+  typeof document !== "undefined" &&
+  document.documentElement.hasAttribute("data-pair-sidebar-open");
+
+export function useSidebarOpen(): boolean {
+  const [open, setOpen] = useState(readSidebarOpen);
+  useWindowEvents(["pair-overlay:sidebar-toggled"], (event) =>
+    setOpen(
+      readBool(readEventDetail(event) ?? {}, "open") ?? readSidebarOpen(),
+    ),
+  );
+  return open;
+}
+
+export type ThemeConfigSync = ReturnType<typeof useThemeConfigSync>;
+
+interface ThemePatch {
+  readonly preset?: ThemePresetId;
+  readonly mode?: ThemeMode;
+}
+
+export function useThemeConfigSync(options: {
+  readonly hubBase: string;
+  readonly hostElement: HTMLElement;
+}) {
+  const { hubBase, hostElement } = options;
+  const [theme, setTheme] = useState(() =>
+    readInitialOverlayTheme(hostElement),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
+  const lastConfirmedRef = useRef(theme);
+  const configUrl = `${hubBase}/api/config`;
+
+  const confirm = (raw: unknown): void => {
+    const parsed = parseThemeConfigResponse(raw);
+    if (!parsed) return;
+    const confirmed = { preset: parsed.preset, mode: parsed.mode };
+    lastConfirmedRef.current = confirmed;
+    setTheme(confirmed);
+    applyOverlayThemeToDom(parsed, hostElement);
+  };
+  const onLoaded = useEffectEvent(confirm);
+
+  useEffect(() => {
+    let active = true;
+    void fetch(configUrl, { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw: unknown) => {
+        if (active && reqSeqRef.current === 0) onLoaded(raw);
+      })
+      .catch(() => undefined);
+    return (): void => {
+      active = false;
+    };
+  }, [configUrl]);
+
+  const patchTheme = (patch: ThemePatch): void => {
+    const seq = ++reqSeqRef.current;
+    const isLatest = (): boolean => seq === reqSeqRef.current;
+    setError(null);
+    setSaving(true);
+    setTheme((prev) => ({ ...prev, ...patch }));
+    void fetch(configUrl, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ theme: patch }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const raw: unknown = await res.json();
+        if (isLatest()) confirm(raw);
+      })
+      .catch(() => {
+        if (!isLatest()) return;
+        setTheme(lastConfirmedRef.current);
+        setError("Could not save appearance settings. Check connection.");
+      })
+      .finally(() => {
+        if (isLatest()) setSaving(false);
+      });
+  };
+
+  return { ...theme, saving, error, patchTheme };
+}
 
 export function useOverlaySyncRuntime(
   runtime: OverlaySyncRuntime,

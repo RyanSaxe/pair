@@ -10,8 +10,10 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { DockSlot, SafeInsets } from "./dock/dockGeometry.ts";
 import type { DockActionsController } from "./hostBridge.ts";
-import type { RouteConfigState } from "./hooks/useRouteConfig.ts";
-import type { SendUploads } from "./hooks/useOverlayEffects.ts";
+import type {
+  RouteConfigState,
+  SendUploads,
+} from "./hooks/useOverlayEffects.ts";
 import type { OverlayActions } from "./overlayActions.ts";
 import type { OverlayCommands } from "./store/commands.ts";
 import type { OverlayState, OverlayStore } from "./store/overlayStore.ts";

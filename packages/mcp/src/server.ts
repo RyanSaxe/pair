@@ -4,11 +4,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { readPackageVersion } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
-import { buildComponentReference } from "./component-reference.ts";
 import type { DaemonRpcExecutor } from "./daemon-rpc.ts";
 import {
   GET_COMPONENT_REFERENCE_SPEC,
   HANDLER_TOOL_SPECS,
+  buildComponentReference,
   defaultReferencesDir,
   toErrorToolResult,
 } from "./tool-registry.ts";

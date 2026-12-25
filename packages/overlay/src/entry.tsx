@@ -7,9 +7,16 @@ import { createRoot } from "react-dom/client";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { OverlayApp } from "./App.tsx";
 import { ensureHighlightStyles } from "./highlights.ts";
-import { installCompareScrollSyncBridge } from "./compareBridge.ts";
-import { createDockActionRegistry, installOverlayApi } from "./hostBridge.ts";
-import { FALLBACK_HOST_STYLE, promoteOverlayHost } from "./hostLayer.ts";
+import {
+  installCompareScrollSyncBridge,
+  installPreviewMatchBridge,
+} from "./previewBridge.ts";
+import {
+  createDockActionRegistry,
+  installOverlayApi,
+  FALLBACK_HOST_STYLE,
+  promoteOverlayHost,
+} from "./hostBridge.ts";
 import {
   ensureWindowGuard,
   isPlainPrimaryClick,
@@ -26,39 +33,25 @@ import {
   SHADOW_THEME_STYLE_ID,
   writeStoredOverlayTheme,
 } from "./store/overlayTheme.ts";
-import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
 import { initOverlayPrefs } from "./state/overlayPrefs.ts";
-import attachmentsCss from "./styles/attachments.css";
 import baseCss from "./styles/base.css";
 import commentsCss from "./styles/comments.css";
 import composerCss from "./styles/composer.css";
 import consoleCss from "./styles/console.css";
-import consoleRunsCss from "./styles/console-runs.css";
-import consoleShelvesCss from "./styles/console-shelves.css";
 import dockCss from "./styles/dock.css";
-import dockItemsCss from "./styles/dock-items.css";
 import dockMenusCss from "./styles/dock-menus.css";
-import dockTabsCss from "./styles/dock-tabs.css";
-import hostModalCss from "./styles/host-modal.css";
-import markdownCss from "./styles/markdown.css";
 import marksCss from "./styles/marks.css";
-import outlineCss from "./styles/outline.css";
 import popoverCss from "./styles/popover.css";
-import primitivesCss from "./styles/primitives.css";
-import reactionsCss from "./styles/reactions.css";
-import resizeCss from "./styles/resize.css";
 import sendCss from "./styles/send.css";
 import settingsCss from "./styles/settings.css";
-import settingsControlsCss from "./styles/settings-controls.css";
 import stageCss from "./styles/stage.css";
 import surfacesCss from "./styles/surfaces.css";
 import threadCss from "./styles/thread.css";
 import tokensCss from "./styles/tokens.css";
 import workbenchCss from "./styles/workbench.css";
 import workbenchControlsCss from "./styles/workbench-controls.css";
-import workbenchHubsCss from "./styles/workbench-hubs.css";
 import workbenchPaneCss from "./styles/workbench-pane.css";
 import { createHttpTransport } from "./transport.ts";
 
@@ -187,32 +180,19 @@ function isNestedInsidePairFrame(): boolean {
 const OVERLAY_STYLES = [
   tokensCss,
   baseCss,
-  primitivesCss,
   surfacesCss,
-  resizeCss,
   dockCss,
-  dockItemsCss,
-  dockTabsCss,
   dockMenusCss,
   consoleCss,
-  consoleShelvesCss,
-  consoleRunsCss,
   popoverCss,
   threadCss,
-  markdownCss,
-  attachmentsCss,
   composerCss,
-  reactionsCss,
   workbenchCss,
   workbenchPaneCss,
   workbenchControlsCss,
-  workbenchHubsCss,
-  outlineCss,
   commentsCss,
   sendCss,
   settingsCss,
-  settingsControlsCss,
-  hostModalCss,
   marksCss,
   stageCss,
 ].join("\n");

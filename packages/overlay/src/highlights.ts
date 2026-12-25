@@ -1,12 +1,28 @@
-/**
- * CSS Custom Highlight API light/dark style injection, range painting,
- * and pointer hit-testing for anchored text notes and threads.
- */
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
-import { setHighlight } from "./highlightRegistry.ts";
 import { anchorMatchesRoute } from "./route.ts";
+import { nodeToElement } from "./anchorPrimitives.ts";
+import {
+  createFrameTask,
+  createSingleTimer,
+} from "./hooks/useDomPrimitives.ts";
+import { subscribeHostMutations } from "./lib/dom.ts";
+import { extractSearchTerms } from "./workbench/workbenchModel.ts";
+
+/** CSS Custom Highlight API access that does nothing where it is unsupported. */
+
+export const supportsHighlights = (): boolean =>
+  typeof CSS !== "undefined" &&
+  "highlights" in CSS &&
+  typeof Highlight !== "undefined";
+
+/** Paints `ranges` under `name`, or clears it when there are none. */
+export function setHighlight(name: string, ranges: readonly Range[]): void {
+  if (!supportsHighlights()) return;
+  if (ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
+  else CSS.highlights.delete(name);
+}
 
 export interface PaintedRange {
   itemType: "note" | "thread";
@@ -221,4 +237,101 @@ export function hitTestPaintedRange(
     }
   }
   return null;
+}
+
+const FIND_HIGHLIGHT_NAME = "ov-find";
+const FIND_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+let activeFindCleanup: (() => void) | null = null;
+
+function isSkippedFindNode(
+  node: Node,
+  hostElement: HTMLElement | null,
+): boolean {
+  if (hostElement?.contains(node)) return true;
+  for (let el = node.parentElement; el; el = el.parentElement) {
+    if (
+      FIND_SKIP_TAGS.has(el.tagName) ||
+      el.hidden ||
+      el.getAttribute("aria-hidden") === "true"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findTextRangeForNeedle(
+  needle: string,
+  hostElement: HTMLElement | null,
+): Range | null {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (isSkippedFindNode(node, hostElement)) continue;
+    const idx = (node.nodeValue ?? "").toLowerCase().indexOf(needle);
+    const rect = idx >= 0 ? node.parentElement?.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, idx + needle.length);
+      return range;
+    }
+  }
+  return null;
+}
+
+function findMatchingDocumentRange(
+  query: string,
+  hostElement: HTMLElement | null,
+): Range | null {
+  const phrase = query.trim().toLowerCase();
+  if (!phrase) return null;
+  const terms = extractSearchTerms(phrase).filter((term) => term.length >= 2);
+  for (const needle of new Set([phrase, ...terms])) {
+    const found = findTextRangeForNeedle(needle, hostElement);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function scrollAndPulseFindQuery(
+  query: string,
+  hostElement: HTMLElement | null,
+): void {
+  activeFindCleanup?.();
+  const timer = createSingleTimer();
+  let unsubscribe: (() => void) | null = null;
+
+  const attempt = (): boolean => {
+    const range = findMatchingDocumentRange(query, hostElement);
+    if (!range) return false;
+    stopWaiting();
+    ensureHighlightStyles();
+    nodeToElement(range.startContainer)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    setHighlight(FIND_HIGHLIGHT_NAME, [range]);
+    timer.start(() => setHighlight(FIND_HIGHLIGHT_NAME, []), 2800);
+    return true;
+  };
+  const retryFrame = createFrameTask(attempt);
+  const stopWaiting = (): void => {
+    unsubscribe?.();
+    unsubscribe = null;
+    retryFrame.cancel();
+    timer.clear();
+  };
+  activeFindCleanup = (): void => {
+    stopWaiting();
+    setHighlight(FIND_HIGHLIGHT_NAME, []);
+  };
+
+  if (attempt()) return;
+  unsubscribe = subscribeHostMutations(retryFrame.schedule, {
+    scope: "body",
+    types: ["childList"],
+  });
+  timer.start(() => {
+    if (!attempt()) stopWaiting();
+  }, 2400);
 }

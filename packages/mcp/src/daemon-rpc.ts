@@ -14,9 +14,9 @@ import {
   isProcessAlive,
 } from "@ryansaxe/pair-wake";
 import { z } from "zod";
-import { buildComponentReference } from "./component-reference.ts";
 import {
   HANDLER_TOOL_SPECS_BY_NAME,
+  buildComponentReference,
   defaultReferencesDir,
 } from "./tool-registry.ts";
 import {

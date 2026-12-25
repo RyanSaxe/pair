@@ -1,42 +1,39 @@
-/**
- * One data client per hub: coalesced hub and inbox polling, debounced search,
- * and optimistic cross-target thread mutations. Mounting and refresh triggers
- * live in `hooks/useWorkbenchLifecycle.ts`.
- */
-import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
+import {
+  SearchDocumentSchema,
+  ThreadSchema,
+  type SearchHit,
+  type Thread as HubThread,
+  type NotificationItem,
+} from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
+  DeliveryReceipt,
+  SnapshotSummary,
   Attachment,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { toRecord } from "../lib/decode.ts";
+import { readList, readStrings, toRecord } from "../lib/decode.ts";
 import {
+  isOriginRelativeHref,
   parseNotificationListPayload,
   reconcileMarkedReadNotifications,
 } from "../state/notifications.ts";
-import { resolveTargetApiBase } from "../transport.ts";
 import {
-  parseEnrichedThread,
-  parseEnrichedThreads,
-  parseHubEntries,
-  parseSearchResults,
-  parseSnapshots,
-} from "./hubPayloads.ts";
+  type RemoteEnrichedThread,
+  type WorkbenchMessage,
+  type PageVersionEntry,
+  type WorkbenchPageItem,
+  collectNamespaces,
+  patchWhere,
+} from "./workbenchModel.ts";
+import { resolveTargetApiBase } from "../transport.ts";
 import {
   createCoalescedPoll,
   createTopic,
   requestHub,
   type CoalescedPollController,
-} from "./hubTopic.ts";
-import { buildPageVersions, buildSnapshotsUrl } from "./pageVersions.ts";
-import {
-  collectNamespaces,
-  patchWhere,
-  type PageVersionEntry,
-  type RemoteEnrichedThread,
-  type WorkbenchPageItem,
-} from "./workbenchModel.ts";
+} from "./hubModel.ts";
 
-export { createCoalescedPoll } from "./hubTopic.ts";
+export { createCoalescedPoll } from "./hubModel.ts";
 export {
   computeTotalHubUnseenCount,
   isDocumentVisibleAndFocused,
@@ -44,15 +41,225 @@ export {
   recordHubSeen,
   useHubSeenMap,
   type HubUnseenSummary,
-} from "./hubSeen.ts";
+} from "./hubModel.ts";
 
-export interface HubsSnapshot {
+type HubMessage = HubThread["messages"][number] & {
+  readonly delivery?: DeliveryReceipt;
+};
+
+type EnrichedHubThread = Omit<HubThread, "messages"> & {
+  readonly targetTitle: string;
+  readonly namespace: string;
+  readonly href: string;
+  readonly activeStatusText?: string;
+  readonly acknowledgedMessageId?: string;
+  readonly messages: readonly HubMessage[];
+};
+
+function hasFields(
+  raw: unknown,
+  type: "string" | "number",
+  keys: readonly string[],
+): boolean {
+  const rec = toRecord(raw);
+  return rec !== null && keys.every((key) => typeof rec[key] === type);
+}
+
+const isEnrichedThread = (raw: unknown): raw is EnrichedHubThread =>
+  ThreadSchema.safeParse(raw).success &&
+  hasFields(raw, "string", ["targetTitle", "namespace", "href"]);
+
+const isSearchHit = (raw: unknown): raw is SearchHit =>
+  SearchDocumentSchema.safeParse(toRecord(raw)?.document).success &&
+  hasFields(raw, "string", ["snippet"]);
+
+const isHubEntry = (raw: unknown): raw is ArtifactIndexEntry =>
+  hasFields(raw, "string", ["artifactId", "title", "url", "updatedAt"]) &&
+  hasFields(raw, "number", ["revision", "unreadCount", "draftCount"]);
+
+const isSnapshotSummary = (raw: unknown): raw is SnapshotSummary =>
+  hasFields(raw, "string", ["title", "updatedAt"]) &&
+  hasFields(raw, "number", ["revision"]);
+
+export const safeHref = (href: string): string =>
+  isOriginRelativeHref(href) ? href : "/";
+
+const toMessage = (msg: HubMessage): WorkbenchMessage => ({
+  id: msg.id,
+  author: msg.author,
+  markdown: msg.text ?? "",
+  html: msg.html,
+  tsx: msg.tsx,
+  ack: msg.ack,
+  reactions: msg.reactions,
+  selectedOptionId: msg.selectedOptionId,
+  delivery: msg.delivery,
+  attachments: (msg.attachments ?? []).map((att) => ({
+    id: att.id,
+    kind: att.kind,
+    mimeType: att.mimeType,
+    fileName: att.name,
+    filePath: att.path,
+    bytes: att.bytes,
+    width: 0,
+    height: 0,
+  })),
+  createdAt: msg.createdAt,
+});
+
+function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
+  if (!isEnrichedThread(raw)) return null;
+  return {
+    id: raw.id,
+    targetId: raw.targetId,
+    targetTitle: raw.targetTitle,
+    namespace: raw.namespace,
+    href: safeHref(raw.href),
+    title: raw.title,
+    state: raw.state,
+    anchorType: raw.anchor.type,
+    anchorRoute: raw.anchor.route,
+    anchorQuote: raw.anchor.quote,
+    anchorLabel: raw.anchor.label,
+    activeStatusText: raw.activeStatusText,
+    acknowledgedMessageId: raw.acknowledgedMessageId,
+    options: raw.options ?? [],
+    messages: raw.messages.map(toMessage),
+    updatedAt: raw.updatedAt,
+  };
+}
+
+const parseEnrichedThreads = (raw: unknown): RemoteEnrichedThread[] =>
+  readList(toRecord(raw)?.threads, parseEnrichedThread);
+
+function parseSearchResults(raw: unknown): {
+  readonly hits: readonly SearchHit[];
+  readonly pinnedIds: readonly string[];
+} {
+  const rec = toRecord(raw);
+  return {
+    hits: readList(rec?.hits, (hit) => (isSearchHit(hit) ? hit : null)),
+    pinnedIds: readStrings(rec?.pinnedIds),
+  };
+}
+
+const parseHubEntries = (raw: unknown): ArtifactIndexEntry[] =>
+  readList(toRecord(raw)?.artifacts, (entry) =>
+    isHubEntry(entry) ? { ...entry, url: safeHref(entry.url) } : null,
+  );
+
+const parseSnapshots = (raw: unknown): SnapshotSummary[] | null => {
+  const list = toRecord(raw)?.snapshots;
+  return Array.isArray(list)
+    ? readList(list, (row) => (isSnapshotSummary(row) ? row : null))
+    : null;
+};
+
+type VersionRow = Pick<SnapshotSummary, "revision" | "updatedAt"> & {
+  readonly summary?: string;
+  readonly href?: string;
+};
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function buildSnapshotsUrl(targetBase: string, href: string): string {
+  const pathname = href.split(/[?#]/, 1)[0] ?? "";
+  const pageId = /^(?:\/s\/[^/]+(?:\/r\/\d+)?)?\/p\/([^/]+)/.exec(
+    pathname,
+  )?.[1];
+  if (pageId) {
+    return `${targetBase}/snapshots?pageId=${encodeURIComponent(safeDecode(pageId))}`;
+  }
+  return pathname.startsWith("/s/")
+    ? `${targetBase}/snapshots?route=${encodeURIComponent(pathname)}`
+    : `${targetBase}/snapshots`;
+}
+
+function buildVersionHref(
+  href: string,
+  revision: number,
+  isLatest: boolean,
+): string {
+  const [pathname = "", search = ""] = (href.split("#", 1)[0] ?? "").split("?");
+  const round = /^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
+  if (round) {
+    return `${round[1]}${isLatest ? "" : `/r/${revision}`}${round[2] ?? ""}`;
+  }
+  const params = new URLSearchParams(search);
+  if (isLatest) params.delete("rev");
+  else params.set("rev", String(revision));
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+/** Newest first, one row per revision, topped up to a newer live revision. */
+function toVersionRows(
+  snapshots: readonly SnapshotSummary[],
+  item: WorkbenchPageItem,
+  latestRev: number,
+): VersionRow[] {
+  const byRevision = new Map<number, VersionRow>();
+  for (const { revision, updatedAt, summary, title, href } of snapshots) {
+    if (byRevision.has(revision)) continue;
+    const renamed =
+      title.trim().toLowerCase() !== item.title.trim().toLowerCase();
+    byRevision.set(revision, {
+      revision,
+      updatedAt,
+      summary: summary?.trim() || (renamed ? title.trim() : ""),
+      href,
+    });
+  }
+  const rows = Array.from(byRevision.values()).toSorted(
+    (a, b) => b.revision - a.revision,
+  );
+  const top = rows[0]?.revision;
+  return item.isCurrent && top !== undefined && latestRev > top
+    ? [{ revision: latestRev, updatedAt: item.updatedAt }, ...rows]
+    : rows;
+}
+
+/** `snapshots` is null when the hub could not answer. */
+function buildPageVersions(opts: {
+  readonly snapshots: readonly SnapshotSummary[] | null;
+  readonly item: WorkbenchPageItem;
+  readonly latestRev: number;
+  readonly hasPrevious: boolean;
+}): PageVersionEntry[] {
+  const { snapshots, item, latestRev } = opts;
+  let rows: VersionRow[] = [];
+  if (snapshots) rows = toVersionRows(snapshots, item, latestRev);
+  else if (item.isCurrent && opts.hasPrevious && latestRev > 1) {
+    rows = Array.from({ length: latestRev }, (_, idx) => ({
+      revision: latestRev - idx,
+      updatedAt: idx === 0 ? item.updatedAt : "",
+    }));
+  }
+  return rows.map(({ revision, updatedAt, summary = "", href }, idx) => ({
+    revision,
+    updatedAt,
+    summary,
+    href:
+      href && isOriginRelativeHref(href)
+        ? href
+        : buildVersionHref(item.href, revision, idx === 0),
+    isLatest: idx === 0,
+  }));
+}
+
+interface HubsSnapshot {
   readonly hubs: readonly ArtifactIndexEntry[];
   readonly loaded: boolean;
   readonly busyId: string | null;
 }
 
-export interface InboxSnapshot {
+interface InboxSnapshot {
   readonly notifications: readonly NotificationItem[];
   readonly remoteThreads: readonly RemoteEnrichedThread[];
 }
@@ -75,7 +282,7 @@ interface ThreadRef {
   readonly threadId: string;
 }
 
-export interface CrossTargetReplyInput extends ThreadRef {
+interface CrossTargetReplyInput extends ThreadRef {
   readonly text: string;
   readonly selectedOptionId?: string;
   readonly attachments?: readonly Attachment[];
@@ -369,7 +576,7 @@ const createHubDataClient = (hubBase: string) => ({
   ...createSearchTopic(hubBase),
 });
 
-export type HubDataClient = ReturnType<typeof createHubDataClient>;
+type HubDataClient = ReturnType<typeof createHubDataClient>;
 
 const clients = new Map<string, HubDataClient>();
 

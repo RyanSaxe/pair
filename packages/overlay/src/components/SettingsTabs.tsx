@@ -2,8 +2,7 @@
  * Notifications, Shortcuts, and host-registered Settings tabs, plus the pane
  * header and row layout every tab shares.
  */
-import type { ReactElement, ReactNode } from "react";
-import { useState } from "react";
+import { type ReactElement, type ReactNode, useState } from "react";
 import type {
   DockActionConfig,
   SettingsFieldConfig,
@@ -17,7 +16,7 @@ import {
   requestDesktopNotifPermission,
   writeDesktopNotifEnabled,
   writeNotifSoundEnabled,
-} from "../state/desktopNotifications.ts";
+} from "../state/notifications.ts";
 import { OverlaySwitch } from "./OverlayControls.tsx";
 
 export function PaneHeader(props: {

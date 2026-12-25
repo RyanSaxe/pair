@@ -1,9 +1,15 @@
-/**
- * Renders the surface the store says is open. Most surfaces read
- * `useOverlayContext()` themselves; the host only resolves the parts of the
- * surface state that must stay fixed while a closing surface animates out.
- */
-import type { CSSProperties, ReactElement } from "react";
+import type {
+  ReactElement,
+  PointerEvent as ReactPointerEvent,
+  CSSProperties,
+} from "react";
+import { useNavProgressVisible } from "../hooks/useSurfaceLifecycle.ts";
+import { MessageSquare, Sparkles } from "lucide-react";
+import {
+  computeSelectionBarPosition,
+  type SelectionBarRect,
+} from "../dock/dockAnchor.ts";
+import { readVisualViewport } from "../viewport.ts";
 import * as stageOps from "../drawing/stageSession.ts";
 import type { ShieldPointerHandlers } from "../hooks/usePointerLifecycle.ts";
 import {
@@ -24,7 +30,7 @@ import type {
 import {
   popoverTargetIdentity,
   resolvePopoverTarget,
-} from "../store/commands.ts";
+} from "../store/anchorReveal.ts";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
 import { CompareModal } from "./CompareModal.tsx";
 import { DrawingStage } from "./DrawingStage.tsx";
@@ -35,6 +41,78 @@ import { SurfaceLayers } from "./OverlaySurface.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
 import { SettingsModal } from "./SettingsModal.tsx";
+
+export function NavProgressBar(): ReactElement | null {
+  return useNavProgressVisible() ? (
+    <div className="ov-nav-progress" aria-hidden="true" />
+  ) : null;
+}
+
+function preventMousePointerDown(
+  event: ReactPointerEvent<HTMLButtonElement>,
+): void {
+  if (event.pointerType === "mouse") event.preventDefault();
+}
+
+interface SelectionBarProps {
+  rect: SelectionBarRect;
+  readOnlyNotes?: boolean;
+  onChoose: (mode: "note" | "ask") => void;
+}
+
+export function SelectionBar(props: SelectionBarProps): ReactElement {
+  const vp = readVisualViewport();
+  const docWidth = Math.max(vp.width, document.documentElement.scrollWidth);
+  const pos = computeSelectionBarPosition({
+    rect: props.rect,
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    docWidth,
+    readOnlyNotes: props.readOnlyNotes,
+  });
+
+  return (
+    <div
+      className="seltool ov-gap-2 ink"
+      role="toolbar"
+      aria-label="Annotate selection"
+      data-placement={pos.placement}
+      style={{
+        position: "absolute",
+        left: `${pos.left}px`,
+        top: `${pos.top}px`,
+        width: "max-content",
+      }}
+    >
+      {!props.readOnlyNotes && (
+        <button
+          type="button"
+          className="pill sm"
+          onPointerDown={preventMousePointerDown}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => props.onChoose("note")}
+        >
+          <span className="ic">
+            <MessageSquare size={15} />
+          </span>
+          <span className="lb">Note</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="pill sm"
+        onPointerDown={preventMousePointerDown}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => props.onChoose("ask")}
+      >
+        <span className="ic">
+          <Sparkles size={15} />
+        </span>
+        <span className="lb">Ask</span>
+      </button>
+    </div>
+  );
+}
 
 type SheetSurface = Extract<OverlaySurface, { kind: "sheet" }>;
 

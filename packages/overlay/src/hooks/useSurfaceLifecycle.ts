@@ -12,15 +12,18 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import type { HostModalState } from "../hostModalSpec.ts";
+import type { HostModalState } from "../overlayConfig.ts";
 import { readFiniteNumber, toRecord } from "../lib/decode.ts";
 import { copyTextSafely } from "../lib/dom.ts";
 import { isEditableNode } from "../overlayShortcuts.ts";
 import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
 import type { HostModalSurface } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
-import { readEventDetail } from "./events.ts";
-import { createSingleTimer, useSingleTimer } from "./scheduling.ts";
+import {
+  readEventDetail,
+  createSingleTimer,
+  useSingleTimer,
+} from "./useDomPrimitives.ts";
 
 /** Publishes the latest `handler` on `targetRef` while the caller is mounted. */
 export function useHandlerRef<T>(

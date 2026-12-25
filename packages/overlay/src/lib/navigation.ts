@@ -20,8 +20,11 @@ import {
   resolveAnchorRoute,
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
-import { createListenerSet } from "../state/reducerStore.ts";
-import { readStorageJson, writeStorageJson } from "../state/storage.ts";
+import {
+  createListenerSet,
+  readStorageJson,
+  writeStorageJson,
+} from "../state/storeUtils.ts";
 import type {
   LightboxImage,
   LightboxReturn,

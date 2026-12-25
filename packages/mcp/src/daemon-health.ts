@@ -1,18 +1,33 @@
+import { spawn } from "node:child_process";
 import {
   closeSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   statSync,
   writeSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
-import { formatHostForUrl } from "@ryansaxe/pair-server";
-import type { PairPluginFactory } from "@ryansaxe/pair-server";
+import {
+  computeHubFingerprint,
+  formatHostForUrl,
+  getHubPackageVersion,
+  loadConfiguredPlugins,
+  loadMcpSettings,
+  resolveConfigDir,
+  resolveEffectiveBuildHash,
+} from "@ryansaxe/pair-server";
+import type {
+  PairPluginFactory,
+  PluginDescriptor,
+} from "@ryansaxe/pair-server";
 import { getErrorCode, isProcessAlive } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 
@@ -370,4 +385,249 @@ export async function stopDaemonHub(
     wasRunning: true,
     pid: health.pid,
   };
+}
+
+export interface DaemonFingerprintContext {
+  readonly expectedFingerprint: string;
+  readonly initialBuildHash: string;
+  readonly computeForBuildHash: (nextHash: string) => string;
+}
+
+function collectPluginDescriptors(
+  plugins: readonly PairPlugin[],
+  defaults: readonly PairPlugin[],
+): PluginDescriptor[] {
+  const byId = new Map<string, PluginDescriptor>();
+  for (const plugin of plugins) {
+    if (byId.has(plugin.id)) {
+      throw new Error(`Duplicate plugin ID "${plugin.id}".`);
+    }
+    byId.set(plugin.id, {
+      id: plugin.id,
+      version: plugin.version ?? "0.0.0",
+    });
+  }
+  for (const plugin of defaults) {
+    if (!byId.has(plugin.id)) {
+      byId.set(plugin.id, {
+        id: plugin.id,
+        version: plugin.version ?? "0.0.0",
+      });
+    }
+  }
+  return [...byId.values()].toSorted((a, b) => a.id.localeCompare(b.id));
+}
+
+async function loadFingerprintPluginDescriptors(options: {
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly specifiers: readonly string[];
+  readonly plugins?: readonly PairPlugin[];
+  readonly defaultPlugins?: readonly PairPlugin[];
+  readonly defaultPluginFactories?: readonly PairPluginFactory[];
+}): Promise<PluginDescriptor[]> {
+  const needsTempState =
+    options.specifiers.length > 0 ||
+    (options.defaultPluginFactories?.length ?? 0) > 0;
+  const tmpDir = needsTempState
+    ? mkdtempSync(path.join(os.tmpdir(), "pair-daemon-fp-"))
+    : null;
+  try {
+    const tempStateDir = tmpDir
+      ? path.join(tmpDir, "state")
+      : options.configDir;
+    const loaded =
+      options.specifiers.length > 0
+        ? await loadConfiguredPlugins({
+            specifiers: options.specifiers,
+            ctx: {
+              stateDir: tempStateDir,
+              configDir: options.configDir,
+              env: options.env,
+            },
+          })
+        : [];
+    const defaultPlugins = await instantiatePlugins({
+      defaultPlugins: options.defaultPlugins,
+      defaultPluginFactories: options.defaultPluginFactories,
+      stateDir: tempStateDir,
+      configDir: options.configDir,
+      env: options.env,
+    });
+    return collectPluginDescriptors(
+      [...(options.plugins ?? []), ...loaded.map((entry) => entry.plugin)],
+      defaultPlugins,
+    );
+  } finally {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export async function computeDaemonFingerprintContext(options: {
+  readonly configDir?: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly entrypoint: string;
+  readonly buildHash?: string;
+  readonly plugins?: readonly PairPlugin[];
+  readonly defaultPlugins?: readonly PairPlugin[];
+  readonly defaultPluginFactories?: readonly PairPluginFactory[];
+  readonly loadSettingsPlugins?: boolean;
+}): Promise<DaemonFingerprintContext> {
+  const configDir = options.configDir ?? resolveConfigDir(options.env);
+  const initialBuildHash = resolveEffectiveBuildHash({
+    buildHash: options.buildHash,
+    env: options.env,
+    entrypointPath: options.entrypoint,
+  });
+  const specifiers =
+    options.loadSettingsPlugins === false
+      ? []
+      : loadMcpSettings({ configDir: options.configDir, env: options.env })
+          .plugins;
+  const version = getHubPackageVersion();
+  const descriptors = await loadFingerprintPluginDescriptors({
+    configDir,
+    env: options.env,
+    specifiers,
+    plugins: options.plugins,
+    defaultPlugins: options.defaultPlugins,
+    defaultPluginFactories: options.defaultPluginFactories,
+  });
+  return {
+    expectedFingerprint: computeHubFingerprint(
+      version,
+      descriptors,
+      initialBuildHash,
+    ),
+    initialBuildHash,
+    computeForBuildHash: (nextHash) =>
+      computeHubFingerprint(version, descriptors, nextHash),
+  };
+}
+
+const MAX_EXCERPT_BYTES = 4096;
+const MAX_EXCERPT_LINES = 10;
+const MAX_EXCERPT_CHARS = 900;
+const DEFAULT_PREFLIGHT_TIMEOUT_MS = 10_000;
+
+export function formatStartupErrorExcerpt(raw: string): string {
+  const lines = raw
+    .replaceAll("\r\n", "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+  const joined = lines.slice(0, MAX_EXCERPT_LINES).join(" | ");
+  return joined.length > MAX_EXCERPT_CHARS
+    ? `${joined.slice(0, MAX_EXCERPT_CHARS - 1)}…`
+    : joined;
+}
+
+export function readLogOffset(logPath: string): number {
+  try {
+    return statSync(logPath).size;
+  } catch {
+    return 0;
+  }
+}
+
+export function readLogSinceOffset(logPath: string, offset: number): string {
+  try {
+    const size = statSync(logPath).size;
+    if (size <= 0) return "";
+    const start =
+      offset >= 0 && offset < size
+        ? offset
+        : Math.max(0, size - MAX_EXCERPT_BYTES);
+    const length = Math.min(size - start, MAX_EXCERPT_BYTES);
+    const buf = Buffer.alloc(length);
+    const fd = openSync(logPath, "r");
+    try {
+      readSync(fd, buf, 0, length, start);
+    } finally {
+      closeSync(fd);
+    }
+    return formatStartupErrorExcerpt(buf.toString("utf8"));
+  } catch {
+    return "";
+  }
+}
+
+function runPreflightChild(options: {
+  readonly entrypoint: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+}): Promise<{
+  readonly code: number | null;
+  readonly output: string;
+  readonly timedOut: boolean;
+}> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [options.entrypoint, "hub", "--check"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        cwd: os.homedir(),
+        env: options.env,
+      },
+    );
+    let output = "";
+    let timedOut = false;
+    const append = (chunk: Buffer): void => {
+      if (output.length < MAX_EXCERPT_BYTES) {
+        output += chunk.toString("utf8");
+      }
+    };
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, options.timeoutMs);
+    timer.unref();
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, output, timedOut });
+    });
+  });
+}
+
+export async function preflightDaemonEntrypoint(options: {
+  readonly entrypoint: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs?: number;
+}): Promise<void> {
+  const tempStateDir = mkdtempSync(path.join(os.tmpdir(), "pair-hub-check-"));
+  try {
+    const result = await runPreflightChild({
+      entrypoint: options.entrypoint,
+      env: {
+        ...options.env,
+        PAIR_STATE_DIR: tempStateDir,
+        PAIR_HUB_PORT: "0",
+        PAIR_HUB_HOST: "127.0.0.1",
+        PAIR_WAKE: "off",
+      },
+      timeoutMs: options.timeoutMs ?? DEFAULT_PREFLIGHT_TIMEOUT_MS,
+    });
+    if (result.timedOut) {
+      throw new Error(
+        `New pair hub build timed out during startup check (${options.entrypoint}).`,
+      );
+    }
+    if (result.code !== 0) {
+      const excerpt = formatStartupErrorExcerpt(result.output);
+      const detail = excerpt ? ` ${excerpt}` : "";
+      throw new Error(
+        `New pair hub build failed startup check (exit ${result.code ?? 1}); existing hub left running.${detail}`,
+      );
+    }
+  } finally {
+    rmSync(tempStateDir, { recursive: true, force: true });
+  }
 }

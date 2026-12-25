@@ -117,12 +117,12 @@ export {
   installCodexRules,
   resolveCodexHome,
   resolveCodexRulesPath,
-} from "./setup-codex.ts";
+} from "./setup-specs.ts";
 export type {
   CodexRulesStatus,
   InstallCodexRulesOptions,
   InstallCodexRulesResult,
-} from "./setup-codex.ts";
+} from "./setup-specs.ts";
 
 export {
   formatRegisterHelp,

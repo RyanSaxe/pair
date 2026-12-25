@@ -7,28 +7,26 @@ export {
   type CodeViewProps,
 } from "./components/CodeView.tsx";
 export {
-  DataTable,
-  Table,
-  type CellScalar,
-  type DataTableColumn,
-  type DataTableProps,
-  type TableProps,
-} from "./components/DataTable.tsx";
-export {
   Button,
+  DataTable,
   Input,
   Progress,
   Separator,
+  Table,
   Textarea,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,
+  type CellScalar,
+  type DataTableColumn,
+  type DataTableProps,
   type InputProps,
   type ProgressProps,
   type ProgressTone,
   type SeparatorProps,
+  type TableProps,
   type TextareaProps,
-} from "./components/FormControls.tsx";
+} from "./components/FormAndData.tsx";
 export {
   Formula,
   type FormulaPart,
@@ -69,16 +67,14 @@ export {
 export type {
   AccordionItemSpec,
   AccordionProps,
+  DialogProps,
+  PopoverProps,
   SelectOption,
   SelectProps,
   SliderProps,
   SwitchProps,
-} from "./components/RadixControls.tsx";
-export type {
-  DialogProps,
-  PopoverProps,
   TooltipProps,
-} from "./components/RadixOverlays.tsx";
+} from "./components/RadixPrimitives.tsx";
 export {
   Checklist,
   Decision,

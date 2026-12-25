@@ -1,3 +1,113 @@
+/* Minimized dock tabs, summaries, tooltips, and the snap ghost. */
+
+.ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) {
+  --dock-h-tab-h: 28px;
+  --dock-h-tab-min-h: 28px;
+  --dock-h-tab-pad: 0 14px 0 12px;
+  --dock-h-tab-fs: 12px;
+}
+.ov-root[data-vv-narrow="true"] {
+  --dock-h-tab-h: 24px;
+  --dock-h-tab-min-h: 24px;
+  --dock-h-tab-pad: 0 12px;
+}
+@media (hover: hover) {
+  .dock.min:hover .dock-quiet-chev {
+    color: var(--fg);
+  }
+}
+.dock.rail.min .pill.grip.is-v-tab {
+  width: 19px;
+  min-width: 19px;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 0;
+  border-radius: 6px;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--fg);
+}
+.dock-quiet-chev {
+  transition: color 140ms ease;
+}
+.dock-v-chip {
+  flex-direction: column;
+  font: 700 9.5px/1 var(--sans);
+  pointer-events: none;
+}
+.dock-v-sep {
+  width: 12px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.dock:not(.rail).min .pill.grip.is-h-tab {
+  width: auto;
+  min-width: 0;
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  height: var(--dock-h-tab-h, 26px);
+  min-height: var(--dock-h-tab-min-h, 26px);
+  padding: var(--dock-h-tab-pad, 0 12px 0 10px);
+  border-radius: 10px 10px 0 0;
+  color: var(--fg);
+  font: 500 var(--dock-h-tab-fs, 12px)/1 var(--sans);
+}
+.dock:not(.rail).min .pill.grip.is-h-tab::before {
+  content: "";
+  position: absolute;
+  inset: -16px -10px 0;
+  pointer-events: auto;
+}
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab {
+  border-radius: 0 0 10px 10px;
+}
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab::before {
+  inset: 0 -10px -16px;
+}
+.dock-summary-row {
+  max-width: 100%;
+  overflow: hidden;
+}
+.dock-sum-chip {
+  gap: 3px;
+  font: 600 11px/1 var(--sans);
+}
+:is(.dock-v-chip, .dock-sum-chip)[data-tone="accent"] {
+  color: var(--accent);
+}
+:is(.dock-v-chip, .dock-sum-chip)[data-tone="send"] {
+  color: var(--fg);
+}
+.dock[data-edge="left"] [data-tip]::after {
+  left: calc(100% + 12px);
+}
+.dock[data-edge="right"] [data-tip]::after {
+  left: auto;
+  right: calc(100% + 12px);
+}
+.dock[data-slot="br"] .grip[data-tip]::after {
+  left: auto;
+  right: 0;
+  translate: 0 2px;
+}
+.dock.min[data-slot="bl"] .grip[data-tip]::after {
+  left: 0;
+  right: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dock[data-slot="br"] .grip[data-tip]:hover::after {
+    translate: 0 0;
+  }
+}
+.ov-root[data-vv-narrow="true"] .dock:not(.rail).min .pill.grip.is-h-tab {
+  gap: 5px;
+}
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail).min
+  .pill.grip.is-h-tab::before {
+  top: -22px;
+}
+
 /* Dock overflow menu and the text-selection toolbars. */
 
 .ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) {

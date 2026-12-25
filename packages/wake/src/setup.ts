@@ -2,8 +2,13 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { getErrorMessage } from "./process.ts";
-import { pathExists, readJsonConfig, writeJsonConfigSafe } from "./setup-fs.ts";
-import { CLI_SETUP_SPECS, SUPPORTED_SETUP_CLIS } from "./setup-specs.ts";
+import {
+  CLI_SETUP_SPECS,
+  SUPPORTED_SETUP_CLIS,
+  pathExists,
+  readJsonConfig,
+  writeJsonConfigSafe,
+} from "./setup-specs.ts";
 import type {
   CliSetupContext,
   JsonSetupSpec,

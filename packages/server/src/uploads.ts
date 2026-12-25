@@ -29,18 +29,36 @@ export interface BinaryUploadOptions {
   readonly maxBytes?: number;
 }
 
+const MIME_EXT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+  ["image/svg+xml", "svg"],
+  ["application/pdf", "pdf"],
+  ["text/markdown", "md"],
+  ["text/plain", "txt"],
+  ["application/json", "json"],
+];
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(MIME_EXT_PAIRS.map(([mime, ext]) => [`.${ext}`, mime])),
+  ".jpeg": "image/jpeg",
+};
+
 function extensionFromMime(mimeType: string): string {
   const lower = mimeType.toLowerCase();
-  if (lower.startsWith("image/png")) return "png";
-  if (lower.startsWith("image/jpeg")) return "jpg";
-  if (lower.startsWith("image/webp")) return "webp";
-  if (lower.startsWith("image/gif")) return "gif";
-  if (lower.startsWith("image/svg+xml")) return "svg";
-  if (lower.startsWith("application/pdf")) return "pdf";
-  if (lower.startsWith("text/markdown")) return "md";
-  if (lower.startsWith("text/plain")) return "txt";
-  if (lower.startsWith("application/json")) return "json";
-  return "bin";
+  return (
+    MIME_EXT_PAIRS.find(([prefix]) => lower.startsWith(prefix))?.[1] ?? "bin"
+  );
+}
+
+function safeDecodeHeader(value: string): string {
+  try {
+    return decodeURIComponent(value.trim());
+  } catch {
+    return value.trim();
+  }
 }
 
 export function sanitizeFilename(
@@ -50,18 +68,8 @@ export function sanitizeFilename(
   const decoded = rawName ? safeDecodeHeader(rawName) : "";
   const base = path.basename(decoded).replace(/^\.+/, "");
   const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96);
-  if (cleaned.length > 0 && cleaned !== "_" && cleaned !== ".") {
-    return cleaned;
-  }
+  if (cleaned.length > 0 && cleaned !== "_" && cleaned !== ".") return cleaned;
   return `upload.${extensionFromMime(mimeType)}`;
-}
-
-function safeDecodeHeader(value: string): string {
-  try {
-    return decodeURIComponent(value.trim());
-  } catch {
-    return value.trim();
-  }
 }
 
 function normalizeMimeType(raw: string | undefined): string {
@@ -74,18 +82,20 @@ function normalizeMimeType(raw: string | undefined): string {
 function parseContentLength(raw: string | undefined): number | null {
   if (!raw) return null;
   const parsed = Number(raw);
-  if (Number.isFinite(parsed) && parsed >= 0) {
-    return parsed;
-  }
-  return null;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function extractFilenameHeader(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-filename"];
-  if (typeof raw === "string" && raw.trim().length > 0) {
-    return raw;
-  }
-  return undefined;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw : undefined;
+}
+
+function inferMimeFromFilename(filename: string | undefined): string {
+  if (!filename) return "application/octet-stream";
+  return (
+    MIME_BY_EXT[path.extname(filename).toLowerCase()] ??
+    "application/octet-stream"
+  );
 }
 
 function unlinkQuietly(filePath: string): void {
@@ -139,21 +149,13 @@ function streamRequestToFile(options: {
     };
 
     const onEnd = (): void => {
-      if (settled) return;
-      out.end();
+      if (!settled) out.end();
     };
-
-    const onReqError = (err: Error): void => {
-      fail(err);
-    };
-
-    const onAborted = (): void => {
+    const onReqError = (err: Error): void => fail(err);
+    const onAborted = (): void =>
       fail(new Error("Upload stream aborted by client."));
-    };
 
-    out.on("error", (err) => {
-      fail(err);
-    });
+    out.on("error", fail);
     out.on("finish", () => {
       if (settled) return;
       settled = true;
@@ -165,25 +167,6 @@ function streamRequestToFile(options: {
     req.on("error", onReqError);
     req.on("aborted", onAborted);
   });
-}
-
-const MIME_BY_EXT: Readonly<Record<string, string>> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".svg": "image/svg+xml",
-  ".pdf": "application/pdf",
-  ".md": "text/markdown",
-  ".txt": "text/plain",
-  ".json": "application/json",
-};
-
-function inferMimeFromFilename(filename: string | undefined): string {
-  if (!filename) return "application/octet-stream";
-  const ext = path.extname(filename).toLowerCase();
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
 }
 
 function readRequestToBuffer(options: {
@@ -224,7 +207,6 @@ function readRequestToBuffer(options: {
       settled = true;
       resolve(Buffer.concat(chunks, total));
     };
-
     const onReqError = (err: Error): void => fail(err);
     const onAborted = (): void =>
       fail(new Error("Upload stream aborted by client."));
@@ -233,6 +215,40 @@ function readRequestToBuffer(options: {
     req.on("end", onEnd);
     req.on("error", onReqError);
     req.on("aborted", onAborted);
+  });
+}
+
+function prepareAttachmentTarget(options: {
+  stateDir: string;
+  safeTarget: string;
+  safeName: string;
+}): {
+  readonly attachmentId: string;
+  readonly relPath: string;
+  readonly absPath: string;
+} {
+  const attachmentId = `att-${randomUUID().slice(0, 12)}`;
+  const relPath = path.posix.join(
+    "uploads",
+    options.safeTarget,
+    `${attachmentId}-${options.safeName}`,
+  );
+  const absPath = path.join(path.resolve(options.stateDir), relPath);
+  ensureDir(path.dirname(absPath));
+  return { attachmentId, relPath, absPath };
+}
+
+function buildAttachmentRecord(options: {
+  id: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  path: string;
+}): Attachment {
+  return AttachmentSchema.parse({
+    ...options,
+    kind: options.mimeType.startsWith("image/") ? "image" : "file",
+    createdAt: new Date().toISOString(),
   });
 }
 
@@ -249,27 +265,9 @@ async function extractFirstMultipartFile(
     throw new HttpError(400, "Malformed multipart/form-data upload.");
   }
   for (const value of formData.values()) {
-    if (value instanceof File) {
-      return value;
-    }
+    if (value instanceof File) return value;
   }
   throw new HttpError(400, "Multipart upload contained no file field.");
-}
-
-function resolveMultipartFileMeta(options: {
-  file: File;
-  filename?: string;
-  req: IncomingMessage;
-}): { safeName: string; mimeType: string } {
-  const { file, filename, req } = options;
-  const trimmedName = file.name.trim();
-  const rawName =
-    filename ?? (trimmedName || undefined) ?? extractFilenameHeader(req);
-  const mimeType =
-    file.type && file.type !== "application/octet-stream"
-      ? normalizeMimeType(file.type)
-      : inferMimeFromFilename(rawName);
-  return { safeName: sanitizeFilename(rawName, mimeType), mimeType };
 }
 
 async function handleMultipartUpload(options: {
@@ -293,36 +291,25 @@ async function handleMultipartUpload(options: {
     limitForError: maxBytes,
   });
   const file = await extractFirstMultipartFile(rawBody, contentType);
-  if (file.size > maxBytes) {
-    throw new PayloadTooLargeError(maxBytes);
-  }
+  if (file.size > maxBytes) throw new PayloadTooLargeError(maxBytes);
   const fileBytes = Buffer.from(await file.arrayBuffer());
-  if (fileBytes.length > maxBytes) {
-    throw new PayloadTooLargeError(maxBytes);
-  }
-  const { safeName, mimeType } = resolveMultipartFileMeta({
-    file,
-    filename,
-    req,
-  });
-  const attachmentId = `att-${randomUUID().slice(0, 12)}`;
-  const relPath = path.posix.join(
-    "uploads",
-    safeTarget,
-    `${attachmentId}-${safeName}`,
-  );
-  const absPath = path.join(path.resolve(stateDir), relPath);
-  ensureDir(path.dirname(absPath));
-  writeFileSync(absPath, fileBytes, { flag: "wx" });
+  if (fileBytes.length > maxBytes) throw new PayloadTooLargeError(maxBytes);
 
-  return AttachmentSchema.parse({
-    id: attachmentId,
+  const rawName =
+    filename ?? (file.name.trim() || undefined) ?? extractFilenameHeader(req);
+  const mimeType =
+    file.type && file.type !== "application/octet-stream"
+      ? normalizeMimeType(file.type)
+      : inferMimeFromFilename(rawName);
+  const safeName = sanitizeFilename(rawName, mimeType);
+  const target = prepareAttachmentTarget({ stateDir, safeTarget, safeName });
+  writeFileSync(target.absPath, fileBytes, { flag: "wx" });
+  return buildAttachmentRecord({
+    id: target.attachmentId,
     name: safeName,
     mimeType,
     bytes: fileBytes.length,
-    path: relPath,
-    kind: mimeType.startsWith("image/") ? "image" : "file",
-    createdAt: new Date().toISOString(),
+    path: target.relPath,
   });
 }
 
@@ -342,38 +329,30 @@ export async function handleBinaryUpload(
       contentType: rawContentType,
     });
   }
-
   const declaredLen = parseContentLength(options.req.headers["content-length"]);
   if (declaredLen !== null && declaredLen > maxBytes) {
     throw new PayloadTooLargeError(maxBytes);
   }
-
   const mimeType = normalizeMimeType(rawContentType);
-  const rawName = options.filename ?? extractFilenameHeader(options.req);
-  const safeName = sanitizeFilename(rawName, mimeType);
-  const attachmentId = `att-${randomUUID().slice(0, 12)}`;
-  const relPath = path.posix.join(
-    "uploads",
-    safeTarget,
-    `${attachmentId}-${safeName}`,
+  const safeName = sanitizeFilename(
+    options.filename ?? extractFilenameHeader(options.req),
+    mimeType,
   );
-  const absPath = path.join(path.resolve(options.stateDir), relPath);
-  ensureDir(path.dirname(absPath));
-
+  const target = prepareAttachmentTarget({
+    stateDir: options.stateDir,
+    safeTarget,
+    safeName,
+  });
   const bytes = await streamRequestToFile({
     req: options.req,
-    filePath: absPath,
+    filePath: target.absPath,
     maxBytes,
   });
-
-  const kind = mimeType.startsWith("image/") ? "image" : "file";
-  return AttachmentSchema.parse({
-    id: attachmentId,
+  return buildAttachmentRecord({
+    id: target.attachmentId,
     name: safeName,
     mimeType,
     bytes,
-    path: relPath,
-    kind,
-    createdAt: new Date().toISOString(),
+    path: target.relPath,
   });
 }

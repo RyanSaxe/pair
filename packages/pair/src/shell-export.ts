@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import path from "node:path";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import {
   escapeInlineStyleCss,
@@ -6,9 +8,11 @@ import {
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
-import { escapeJsonForScript } from "@ryansaxe/pair-server";
-import { readExportKitCss, renderTsxPageForExport } from "./export-bundle.ts";
-import type { PlanBundleResult } from "./plan-bundle.ts";
+import {
+  VENDOR_IMPORT_ENTRIES,
+  escapeJsonForScript,
+} from "@ryansaxe/pair-server";
+import type { PlanBundleResult } from "./session-helpers.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 
 export interface RenderPairRoundExportOptions {
@@ -210,4 +214,139 @@ ${tailwindCss?.trim() ? renderTailwindTag(tailwindCss) : ""}
 </main>
 </body>
 </html>`;
+}
+
+export interface TsxMountOptions {
+  readonly pageId?: string;
+  readonly data?: unknown;
+}
+
+export function buildPairImportMapTag(): string {
+  const imports: Record<string, string> = {};
+  for (const [specifier, fileName] of VENDOR_IMPORT_ENTRIES) {
+    imports[specifier] = `/__pair/vendor/${fileName}`;
+  }
+  imports["@ryansaxe/pair-ui/mount"] ??= "/__pair/vendor/mount.js";
+  return `<script type="importmap">${escapeJsonForScript({ imports })}</script>`;
+}
+
+export function buildTsxCompileErrorMarkup(message: string): string {
+  const clean = message.replace(/^TSX compile error:\s*/i, "");
+  return `<section class="pk-callout" data-tone="danger" data-tsx-error="1">
+  <div class="pk-callout-title">TSX compile error</div>
+  <pre class="pk-error-pre">${escapeHtml(clean)}</pre>
+</section>`;
+}
+
+export function buildTsxMountMarkup(
+  moduleUrl: string,
+  options?: TsxMountOptions,
+): string {
+  const safeUrl = escapeJsonForScript(moduleUrl);
+  const pageIdAttr = options?.pageId
+    ? ` data-pair-page-id="${escapeHtml(options.pageId)}"`
+    : "";
+  const dataJson = escapeJsonForScript(options?.data ?? {});
+  return `<div id="__pair_tsx_root__" data-tsx-page="1"${pageIdAttr}></div>
+<script id="__pair_data__" type="application/json">${dataJson}</script>
+<script type="module">
+  import { mountTsxModule } from "/__pair/vendor/mount.js";
+  const dataEl = document.getElementById("__pair_data__");
+  const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
+  await mountTsxModule({
+    rootEl: document.getElementById("__pair_tsx_root__"),
+    moduleUrl: ${safeUrl},
+    data,
+    retry: false,
+    storeGlobalRoot: true,
+  });
+</script>`;
+}
+
+interface TsxExportPage {
+  readonly id: string;
+  readonly title: string;
+  readonly source: string;
+  readonly data?: unknown;
+}
+
+// esbuild and the UI kit are pair-server's dependencies, not pair's, so both
+// resolve from there.
+const serverRequire = createRequire(
+  createRequire(import.meta.url).resolve("@ryansaxe/pair-server"),
+);
+
+/** The UI kit stylesheet, inlined so an exported page needs no network. */
+function readExportKitCss(): string {
+  const vendor: typeof import("@ryansaxe/pair-ui/vendor") = serverRequire(
+    "@ryansaxe/pair-ui/vendor",
+  );
+  return vendor.readUiVendorFile("kit.css")?.toString("utf8") ?? "";
+}
+
+function bundlePage(source: string): string {
+  const esbuild: typeof import("esbuild") = serverRequire("esbuild");
+  const vendorDir = path.resolve(
+    path.dirname(serverRequire.resolve("@ryansaxe/pair-ui/vendor")),
+    "vendor",
+  );
+  const { outputFiles } = esbuild.buildSync({
+    stdin: {
+      contents: `${source}
+export { createElement as __pairCreateElement } from "react";
+export { createRoot as __pairCreateRoot } from "react-dom/client";`,
+      loader: "tsx",
+      resolveDir: vendorDir,
+      sourcefile: "page.tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "__pairExportMod",
+    platform: "browser",
+    jsx: "automatic",
+    target: "es2022",
+    minify: true,
+    logLevel: "silent",
+    define: { "process.env.NODE_ENV": '"production"' },
+    alias: Object.fromEntries(
+      VENDOR_IMPORT_ENTRIES.map(([specifier, file]) => [
+        specifier,
+        path.join(vendorDir, file),
+      ]),
+    ),
+  });
+  return (outputFiles[0]?.text ?? "").replaceAll(/<\/(script)/gi, "<\\/$1");
+}
+
+/** Bundles one TSX page with React and the kit so it runs from a saved file. */
+function renderTsxPageForExport(page: TsxExportPage): string {
+  let bundle: string;
+  try {
+    bundle = bundlePage(page.source);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return `<section class="pk-callout" data-tone="warn">
+  <div class="pk-callout-title">${escapeHtml(page.title)}</div>
+  <p>This interactive page could not be prepared for offline export (${escapeHtml(reason)}).</p>
+</section>`;
+  }
+  const rootId = `pair-export-tsx-${page.id.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}`;
+  return `<div id="${rootId}" class="pair-export-tsx-root" data-pair-page-id="${escapeHtml(page.id)}" data-pair-readonly="1"></div>
+<script>(function(){
+${bundle}
+const root = document.getElementById("${rootId}");
+try {
+  const mod = __pairExportMod;
+  const View = mod.default || mod.Artifact || mod.App;
+  if (typeof View === "function") {
+    mod.__pairCreateRoot(root).render(mod.__pairCreateElement(View, { data: ${escapeJsonForScript(page.data ?? {})} }));
+  }
+} catch (err) {
+  const pre = document.createElement("pre");
+  pre.className = "pk-error-pre";
+  pre.textContent = err instanceof Error ? err.message : String(err);
+  root.replaceChildren(pre);
+}
+})();</script>`;
 }

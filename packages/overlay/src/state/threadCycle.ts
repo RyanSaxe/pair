@@ -33,7 +33,7 @@ interface CandidateThread {
   readonly updatedAt: string;
 }
 
-export function isWaitingOnYouMessages(
+function isWaitingOnYouMessages(
   messages: readonly {
     readonly id: string;
     readonly author: "reviewer" | "agent";

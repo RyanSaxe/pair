@@ -1,3 +1,17 @@
+import {
+  formatCompactRelativeTime,
+  formatElapsedMs,
+  formatRelativeAge,
+} from "../shared/work-copy.ts";
+import { morphHtml } from "./morph.ts";
+import type {
+  OverlayApi,
+  OverlayRuntimeConfig,
+  OverlayStatusPayload,
+  PairViewFragmentPayload,
+} from "./types.ts";
+import { isRecord } from "./types.ts";
+
 export const MOBILE_BREAKPOINT = 820;
 
 export interface ShellViewportBox {
@@ -170,4 +184,211 @@ export function keepOpenDetails(root: Element): () => void {
       if (wasOpen[index]) el.open = true;
     });
   };
+}
+
+const LIVE_TIME_FORMATS = {
+  "data-started-at": (iso, now) => formatElapsedMs(now - Date.parse(iso)),
+  "data-rel-at": formatRelativeAge,
+  "data-rev-rel-at": formatCompactRelativeTime,
+} satisfies Record<string, (iso: string, nowMs: number) => string>;
+
+export function tickLiveTimes(): void {
+  const now = Date.now();
+  for (const [attr, format] of Object.entries(LIVE_TIME_FORMATS)) {
+    for (const el of document.querySelectorAll(`time[${attr}]`)) {
+      const next = format(el.getAttribute(attr) ?? "", now);
+      if (next && el.textContent !== next) el.textContent = next;
+    }
+  }
+}
+
+/** Shell-rendered views have stable keys. Authored pages are swapped whole. */
+export function canMorph(
+  docEl: Element,
+  data: PairViewFragmentPayload,
+): boolean {
+  if (!data.pageId) return true;
+  return (
+    docEl.querySelector(":scope > .pair-loading-card") !== null &&
+    data.html.includes('class="pair-loading-card"')
+  );
+}
+
+export function morphPageStrips(docEl: Element, html: string): void {
+  const next = document.createElement("div");
+  next.innerHTML = html;
+  for (const selector of [".pg-strip:not(.end)", ".pg-strip.end"]) {
+    const live = docEl.querySelector(`:scope > ${selector}`);
+    const wanted = next.querySelector(`:scope > ${selector}`);
+    if (live && wanted) morphHtml(live, wanted.innerHTML);
+  }
+}
+
+function isTypingOrInPopup(evt: KeyboardEvent): boolean {
+  return [...evt.composedPath(), document.activeElement].some(
+    (node) =>
+      node instanceof ShadowRoot ||
+      (node instanceof Element && node.shadowRoot !== null) ||
+      isEditableElement(node) ||
+      isInteractivePopupTarget(node),
+  );
+}
+
+export function setText(id: string, text: string): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+/** Updates the data a page's own scripts read, and its read-only state. */
+export function syncPageData(
+  docEl: Element,
+  data: PairViewFragmentPayload,
+  isReadOnly: boolean,
+): void {
+  syncReadonlyState(isReadOnly);
+  syncPairJsonScript(
+    "__pair_snapshot_inputs__",
+    isReadOnly ? (data.snapshotInputs ?? {}) : null,
+  );
+  syncPairJsonScript("__pair_data__", data.data ?? {});
+  if (data.pageId) docEl.setAttribute("data-pair-page-id", data.pageId);
+  else docEl.removeAttribute("data-pair-page-id");
+}
+
+const PAGE_KEYS: Readonly<Record<string, "prev" | "next">> = {
+  "[": "prev",
+  "]": "next",
+};
+
+/** The page link a bare "[" or "]" asks for, unless something else has focus. */
+export function findPageKeyLink(evt: KeyboardEvent): HTMLAnchorElement | null {
+  const direction = PAGE_KEYS[evt.key];
+  const hasModifier = evt.metaKey || evt.ctrlKey || evt.altKey;
+  if (!direction || hasModifier || evt.defaultPrevented || evt.isComposing) {
+    return null;
+  }
+  if (isTypingOrInPopup(evt) || hasOpenDialog()) return null;
+  return document.querySelector<HTMLAnchorElement>(
+    `.pair-doc a.pg-foot-link[data-pg-nav="${direction}"]`,
+  );
+}
+
+export function getOverlayApi(): OverlayApi | null {
+  const raw: unknown = Reflect.get(window, "__PAIR_OVERLAY_API__");
+  return isRecord(raw) ? raw : null;
+}
+
+export function getOverlayConfig(): OverlayRuntimeConfig | null {
+  const raw: unknown = Reflect.get(window, "__PAIR_OVERLAY_CONFIG__");
+  return isRecord(raw) ? raw : null;
+}
+
+export function dispatchOverlayEvent(name: string, detail?: unknown): void {
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+export function sendOverlayStatus(detail: OverlayStatusPayload): void {
+  const api = getOverlayApi();
+  if (typeof api?.pushStatus === "function") {
+    api.pushStatus(detail);
+    return;
+  }
+  dispatchOverlayEvent("pair-overlay:push-status", detail);
+}
+
+export function pushOverlayStatus(
+  key: string,
+  tone: "neutral" | "warn" | "ok" | "danger",
+  text: string,
+): void {
+  sendOverlayStatus({ key, kind: "event", tone, text });
+}
+
+export function setOverlayDockActionBadge(
+  id: string,
+  badge: number | null,
+): void {
+  const api = getOverlayApi();
+  if (typeof api?.setDockActionBadge === "function") {
+    api.setDockActionBadge(id, badge);
+    return;
+  }
+  dispatchOverlayEvent("pair-overlay:set-dock-action", { id, badge });
+}
+
+export function setOverlayDockHidden(hidden: boolean): void {
+  const api = getOverlayApi();
+  if (typeof api?.setDockHidden === "function") {
+    api.setDockHidden(hidden);
+    return;
+  }
+  dispatchOverlayEvent("pair-overlay:set-dock-hidden", { hidden });
+}
+
+export function openOverlayModal(spec: Record<string, unknown>): boolean {
+  const api = getOverlayApi();
+  if (typeof api?.openModal !== "function") return false;
+  api.openModal(spec);
+  return true;
+}
+
+export function closeOverlayModal(id: string): void {
+  const api = getOverlayApi();
+  if (typeof api?.closeModal === "function") {
+    api.closeModal(id);
+  }
+}
+
+function dispatchRouteChange(
+  data: PairViewFragmentPayload,
+  detail: Readonly<Record<string, unknown>>,
+): void {
+  const { route, round, sendIntents } = data;
+  dispatchOverlayEvent("pair-overlay:route-changed", {
+    route,
+    round,
+    ...detail,
+    ...(sendIntents ? { sendIntents } : {}),
+  });
+}
+
+/** Tells the overlay which view it now covers and what may be sent from it. */
+export function syncOverlayRoute(
+  data: PairViewFragmentPayload,
+  readOnlyNotes: boolean,
+): void {
+  const { sendIntents, outline, sendDisabledReason } = data;
+  const scopeCommentsByRevision = data.route.endsWith("/agreed");
+  const cfg = getOverlayConfig();
+  if (cfg) {
+    Object.assign(cfg, {
+      revision: data.round,
+      readOnlyNotes,
+      sendDisabledReason: sendDisabledReason || undefined,
+      scopeCommentsByRevision,
+      suppressStatusPill: false,
+      outline: outline ?? undefined,
+      ...(sendIntents ? { sendIntents } : {}),
+    });
+  }
+  dispatchRouteChange(data, {
+    isSnapshot: data.isSnapshot,
+    readOnlyNotes,
+    sendDisabledReason: sendDisabledReason || null,
+    scopeCommentsByRevision,
+    suppressStatusPill: false,
+    outline: outline ?? null,
+  });
+}
+
+export function syncOverlayIntents(data: PairViewFragmentPayload): void {
+  const { sendIntents } = data;
+  const cfg = getOverlayConfig();
+  if (!sendIntents || !cfg) return;
+  const isChanged =
+    JSON.stringify(cfg.sendIntents) !== JSON.stringify(sendIntents);
+  cfg.sendIntents = sendIntents;
+  if (isChanged) dispatchRouteChange(data, {});
 }

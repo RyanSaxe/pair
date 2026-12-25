@@ -1,6 +1,15 @@
-/** Pure Hub liveness, labels, and one-pass grouping for the Hubs tab. */
 import type { LivenessState } from "@ryansaxe/pair-protocol";
-import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  ArtifactIndexEntry,
+  ArtifactIndexPageSummary,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { useSyncExternalStore } from "react";
+import { readPositiveInt, toRecord } from "../lib/decode.ts";
+import {
+  readStorageJson,
+  readStorageString,
+  writeStorageJson,
+} from "../state/storeUtils.ts";
 
 export type HubStatusFilter = "all" | LivenessState;
 
@@ -136,3 +145,275 @@ export function deriveHubs(opts: {
     selectedHub: pickSelectedHub(ordered, opts),
   };
 }
+
+export function createTopic<T>(initial: T) {
+  let snapshot = initial;
+  const listeners = new Set<() => void>();
+  const get = (): T => snapshot;
+  const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return (): void => {
+      listeners.delete(listener);
+    };
+  };
+  return {
+    get,
+    hasListeners: (): boolean => listeners.size > 0,
+    patch: (partial: Partial<T>): void => {
+      snapshot = { ...snapshot, ...partial };
+      for (const listener of listeners) listener();
+    },
+    useSnapshot: (): T => useSyncExternalStore(subscribe, get, get),
+  };
+}
+
+interface HubResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly body: unknown;
+}
+
+export async function requestHub(
+  url: string,
+  method: "GET" | "POST" | "PATCH" = "GET",
+  payload?: object,
+): Promise<HubResponse> {
+  try {
+    const res = await fetch(url, {
+      method,
+      cache: "no-store",
+      ...(payload && {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    });
+    const body: unknown = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+// ── Coalesced polling: runs never overlap, and at most one rerun is queued ──
+
+type CoalescedPollPhase = "idle" | "in_flight" | "rerun_queued";
+
+export interface CoalescedPollController {
+  readonly getPhase: () => CoalescedPollPhase;
+  readonly schedule: (immediate?: boolean) => void;
+  readonly dispose: () => void;
+}
+
+export function createCoalescedPoll(options: {
+  readonly coalesceMs: number;
+  readonly run: () => Promise<void>;
+  readonly shouldRun?: () => boolean;
+}): CoalescedPollController {
+  let phase: CoalescedPollPhase = "idle";
+  let lastStartedAt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+
+  const clearTimer = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const start = (): void => {
+    clearTimer();
+    if (!(options.shouldRun?.() ?? true)) return;
+    phase = "in_flight";
+    lastStartedAt = Date.now();
+    const runGeneration = generation;
+    void options.run().finally(() => {
+      if (runGeneration !== generation) return;
+      const rerun = phase === "rerun_queued";
+      phase = "idle";
+      if (rerun) schedule();
+    });
+  };
+  const schedule = (immediate = false): void => {
+    if (phase !== "idle") {
+      phase = "rerun_queued";
+      return;
+    }
+    const waitMs = lastStartedAt + options.coalesceMs - Date.now();
+    if (immediate || waitMs <= 0) start();
+    else timer ??= setTimeout(start, Math.max(10, waitMs));
+  };
+
+  return {
+    getPhase: () => phase,
+    schedule,
+    dispose: (): void => {
+      generation += 1;
+      clearTimer();
+      phase = "idle";
+      lastStartedAt = 0;
+    },
+  };
+}
+
+const HUB_SEEN_STORAGE_KEY = "pair-overlay:hub-seen";
+const HUB_SEEN_CHANGED_EVENT = "pair-overlay:hub-seen-changed";
+
+interface HubSeenRecord {
+  readonly revision: number;
+  readonly pages: Readonly<Record<string, number>>;
+}
+type HubSeenMap = Readonly<Record<string, HubSeenRecord>>;
+
+interface HubUnseenDelta {
+  readonly unseenPageIds: ReadonlySet<string>;
+  readonly deltaCount: number;
+  readonly deltaLabel: string | null;
+}
+
+export interface HubUnseenSummary {
+  readonly hubs: readonly ArtifactIndexEntry[];
+  readonly seenMap: HubSeenMap;
+  readonly updateCount: number;
+  readonly markAllSeen: () => void;
+  readonly refresh: () => void;
+}
+
+function readSeenPages(raw: unknown): Record<string, number> {
+  const pages: Record<string, number> = {};
+  for (const [pageId, val] of Object.entries(toRecord(raw) ?? {})) {
+    const revision = readPositiveInt(val);
+    if (revision) pages[pageId] = revision;
+  }
+  return pages;
+}
+
+function readHubSeenMap(): HubSeenMap {
+  const seen: Record<string, HubSeenRecord> = {};
+  const stored = toRecord(readStorageJson("local", HUB_SEEN_STORAGE_KEY));
+  for (const [hubId, val] of Object.entries(stored ?? {})) {
+    const rec = toRecord(val);
+    const revision = readPositiveInt(rec?.revision);
+    if (revision) seen[hubId] = { revision, pages: readSeenPages(rec?.pages) };
+  }
+  return seen;
+}
+
+let cachedRaw: string | null = null;
+let cachedMap: HubSeenMap = {};
+
+function getHubSeenSnapshot(): HubSeenMap {
+  const raw = readStorageString("local", HUB_SEEN_STORAGE_KEY);
+  if (raw !== cachedRaw) {
+    cachedRaw = raw;
+    cachedMap = readHubSeenMap();
+  }
+  return cachedMap;
+}
+
+const latestRevision = (page: ArtifactIndexPageSummary): number =>
+  Math.max(1, page.latestRevision ?? 1);
+
+/** Returns `prev` itself when the hub shows nothing newer than what was seen. */
+function mergeSeen(
+  prev: HubSeenRecord = { revision: 0, pages: {} },
+  { revision, pages = [] }: ArtifactIndexEntry,
+): HubSeenRecord {
+  const newer = pages.filter(
+    (page) => latestRevision(page) > (prev.pages[page.id] ?? 0),
+  );
+  if (newer.length === 0 && revision <= prev.revision) return prev;
+  return {
+    revision: Math.max(prev.revision, revision, 1),
+    pages: {
+      ...prev.pages,
+      ...Object.fromEntries(newer.map((p) => [p.id, latestRevision(p)])),
+    },
+  };
+}
+
+export function markAllHubsSeen(entries: readonly ArtifactIndexEntry[]): void {
+  if (typeof window === "undefined") return;
+  const next: Record<string, HubSeenRecord> = { ...getHubSeenSnapshot() };
+  let changed = false;
+  for (const entry of entries) {
+    const merged = mergeSeen(next[entry.artifactId], entry);
+    if (merged === next[entry.artifactId]) continue;
+    next[entry.artifactId] = merged;
+    changed = true;
+  }
+  if (!changed) return;
+  writeStorageJson("local", HUB_SEEN_STORAGE_KEY, next);
+  cachedRaw = readStorageString("local", HUB_SEEN_STORAGE_KEY);
+  cachedMap = next;
+  window.dispatchEvent(new CustomEvent(HUB_SEEN_CHANGED_EVENT));
+}
+
+export const recordHubSeen = (entry: ArtifactIndexEntry): void =>
+  markAllHubsSeen([entry]);
+
+const NOTHING_UNSEEN: HubUnseenDelta = {
+  unseenPageIds: new Set(),
+  deltaCount: 0,
+  deltaLabel: null,
+};
+
+export function computeHubUnseenDelta(
+  entry: ArtifactIndexEntry,
+  seenMap: HubSeenMap,
+  currentArtifactId: string,
+): HubUnseenDelta {
+  const { artifactId, revision, pages = [] } = entry;
+  const isArchived = resolveHubLiveness(entry) === "archived";
+  if (artifactId === currentArtifactId || isArchived) return NOTHING_UNSEEN;
+  // A hub never opened here counts only what changed after its first revision.
+  const seen = seenMap[artifactId];
+  const isUnseen = (page: ArtifactIndexPageSummary): boolean =>
+    latestRevision(page) > (seen ? (seen.pages[page.id] ?? 0) : 1);
+  const unseenPageIds = new Set(pages.filter(isUnseen).map((page) => page.id));
+  const count = unseenPageIds.size;
+  if (count > 0) {
+    const deltaLabel = count === 1 ? "1 new page" : `${count} new pages`;
+    return { unseenPageIds, deltaCount: count, deltaLabel };
+  }
+  return pages.length === 0 && revision > (seen?.revision ?? 1)
+    ? { unseenPageIds, deltaCount: 1, deltaLabel: `Updated v${revision}` }
+    : NOTHING_UNSEEN;
+}
+
+export function computeTotalHubUnseenCount(
+  entries: readonly ArtifactIndexEntry[],
+  seenMap: HubSeenMap,
+  currentArtifactId: string,
+): number {
+  let total = 0;
+  for (const entry of entries) {
+    total += computeHubUnseenDelta(
+      entry,
+      seenMap,
+      currentArtifactId,
+    ).deltaCount;
+  }
+  return total;
+}
+
+function subscribeHubSeen(listener: () => void): () => void {
+  const onStorage = (ev: StorageEvent): void => {
+    if (ev.key === null || ev.key === HUB_SEEN_STORAGE_KEY) listener();
+  };
+  window.addEventListener(HUB_SEEN_CHANGED_EVENT, listener);
+  window.addEventListener("storage", onStorage);
+  return (): void => {
+    window.removeEventListener(HUB_SEEN_CHANGED_EVENT, listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export const useHubSeenMap = (): HubSeenMap =>
+  useSyncExternalStore(
+    subscribeHubSeen,
+    getHubSeenSnapshot,
+    getHubSeenSnapshot,
+  );
+
+export const isDocumentVisibleAndFocused = (): boolean =>
+  typeof document !== "undefined" &&
+  document.visibilityState === "visible" &&
+  document.hasFocus();

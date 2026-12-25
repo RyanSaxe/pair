@@ -28,10 +28,13 @@ import {
   useHubsSnapshot,
   useSearchSnapshot,
 } from "./hubDataClient.ts";
-import { deriveHubs } from "./hubModel.ts";
-import { computeTotalHubUnseenCount, useHubSeenMap } from "./hubSeen.ts";
+import {
+  deriveHubs,
+  computeTotalHubUnseenCount,
+  useHubSeenMap,
+} from "./hubModel.ts";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
-import { deriveWorkbench } from "./workbenchDerive.ts";
+import { deriveWorkbench } from "./workbenchItems.ts";
 import {
   detectNamespaceCompletion,
   type PageVersionEntry,
@@ -39,8 +42,8 @@ import {
   type RemoteEnrichedThread,
   type WorkbenchItem,
 } from "./workbenchModel.ts";
-import { resolveSelectedWorkbenchItem } from "./workbenchNav.ts";
 import {
+  resolveSelectedWorkbenchItem,
   useWorkbenchStore,
   type WorkbenchState,
   type WorkbenchStore,

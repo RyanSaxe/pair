@@ -4,12 +4,14 @@ import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   activeThreadStatus,
+  resolveVisibleStatusText,
+} from "../src/store/optimisticFeedback.ts";
+import {
   countSendItems,
   formatInputEntry,
   listChangedFilledInputs,
   partitionReviewQueue,
-  resolveVisibleStatusText,
-} from "../src/store/reviewHelpers.ts";
+} from "../src/store/presentation.ts";
 import { readOverlayDistFile } from "../src/index.ts";
 import {
   createInitialConsoleState,
@@ -37,7 +39,7 @@ import {
   createPointerStore,
   IDLE_POINTER_PHASE,
   reducePointerPhase,
-} from "../src/targeting/pointerMachine.ts";
+} from "../src/targeting/domTarget.ts";
 import {
   closePopoverDraft,
   formatSubmissionError,
@@ -51,9 +53,11 @@ import {
   type OverlayAction,
   type OverlayTransport,
 } from "../src/transport.ts";
-import { parseSnippetHighlights } from "../src/workbench/domHighlight.ts";
+import {
+  parseSnippetHighlights,
+  collectNamespaces,
+} from "../src/workbench/workbenchModel.ts";
 import { createCoalescedPoll } from "../src/workbench/hubDataClient.ts";
-import { collectNamespaces } from "../src/workbench/workbenchModel.ts";
 
 function makeSearchHit(id: string, namespace: string): SearchHit {
   return {

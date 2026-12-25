@@ -1,3 +1,266 @@
+/* Host-defined modal forms and the revision Compare modal. */
+
+.ov-root[data-vv-narrow="true"] {
+  --hm-ft-pad-b: max(14px, env(safe-area-inset-bottom, 0px));
+  --hm-actions-ml: 0;
+}
+.hm-modal {
+  width: min(560px, 100%);
+}
+.hm-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--ov-ft-r);
+}
+.hm-body {
+  padding: 16px 18px;
+  gap: 14px;
+}
+.hm-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.hm-label {
+  font: 600 12.5px/1.25 var(--sans);
+}
+.hm-counter {
+  font: 400 11px/1 var(--mono);
+}
+.hm-input,
+.hm-textarea {
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--fg);
+  font: 400 16px/1.45 var(--sans);
+  padding: 9px 12px;
+  outline: none;
+  transition:
+    border-color 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+:is(.hm-input, .hm-textarea)::placeholder {
+  color: var(--fg-3);
+}
+.ov-root .hm-input:focus,
+.ov-root .hm-input:focus-visible {
+  outline: 0;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.hm-composer-scroll {
+  min-height: 84px;
+}
+.hm-tool-btn {
+  color: var(--fg-2);
+}
+.hm-upload-status {
+  margin-left: auto;
+  font-size: 12px;
+}
+.hm-radios {
+  border: 0;
+}
+.hm-radios legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.hm-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.hm-radio-grid[data-cols="1"] {
+  grid-template-columns: 1fr;
+}
+.hm-radio-grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hm-radio-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  padding: 10px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--card);
+  cursor: pointer;
+  transition:
+    border-color 0.14s var(--ease),
+    background 0.14s var(--ease);
+}
+.hm-radio-card[data-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.hm-radio-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.hm-radio-card input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+.hm-radio-title {
+  font: 600 13px/1.25 var(--sans);
+}
+.hm-radio-desc {
+  font: 400 11.5px/1.35 var(--sans);
+}
+.hm-error {
+  font: 400 12.5px/1.4 var(--sans);
+  color: var(--red);
+}
+.hm-ft {
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px var(--hm-ft-pad-b, 12px) 18px;
+  border-top: 1px solid var(--line);
+  background: var(--raise);
+}
+.hm-check {
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  position: relative;
+}
+.hm-check input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+.hm-check-box {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-2);
+  background: var(--card);
+  color: var(--on-accent);
+  transition:
+    border-color 0.14s var(--ease),
+    background 0.14s var(--ease);
+}
+.hm-check input:checked + .hm-check-box {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.hm-check input:focus-visible + .hm-check-box {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.hm-actions {
+  margin-left: var(--hm-actions-ml, auto);
+}
+.compare-modal {
+  width: min(1280px, calc(var(--vv-w, 100vw) - 32px));
+  height: min(860px, calc(var(--vv-h, 100dvh) - 32px));
+  background: var(--ink);
+  font: 400 13px/1.4 var(--sans);
+}
+.compare-hd-controls {
+  margin-right: 4px;
+}
+.compare-ctl-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font: 500 12px/1 var(--sans);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.compare-ctl-btn.is-active {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.compare-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--card);
+}
+.compare-pane {
+  min-height: 0;
+}
+.compare-pane + .compare-pane {
+  border-left: 1px solid var(--line);
+}
+.compare-pane-hd {
+  height: 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.compare-rev-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  font: 600 12px/1 var(--sans);
+  cursor: pointer;
+}
+.compare-open-link {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--accent);
+  font: 500 12px/1 var(--sans);
+  text-decoration: none;
+  transition: background 120ms ease;
+}
+.compare-frame-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  background: var(--page);
+}
+.compare-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--page);
+}
+@media (hover: hover) {
+  .hm-radio-card:not([data-checked="true"]):hover {
+    border-color: var(--fg-3);
+  }
+  .compare-open-link:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .hm-input,
+  .hm-textarea {
+    font-size: 14px;
+  }
+}
+@media (pointer: coarse) {
+  .hm-tool-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
+.ov-root[data-vv-narrow="true"] .hm-actions {
+  width: 100%;
+}
+.ov-root[data-vv-narrow="true"] .hm-actions .btn {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
 /* Page annotations: inspect box, capture marquee, target highlight, pins, and comment marks. */
 
 .inspect-box {

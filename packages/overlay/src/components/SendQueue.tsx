@@ -2,24 +2,26 @@
  * Collapsible queue sections (Notes, Threads, Resolved, Answers) listing what
  * the next send includes, grouped by route when comments span several pages.
  */
-import type { ReactElement, ReactNode, RefObject } from "react";
-import { useRef } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useRef,
+} from "react";
 import { Check, ChevronRight, Plus, Trash2 } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
-import { useDisclosureSet } from "../hooks/useDisclosureSet.ts";
-import { useSendNotesMotion } from "../hooks/motion/sendNotesMotion.ts";
+import { useDisclosureSet } from "../hooks/useDomPrimitives.ts";
+import { useSendNotesMotion } from "../hooks/threadMotion.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
 import {
   collectDocumentRouteTitles,
   resolveRouteDisplayTitle,
-} from "../store/presentation.ts";
-import {
   cleanInputKey,
   formatInputEntry,
   type SendQueueView,
-} from "../store/reviewHelpers.ts";
+} from "../store/presentation.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { IconButton } from "./OverlayControls.tsx";
 
