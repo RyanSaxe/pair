@@ -2,51 +2,60 @@ import {
   type KeyboardEvent,
   type ReactElement,
   type RefObject,
+  useCallback,
+  useMemo,
   useRef,
   useState,
-  useMemo,
 } from "react";
 import { ChevronDown, ChevronUp, GripVertical, Search } from "lucide-react";
 import {
-  SurfaceHeader,
   OverlaySurface,
+  SurfaceHeader,
 } from "../components/OverlaySurface.tsx";
+import { useTabIndicator } from "../hooks/listMotion.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
+  usePaneReturnKey,
   useSearchTokenAnchorSync,
   useWorkbenchLifecycle,
 } from "../hooks/useWorkbenchLifecycle.ts";
+import { flagAttr } from "../lib/dom.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
-  useWorkbenchContext,
-  type WorkbenchContextValue,
-  useCommandSheetModel,
-  WorkbenchContext,
   type CommandSheetProps,
+  useCommandSheetModel,
+  useWorkbenchContext,
+  WorkbenchContext,
+  type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
+import { useSheetHandlers } from "./useSheetHandlers.ts";
+import { WorkbenchDetailPaneContent } from "./WorkbenchDetailPane.tsx";
+import { WorkbenchHubListContent } from "./WorkbenchHubList.tsx";
 import {
-  VIEWS,
+  HubArchiveToastView,
+  WorkbenchHubPaneContent,
+} from "./WorkbenchHubPane.tsx";
+import {
+  WorkbenchFilterItems,
+  WorkbenchHubFilterItems,
+  WorkbenchListContent,
+} from "./WorkbenchList.tsx";
+import {
   type MirrorSegment,
   type NamespaceCompletionState,
+  VIEWS,
   type WorkbenchView,
 } from "./workbenchModel.ts";
 import {
   consumeKey,
+  handleWorkbenchDialogKeyDown,
   isEnterPaneKey,
   isShiftTab,
   keepSearchFocus,
   listMoveDeltaForKey,
   resolveTabSwitchForKey,
-  handleWorkbenchDialogKeyDown,
 } from "./workbenchStore.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
-import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
-import { useSheetHandlers } from "./useSheetHandlers.ts";
-import { WorkbenchDetailPane } from "./WorkbenchDetailPane.tsx";
-import {
-  WorkbenchFilterBar,
-  WorkbenchHubFilterBar,
-  WorkbenchList,
-} from "./WorkbenchList.tsx";
-import { WorkbenchHubList, WorkbenchHubPane } from "./WorkbenchHubPane.tsx";
 
 // ── Tabs ──
 
@@ -81,15 +90,17 @@ function WorkbenchTab(props: {
 }
 
 function WorkbenchTabs(): ReactElement {
-  const { data, hubs, state, visibleItems } = useWorkbenchContext().model;
-  const showMatchCount = state.view === "search" && state.query.trim() !== "";
+  const { data, hubs, state } = useWorkbenchContext().model;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
+  useTabIndicator(listRef, indicatorRef, state.view);
   return (
     <div
       className="cw-tabs ov-split ov-min0"
       role="tablist"
       aria-label="Workbench view"
     >
-      <div className="cw-tabs-list ov-min0">
+      <div ref={listRef} className="cw-tabs-list ov-min0">
         <WorkbenchTab view="inbox" count={data.inboxCount} />
         <WorkbenchTab view="waiting" count={data.waitingCount} />
         <WorkbenchTab
@@ -100,7 +111,6 @@ function WorkbenchTabs(): ReactElement {
         <span className="cw-tabs-sep ov-fixed" aria-hidden="true" />
         <WorkbenchTab
           view="search"
-          count={showMatchCount ? visibleItems.length : undefined}
           icon={
             <Search
               size={13}
@@ -108,6 +118,11 @@ function WorkbenchTabs(): ReactElement {
               aria-hidden="true"
             />
           }
+        />
+        <span
+          ref={indicatorRef}
+          className="cw-tabs-indicator"
+          aria-hidden="true"
         />
       </div>
       <span
@@ -191,13 +206,22 @@ function handleSearchNavKey(
 
 function NamespaceMenu(props: {
   readonly completion: NamespaceCompletionState;
+  readonly open: boolean;
   readonly activeIdx: number;
   readonly onHover: (idx: number) => void;
   readonly onSelect: (ns: string) => void;
 }): ReactElement {
   const { matches, unknownPrefix } = props.completion;
   return (
-    <div id="cw-menu" className="cw-menu" role="menu" aria-label="Namespaces">
+    <div
+      id="cw-menu"
+      className="cw-menu"
+      role="menu"
+      aria-label="Namespaces"
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open || undefined}
+      inert={!props.open || undefined}
+    >
       {matches.map((ns, idx) => (
         <button
           key={ns}
@@ -262,7 +286,14 @@ function QueryMirror(props: {
 function WorkbenchMatchNav(): ReactElement | null {
   const { model, onStepMatch } = useWorkbenchContext();
   const { matchTotal, matchIndex } = model.state;
-  if (matchTotal <= 0 || !onStepMatch) return null;
+  const visible = matchTotal > 0 && Boolean(onStepMatch);
+  const presence = useFoldPresence(
+    visible ? { matchTotal, matchIndex } : null,
+    140,
+    { animateOnMount: true },
+  );
+  if (!presence.mounted || !presence.value || !onStepMatch) return null;
+  const active = presence.value;
   const stepButton = (delta: -1 | 1): ReactElement => {
     const label = delta < 0 ? "Previous match" : "Next match";
     return (
@@ -282,11 +313,14 @@ function WorkbenchMatchNav(): ReactElement | null {
     <div
       className="cw-match-nav ov-inline ov-fixed ov-fg-2"
       aria-label="Search matches"
+      data-open={presence.open ? "true" : "false"}
+      aria-hidden={!visible || undefined}
+      inert={!visible || undefined}
     >
       <span className="cw-match-count ov-num ov-nowrap ov-fg-3">
-        <span className="ov-fg">{matchIndex + 1}</span>
+        <span className="ov-fg">{active.matchIndex + 1}</span>
         <span className="cw-match-sep-ch">/</span>
-        <span>{matchTotal}</span>
+        <span>{active.matchTotal}</span>
       </span>
       <span className="cw-match-div ov-fixed" aria-hidden="true" />
       {stepButton(-1)}
@@ -323,6 +357,9 @@ function SearchInput(props: {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const { activeIdx, activeMatch, setActiveIdx } =
     useCompletionHighlight(completion);
+  const menuPresence = useFoldPresence(completion, 150, {
+    animateOnMount: true,
+  });
   const readCaret = (el: HTMLInputElement): number => {
     setScrollLeft(el.scrollLeft);
     return el.selectionStart ?? el.value.length;
@@ -373,9 +410,11 @@ function SearchInput(props: {
           }
         }}
       />
-      {completion && (
+      <WorkbenchMatchNav />
+      {menuPresence.mounted && menuPresence.value && (
         <NamespaceMenu
-          completion={completion}
+          completion={menuPresence.value}
+          open={menuPresence.open}
           activeIdx={activeIdx}
           onHover={setActiveIdx}
           onSelect={handlers.completeNamespace}
@@ -409,13 +448,20 @@ function WorkbenchSearchBar(props: {
             <Search size={15} />
           </span>
           <SearchInput inputRef={props.inputRef} />
-          <WorkbenchMatchNav />
         </div>
         <span className="cw-hd-div" aria-hidden="true" />
         <WorkbenchTabs />
       </SurfaceHeader>
     </div>
   );
+}
+
+function resolvePaneAriaLabel(
+  isHubsView: boolean,
+  hubTitle: string | undefined,
+): string {
+  if (!isHubsView) return "Reading pane";
+  return hubTitle ? `Hub details for ${hubTitle}` : "Hub details";
 }
 
 function CommandSheetBody(props: {
@@ -426,38 +472,67 @@ function CommandSheetBody(props: {
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
+  const { model, handlers } = useWorkbenchContext();
+  const { isHubsView, listHidden, detailHidden } = props;
+  const { onListMount, onListScrollTop } = model.inboxOrder;
+  const navRef = useRef<HTMLElement | null>(null);
+  const bindNavRef = useCallback(
+    (el: HTMLElement | null): void => {
+      navRef.current = el;
+      onListMount(el);
+    },
+    [onListMount],
+  );
+  usePaneReturnKey(props.paneRef, handlers.focusSearch);
+
   return (
     <>
       <div
         className="cw-list-stage"
-        aria-hidden={props.listHidden ? "true" : undefined}
-        inert={props.listHidden || undefined}
+        aria-hidden={flagAttr(listHidden)}
+        inert={listHidden || undefined}
       >
         <WorkbenchSearchBar inputRef={props.searchRef} />
-        {props.isHubsView ? (
-          <>
-            <WorkbenchHubFilterBar />
-            <WorkbenchHubList />
-          </>
-        ) : (
-          <>
-            <WorkbenchFilterBar />
-            <WorkbenchList />
-          </>
-        )}
+        <div
+          className="cw-filters ov-row ov-min0 ov-gap-6"
+          role="toolbar"
+          aria-label={isHubsView ? "Hub filters" : "Filters"}
+        >
+          {isHubsView ? <WorkbenchHubFilterItems /> : <WorkbenchFilterItems />}
+        </div>
+        <nav
+          ref={bindNavRef}
+          className="cw-list ov-scroll"
+          aria-label={isHubsView ? "Hubs list" : "Workbench list"}
+          onScroll={(ev) => {
+            if (!isHubsView) onListScrollTop(ev.currentTarget.scrollTop);
+          }}
+        >
+          {isHubsView ? (
+            <WorkbenchHubListContent navRef={navRef} />
+          ) : (
+            <WorkbenchListContent navRef={navRef} />
+          )}
+        </nav>
       </div>
-      {props.isHubsView ? (
-        <WorkbenchHubPane
-          paneRef={props.paneRef}
-          narrowHidden={props.detailHidden}
-        />
-      ) : (
-        <WorkbenchDetailPane
-          paneRef={props.paneRef}
-          composerRef={props.composerRef}
-          narrowHidden={props.detailHidden}
-        />
-      )}
+      <section
+        ref={props.paneRef}
+        className="cw-pane ov-col ov-min0"
+        aria-label={resolvePaneAriaLabel(
+          isHubsView,
+          model.hubs.selectedHub?.title,
+        )}
+        aria-hidden={flagAttr(detailHidden)}
+        inert={detailHidden || undefined}
+        tabIndex={-1}
+      >
+        {isHubsView ? (
+          <WorkbenchHubPaneContent />
+        ) : (
+          <WorkbenchDetailPaneContent composerRef={props.composerRef} />
+        )}
+      </section>
+      {isHubsView && <HubArchiveToastView />}
     </>
   );
 }
@@ -475,6 +550,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const { state, data, selected, isHubsView } = model;
   const paneVisible =
     (!isNarrow || state.mobileView === "detail") && !isHubsView;
+  const autoFocusSearch = !isCoarsePointer() && !props.initialThreadId;
 
   const interaction = useSurfaceInteraction({
     key: "sheet",
@@ -487,6 +563,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
   useWorkbenchLifecycle({
     store,
+    openKey: props.openKey,
+    focusSearchOnSessionChange: autoFocusSearch,
     dialogRef,
     escapeHandlerRef: props.escapeHandlerRef,
     onEscape: handlers.handleEscape,
@@ -496,7 +574,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     selected,
     markItemRead: handlers.markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,
-    hasHubArchiveToast: state.hubArchiveToast !== null,
+    hubArchiveToast: state.hubArchiveToast,
     onRestoreSearchFocus: handlers.focusSearchHome,
   });
 
@@ -533,7 +611,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         floatingStyle={interaction.size}
         interaction={interaction}
         modalFocus={{
-          autoFocus: !isCoarsePointer() && !props.initialThreadId,
+          autoFocus: autoFocusSearch,
           restoreSelector: '[data-act="bell"]',
         }}
         onDismiss={props.onClose}

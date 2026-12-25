@@ -4,7 +4,10 @@ import {
   readStorageJson,
   writeStorageJson,
 } from "./storeUtils.ts";
-import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import type {
+  NotificationAttention,
+  NotificationItem,
+} from "@ryansaxe/pair-protocol";
 import type {
   DeliveryReceipt,
   FeedbackState,
@@ -12,8 +15,10 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  readEnum,
   readList,
   readNonEmptyString,
+  readOptionalString,
   readStringOr,
   toRecord,
 } from "../lib/decode.ts";
@@ -159,27 +164,35 @@ export function reconcileMarkedReadNotifications(
   });
 }
 
+const ATTENTION_VALUES: ReadonlySet<NotificationAttention> = new Set([
+  "review",
+  "quiet",
+]);
+
+export const isNotificationReview = (
+  item: Pick<NotificationItem, "attention">,
+): boolean => item.attention === "review";
+
+export const isNotificationQuiet = (
+  item: Pick<NotificationItem, "attention">,
+): boolean => item.attention === "quiet";
+
+/** Review stays actionable until settled; quiet never rings; default uses unread. */
+export function isNotificationActionable(
+  item: Pick<NotificationItem, "attention" | "unread">,
+): boolean {
+  if (item.attention === "review") return true;
+  if (item.attention === "quiet") return false;
+  return item.unread;
+}
+
 export const notificationMatchesThread = (
-  notif: Pick<NotificationItem, "id" | "href">,
+  notif: Pick<NotificationItem, "id" | "href" | "attention">,
   threadIds: ReadonlySet<string>,
 ): boolean =>
-  threadIds.has(notif.id) ||
-  [...threadIds].some((id) => notifHrefMatchesThreadId(notif.href, id));
-
-/** Unread threads, plus unread notifications that aren't about one of them. */
-export function countUnifiedInboxItems(options: {
-  readonly threads: readonly UnifiedInboxThreadInput[];
-  readonly notifications: readonly NotificationItem[];
-}): number {
-  const { threads, notifications } = options;
-  const threadIds = new Set(threads.map((t) => t.id));
-  return (
-    threads.filter((t) => !t.resolved && t.unread).length +
-    notifications.filter(
-      (n) => n.unread && !notificationMatchesThread(n, threadIds),
-    ).length
-  );
-}
+  notif.attention !== "review" &&
+  (threadIds.has(notif.id) ||
+    [...threadIds].some((id) => notifHrefMatchesThreadId(notif.href, id)));
 
 export function hasSubstantiveContent(
   msg:
@@ -200,6 +213,19 @@ export function hasSubstantiveContent(
   );
 }
 
+function parseNotificationMeta(rec: Record<string, unknown>) {
+  const attention = readEnum(rec.attention, ATTENTION_VALUES);
+  const groupKey = readOptionalString(rec, "groupKey");
+  const threadId = readOptionalString(rec, "threadId");
+  const statusLabel = readOptionalString(rec, "statusLabel");
+  return {
+    ...(attention ? { attention } : {}),
+    ...(groupKey ? { groupKey } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(statusLabel ? { statusLabel } : {}),
+  };
+}
+
 function parseNotificationItem(raw: unknown): NotificationItem | null {
   const rec = toRecord(raw);
   if (!rec) return null;
@@ -218,6 +244,7 @@ function parseNotificationItem(raw: unknown): NotificationItem | null {
     title,
     summary: readStringOr(rec, "summary", title),
     category: readNonEmptyString(rec, "category") ?? "status",
+    ...parseNotificationMeta(rec),
     href: isOriginRelativeHref(href) ? href : fallbackHref,
     fallbackHref,
     unread: rec.unread !== false,

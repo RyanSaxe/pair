@@ -389,6 +389,28 @@ async function measureBox(
   };
 }
 
+async function measureSurfaceBox(
+  page: Page,
+  selector: string,
+): Promise<BoxRect | null> {
+  return overlay(page, selector)
+    .first()
+    .evaluate((el): BoxRect | null => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      const kbPad =
+        el instanceof HTMLElement && el.dataset.trayTall === "true"
+          ? parseFloat(getComputedStyle(el).paddingBottom) || 0
+          : 0;
+      return {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        bottom: r.bottom - kbPad,
+      };
+    });
+}
+
 async function measureSurface(
   page: Page,
   surfaceSelector: string,
@@ -396,7 +418,7 @@ async function measureSurface(
 ): Promise<SurfaceCheckResult> {
   await waitForSurfaceSettled(overlay(page, surfaceSelector).first());
   const [rect, primaryRect, vv] = await Promise.all([
-    measureBox(page, surfaceSelector),
+    measureSurfaceBox(page, surfaceSelector),
     measureBox(page, primarySelector),
     page.evaluate((): VVState => {
       const vp = window.visualViewport;
@@ -751,7 +773,20 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
     const dlg = document.getElementById("geo-native-modal");
     if (dlg instanceof HTMLDialogElement) dlg.showModal();
   });
-  await waitOverlaySettled(page);
+  await page.waitForFunction(
+    () => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const els = [
+        ...(sr?.querySelectorAll(".ov-pin, .mark-corner-trigger") ?? []),
+      ];
+      return els.every((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width <= 0 || r.height <= 0;
+      });
+    },
+    undefined,
+    { timeout: 1500 },
+  );
   assert.equal(await countVisiblePins(page), 0);
 
   await page.evaluate(() => {
@@ -767,7 +802,20 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
   assert.ok((await countVisiblePins(page)) >= 1);
 
   await page.click('[data-proposal-menu-toggle="1"]');
-  await waitOverlaySettled(page);
+  await page.waitForFunction(
+    () => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const els = [
+        ...(sr?.querySelectorAll(".ov-pin, .mark-corner-trigger") ?? []),
+      ];
+      return els.every((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width <= 0 || r.height <= 0;
+      });
+    },
+    undefined,
+    { timeout: 1500 },
+  );
   assert.equal(await countVisiblePins(page), 0);
 
   await page.keyboard.press("Escape");

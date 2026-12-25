@@ -128,6 +128,7 @@ function measureEdgeInset(
   },
 ): number {
   if (
+    el.getRootNode() !== document ||
     isDocumentEdge(el) ||
     el.id === OVERLAY_HOST_ID ||
     (ctx.host && (el === ctx.host || ctx.host.contains(el)))

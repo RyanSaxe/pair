@@ -3,8 +3,8 @@
  * window.__artifact inputs via useFeedbackState and registered via
  * useInputMeta), Sources, and Steps.
  */
-import type { CSSProperties, ReactElement } from "react";
-import { useMemo } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
+import { useId, useMemo, useState } from "react";
 import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   isReadOnlyDocument,
@@ -240,32 +240,81 @@ export interface SourcesProps {
   style?: CSSProperties;
 }
 
-export function Sources(props: SourcesProps): ReactElement {
+interface FoldProps {
+  readonly title: string;
+  readonly badge: string | number;
+  readonly defaultOpen: boolean;
+  readonly className?: string;
+  readonly style?: CSSProperties;
+  readonly children: ReactNode;
+}
+
+function Fold(props: FoldProps): ReactElement {
+  const [open, setOpen] = useState(props.defaultOpen);
+  const panelId = useId();
   return (
-    <details
+    <div
       className={cx("pk-fold", props.className)}
-      open={props.defaultOpen ?? false}
+      data-open={open ? "true" : "false"}
       style={props.style}
     >
-      <summary className="pk-fold-summary">
-        <span>{props.title ?? "Sources"}</span>
-        <span className="pk-badge">{props.items.length}</span>
-      </summary>
-      <div className="pk-fold-body">
-        {props.items.map((item) => (
-          <div
-            key={`${item.title}:${item.path ?? ""}`}
-            className="pk-source-row"
+      <button
+        type="button"
+        className="pk-fold-summary"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span>{props.title}</span>
+        <span className="pk-fold-meta">
+          <span className="pk-badge">{props.badge}</span>
+          <svg
+            className="pk-fold-chevron"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
           >
-            <div className="pk-source-title">{item.title}</div>
-            {item.path && <div className="pk-source-path">{item.path}</div>}
-            {item.excerpt && (
-              <p className="pk-source-excerpt">{item.excerpt}</p>
-            )}
-          </div>
-        ))}
+            <path d="M4 6l4 4 4-4" />
+          </svg>
+        </span>
+      </button>
+      <div
+        id={panelId}
+        className="pk-fold-panel"
+        aria-hidden={!open}
+        inert={open ? undefined : true}
+      >
+        <div className="pk-fold-inner">
+          <div className="pk-fold-body">{props.children}</div>
+        </div>
       </div>
-    </details>
+    </div>
+  );
+}
+
+export function Sources(props: SourcesProps): ReactElement {
+  return (
+    <Fold
+      title={props.title ?? "Sources"}
+      badge={props.items.length}
+      defaultOpen={props.defaultOpen ?? false}
+      className={props.className}
+      style={props.style}
+    >
+      {props.items.map((item) => (
+        <div key={`${item.title}:${item.path ?? ""}`} className="pk-source-row">
+          <div className="pk-source-title">{item.title}</div>
+          {item.path && <div className="pk-source-path">{item.path}</div>}
+          {item.excerpt && <p className="pk-source-excerpt">{item.excerpt}</p>}
+        </div>
+      ))}
+    </Fold>
   );
 }
 
@@ -286,36 +335,25 @@ export interface StepsProps {
 export function Steps(props: StepsProps): ReactElement {
   const doneCount = props.items.filter((item) => item.status === "done").length;
   return (
-    <details
-      className={cx("pk-fold", props.className)}
-      open={props.defaultOpen ?? true}
+    <Fold
+      title={props.title ?? "Steps"}
+      badge={`${doneCount}/${props.items.length}`}
+      defaultOpen={props.defaultOpen ?? true}
+      className={props.className}
       style={props.style}
     >
-      <summary className="pk-fold-summary">
-        <span>{props.title ?? "Steps"}</span>
-        <span className="pk-badge">
-          {doneCount}/{props.items.length}
-        </span>
-      </summary>
-      <div className="pk-fold-body">
-        {props.items.map((item) => (
-          <div
-            key={`${item.label}:${item.detail ?? ""}`}
-            className="pk-step-row"
-          >
-            <span
-              className="pk-step-dot"
-              data-status={item.status ?? "pending"}
-            />
-            <div>
-              <div>{item.label}</div>
-              {item.detail && (
-                <div className="pk-step-detail">{item.detail}</div>
-              )}
-            </div>
+      {props.items.map((item) => (
+        <div key={`${item.label}:${item.detail ?? ""}`} className="pk-step-row">
+          <span
+            className="pk-step-dot"
+            data-status={item.status ?? "pending"}
+          />
+          <div>
+            <div>{item.label}</div>
+            {item.detail && <div className="pk-step-detail">{item.detail}</div>}
           </div>
-        ))}
-      </div>
-    </details>
+        </div>
+      ))}
+    </Fold>
   );
 }

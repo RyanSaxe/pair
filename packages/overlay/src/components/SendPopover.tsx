@@ -241,46 +241,52 @@ function SendComposeSection(props: {
     sendUploads.uploadError,
     state.sheetError,
   ].some(Boolean);
-  if (!hasContent) return null;
   return (
-    <div className="send-compose ov-col">
-      {notice && (
-        <output
-          className="send-offline-note ov-row ov-fg-2"
-          data-send-disabled-notice={
-            notice === sendDisabledReason ? "1" : undefined
+    <Fold
+      className="send-compose-fold"
+      innerClassName="send-compose-fold-inner"
+      open={hasContent}
+      exitMs={220}
+    >
+      <div className="send-compose ov-col">
+        {notice && (
+          <output
+            className="send-offline-note ov-row ov-fg-2"
+            data-send-disabled-notice={
+              notice === sendDisabledReason ? "1" : undefined
+            }
+            aria-live="polite"
+          >
+            <span className="status-dot" aria-hidden="true" />
+            <span>{notice}</span>
+          </output>
+        )}
+        {intents.length > 0 && (
+          <SendIntentsFieldset
+            intents={intents}
+            selectedIntent={view.effectiveIntent}
+            onSelect={props.onSelectIntent}
+          />
+        )}
+        <AttachmentStrip
+          variant="editable"
+          attachments={props.attachments}
+          apiBase={config.apiBase}
+          className="atts ov-row ov-gap-6 send-att-chips"
+          ariaLabel="Attached files"
+          showBytes
+          onEditDrawing={(att) =>
+            launchEditStage(att, { kind: "send" }, actions.stageEnv())
           }
-          aria-live="polite"
-        >
-          <span className="status-dot" aria-hidden="true" />
-          <span>{notice}</span>
-        </output>
-      )}
-      {intents.length > 0 && (
-        <SendIntentsFieldset
-          intents={intents}
-          selectedIntent={view.effectiveIntent}
-          onSelect={props.onSelectIntent}
+          onRemoveAttachment={sendUploads.removeAttachment}
         />
-      )}
-      <AttachmentStrip
-        variant="editable"
-        attachments={props.attachments}
-        apiBase={config.apiBase}
-        className="atts ov-row ov-gap-6 send-att-chips"
-        ariaLabel="Attached files"
-        showBytes
-        onEditDrawing={(att) =>
-          launchEditStage(att, { kind: "send" }, actions.stageEnv())
-        }
-        onRemoveAttachment={sendUploads.removeAttachment}
-      />
-      <ComposeBanners
-        view={view}
-        wakeFailure={wakeFailure}
-        onSubmit={props.onSubmit}
-      />
-    </div>
+        <ComposeBanners
+          view={view}
+          wakeFailure={wakeFailure}
+          onSubmit={props.onSubmit}
+        />
+      </div>
+    </Fold>
   );
 }
 
@@ -294,35 +300,45 @@ function OptionalMessageField(): ReactElement {
   useTextareaAutosize(summaryRef, summary, { autoFocus: false });
   useFocusOnShow(summaryRef, showField, pendingFocusRef);
 
-  if (!showField) {
-    return (
-      <button
-        type="button"
-        className="send-msg-toggle ov-inline ov-fg-2 ov-gap-6"
-        onClick={() => {
-          pendingFocusRef.current = true;
-          setExpanded(true);
-        }}
-      >
-        <Plus size={13} aria-hidden="true" />
-        <span>Add a message</span>
-      </button>
-    );
-  }
   return (
-    <div className="summary-field">
-      <textarea
-        ref={summaryRef}
-        rows={1}
-        placeholder="Add an optional message…"
-        aria-label="Optional message"
-        value={summary}
-        onChange={(e) => {
-          store.patch({ sheetError: null });
-          runtime.setSummary(e.target.value);
-        }}
-      />
-    </div>
+    <>
+      <Fold
+        className="send-msg-fold"
+        innerClassName="send-msg-fold-inner"
+        open={!showField}
+      >
+        <button
+          type="button"
+          className="send-msg-toggle ov-inline ov-fg-2 ov-gap-6"
+          onClick={() => {
+            pendingFocusRef.current = true;
+            setExpanded(true);
+          }}
+        >
+          <Plus size={13} aria-hidden="true" />
+          <span>Add a message</span>
+        </button>
+      </Fold>
+      <Fold
+        className="send-msg-fold"
+        innerClassName="send-msg-fold-inner"
+        open={showField}
+      >
+        <div className="summary-field">
+          <textarea
+            ref={summaryRef}
+            rows={1}
+            placeholder="Add an optional message…"
+            aria-label="Optional message"
+            value={summary}
+            onChange={(e) => {
+              store.patch({ sheetError: null });
+              runtime.setSummary(e.target.value);
+            }}
+          />
+        </div>
+      </Fold>
+    </>
   );
 }
 
@@ -468,11 +484,16 @@ export function SendPopover(props: {
         onClose={actions.closeSurface}
       />
       <div className="send-scroll ov-col ov-scroll">
-        {view.showQueueBody && (
+        <Fold
+          className="send-body-fold"
+          innerClassName="send-body-fold-inner"
+          open={view.showQueueBody}
+          exitMs={220}
+        >
           <div className="send-body ov-col">
             <SendQueueSections view={view} />
           </div>
-        )}
+        </Fold>
         <SendComposeSection
           view={view}
           attachments={props.attachments}

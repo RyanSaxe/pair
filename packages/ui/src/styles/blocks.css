@@ -71,16 +71,23 @@
     place-items: center;
   }
 
-  .pk-decision-opt input[type="radio"]:checked {
-    border-color: var(--pk-accent);
-  }
-
-  .pk-decision-opt input[type="radio"]:checked::after {
+  .pk-decision-opt input[type="radio"]::after {
     content: "";
     width: 8px;
     height: 8px;
     border-radius: 999px;
     background: var(--pk-accent);
+    scale: 0;
+    opacity: 0;
+  }
+
+  .pk-decision-opt input[type="radio"]:checked {
+    border-color: var(--pk-accent);
+  }
+
+  .pk-decision-opt input[type="radio"]:checked::after {
+    scale: 1;
+    opacity: 1;
   }
 
   .pk-decision-title {
@@ -156,23 +163,91 @@
   }
 
   .pk-fold-summary {
-    list-style: none;
+    appearance: none;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--pk-fg);
+    font: inherit;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     padding: 11px 16px;
     font-size: 13.5px;
     font-weight: 600;
+    text-align: left;
     cursor: pointer;
   }
 
-  .pk-fold-summary::-webkit-details-marker {
-    display: none;
+  .pk-fold-summary:hover {
+    background: var(--pk-surface-2);
+  }
+
+  .pk-fold-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .pk-fold-chevron {
+    color: var(--pk-muted);
+    flex-shrink: 0;
+  }
+
+  .pk-fold[data-open="true"] .pk-fold-chevron {
+    transform: rotate(180deg);
+  }
+
+  .pk-fold-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  .pk-fold[data-open="true"] > .pk-fold-panel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .pk-fold-inner {
+    min-height: 0;
+    overflow: hidden;
   }
 
   .pk-fold-body {
     border-top: 1px solid var(--pk-border);
     padding: 8px 16px 12px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pk-decision-opt {
+      transition:
+        border-color 150ms ease-out,
+        background-color 150ms ease-out,
+        box-shadow 150ms ease-out;
+    }
+
+    .pk-decision-opt input[type="radio"] {
+      transition: border-color 150ms ease-out;
+    }
+
+    .pk-decision-opt input[type="radio"]::after {
+      transition:
+        scale 150ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 150ms ease-out;
+    }
+
+    .pk-fold-chevron {
+      transition: transform 180ms ease-out;
+    }
+
+    .pk-fold-panel {
+      transition:
+        grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 160ms ease-out;
+    }
   }
 
   .pk-source-row {

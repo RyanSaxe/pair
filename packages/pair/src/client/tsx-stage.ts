@@ -35,18 +35,24 @@ function unmountQuietly(root: unknown): void {
   } catch {}
 }
 
+const TSX_SETTLE_BUDGET_MS = 250;
+
 interface PendingStage {
   readonly stage: HTMLElement;
+  readonly stageStyle: HTMLStyleElement | null;
   root: TsxRootHandle | null;
   readonly settle: () => void;
 }
 
-function afterPaint(callback: () => void): void {
-  if (typeof window.requestAnimationFrame === "function") {
-    window.requestAnimationFrame(() => callback());
-  } else {
-    callback();
-  }
+function stageTailwindCss(css: string | undefined): HTMLStyleElement | null {
+  if (!css) return null;
+  const style = document.createElement("style");
+  style.setAttribute("data-pair-tw-stage", "1");
+  style.textContent = css;
+  const current = document.getElementById("__pair_tw__");
+  if (current?.parentNode) current.after(style);
+  else document.head.append(style);
+  return style;
 }
 
 function createStageElement(docEl: Element, html: string): HTMLDivElement {
@@ -73,6 +79,7 @@ export function createTsxStage() {
     pending = null;
     unmountQuietly(current.root);
     current.stage.remove();
+    current.stageStyle?.remove();
     current.settle();
   }
 
@@ -87,6 +94,7 @@ export function createTsxStage() {
       readonly page: LoadedTsxPage;
       readonly fragment: PairViewFragmentPayload;
       readonly isCurrent: () => boolean;
+      readonly swap: (update: () => void) => Promise<void>;
       readonly onCommitted: () => void;
     }): Promise<void> {
       return new Promise<void>((resolve) => {
@@ -106,8 +114,10 @@ export function createTsxStage() {
         }
         // The page on screen still owns the ID until this one takes its place.
         rootEl.removeAttribute("id");
+        // Inject incoming utilities before staging so off-screen layout matches.
+        const stageStyle = stageTailwindCss(fragment.tailwindCss);
         document.body.append(stage);
-        const entry: PendingStage = { stage, root: null, settle };
+        const entry: PendingStage = { stage, stageStyle, root: null, settle };
         pending = entry;
 
         const commit = (root: TsxRootHandle | null): void => {
@@ -115,16 +125,21 @@ export function createTsxStage() {
           if (!options.isCurrent() || !docEl.isConnected) {
             unmountQuietly(root);
             stage.remove();
+            stageStyle?.remove();
             settle();
             return;
           }
-          unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
-          Reflect.set(window, TSX_ROOT_GLOBAL, root);
-          rootEl.id = TSX_ROOT_ID;
-          docEl.replaceChildren(...stage.childNodes);
-          stage.remove();
-          options.onCommitted();
-          afterPaint(settle);
+          void options
+            .swap(() => {
+              unmountQuietly(Reflect.get(window, TSX_ROOT_GLOBAL));
+              Reflect.set(window, TSX_ROOT_GLOBAL, root);
+              rootEl.id = TSX_ROOT_ID;
+              docEl.replaceChildren(...stage.childNodes);
+              stage.remove();
+              options.onCommitted();
+              stageStyle?.remove();
+            })
+            .then(settle, settle);
         };
 
         if ("error" in page) {
@@ -137,6 +152,7 @@ export function createTsxStage() {
             rootEl,
             loadedModule: page.module,
             data: fragment.data ?? {},
+            settleMs: TSX_SETTLE_BUDGET_MS,
             onCommitted: commit,
           })
           .then(
@@ -146,6 +162,7 @@ export function createTsxStage() {
             () => {
               if (pending === entry) pending = null;
               stage.remove();
+              stageStyle?.remove();
               settle();
             },
           );

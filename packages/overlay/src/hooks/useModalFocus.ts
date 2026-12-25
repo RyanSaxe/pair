@@ -141,7 +141,12 @@ function isInteractiveTouchControl(
 ): boolean {
   for (const node of path) {
     if (node === container) break;
-    if (node instanceof Element && node.matches('button, a, [role="button"]')) {
+    if (
+      node instanceof Element &&
+      node.matches(
+        'button, a, [role="button"], input, textarea, select, label, [contenteditable=""], [contenteditable="true"]',
+      )
+    ) {
       return true;
     }
   }

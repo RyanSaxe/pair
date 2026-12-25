@@ -131,6 +131,33 @@
     cursor: pointer;
     transition: color 180ms var(--ease);
   }
+  /* Reserve bold label width so selecting a tab never nudges its neighbours. */
+  .pair-work-tab > span:first-child {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .pair-work-tab > span:first-child::after {
+    content: attr(data-label);
+    font-weight: 600;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+  .pair-work-tab[data-work-tab-btn="running"]
+    > span:first-child:not([data-label])::after {
+    content: "Active";
+  }
+  .pair-work-tab[data-work-tab-btn="proposed"]
+    > span:first-child:not([data-label])::after {
+    content: "Proposed";
+  }
+  .pair-work-tab[data-work-tab-btn="done"]
+    > span:first-child:not([data-label])::after {
+    content: "Done";
+  }
   @media (hover: hover) {
     .pair-work-tab:hover {
       color: var(--fg);
@@ -372,6 +399,11 @@
 
   /* Phones, narrow windows (<= 820px), and short coarse-pointer landscapes */
   @media (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
+    :root[data-pair-sidebar-open],
+    :root[data-pair-sidebar-open] body {
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
     .pair-app {
       border-left: 0;
       border-right: 0;
@@ -397,9 +429,9 @@
       visibility: hidden;
       pointer-events: none;
       transition:
-        transform 280ms var(--ease),
+        transform 220ms var(--ease),
         box-shadow 220ms ease,
-        visibility 0s 280ms;
+        visibility 0s 220ms;
     }
     :root[data-sidebar="open"] .pair-rail {
       transform: translateX(0);
@@ -410,8 +442,8 @@
         6px 0 24px -4px rgba(15, 17, 26, 0.16),
         18px 0 48px -8px rgba(15, 17, 26, 0.24);
       transition:
-        transform 280ms var(--ease),
-        box-shadow 240ms ease,
+        transform 220ms var(--ease),
+        box-shadow 220ms ease,
         visibility 0s 0s;
     }
     :root[data-theme="dark"][data-sidebar="open"] .pair-rail {
@@ -435,17 +467,20 @@
       z-index: 45;
       opacity: 0;
       pointer-events: none;
+      touch-action: none;
+      overscroll-behavior: none;
       background: light-dark(rgba(15, 17, 26, 0.28), rgba(15, 17, 26, 0.42));
       -webkit-backdrop-filter: blur(2.5px);
       backdrop-filter: blur(2.5px);
       will-change: opacity;
-      transition: opacity 240ms ease;
+      transition: opacity 220ms ease;
     }
     :root[data-sidebar="open"] .pair-scrim {
       opacity: 1;
       pointer-events: auto;
     }
     .pair-nav {
+      overscroll-behavior: contain;
       padding-bottom: max(16px, env(safe-area-inset-bottom));
     }
     .pair-doc {

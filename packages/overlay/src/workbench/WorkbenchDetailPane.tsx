@@ -1,6 +1,10 @@
 import { type ReactElement, type RefObject, useRef } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import { Check, RotateCcw, Sparkles } from "lucide-react";
+import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
+import { Composer } from "../components/Composer.tsx";
 import {
   hasFollowUpAfterAnswer,
   isPureAckMessage,
@@ -8,43 +12,40 @@ import {
   MessageAckBadge,
   resolveVisibleStatusText,
   ThreadMessageRow,
+  ThreadNewReplyPill,
   ThreadQuickPicks,
   ThreadRunErrorRow,
   ThreadWorkingRow,
   WakeDeliveryBanner,
-  ThreadNewReplyPill,
 } from "../components/ThreadMessages.tsx";
-import { stableItemKey } from "../store/overlayStore.ts";
-import {
-  activeThreadError,
-  activeThreadStatus,
-} from "../store/optimisticFeedback.ts";
-import {
-  useWorkbenchContext,
-  type WorkbenchContextValue,
-} from "./useCommandSheet.ts";
-import {
-  type PendingWorkbenchReply,
-  type WorkbenchMessage,
-  type WorkbenchThreadItem,
-  cleanPagePreviewSnippet,
-  type WorkbenchNoteItem,
-  type WorkbenchPageItem,
-} from "./workbenchModel.ts";
-import { Sparkles } from "lucide-react";
-import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
-import { Composer } from "../components/Composer.tsx";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
   useLivePagePreview,
-  usePaneReturnKey,
 } from "../hooks/useWorkbenchLifecycle.ts";
-import { flagAttr } from "../lib/dom.ts";
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
+import {
+  activeThreadError,
+  activeThreadStatus,
+} from "../store/optimisticFeedback.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
 import { resolveTargetApiBase } from "../transport.ts";
-import { WorkbenchPaneHeader, UndoToast } from "./WorkbenchPaneHeader.tsx";
+import {
+  useWorkbenchContext,
+  type WorkbenchContextValue,
+} from "./useCommandSheet.ts";
+import {
+  cleanPagePreviewSnippet,
+  formatShortAge,
+  type PendingWorkbenchReply,
+  type WorkbenchMessage,
+  type WorkbenchNoteItem,
+  type WorkbenchNotificationItem,
+  type WorkbenchPageItem,
+  type WorkbenchThreadItem,
+} from "./workbenchModel.ts";
+import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
 
 const DELIVERED_WINDOW_MS = 15_000;
 
@@ -157,6 +158,56 @@ function findOpening(item: WorkbenchThreadItem): WorkbenchMessage | undefined {
     : undefined;
 }
 
+function StatusChip(props: {
+  readonly label: string;
+  readonly review?: boolean;
+}): ReactElement {
+  return (
+    <span
+      className="cw-status ov-fixed"
+      data-attention={props.review ? "review" : undefined}
+    >
+      {props.label}
+    </span>
+  );
+}
+
+/** Every explicitly linked update folded into this row, newest first. */
+function UpdatesList(props: {
+  readonly updates: readonly NotificationItem[];
+}): ReactElement {
+  const { props: sheet } = useWorkbenchContext();
+  return (
+    <ul className="cw-updates" aria-label="Updates">
+      {props.updates.map((update) => (
+        <li key={update.id} className="cw-update">
+          <button
+            type="button"
+            className="cw-update-open ov-block"
+            onClick={() => sheet.onJumpNotification(update)}
+          >
+            <span className="ov-row ov-gap-8">
+              <span className="cw-update-t ov-truncate ov-fill ov-fg">
+                {update.title}
+              </span>
+              {update.statusLabel && (
+                <StatusChip
+                  label={update.statusLabel}
+                  review={update.attention === "review"}
+                />
+              )}
+              <span className="cw-row-age ov-num ov-fg-3">
+                {formatShortAge(update.createdAt)}
+              </span>
+            </span>
+            <span className="cw-update-s ov-fg-2">{update.summary}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly live: ThreadLiveState;
@@ -233,6 +284,7 @@ function ThreadReadingDoc(props: {
         ))}
         <ThreadFooter item={item} live={live} />
       </div>
+      {item.updates.length > 0 && <UpdatesList updates={item.updates} />}
     </article>
   );
 }
@@ -321,6 +373,32 @@ function PageLivePreview(props: {
   );
 }
 
+function NotificationReadingDoc(props: {
+  readonly item: WorkbenchNotificationItem;
+}): ReactElement {
+  const { item } = props;
+  const showSingleStatus =
+    item.updates.length === 1 && item.notification.statusLabel;
+  return (
+    <article className="">
+      <div className="cw-notif-hd ov-row ov-gap-8">
+        <h2 className="cw-h ov-fg">{item.title}</h2>
+        {showSingleStatus && (
+          <StatusChip
+            label={showSingleStatus}
+            review={item.notification.attention === "review"}
+          />
+        )}
+      </div>
+      {item.updates.length > 1 ? (
+        <UpdatesList updates={item.updates} />
+      ) : (
+        <p className="cw-prose ov-fg">{item.notification.summary}</p>
+      )}
+    </article>
+  );
+}
+
 function PaneContent(props: {
   readonly live: ThreadLiveState | null;
   readonly apiBase: string;
@@ -352,12 +430,7 @@ function PaneContent(props: {
     case "page":
       return <PageLivePreview item={item} theme={theme} />;
     case "notification":
-      return (
-        <article className="">
-          <h2 className="cw-h ov-fg">{item.title}</h2>
-          <p className="cw-prose ov-fg">{item.notification.summary}</p>
-        </article>
-      );
+      return <NotificationReadingDoc item={item} />;
     default:
       return null;
   }
@@ -411,6 +484,29 @@ function PaneReplyBox(props: {
   );
 }
 
+/** Steady-height footer on resolved threads so resolving never shifts reading text. */
+function ResolvedThreadFooter(props: {
+  readonly thread: WorkbenchThreadItem;
+}): ReactElement {
+  const { handlers } = useWorkbenchContext();
+  return (
+    <div className="cw-reply cw-resolved-footer ov-split ov-fixed ov-gap-8">
+      <span className="cw-resolved">
+        <Check size={14} aria-hidden="true" />
+        Resolved
+      </span>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => handlers.resolveThread(props.thread)}
+      >
+        <RotateCcw size={13} aria-hidden="true" />
+        <span>Reopen</span>
+      </button>
+    </div>
+  );
+}
+
 /** What the pane shows, scrolls to, and searches for the selected item. */
 function derivePane({ props, model }: WorkbenchContextValue) {
   const { selected: item, active } = model;
@@ -438,10 +534,8 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   };
 }
 
-export function WorkbenchDetailPane(refs: {
-  readonly paneRef: RefObject<HTMLElement | null>;
+export function WorkbenchDetailPaneContent(refs: {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
-  readonly narrowHidden?: boolean;
 }): ReactElement {
   const ctx = useWorkbenchContext();
   const { props, model, handlers } = ctx;
@@ -455,7 +549,7 @@ export function WorkbenchDetailPane(refs: {
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
-    threadKey: itemKey,
+    threadKey: itemKey ? `${props.openKey}:${itemKey}` : "",
     messages,
     pendingCount: pane.unsentCount,
     statusText: live?.statusText,
@@ -471,18 +565,9 @@ export function WorkbenchDetailPane(refs: {
     matchStep: model.state.matchStep,
     onMatchStateChange: handlers.reportMatches,
   });
-  usePaneReturnKey(refs.paneRef, handlers.focusSearch);
 
-  const hidden = Boolean(refs.narrowHidden);
   return (
-    <section
-      ref={refs.paneRef}
-      className="cw-pane ov-col ov-min0"
-      aria-label="Reading pane"
-      aria-hidden={flagAttr(hidden)}
-      inert={hidden}
-      tabIndex={-1}
-    >
+    <div key="detail-pane" className="cw-pane-body ov-col ov-min0 cw-view-fade">
       {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}
@@ -498,22 +583,29 @@ export function WorkbenchDetailPane(refs: {
         visible={threadMotion.hasNewBelow}
         onClick={threadMotion.jumpToLatest}
       />
-      {undoDelete && (
-        <UndoToast
-          label={`Note ${undoDelete.noteNumber} deleted`}
-          onUndo={() => {
-            undoDelete.undo();
-            handlers.focusSearchHome();
-          }}
-        />
-      )}
-      {thread && !thread.resolved && (
-        <PaneReplyBox
-          itemKey={thread.key}
-          apiBase={apiBase}
-          composerRef={refs.composerRef}
-        />
-      )}
-    </section>
+      <UndoToast
+        toast={
+          undoDelete
+            ? {
+                label: `Note ${undoDelete.noteNumber} deleted`,
+                onUndo: () => {
+                  undoDelete.undo();
+                  handlers.focusSearchHome();
+                },
+              }
+            : null
+        }
+      />
+      {thread &&
+        (thread.resolved ? (
+          <ResolvedThreadFooter thread={thread} />
+        ) : (
+          <PaneReplyBox
+            itemKey={thread.key}
+            apiBase={apiBase}
+            composerRef={refs.composerRef}
+          />
+        ))}
+    </div>
   );
 }

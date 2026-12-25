@@ -12,6 +12,7 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ov-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ov-slide-ease: cubic-bezier(0.33, 1, 0.68, 1);
   --ov-motion-in: 200ms;
   --ov-motion-out: 180ms;
   --ov-float-in: 200ms;

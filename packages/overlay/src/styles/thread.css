@@ -15,12 +15,23 @@
   margin-bottom: 8px;
 }
 .thread {
-  gap: 12px;
   margin: 0 calc(var(--ov-pad-x, 14px) * -1);
   padding: 2px var(--ov-pad-x, 14px) 6px;
   overflow-anchor: auto;
 }
+.thread-track {
+  display: block;
+  min-width: 0;
+}
+.thread-track > * + * {
+  margin-top: 12px;
+}
+.thread-track > .msg-ack {
+  display: flex;
+  justify-content: flex-end;
+}
 .ov-msg {
+  position: relative;
   min-width: 0;
   gap: 5px;
   display: grid;
@@ -297,12 +308,26 @@
   background: transparent;
   overflow: hidden;
   border-radius: 10px;
-  transition:
-    height 180ms var(--ease),
-    opacity 160ms ease;
 }
-.reply-frame[data-revealed="false"] {
+.reply-frame[data-animate-height="true"] {
+  transition: height 180ms var(--ease);
+}
+.reply-frame[data-loading="true"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 1px;
   opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.reply-frame-fallback {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wash);
+  font: 400 12px/1.4 var(--sans);
 }
 @media (hover: hover) {
   .thread-jump-pill:hover {
@@ -317,7 +342,9 @@
 .ov-root[data-vv-short="true"] .thread {
   margin-top: 0;
   padding-top: 8px;
-  gap: 8px;
+}
+.ov-root[data-vv-short="true"] .thread-track > * + * {
+  margin-top: 8px;
 }
 :is(.thread, .inline-error) + .composer-wrap .composer {
   margin-top: 8px;

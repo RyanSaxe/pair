@@ -16,6 +16,7 @@ import {
 import { scrollAnchorIfOffscreen } from "../store/anchorReveal.ts";
 import {
   isCoarsePointer,
+  readLayoutViewportSize,
   readVisualViewport,
   subscribeVisualViewport,
 } from "../viewport.ts";
@@ -26,6 +27,9 @@ import {
   useWindowEvents,
   createFrameTask,
 } from "./useDomPrimitives.ts";
+import { isReplyEscapeMessage } from "./useLivePagePreview.ts";
+import { afterFirstPaint, prefersReducedMotion } from "./surfaceMotion.ts";
+import type { MarkCluster } from "../pins/markGeometry.ts";
 import type { HighlightSyncInput, PinEngine } from "../pins/pinEngine.ts";
 
 export { useScrollContainerSync } from "./useDomPrimitives.ts";
@@ -55,12 +59,24 @@ function shouldRestoreExternalFocus(): boolean {
   );
 }
 
+function isEventFromDialogIframe(
+  dialog: HTMLElement | null,
+  source: MessageEventSource | null,
+): boolean {
+  if (!dialog || !source) return false;
+  for (const frame of dialog.querySelectorAll("iframe")) {
+    if (frame.contentWindow === source) return true;
+  }
+  return false;
+}
+
 export function usePopoverLifecycle(opts: {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly suppressComposerFocus: boolean;
   readonly prevExternalFocus: HTMLElement | null;
   readonly anchorHidden: boolean;
   readonly anchor: Anchor;
+  readonly onEscape?: () => void;
 }): void {
   const {
     dialogRef,
@@ -70,6 +86,7 @@ export function usePopoverLifecycle(opts: {
     anchor,
   } = opts;
   const prevHiddenRef = useRef(anchorHidden);
+  const handleEscape = useEffectEvent(() => opts.onEscape?.());
 
   useEffect(() => {
     if (suppressComposerFocus) {
@@ -95,6 +112,14 @@ export function usePopoverLifecycle(opts: {
     }
     prevHiddenRef.current = anchorHidden;
   }, [anchorHidden, anchor]);
+
+  useWindowEvents(["message"], (event) => {
+    if (!(event instanceof MessageEvent)) return;
+    if (!isReplyEscapeMessage(event.data)) return;
+    if (isEventFromDialogIframe(dialogRef.current, event.source)) {
+      handleEscape();
+    }
+  });
 }
 
 export function useThreadSearchHighlight(
@@ -137,58 +162,67 @@ export function useFinePointerFocus(
   }, [inputRef]);
 }
 
+type PickerSide = "above" | "below";
+
 function positionPickerDialog(
   panel: HTMLDialogElement,
   anchor: HTMLButtonElement,
-): void {
+  lockedSide: PickerSide | null,
+): PickerSide {
   const box = readVisualViewport();
   const rect = anchor.getBoundingClientRect();
-  const maxH = Math.min(296, Math.max(160, box.height - 16));
+  const baseMaxH = Math.min(296, Math.max(160, box.height - 16));
+  const spaceBelow = box.top + box.height - 8 - (rect.bottom + 6);
+  const spaceAbove = rect.top - 6 - (box.top + 8);
+  const panelH = Math.min(panel.offsetHeight || baseMaxH, baseMaxH);
+  const side: PickerSide =
+    lockedSide ??
+    (spaceBelow >= panelH || spaceBelow >= spaceAbove ? "below" : "above");
+  const availH = side === "below" ? spaceBelow : spaceAbove;
+  const maxH = Math.min(baseMaxH, Math.max(120, Math.floor(availH)));
   panel.style.maxHeight = `${maxH}px`;
   panel.style.maxWidth = `${Math.max(160, box.width - 16)}px`;
   const panelW = panel.offsetWidth;
-  const panelH = Math.min(panel.offsetHeight, maxH);
   const left = Math.max(
     box.left + 8,
     Math.min(rect.right - panelW, box.left + box.width - 8 - panelW),
   );
-  const spaceBelow = box.top + box.height - 8 - (rect.bottom + 6);
-  const spaceAbove = rect.top - 6 - (box.top + 8);
-  const openBelow = spaceBelow >= panelH || spaceBelow >= spaceAbove;
-  const rawTop = openBelow ? rect.bottom + 6 : rect.top - panelH - 6;
   panel.style.left = `${left}px`;
-  panel.style.top = `${Math.max(box.top + 8, Math.min(rawTop, box.top + box.height - 8 - panelH))}px`;
+  panel.dataset.side = side;
+  if (side === "above") {
+    const bottomEdge = Math.min(box.top + box.height - 8, rect.top - 6);
+    const bottomPx = Math.max(8, readLayoutViewportSize().height - bottomEdge);
+    panel.style.top = "auto";
+    panel.style.bottom = `${bottomPx}px`;
+    return side;
+  }
+  const clampedH = Math.min(panel.offsetHeight, maxH);
+  const top = Math.max(
+    box.top + 8,
+    Math.min(rect.bottom + 6, box.top + box.height - 8 - clampedH),
+  );
+  panel.style.bottom = "auto";
+  panel.style.top = `${top}px`;
+  return side;
 }
 
 export function useEmojiPickerPosition(
   pickerRef: RefObject<HTMLDialogElement | null>,
   anchorRef: RefObject<HTMLButtonElement | null>,
+  open = true,
 ): void {
+  const sideRef = useRef<PickerSide | null>(null);
+
   useLayoutEffect(() => {
     const panel = pickerRef.current;
-    const anchor = anchorRef.current;
-    if (!panel || !anchor) return undefined;
+    if (!panel) return undefined;
     try {
       if (typeof panel.showPopover === "function") panel.showPopover();
     } catch {
       // Fallback when Popover API is unavailable
     }
-    const position = (): void => positionPickerDialog(panel, anchor);
-    position();
-    if (!isCoarsePointer()) {
-      panel.querySelector("input")?.focus({ preventScroll: true });
-    }
-    const root = panel.getRootNode();
-    const unsubVv = subscribeVisualViewport(position);
-    root.addEventListener("scroll", position, true);
-    window.addEventListener("scroll", position, {
-      capture: true,
-      passive: true,
-    });
     return (): void => {
-      unsubVv();
-      root.removeEventListener("scroll", position, true);
-      window.removeEventListener("scroll", position, true);
+      sideRef.current = null;
       try {
         if (
           typeof panel.hidePopover === "function" &&
@@ -200,7 +234,41 @@ export function useEmojiPickerPosition(
         // Ignore already-closed popover
       }
     };
-  }, [pickerRef, anchorRef]);
+  }, [pickerRef]);
+
+  useLayoutEffect(() => {
+    const panel = pickerRef.current;
+    const anchor = anchorRef.current;
+    if (!panel || !anchor || !open) return undefined;
+    const position = (): void => {
+      sideRef.current = positionPickerDialog(panel, anchor, sideRef.current);
+    };
+    position();
+    if (!isCoarsePointer()) {
+      panel.querySelector("input")?.focus({ preventScroll: true });
+    }
+    const root = panel.getRootNode();
+    const unsubVv = subscribeVisualViewport(() => {
+      sideRef.current = null;
+      position();
+    });
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(position);
+    ro?.observe(panel);
+    root.addEventListener("scroll", position, true);
+    window.addEventListener("scroll", position, {
+      capture: true,
+      passive: true,
+    });
+    return (): void => {
+      unsubVv();
+      ro?.disconnect();
+      root.removeEventListener("scroll", position, true);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [pickerRef, anchorRef, open]);
 }
 
 const readHostDrawerOpen = (): boolean =>
@@ -357,6 +425,192 @@ export function usePinEngineLifecycle(
 
 export function usePinEngineTick(engine: PinEngine): number {
   return useSyncExternalStore(engine.subscribe, engine.getTick, engine.getTick);
+}
+
+export type PinPresencePhase = "entering" | "open" | "exiting";
+
+export interface PinPresenceEntry {
+  readonly key: string;
+  readonly cluster: MarkCluster;
+  readonly phase: PinPresencePhase;
+}
+
+interface PinPresenceState {
+  readonly routeKey: string;
+  readonly hydrated: boolean;
+  readonly known: ReadonlySet<string>;
+  readonly entering: ReadonlySet<string>;
+  readonly exiting: ReadonlyMap<string, MarkCluster>;
+}
+
+const PIN_EXIT_MS = 180;
+
+function clusterKeyOf(
+  cluster: MarkCluster,
+  keyForId?: (id: string) => string,
+): string {
+  const id = cluster.items[0].id;
+  return keyForId ? keyForId(id) : id;
+}
+
+function initialPinPresence(
+  clusters: readonly MarkCluster[],
+  routeKey: string,
+  keyForId?: (id: string) => string,
+): PinPresenceState {
+  return {
+    routeKey,
+    hydrated: clusters.length > 0,
+    known: new Set(clusters.map((c) => clusterKeyOf(c, keyForId))),
+    entering: new Set(),
+    exiting: new Map(),
+  };
+}
+
+function collectNextEntering(
+  prev: PinPresenceState,
+  liveKeys: ReadonlySet<string>,
+  reduced: boolean,
+): Set<string> {
+  const entering = new Set([...prev.entering].filter((k) => liveKeys.has(k)));
+  if (reduced) return entering;
+  for (const k of liveKeys) {
+    if (!prev.known.has(k) && !prev.exiting.has(k)) entering.add(k);
+  }
+  return entering;
+}
+
+function collectNextExiting(
+  prev: PinPresenceState,
+  liveKeys: ReadonlySet<string>,
+  prevClusters: ReadonlyMap<string, MarkCluster>,
+): Map<string, MarkCluster> {
+  const exiting = new Map(prev.exiting);
+  for (const k of liveKeys) exiting.delete(k);
+  if (prefersReducedMotion()) return exiting;
+  for (const k of prev.known) {
+    if (liveKeys.has(k)) continue;
+    const last = prevClusters.get(k);
+    if (last) exiting.set(k, last);
+  }
+  return exiting;
+}
+
+function hasKeySetDelta(
+  prev: PinPresenceState,
+  liveKeys: ReadonlySet<string>,
+): boolean {
+  for (const k of liveKeys) {
+    if (!prev.known.has(k) || prev.exiting.has(k)) return true;
+  }
+  for (const k of prev.known) {
+    if (!liveKeys.has(k)) return true;
+  }
+  return false;
+}
+
+function nextPinPresenceState(
+  prev: PinPresenceState,
+  opts: {
+    readonly clusters: readonly MarkCluster[];
+    readonly prevClusters: ReadonlyMap<string, MarkCluster>;
+    readonly routeKey: string;
+    readonly keyForId?: (id: string) => string;
+  },
+): PinPresenceState {
+  const { clusters, prevClusters, routeKey, keyForId } = opts;
+  if (prev.routeKey !== routeKey || !prev.hydrated) {
+    if (prev.routeKey === routeKey && clusters.length === 0) return prev;
+    return initialPinPresence(clusters, routeKey, keyForId);
+  }
+  const liveKeys = new Set(clusters.map((c) => clusterKeyOf(c, keyForId)));
+  if (!hasKeySetDelta(prev, liveKeys)) return prev;
+  return {
+    routeKey,
+    hydrated: true,
+    known: liveKeys,
+    entering: collectNextEntering(prev, liveKeys, prefersReducedMotion()),
+    exiting: collectNextExiting(prev, liveKeys, prevClusters),
+  };
+}
+
+export function usePinClusterPresence(opts: {
+  readonly clusters: readonly MarkCluster[];
+  readonly routeKey: string;
+  readonly keyForId?: (id: string) => string;
+}): readonly PinPresenceEntry[] {
+  const { clusters, routeKey, keyForId } = opts;
+  const lastClustersRef = useRef<Map<string, MarkCluster>>(new Map());
+  const [state, setState] = useState<PinPresenceState>(() =>
+    initialPinPresence(clusters, routeKey, keyForId),
+  );
+
+  useLayoutEffect(() => {
+    const prevClusters = lastClustersRef.current;
+    setState((prev) =>
+      nextPinPresenceState(prev, {
+        clusters,
+        prevClusters,
+        routeKey,
+        keyForId,
+      }),
+    );
+    const next = new Map<string, MarkCluster>();
+    for (const c of clusters) next.set(clusterKeyOf(c, keyForId), c);
+    lastClustersRef.current = next;
+  }, [clusters, routeKey, keyForId]);
+
+  const hasEntering = state.entering.size > 0;
+  useEffect(() => {
+    if (!hasEntering) return undefined;
+    return afterFirstPaint(() => {
+      setState((prev) =>
+        prev.entering.size > 0 ? { ...prev, entering: new Set() } : prev,
+      );
+    });
+  }, [hasEntering]);
+
+  const exitingKey = [...state.exiting.keys()].join("\0");
+  useEffect(() => {
+    if (!exitingKey) return undefined;
+    const keys = new Set(exitingKey.split("\0"));
+    const timer = window.setTimeout(() => {
+      setState((prev) => {
+        const next = new Map(prev.exiting);
+        let changed = false;
+        for (const k of keys) {
+          if (next.delete(k)) changed = true;
+        }
+        return changed ? { ...prev, exiting: next } : prev;
+      });
+    }, PIN_EXIT_MS);
+    return (): void => window.clearTimeout(timer);
+  }, [exitingKey]);
+
+  const sameRoute = state.routeKey === routeKey;
+  const reduced = prefersReducedMotion();
+  const liveEntries: PinPresenceEntry[] = clusters.map((cluster) => {
+    const key = clusterKeyOf(cluster, keyForId);
+    const isFresh =
+      sameRoute &&
+      state.hydrated &&
+      !reduced &&
+      !state.known.has(key) &&
+      !state.exiting.has(key);
+    return {
+      key,
+      cluster,
+      phase: isFresh || state.entering.has(key) ? "entering" : "open",
+    };
+  });
+  const exitingEntries: PinPresenceEntry[] = sameRoute
+    ? [...state.exiting.entries()].map(([key, cluster]) => ({
+        key,
+        cluster,
+        phase: "exiting",
+      }))
+    : [];
+  return [...liveEntries, ...exitingEntries];
 }
 
 // ── Lightweight layout tick for Popover anchoring (0 MutationObservers) ──

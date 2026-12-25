@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import { useMenuDismiss } from "../hooks/useDomPrimitives.ts";
 import {
   useDropdownKeyboardFocus,
@@ -114,6 +115,10 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
   useMenuDismiss(props.open, anchorRef, props.onDismiss);
   useDropdownKeyboardFocus(props.open, menuRef, keyboardOpenRef);
 
+  const presence = useFoldPresence(props.open ? props.items : null, 150, {
+    animateOnMount: true,
+  });
+
   const onMouseDown = props.preventMouseSteal
     ? preventStealOnDesktop
     : undefined;
@@ -148,16 +153,19 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
           aria-hidden="true"
         />
       </button>
-      {props.open && (
+      {presence.mounted && presence.value && (
         <div
           ref={menuRef}
           className="cw-fmenu"
           role="menu"
           tabIndex={-1}
           aria-label={props.menuAriaLabel}
+          data-open={presence.open ? "true" : "false"}
+          aria-hidden={!props.open || undefined}
+          inert={!props.open || undefined}
           onKeyDown={(ev) => handleMenuKeyDown(ev, props.onDismiss)}
         >
-          {props.items.map((opt) => (
+          {presence.value.map((opt) => (
             <Fragment key={opt.key}>
               {opt.separatorBefore && <div className="cw-fm-sep" />}
               <button
@@ -345,21 +353,37 @@ export function OverlayCheckbox(props: OverlayCheckboxProps): ReactElement {
   );
 }
 
-/** Animated disclosure: `className` is the grid track, `-inner` its content. */
+const hasRenderableChild = (node: ReactNode): boolean =>
+  node !== null && node !== undefined && node !== false;
+
+/** Animated disclosure that keeps its last content until its close transition ends. */
 export function Fold(props: {
   readonly className: string;
   readonly innerClassName: string;
   readonly open: boolean;
+  readonly exitMs?: number;
+  readonly animateOnMount?: boolean;
   readonly children: ReactNode;
-}): ReactElement {
+}): ReactElement | null {
+  const activeValue =
+    props.open && hasRenderableChild(props.children) ? props.children : null;
+  const presence = useFoldPresence<ReactNode>(
+    activeValue,
+    props.exitMs ?? 200,
+    {
+      animateOnMount: props.animateOnMount ?? false,
+    },
+  );
+  if (!presence.mounted) return null;
+  const closed = !props.open || undefined;
   return (
     <div
       className={props.className}
-      data-open={props.open ? "true" : "false"}
-      aria-hidden={!props.open || undefined}
-      inert={!props.open || undefined}
+      data-open={presence.open ? "true" : "false"}
+      aria-hidden={closed}
+      inert={closed}
     >
-      <div className={props.innerClassName}>{props.children}</div>
+      <div className={props.innerClassName}>{presence.value}</div>
     </div>
   );
 }

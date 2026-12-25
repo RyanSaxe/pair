@@ -12,6 +12,7 @@ import type { UnifiedInboxThreadInput } from "../state/notifications.ts";
 export {
   formatFullTimestamp,
   formatMessageTimestamp,
+  formatShortAge,
 } from "../state/storeUtils.ts";
 
 interface TokenMatch {
@@ -461,12 +462,16 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly resolved: boolean;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
+  /** Explicitly linked notifications about this thread, newest first. */
+  readonly updates: readonly NotificationItem[];
 }
 
-interface WorkbenchNotificationItem extends WorkbenchItemBase {
+export interface WorkbenchNotificationItem extends WorkbenchItemBase {
   readonly kind: "notification";
   readonly typeLabel: "Update";
+  /** The newest member of `updates`, which it also contains. */
   readonly notification: NotificationItem;
+  readonly updates: readonly NotificationItem[];
 }
 
 export interface WorkbenchNoteItem extends WorkbenchItemBase {
@@ -550,8 +555,17 @@ export function parseInboxLocationParams(search: string): {
 
 // ── Whose turn it is ──
 
-/** An agent spoke last, and the reviewer has not reacted to it. */
+export const listItemUpdates = (
+  item: WorkbenchItem,
+): readonly NotificationItem[] =>
+  item.kind === "thread" || item.kind === "notification" ? item.updates : [];
+
+export const isReviewAttentionItem = (item: WorkbenchItem): boolean =>
+  item.kind === "notification" && item.notification.attention === "review";
+
+/** An agent spoke last with no reaction, or a review-attention item awaits action. */
 export function isWaitingOnYouItem(item: WorkbenchItem): boolean {
+  if (isReviewAttentionItem(item)) return true;
   if (item.kind !== "thread" || item.resolved) return false;
   const last = item.messages.at(-1);
   return last?.author === "agent" && !last.ack && !last.reactions?.length;
@@ -562,12 +576,13 @@ export const isWaitingOnAgentItem = (item: WorkbenchItem): boolean =>
   !item.resolved &&
   item.messages.at(-1)?.author === "reviewer";
 
+/** An unanswered question stays pinned until the reviewer replies at least once. */
 export const isNeedsAnswerItem = (item: WorkbenchItem): boolean =>
   item.kind === "thread" &&
   item.typeLabel === "Ask" &&
   !item.resolved &&
   item.unread &&
-  item.messages.at(-1)?.author !== "reviewer";
+  !item.messages.some((msg) => msg.author === "reviewer");
 
 // ── Hub and local copies of a thread ──
 

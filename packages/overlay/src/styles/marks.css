@@ -420,8 +420,19 @@
   filter: var(--mark-drop-shadow);
   transition:
     transform 140ms var(--ease),
+    scale 180ms var(--ease),
+    opacity 160ms ease,
     filter 140ms ease,
     color 140ms ease;
+}
+.mark-frame[data-pin-phase="entering"] .mark-corner-trigger,
+.mark-frame[data-pin-phase="exiting"] .mark-corner-trigger {
+  opacity: 0;
+  scale: 0.9;
+}
+.mark-frame[data-pin-phase="exiting"],
+.mark-frame[data-pin-phase="exiting"] .mark-corner-trigger {
+  pointer-events: none;
 }
 :is(.mark-frame, .mark-corner-trigger)[data-variant="ask"] {
   --mark-tone: var(--accent);

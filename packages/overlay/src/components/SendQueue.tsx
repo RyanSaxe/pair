@@ -23,7 +23,7 @@ import {
   type SendQueueView,
 } from "../store/presentation.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
-import { IconButton } from "./OverlayControls.tsx";
+import { Fold, IconButton } from "./OverlayControls.tsx";
 
 function SendList<T>(props: {
   readonly items: readonly T[];
@@ -255,7 +255,7 @@ function resolveRouteTitles(
 
 export function SendQueueSections(props: {
   readonly view: SendQueueView;
-}): ReactElement | null {
+}): ReactElement {
   const { view } = props;
   const { notes, threads, resolvedThreads, filledInputs } = view;
   const { openIds, toggle } = useDisclosureSet();
@@ -266,17 +266,16 @@ export function SendQueueSections(props: {
   });
   const notesListRef = useRef<HTMLDivElement | null>(null);
   useSendNotesMotion(notesListRef, notes.map(({ note }) => note.id).join("\0"));
-  if (!view.hasListItems) {
-    return view.hasOtherPayload ? null : (
-      <div className="send-empty ov-col ov-fg-3 ov-gap-2">
-        <span className="send-empty-title ov-fg-2">Nothing to send yet</span>
-      </div>
-    );
-  }
   const routeTitles = resolveRouteTitles(view);
+  const showEmpty = !view.hasListItems && !view.hasOtherPayload;
   return (
     <>
-      {notes.length > 0 && (
+      <Fold
+        className="send-sec-wrap-fold"
+        innerClassName="send-sec-wrap-fold-inner"
+        open={notes.length > 0}
+        exitMs={220}
+      >
         <SendSection
           {...disclosure("notes")}
           title="Notes"
@@ -292,7 +291,7 @@ export function SendQueueSections(props: {
             )}
           />
         </SendSection>
-      )}
+      </Fold>
       {threads.length > 0 && (
         <SendSection
           {...disclosure("threads")}
@@ -336,6 +335,15 @@ export function SendQueueSections(props: {
           <AnswerRows inputs={filledInputs} />
         </SendSection>
       )}
+      <Fold
+        className="send-sec-wrap-fold"
+        innerClassName="send-sec-wrap-fold-inner"
+        open={showEmpty}
+      >
+        <div className="send-empty ov-col ov-fg-3 ov-gap-2">
+          <span className="send-empty-title ov-fg-2">Nothing to send yet</span>
+        </div>
+      </Fold>
     </>
   );
 }

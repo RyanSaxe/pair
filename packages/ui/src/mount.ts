@@ -6,6 +6,7 @@
 import type { ErrorInfo, FunctionComponent, ReactNode } from "react";
 import { Component, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { whenSettled } from "./settling.ts";
 
 const RETRY_DELAYS_MS = [250, 500, 900, 1400] as const;
 
@@ -32,6 +33,7 @@ export interface MountTsxModuleOptions extends TsxErrorCalloutOptions {
   readonly retry?: boolean;
   readonly onCommitted?: (root: Root | null) => void;
   readonly storeGlobalRoot?: boolean;
+  readonly settleMs?: number;
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -174,21 +176,16 @@ export async function mountTsxModule(
     const clearLoading = (): void => {
       rootEl.removeAttribute("data-tsx-loading");
     };
-    const onCommitted = (): void => {
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(clearLoading);
-      } else {
-        clearLoading();
-      }
-      options.onCommitted?.(root);
-    };
     root.render(
       createElement(
         TsxErrorBoundary,
-        { wrapInMain: options.wrapInMain, title: options.title, onCommitted },
+        { wrapInMain: options.wrapInMain, title: options.title },
         createElement(View, viewProps),
       ),
     );
+    await whenSettled(options.settleMs ?? 0);
+    clearLoading();
+    options.onCommitted?.(root);
     return root;
   } catch (err) {
     rootEl.removeAttribute("data-tsx-loading");

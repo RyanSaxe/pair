@@ -14,6 +14,7 @@ declare module "@ryansaxe/pair-ui/mount" {
     readonly retry?: boolean;
     readonly onCommitted?: (root: TsxRootHandle | null) => void;
     readonly storeGlobalRoot?: boolean;
+    readonly settleMs?: number;
   }
 
   export function importWithRetry(url: string): Promise<unknown>;

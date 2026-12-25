@@ -7,15 +7,24 @@ import {
   parseOverlayHashTarget,
 } from "../src/route.ts";
 import {
-  countUnifiedInboxItems,
+  coalesceActivity,
+  countActionableActivity,
+} from "../src/state/activity.ts";
+import {
   notificationMatchesThread,
   reconcileMarkedReadNotifications,
 } from "../src/state/notifications.ts";
 import { shouldSendThreadReadAck } from "../src/store/syncEffects.ts";
 import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 import {
+  computeHubUnseenDelta,
+  deriveHubs,
+  pickBulkArchivable,
+} from "../src/workbench/hubModel.ts";
+import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
+  isNeedsAnswerItem,
   parseWorkbenchQuery,
   setNamespaceInQuery,
   summarizeUnifiedThreads,
@@ -23,6 +32,7 @@ import {
 } from "../src/workbench/workbenchModel.ts";
 import {
   includeInitialThread,
+  pickNeighbourKey,
   resolveSelectedWorkbenchItem,
   createInitialWorkbenchState,
   createWorkbenchStore,
@@ -198,8 +208,9 @@ void test("parseOverlayHashTarget and appendInboxThreadQuery handle #thread=, #n
   );
 });
 
-void test("countUnifiedInboxItems deduplicates thread notifications against unified threads", () => {
+void test("countActionableActivity deduplicates threads, respects attention semantics, and coalesces only explicit links", () => {
   const ts = "2026-12-12T10:00:00Z";
+  const ts2 = "2026-12-12T10:01:00Z";
   const unifiedThreads = summarizeUnifiedThreads({
     remoteThreads: [
       {
@@ -249,34 +260,103 @@ void test("countUnifiedInboxItems deduplicates thread notifications against unif
     unread: true,
     createdAt: ts,
   };
-  const count = countUnifiedInboxItems({
+  const notifications = [
+    {
+      ...baseNotif,
+      id: "n-1",
+      title: "R",
+      href: "/s/pair-1/p/overview#thread=th-local-1",
+      category: "reply",
+    },
+    {
+      ...baseNotif,
+      id: "n-2",
+      targetId: "ask-1",
+      title: "A",
+      href: "/?inbox=1&thread=th-ask-1",
+      category: "reply",
+    },
+    {
+      ...baseNotif,
+      id: "n-review-read",
+      title: "Needs review",
+      href: "/s/pair-1/work",
+      category: "status",
+      attention: "review" as const,
+      groupKey: "work:1",
+      threadId: "th-local-1",
+      statusLabel: "Ready",
+      unread: false,
+    },
+    {
+      ...baseNotif,
+      id: "n-quiet",
+      title: "Finished quietly",
+      href: "/s/pair-1/work",
+      category: "status",
+      attention: "quiet" as const,
+      statusLabel: "Done",
+      unread: true,
+    },
+    {
+      ...baseNotif,
+      id: "n-linked-1",
+      title: "Linked update 1",
+      href: "/s/pair-1/work",
+      category: "status",
+      groupKey: "grp:a",
+      threadId: "th-local-1",
+      createdAt: ts,
+    },
+    {
+      ...baseNotif,
+      id: "n-unkeyed-1",
+      title: "Standalone A",
+      href: "/s/pair-1",
+      category: "reply",
+      createdAt: ts,
+    },
+    {
+      ...baseNotif,
+      id: "n-unkeyed-2",
+      title: "Standalone B",
+      href: "/s/pair-1",
+      category: "reply",
+      createdAt: ts2,
+    },
+  ];
+
+  // Two open unread threads + 1 review-attention item (never folded into thread) + 2 unkeyed items (never time-merged).
+  // Quiet item never counts; linked non-review item folds onto th-local-1.
+  assert.equal(
+    countActionableActivity({ threads: unifiedThreads, notifications }),
+    5,
+  );
+
+  const coalesced = coalesceActivity({
     threads: unifiedThreads,
-    notifications: [
-      {
-        ...baseNotif,
-        id: "n-1",
-        title: "R",
-        href: "/s/pair-1/p/overview#thread=th-local-1",
-        category: "reply",
-      },
-      {
-        ...baseNotif,
-        id: "n-2",
-        targetId: "ask-1",
-        title: "A",
-        href: "/?inbox=1&thread=th-ask-1",
-        category: "reply",
-      },
-      {
-        ...baseNotif,
-        id: "n-3",
-        title: "P",
-        href: "/s/pair-1/agreed",
-        category: "proposal",
-      },
-    ],
+    notifications,
   });
-  assert.equal(count, 3);
+  const localThread = coalesced.threads.find(
+    (entry) => entry.thread.id === "th-local-1",
+  );
+  assert.deepEqual(
+    localThread?.updates.map((u) => u.id),
+    ["n-linked-1"],
+  );
+  // Standalone review item is never folded; unkeyed items 1 minute apart stay separate.
+  assert.equal(
+    coalesced.standalone.some((g) => g.latest.id === "n-review-read"),
+    true,
+  );
+  assert.equal(
+    coalesced.standalone.some((g) => g.latest.id === "n-unkeyed-1"),
+    true,
+  );
+  assert.equal(
+    coalesced.standalone.some((g) => g.latest.id === "n-unkeyed-2"),
+    true,
+  );
 });
 
 void test("read-state acknowledgements are sent only for unread threads, deduplicated per message, and retried after failed ack", async () => {
@@ -588,6 +668,7 @@ function makeThreadItem(id: string): WorkbenchThreadItem {
     unread: true,
     resolved: false,
     isPinned: false,
+    updates: [],
     updatedAt: ts,
   };
 }
@@ -628,6 +709,189 @@ void test("resolveSelectedWorkbenchItem stays strictly within visibleItems and s
   assert.equal(setNamespaceInQuery("", "docs"), "in:docs ");
   assert.equal(setNamespaceInQuery("webhook", "docs"), "in:docs webhook");
   assert.equal(setNamespaceInQuery("in:old webhook", null), "webhook");
+});
+
+void test("isNeedsAnswerItem clears after the reviewer replies even when the agent follows up", () => {
+  const ts = "2026-12-20T00:00:00Z";
+  const unanswered: WorkbenchThreadItem = {
+    ...makeThreadItem("ask-1"),
+    typeLabel: "Ask",
+    unread: true,
+    messages: [
+      {
+        id: "m1",
+        author: "agent",
+        markdown: "Which format?",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+  };
+  assert.equal(isNeedsAnswerItem(unanswered), true);
+
+  const answeredWithFollowUp: WorkbenchThreadItem = {
+    ...unanswered,
+    messages: [
+      ...unanswered.messages,
+      {
+        id: "m2",
+        author: "reviewer",
+        markdown: "CSV",
+        attachments: [],
+        createdAt: ts,
+      },
+      {
+        id: "m3",
+        author: "agent",
+        markdown: "Got it, switched to CSV.",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+  };
+  assert.equal(isNeedsAnswerItem(answeredWithFollowUp), false);
+});
+
+void test("pickNeighbourKey and workbench reveal flags keep selection steady on removal and tap", () => {
+  const keys = ["k1", "k2", "k3"];
+  assert.equal(pickNeighbourKey(keys, new Set(["k2"]), "k2"), "k3");
+  assert.equal(pickNeighbourKey(keys, new Set(["k3"]), "k3"), "k2");
+  assert.equal(pickNeighbourKey(keys, new Set(["k1", "k2", "k3"]), "k2"), null);
+  assert.equal(pickNeighbourKey(keys, new Set(["k1"]), "k3"), "k3");
+
+  let state = createInitialWorkbenchState({ initialTab: "updates" });
+  state = reduceWorkbenchState(state, { type: "select_item", key: "k2" });
+  assert.equal(state.revealSeq, 0);
+  state = reduceWorkbenchState(state, {
+    type: "select_item",
+    key: "k3",
+    reveal: true,
+  });
+  assert.equal(state.revealSeq, 1);
+  state = reduceWorkbenchState(state, {
+    type: "select_after_removal",
+    nextKey: "k2",
+  });
+  assert.equal(state.selectedKey, "k2");
+  assert.equal(state.revealSeq, 1);
+});
+
+void test("deriveHubs groups Scratch/Archived collapsed, hides child hubs until search, and filters bulk archive eligibility", () => {
+  const base = {
+    format: "tsx" as const,
+    updatedAt: "2026-12-20T00:00:00Z",
+    revision: 2,
+    unreadCount: 0,
+    draftCount: 0,
+  };
+  const scratchHub = {
+    ...base,
+    artifactId: "tmp-1",
+    title: "Scratch Probe",
+    url: "/a/tmp-1",
+    liveness: "live" as const,
+    scratch: true,
+  };
+  const childHub = {
+    ...base,
+    artifactId: "child-1",
+    title: "Embedded Demo",
+    url: "/a/child-1",
+    liveness: "live" as const,
+    parentTargetId: "main",
+  };
+  const hubs = [
+    {
+      ...base,
+      artifactId: "main",
+      title: "Main Hub",
+      url: "/a/main",
+      liveness: "live" as const,
+    },
+    {
+      ...base,
+      artifactId: "off-clean",
+      title: "Old Clean",
+      url: "/a/off-clean",
+      liveness: "offline" as const,
+    },
+    {
+      ...base,
+      artifactId: "off-unread",
+      title: "Old Unread",
+      url: "/a/off-unread",
+      liveness: "offline" as const,
+      unreadCount: 1,
+    },
+    scratchHub,
+    childHub,
+    {
+      ...base,
+      artifactId: "arch-1",
+      title: "Archived One",
+      url: "/a/arch-1",
+      liveness: "archived" as const,
+      archived: true,
+    },
+  ];
+
+  const top = deriveHubs({
+    hubs,
+    currentArtifactId: "main",
+    lastVisitedId: null,
+    query: "",
+    statusFilter: "all",
+    selectedKind: null,
+    selectedHubId: null,
+    expandedSections: [],
+  });
+  // Top-level excludes child hubs; Scratch & Archived start collapsed; activeCount excludes scratch, child, archived.
+  assert.equal(top.activeCount, 3);
+  assert.deepEqual(top.openSections, ["live", "offline"]);
+  assert.deepEqual(
+    top.groups.live.map((h) => h.artifactId),
+    ["main"],
+  );
+  assert.deepEqual(
+    top.groups.scratch.map((h) => h.artifactId),
+    ["tmp-1"],
+  );
+  assert.deepEqual(
+    pickBulkArchivable("offline", top.groups.offline, {
+      currentArtifactId: "main",
+      isSearching: false,
+    }).map((h) => h.artifactId),
+    ["off-clean"],
+  );
+  assert.deepEqual(
+    pickBulkArchivable("live", top.groups.live, {
+      currentArtifactId: "main",
+      isSearching: false,
+    }),
+    [],
+  );
+
+  // Scratch and attached child hubs never produce unseen delta.
+  assert.equal(computeHubUnseenDelta(scratchHub, {}, "main").deltaCount, 0);
+  assert.equal(computeHubUnseenDelta(childHub, {}, "main").deltaCount, 0);
+
+  // Searching surfaces attached child hubs and auto-expands Scratch & Archived.
+  const searched = deriveHubs({
+    hubs,
+    currentArtifactId: "main",
+    lastVisitedId: null,
+    query: "Embedded",
+    statusFilter: "all",
+    selectedKind: null,
+    selectedHubId: null,
+    expandedSections: [],
+  });
+  assert.deepEqual(
+    searched.ordered.map((h) => h.artifactId),
+    ["child-1"],
+  );
+  assert.equal(searched.openSections.includes("scratch"), true);
+  assert.equal(searched.openSections.includes("archived"), true);
 });
 
 void test("explicit preview URL suppresses client unread-clearing PATCH in openFeedbackSelection", () => {

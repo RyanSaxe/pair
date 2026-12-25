@@ -41,6 +41,7 @@ import baseCss from "./styles/base.css";
 import commentsCss from "./styles/comments.css";
 import composerCss from "./styles/composer.css";
 import consoleCss from "./styles/console.css";
+import consoleDrawerCss from "./styles/console-drawer.css";
 import dockCss from "./styles/dock.css";
 import dockMenusCss from "./styles/dock-menus.css";
 import marksCss from "./styles/marks.css";
@@ -53,6 +54,7 @@ import threadCss from "./styles/thread.css";
 import tokensCss from "./styles/tokens.css";
 import workbenchCss from "./styles/workbench.css";
 import workbenchControlsCss from "./styles/workbench-controls.css";
+import workbenchHubsCss from "./styles/workbench-hubs.css";
 import workbenchPaneCss from "./styles/workbench-pane.css";
 import { createHttpTransport } from "./transport.ts";
 
@@ -185,28 +187,20 @@ const OVERLAY_STYLES = [
   dockCss,
   dockMenusCss,
   consoleCss,
+  consoleDrawerCss,
   popoverCss,
   threadCss,
   composerCss,
   workbenchCss,
   workbenchPaneCss,
   workbenchControlsCss,
+  workbenchHubsCss,
   commentsCss,
   sendCss,
   settingsCss,
   marksCss,
   stageCss,
 ].join("\n");
-
-function clearNavBootIndicator(): void {
-  try {
-    window.sessionStorage.removeItem("pair:nav-pending-ts");
-  } catch {
-    // Ignore restricted sessionStorage
-  }
-  delete document.documentElement.dataset.pairNavLoading;
-  document.getElementById("__pair_nav_bar__")?.remove();
-}
 
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
@@ -264,7 +258,6 @@ function mountOverlay(): void {
       dockActionRegistry={dockActionRegistry}
     />,
   );
-  clearNavBootIndicator();
 }
 
 if (document.readyState === "loading") {

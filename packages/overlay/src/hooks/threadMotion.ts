@@ -1,79 +1,14 @@
-import {
-  useLayoutEffect,
-  useRef,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import {
   cancelElementAnimations,
   MOTION_EASE,
-  MOTION_ENTER_MS,
   prefersReducedMotion,
   animateHighlightWash,
   animateOpenHeight,
   MOTION_EXIT_MS,
 } from "./surfaceMotion.ts";
+import { useThreadScroll } from "./threadScroll.ts";
 import { stableItemKey } from "../store/overlayStore.ts";
-
-function animateFlipRow(
-  row: HTMLElement,
-  prevTop: number | undefined,
-  nextTop: number | undefined,
-): void {
-  if (nextTop === undefined || typeof row.animate !== "function") return;
-  if (prevTop === undefined) {
-    row.animate(
-      [
-        { opacity: 0, transform: "translateY(-4px)" },
-        { opacity: 1, transform: "translateY(0)" },
-      ],
-      { duration: 190, easing: MOTION_EASE },
-    );
-    return;
-  }
-  const dy = prevTop - nextTop;
-  if (Math.abs(dy) > 1) {
-    row.animate(
-      [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
-      { duration: MOTION_ENTER_MS, easing: MOTION_EASE },
-    );
-  }
-}
-
-export function useListFlip(
-  containerRef: RefObject<HTMLElement | null>,
-  epochKey: string,
-  orderSignature: string,
-): void {
-  const prevEpochRef = useRef<string | null>(null);
-  const prevPositionsRef = useRef<Map<string, number>>(new Map());
-  useLayoutEffect(() => {
-    const box = containerRef.current;
-    if (!box || orderSignature.length < 0) return;
-    const rows = Array.from(
-      box.querySelectorAll<HTMLElement>("[data-flip-key]"),
-    );
-    const sameEpoch = prevEpochRef.current === epochKey;
-    const prevMap = prevPositionsRef.current;
-    const nextMap = new Map<string, number>();
-    for (const row of rows) {
-      const key = row.getAttribute("data-flip-key");
-      if (!key) continue;
-      cancelElementAnimations(row);
-      nextMap.set(key, row.getBoundingClientRect().top);
-    }
-    if (sameEpoch && prevMap.size > 0 && !prefersReducedMotion()) {
-      for (const row of rows) {
-        const key = row.getAttribute("data-flip-key");
-        if (key) animateFlipRow(row, prevMap.get(key), nextMap.get(key));
-      }
-    }
-    prevEpochRef.current = epochKey;
-    prevPositionsRef.current = nextMap;
-  }, [containerRef, epochKey, orderSignature]);
-}
 
 interface SendNoteRowSnap {
   readonly clone: HTMLElement;
@@ -104,7 +39,14 @@ function collapseDeletedNoteGhost(
   const anim = clone.animate(
     [
       { height: `${height}px`, opacity: 1 },
-      { height: "0px", paddingTop: "0px", paddingBottom: "0px", opacity: 0 },
+      {
+        height: "0px",
+        minHeight: "0px",
+        paddingTop: "0px",
+        paddingBottom: "0px",
+        borderBottomWidth: "0px",
+        opacity: 0,
+      },
     ],
     { duration: MOTION_EXIT_MS, easing: MOTION_EASE },
   );
@@ -145,7 +87,11 @@ function animateSendNoteDiff(
   )) {
     const id = el.getAttribute("data-send-note-id");
     if (id && !prev.ids.has(id)) {
-      animateOpenHeight(el, { durationMs: 200, translateY: -3 });
+      animateOpenHeight(el, {
+        durationMs: 200,
+        translateY: -3,
+        collapseBox: true,
+      });
       animateHighlightWash(el, 800);
     }
   }
@@ -155,18 +101,24 @@ export function useSendNotesMotion(
   listRef: RefObject<HTMLDivElement | null>,
   noteIdsKey: string,
 ): void {
+  const prevElRef = useRef<HTMLDivElement | null>(null);
   const prevRef = useRef<PrevSendNoteSnap | null>(null);
   useLayoutEffect(() => {
     const listEl = listRef.current;
-    if (!listEl || noteIdsKey.length < 0) return;
+    if (!listEl || noteIdsKey.length < 0) {
+      prevElRef.current = null;
+      prevRef.current = null;
+      return;
+    }
     for (const ghost of listEl.querySelectorAll("[data-send-note-ghost]")) {
       ghost.remove();
     }
-    const prev = prevRef.current;
+    const prev = prevElRef.current === listEl ? prevRef.current : null;
     const nextSnap = snapshotNoteRows(listEl);
     if (prev && !prefersReducedMotion()) {
       animateSendNoteDiff(listEl, prev, nextSnap);
     }
+    prevElRef.current = listEl;
     prevRef.current = nextSnap;
   }, [listRef, noteIdsKey]);
 }
@@ -175,40 +127,46 @@ interface ThreadMotionEntry {
   readonly id: string;
   readonly author: "reviewer" | "agent";
 }
+
 interface UseThreadMotionOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly trackRef?: RefObject<HTMLElement | null>;
   readonly threadKey: string;
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
   readonly statusText?: string;
+  readonly readyVersion?: number;
   readonly visible?: boolean;
   readonly scrollToBottomOnOpen?: boolean;
 }
+
 interface ThreadMotionResult {
   readonly hasNewBelow: boolean;
   readonly jumpToLatest: () => void;
 }
+
+interface TurnSnap {
+  readonly state: string;
+  readonly height: number;
+}
+
 interface ThreadSnap {
   threadKey: string | null;
   msgIds: Set<string>;
   pendingCount: number;
   workingHeight: number | null;
+  turns: Map<string, TurnSnap>;
 }
 
-function isNearBottom(el: HTMLElement): boolean {
-  const threshold = Math.min(
-    24,
-    Math.max(12, Math.floor(el.clientHeight * 0.2)),
-  );
-  return el.scrollHeight - el.clientHeight - el.scrollTop <= threshold;
-}
-
-function scrollToBottomNow(el: HTMLElement, smooth: boolean): void {
-  if (smooth && !prefersReducedMotion() && typeof el.scrollTo === "function") {
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  } else {
-    el.scrollTop = el.scrollHeight;
+function readTurnSnaps(container: HTMLElement): Map<string, TurnSnap> {
+  const out = new Map<string, TurnSnap>();
+  for (const el of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
+    const key = el.getAttribute("data-turn-key");
+    const state = el.getAttribute("data-turn-state") ?? "reply";
+    if (!key) continue;
+    out.set(key, { state, height: el.getBoundingClientRect().height });
   }
+  return out;
 }
 
 function animateMessageArrival(
@@ -237,29 +195,106 @@ function animateMessageArrival(
   return null;
 }
 
-function animateThreadDelta(opts: {
-  container: HTMLElement;
-  added: readonly ThreadMotionEntry[];
-  workingEl: HTMLElement | null;
-  prevWorkingH: number | null;
-}): Animation | null {
-  const { container, added, workingEl, prevWorkingH } = opts;
-  let heightAnim: Animation | null = null;
-  const lastAdded = added.at(-1);
-  if (lastAdded) {
-    const key = stableItemKey(lastAdded.id);
-    const targetEl = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-msg-id]"),
-    ).find((el) => el.getAttribute("data-msg-id") === key);
-    if (targetEl) {
-      const morphH =
-        lastAdded.author === "agent" && workingEl === null
-          ? prevWorkingH
-          : null;
-      heightAnim = animateMessageArrival(targetEl, morphH);
-    }
+function isPendingTurnState(state: string): boolean {
+  return state === "working" || state === "loading";
+}
+
+function animateSingleTurn(
+  el: HTMLElement,
+  prev: TurnSnap | undefined,
+  nextState: string,
+): { readonly matched: boolean; readonly anim: Animation | null } {
+  if (prev && isPendingTurnState(prev.state) && nextState === "reply") {
+    const fromH = prev.height > 0 ? prev.height : null;
+    return { matched: true, anim: animateMessageArrival(el, fromH) };
   }
-  if (workingEl && prevWorkingH === null) {
+  if (!prev && isPendingTurnState(nextState)) {
+    return {
+      matched: true,
+      anim: animateOpenHeight(el, {
+        durationMs: 190,
+        translateY: 4,
+        fromOpacity: 0,
+      }),
+    };
+  }
+  return { matched: false, anim: null };
+}
+
+function animateKeyedTurns(
+  container: HTMLElement,
+  prevTurns: ReadonlyMap<string, TurnSnap>,
+): { readonly anim: Animation | null; readonly morphedTurnKeys: Set<string> } {
+  let heightAnim: Animation | null = null;
+  const morphedTurnKeys = new Set<string>();
+  for (const el of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
+    const key = el.getAttribute("data-turn-key");
+    if (!key) continue;
+    const nextState = el.getAttribute("data-turn-state") ?? "reply";
+    const step = animateSingleTurn(el, prevTurns.get(key), nextState);
+    if (!step.matched) continue;
+    morphedTurnKeys.add(key);
+    heightAnim = step.anim ?? heightAnim;
+  }
+  return { anim: heightAnim, morphedTurnKeys };
+}
+
+function findMessageElement(
+  container: HTMLElement,
+  id: string,
+): HTMLElement | null {
+  const key = stableItemKey(id);
+  return (
+    Array.from(container.querySelectorAll<HTMLElement>("[data-msg-id]")).find(
+      (el) => el.getAttribute("data-msg-id") === key,
+    ) ?? null
+  );
+}
+
+function animateAddedMessage(opts: {
+  readonly container: HTMLElement;
+  readonly lastAdded: ThreadMotionEntry | undefined;
+  readonly workingEl: HTMLElement | null;
+  readonly prevWorkingH: number | null;
+  readonly morphedTurnKeys: ReadonlySet<string>;
+}): Animation | null {
+  const { container, lastAdded, workingEl, prevWorkingH, morphedTurnKeys } =
+    opts;
+  if (!lastAdded) return null;
+  const targetEl = findMessageElement(container, lastAdded.id);
+  if (!targetEl) return null;
+  const turnKey = targetEl.getAttribute("data-turn-key") ?? "";
+  const turnState = targetEl.getAttribute("data-turn-state") ?? "reply";
+  if (morphedTurnKeys.has(turnKey) || isPendingTurnState(turnState)) {
+    return null;
+  }
+  const morphH =
+    lastAdded.author === "agent" && workingEl === null ? prevWorkingH : null;
+  return animateMessageArrival(targetEl, morphH);
+}
+
+function animateThreadDelta(opts: {
+  readonly container: HTMLElement;
+  readonly added: readonly ThreadMotionEntry[];
+  readonly workingEl: HTMLElement | null;
+  readonly prevWorkingH: number | null;
+  readonly prevTurns: ReadonlyMap<string, TurnSnap>;
+}): { readonly anim: Animation | null; readonly revealedReply: boolean } {
+  const { container, added, workingEl, prevWorkingH, prevTurns } = opts;
+  const keyed = animateKeyedTurns(container, prevTurns);
+  const addedAnim = animateAddedMessage({
+    container,
+    lastAdded: added.at(-1),
+    workingEl,
+    prevWorkingH,
+    morphedTurnKeys: keyed.morphedTurnKeys,
+  });
+  let heightAnim = addedAnim ?? keyed.anim;
+  if (
+    workingEl &&
+    !workingEl.hasAttribute("data-turn-key") &&
+    prevWorkingH === null
+  ) {
     heightAnim =
       animateOpenHeight(workingEl, {
         durationMs: 190,
@@ -267,196 +302,73 @@ function animateThreadDelta(opts: {
         fromOpacity: 0,
       }) ?? heightAnim;
   }
-  return heightAnim;
+  return { anim: heightAnim, revealedReply: keyed.morphedTurnKeys.size > 0 };
 }
 
-function followAnimToBottom(
-  el: HTMLElement,
-  pinnedRef: RefObject<boolean>,
-  anim: Animation,
-): () => void {
-  let active = true;
-  let rafId = 0;
-  const step = (): void => {
-    if (!active || !pinnedRef.current) return;
-    el.scrollTop = el.scrollHeight;
-    rafId = window.requestAnimationFrame(step);
-  };
-  el.scrollTop = el.scrollHeight;
-  rafId = window.requestAnimationFrame(step);
-  const stop = (): void => {
-    if (!active) return;
-    active = false;
-    window.cancelAnimationFrame(rafId);
-    if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-  };
-  anim.addEventListener("finish", stop, { once: true });
-  anim.addEventListener("cancel", stop, { once: true });
-  return (): void => {
-    active = false;
-    window.cancelAnimationFrame(rafId);
-  };
+function updateThreadSnap(opts: {
+  readonly snap: ThreadSnap;
+  readonly threadKey: string;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly pendingCount: number;
+  readonly container: HTMLElement;
+  readonly workingEl: HTMLElement | null;
+}): void {
+  const { snap, threadKey, messages, pendingCount, container, workingEl } =
+    opts;
+  snap.threadKey = threadKey;
+  snap.msgIds = new Set(messages.map((m) => stableItemKey(m.id)));
+  snap.pendingCount = pendingCount;
+  snap.workingHeight = workingEl
+    ? workingEl.getBoundingClientRect().height
+    : null;
+  snap.turns = readTurnSnaps(container);
 }
 
-function applyThreadScroll(opts: {
-  el: HTMLElement;
-  pinnedRef: RefObject<boolean>;
-  reviewerSent: boolean;
-  agentReplied: boolean;
-  contentGrew: boolean;
-  smooth: boolean;
-  heightAnim: Animation | null;
-  setHasNewBelow: (v: boolean) => void;
+function commitThreadMotionStep(opts: {
+  readonly el: HTMLElement;
+  readonly snap: ThreadSnap;
+  readonly threadKey: string;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly pendingCount: number;
+  readonly scrollToBottom: boolean;
+  readonly scroll: ReturnType<typeof useThreadScroll>;
 }): (() => void) | undefined {
-  const { el, pinnedRef, reviewerSent, agentReplied, contentGrew } = opts;
-  if ((reviewerSent || pinnedRef.current) && contentGrew) {
-    pinnedRef.current = true;
-    if (opts.heightAnim) {
-      return followAnimToBottom(el, pinnedRef, opts.heightAnim);
-    }
-    scrollToBottomNow(el, opts.smooth);
-    return undefined;
-  }
-  if (agentReplied && !pinnedRef.current && !isNearBottom(el)) {
-    opts.setHasNewBelow(true);
-  }
-  return undefined;
-}
-
-function runThreadUpdate(opts: {
-  el: HTMLElement;
-  snap: ThreadSnap;
-  pinnedRef: RefObject<boolean>;
-  threadKey: string;
-  messages: readonly ThreadMotionEntry[];
-  pendingCount: number;
-  statusText?: string;
-  scrollToBottomOnOpen: boolean;
-  setHasNewBelow: (v: boolean) => void;
-}): (() => void) | undefined {
-  const { el, snap, pinnedRef, threadKey, messages, pendingCount } = opts;
+  const { el, snap, threadKey, messages, pendingCount, scroll } = opts;
   const workingEl = el.querySelector<HTMLElement>("[data-working-row]");
-  const updateSnap = (): void => {
-    snap.threadKey = threadKey;
-    snap.msgIds = new Set(messages.map((m) => stableItemKey(m.id)));
-    snap.pendingCount = pendingCount;
-    snap.workingHeight = workingEl
-      ? workingEl.getBoundingClientRect().height
-      : null;
+  const snapInput = {
+    snap,
+    threadKey,
+    messages,
+    pendingCount,
+    container: el,
+    workingEl,
   };
   if (snap.threadKey !== threadKey) {
-    updateSnap();
-    pinnedRef.current = opts.scrollToBottomOnOpen;
-    const apply = (): void => {
-      el.scrollTop = opts.scrollToBottomOnOpen ? el.scrollHeight : 0;
-    };
-    apply();
-    const rafId = window.requestAnimationFrame(() => {
-      apply();
-      opts.setHasNewBelow(false);
-    });
-    return (): void => window.cancelAnimationFrame(rafId);
+    updateThreadSnap(snapInput);
+    scroll.resetForThread(opts.scrollToBottom);
+    return undefined;
   }
   const added = messages.filter((m) => !snap.msgIds.has(stableItemKey(m.id)));
   const pendingGrew = pendingCount > snap.pendingCount;
   const workingAppeared = Boolean(workingEl) && snap.workingHeight === null;
-  const heightAnim = animateThreadDelta({
+  const delta = animateThreadDelta({
     container: el,
     added,
     workingEl,
     prevWorkingH: snap.workingHeight,
+    prevTurns: snap.turns,
   });
-  updateSnap();
-  return applyThreadScroll({
-    el,
-    pinnedRef,
-    reviewerSent: pendingGrew || added.some((m) => m.author === "reviewer"),
-    agentReplied: added.some((m) => m.author === "agent"),
-    contentGrew: added.length > 0 || pendingGrew || workingAppeared,
-    smooth: added.length > 0 || workingAppeared,
-    heightAnim,
-    setHasNewBelow: opts.setHasNewBelow,
-  });
-}
-
-function observeThreadBox(
-  el: HTMLElement,
-  pinnedRef: RefObject<boolean>,
-  setHasNewBelow: (v: boolean) => void,
-): () => void {
-  let prevH = el.clientHeight;
-  let prevScrollH = el.scrollHeight;
-  let prevScrollTop = el.scrollTop;
-  const onScroll = (): void => {
-    const near = isNearBottom(el);
-    const grew = el.scrollHeight > prevScrollH;
-    const scrolledUp = el.scrollTop < prevScrollTop - 1;
-    if (near) {
-      pinnedRef.current = true;
-      setHasNewBelow(false);
-    } else if (scrolledUp || !grew) {
-      pinnedRef.current = false;
-    }
-    prevScrollTop = el.scrollTop;
-  };
-  const anchorOnGrow = (): void => {
-    const nextScrollH = el.scrollHeight;
-    if (nextScrollH > prevScrollH && pinnedRef.current) {
-      el.scrollTop = nextScrollH;
-      prevScrollTop = el.scrollTop;
-    }
-    prevScrollH = nextScrollH;
-  };
-  const onMediaLoad = (ev: Event): void => {
-    const tag = ev.target instanceof Element ? ev.target.tagName : "";
-    if (tag === "IMG" || tag === "IFRAME") anchorOnGrow();
-  };
-  el.addEventListener("scroll", onScroll, { passive: true });
-  el.addEventListener("load", onMediaLoad, true);
-  const observedChildren = new Set<Element>();
-  const ro =
-    typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(() => {
-          const nextH = el.clientHeight;
-          const nextScrollH = el.scrollHeight;
-          if (pinnedRef.current) {
-            if (nextScrollH > prevScrollH) el.scrollTop = nextScrollH;
-            else if (nextH < prevH) el.scrollTop += prevH - nextH;
-            prevScrollTop = el.scrollTop;
-          }
-          prevH = nextH;
-          prevScrollH = nextScrollH;
-        });
-  const syncObservedChildren = (): void => {
-    if (!ro) return;
-    const current = new Set<Element>(Array.from(el.children));
-    for (const child of observedChildren) {
-      if (!current.has(child)) {
-        ro.unobserve(child);
-        observedChildren.delete(child);
-      }
-    }
-    for (const child of current) {
-      if (!observedChildren.has(child)) {
-        ro.observe(child);
-        observedChildren.add(child);
-      }
-    }
-  };
-  ro?.observe(el);
-  syncObservedChildren();
-  const mo =
-    typeof MutationObserver === "undefined" || !ro
-      ? null
-      : new MutationObserver(syncObservedChildren);
-  mo?.observe(el, { childList: true });
-  return (): void => {
-    el.removeEventListener("scroll", onScroll);
-    el.removeEventListener("load", onMediaLoad, true);
-    ro?.disconnect();
-    mo?.disconnect();
-  };
+  updateThreadSnap(snapInput);
+  const fromReviewer =
+    pendingGrew || added.some((m) => m.author === "reviewer");
+  const arrived =
+    added.length > 0 || pendingGrew || workingAppeared || delta.revealedReply;
+  if (arrived) scroll.notifyArrival({ fromReviewer });
+  const { anim } = delta;
+  if (!anim) return undefined;
+  const onDone = (): void => scroll.syncIfFollowing();
+  anim.addEventListener("finish", onDone, { once: true });
+  return (): void => anim.removeEventListener("finish", onDone);
 }
 
 export function useThreadLiveMotion(
@@ -464,14 +376,15 @@ export function useThreadLiveMotion(
 ): ThreadMotionResult {
   const {
     scrollRef,
+    trackRef,
     threadKey,
     messages,
     pendingCount,
     statusText,
+    readyVersion = 0,
     visible = true,
     scrollToBottomOnOpen = true,
   } = opts;
-  const pinnedRef = useRef(scrollToBottomOnOpen);
   const openScrollRef = useRef<{ key: string; scrollToBottom: boolean }>({
     key: threadKey,
     scrollToBottom: scrollToBottomOnOpen,
@@ -482,8 +395,15 @@ export function useThreadLiveMotion(
     msgIds: new Set(),
     pendingCount,
     workingHeight: null,
+    turns: new Map(),
   });
-  const [hasNewBelow, setHasNewBelow] = useState(false);
+
+  const scroll = useThreadScroll({
+    scrollRef,
+    trackRef,
+    threadKey,
+    initialFollow: scrollToBottomOnOpen,
+  });
 
   const msgCount = messages.length;
   const lastMsgId = messages.at(-1)?.id ?? "";
@@ -499,34 +419,20 @@ export function useThreadLiveMotion(
     }
   }, [messages, threadKey, scrollToBottomOnOpen]);
 
-  useEffect(() => {
-    const el = scrollRef.current;
-    return el ? observeThreadBox(el, pinnedRef, setHasNewBelow) : undefined;
-  }, [scrollRef]);
-
-  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}`;
+  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}:${readyVersion}`;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey || !visible || !contentVersion) return undefined;
-    return runThreadUpdate({
+    return commitThreadMotionStep({
       el,
       snap: snapRef.current,
-      pinnedRef,
       threadKey,
       messages: messagesRef.current,
       pendingCount,
-      scrollToBottomOnOpen: openScrollRef.current.scrollToBottom,
-      setHasNewBelow,
+      scrollToBottom: openScrollRef.current.scrollToBottom,
+      scroll,
     });
-  }, [scrollRef, threadKey, contentVersion, pendingCount, visible]);
+  }, [scrollRef, threadKey, contentVersion, pendingCount, visible, scroll]);
 
-  const jumpToLatest = useCallback((): void => {
-    const el = scrollRef.current;
-    if (!el) return;
-    pinnedRef.current = true;
-    setHasNewBelow(false);
-    scrollToBottomNow(el, true);
-  }, [scrollRef]);
-
-  return { hasNewBelow, jumpToLatest };
+  return { hasNewBelow: scroll.hasNewBelow, jumpToLatest: scroll.jumpToLatest };
 }

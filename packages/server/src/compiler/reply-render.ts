@@ -347,17 +347,34 @@ function buildResizeAndThemeScript(
   (function () {
     const frameId = ${safeFrameId};
     const root = document.getElementById("__pair_reply_root__") || document.body;
-    let lastHeight = 0;${wrapHelper}
+    const READER_WINDOW_MS = 600;
+    let lastHeight = 0;
+    let lastInteractionAt = 0;${wrapHelper}
 
-    function reportHeight(force) {
+    function markInteraction() {
+      lastInteractionAt = Date.now();
+    }
+
+    function reportHeight(force, cause) {
       if (!root) return;
       const rectH = root.getBoundingClientRect().height;
       const scrollH = root.scrollHeight;
       const h = Math.ceil(Math.max(rectH, scrollH));
-      if (h > 0 && (force || Math.abs(h - lastHeight) >= 1)) {
+      if (h > 0 && (force === true || Math.abs(h - lastHeight) >= 1)) {
         lastHeight = h;
-        window.parent.postMessage({ type: "pair-reply-height", frameId, height: h }, "*");
+        const msg = { type: "pair-reply-height", frameId, height: h };
+        if (
+          cause === "reader" ||
+          (lastInteractionAt > 0 && Date.now() - lastInteractionAt < READER_WINDOW_MS)
+        ) {
+          msg.cause = "reader";
+        }
+        window.parent.postMessage(msg, "*");
       }
+    }
+
+    function measureChange() {
+      reportHeight(false);
     }
 
     function applyTheme(theme, themeCss) {
@@ -387,16 +404,38 @@ function buildResizeAndThemeScript(
     });
 
     if (typeof ResizeObserver === "function" && root) {
-      new ResizeObserver(reportHeight).observe(root);
+      new ResizeObserver(measureChange).observe(root);
     }
     if (typeof MutationObserver === "function" && root) {
-      new MutationObserver(reportHeight).observe(root, {
+      new MutationObserver(measureChange).observe(root, {
         childList: true,
         subtree: true,
         attributes: true,
       });
     }
-    document.addEventListener("toggle", reportHeight, true);
+    for (const evtName of ["pointerdown", "click", "input", "change"]) {
+      document.addEventListener(evtName, markInteraction, true);
+    }
+    document.addEventListener(
+      "keydown",
+      function (ev) {
+        if (ev.key !== "Escape") markInteraction();
+      },
+      true,
+    );
+    window.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !ev.defaultPrevented) {
+        window.parent.postMessage({ type: "pair-reply-escape", frameId }, "*");
+      }
+    });
+    document.addEventListener(
+      "toggle",
+      function () {
+        markInteraction();
+        reportHeight(false, "reader");
+      },
+      true,
+    );
     document.addEventListener("click", function (ev) {
       if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
       const img = ev.target && ev.target.tagName === "IMG" ? ev.target : null;
@@ -411,10 +450,10 @@ function buildResizeAndThemeScript(
       const caption = (capEl && capEl.textContent ? capEl.textContent.trim() : "") || (img.getAttribute("title") || "").trim() || undefined;
       window.parent.postMessage({ type: "pair-reply-zoom", frameId, src, alt: (img.alt || "").trim() || undefined, caption }, "*");
     });
-    window.addEventListener("load", reportHeight);
-    requestAnimationFrame(reportHeight);
-    setTimeout(reportHeight, 60);
-    setTimeout(reportHeight, 250);
+    window.addEventListener("load", measureChange);
+    requestAnimationFrame(measureChange);
+    setTimeout(measureChange, 60);
+    setTimeout(measureChange, 250);
   })();
   </script>`;
 }

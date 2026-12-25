@@ -10,9 +10,9 @@ import type {
   StatusPillTone,
   StatusShelfItem,
 } from "./statusTypes.ts";
-import { useTrackedShelfSlots } from "../hooks/useConsoleLifecycle.ts";
+import { useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
-import type { ReplyShelfData } from "./consoleMachine.ts";
+import { shelfItemKey, type ReplyShelfData } from "./consoleMachine.ts";
 
 const SHELF_FOLD_MS = 190;
 const CHIP_CLASS = "tec-chip ov-center ov-fixed ov-nowrap ov-fg ov-gap-5";
@@ -65,11 +65,10 @@ export interface ConsoleItemActions {
 export function StatusPips(props: {
   readonly busy?: boolean;
   readonly tone: StatusPillTone;
-}): ReactElement | null {
-  if (props.busy) return null;
+}): ReactElement {
   return (
     <span
-      className="tec-dot ov-fixed"
+      className={props.busy ? "tec-dot ov-fixed is-busy" : "tec-dot ov-fixed"}
       data-tone={props.tone}
       aria-hidden="true"
     />
@@ -95,6 +94,7 @@ export function DrainRail(props: {
 
 export function FoldShelf<T>(props: {
   readonly value: T | null;
+  readonly className?: string;
   readonly animateOnMount?: boolean;
   readonly onExited?: () => void;
   readonly render: (value: T) => ReactElement;
@@ -104,9 +104,12 @@ export function FoldShelf<T>(props: {
     onExited: props.onExited,
   });
   if (!mounted || value === null) return null;
+  const shelfClass = props.className
+    ? `tec-fold-shelf ${props.className}`
+    : "tec-fold-shelf";
   return (
     <div
-      className="tec-fold-shelf"
+      className={shelfClass}
       data-open={open ? "true" : "false"}
       aria-hidden={!open || undefined}
       inert={!open || undefined}
@@ -394,7 +397,10 @@ export function ConsoleShelves(props: {
   readonly onDismissReply: (key: string) => void;
   readonly actions: ConsoleItemActions;
 }): ReactElement {
-  const { slots, activeByKey, prune } = useTrackedShelfSlots(props.shelves);
+  const { slots, activeByKey, prune } = useTrackedSlots(
+    props.shelves,
+    shelfItemKey,
+  );
   return (
     <>
       <FoldShelf

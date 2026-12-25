@@ -11,10 +11,7 @@ import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   popoverMeta,
   isTargetAnchorHidden,
-  readTopConsoleClearance,
   resolveTargetLineRects,
-  resolveLockedPopoverLayout,
-  type LockedDesktopLayout,
 } from "../popoverLayout.ts";
 import {
   IDLE_SURFACE,
@@ -34,9 +31,10 @@ import {
   OUTCOME_DOT_CLASS,
   OUTCOME_LABEL,
 } from "../store/anchorReveal.ts";
-import { type MouseEvent, type ReactElement, useRef, useState } from "react";
+import { type MouseEvent, type ReactElement, useState } from "react";
 import {
   Check,
+  ChevronRight,
   EyeOff,
   MessageSquare,
   RotateCcw,
@@ -61,24 +59,33 @@ import { Composer } from "./Composer.tsx";
 import { Fold, IconButton, InlineError } from "./OverlayControls.tsx";
 import { SurfaceHeader, OverlaySurface } from "./OverlaySurface.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
-import { edgeOfSlot, type DockSlot } from "../dock/dockGeometry.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import {
+  isReplyMessageReady,
+  useReplyFrameReadinessVersion,
+} from "../hooks/useLivePagePreview.ts";
 import {
   captureExternalFocus,
   usePopoverLifecycle,
   useLayoutTick,
 } from "../hooks/usePinLifecycle.ts";
+import { usePopoverPlacement } from "../hooks/usePopoverMorph.ts";
 import { toDataFlag } from "../store/presentation.ts";
 import { useSurfaceMode } from "../viewport.ts";
 
 type PopoverModel = ReturnType<typeof usePopoverModel>;
 
+function messageNeedsWideWidth(
+  threadId: string,
+  msg: Thread["messages"][number],
+): boolean {
+  const hasRichFrame = Boolean(msg.tsx?.trim() || msg.html?.trim());
+  if (hasRichFrame && !isReplyMessageReady(threadId, msg)) return false;
+  return Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown);
+}
+
 const threadNeedsWideWidth = (thread: Thread | null): boolean =>
   Boolean(
-    thread?.messages.some(
-      (msg) =>
-        Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown),
-    ),
+    thread?.messages.some((msg) => messageNeedsWideWidth(thread.id, msg)),
   );
 
 function needsOfflineAskNotice(
@@ -94,6 +101,7 @@ function needsOfflineAskNotice(
 }
 
 function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
+  useReplyFrameReadinessVersion();
   const ctx = useOverlayContext();
   const { actions, commands, config, runtime, state, store } = ctx;
   const { readOnlyNotes } = ctx.route;
@@ -254,17 +262,38 @@ function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
   );
 }
 
+function OriginalNoteFold(props: { readonly text: string }): ReactElement {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="orig-note-fold ov-fg-2" data-open={open ? "true" : "false"}>
+      <button
+        type="button"
+        className="orig-note-toggle ov-inline ov-gap-4"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <ChevronRight size={12} className="orig-note-chev" aria-hidden="true" />
+        <span>Original note</span>
+      </button>
+      <Fold
+        className="orig-note-body-fold"
+        innerClassName="orig-note-body-inner"
+        open={open}
+      >
+        <div className="orig-note-content ov-fg">
+          {renderBlockMarkdown(props.text)}
+        </div>
+      </Fold>
+    </div>
+  );
+}
+
 function SubmittedNoteView(props: {
   readonly p: PopoverModel;
   readonly note: Note;
 }): ReactElement {
   const { p, note } = props;
   const outcome = findNoteOutcome(note.id, p.submissions);
-  const original = (
-    <div className="orig-note-content ov-fg">
-      {renderBlockMarkdown(note.text)}
-    </div>
-  );
   let footerLabel = "Sent in review";
   if (outcome) footerLabel = "Addressed in latest update";
   else if (p.readOnlyNotes) footerLabel = "Read-only snapshot";
@@ -287,13 +316,12 @@ function SubmittedNoteView(props: {
               {renderInlineMarkdown(outcome.text)}
             </div>
           </div>
-          <details className="orig-note-fold ov-fg-2">
-            <summary>Original note</summary>
-            {original}
-          </details>
+          <OriginalNoteFold text={note.text} />
         </>
       ) : (
-        original
+        <div className="orig-note-content ov-fg">
+          {renderBlockMarkdown(note.text)}
+        </div>
       )}
       <AttachmentStrip
         attachments={note.attachments}
@@ -501,32 +529,25 @@ function PopoverBody(props: {
           <span>No agent connected · Your question will be saved locally</span>
         </output>
       </Fold>
-      {p.errorMessage && (
-        <InlineError
-          message={p.errorMessage}
-          actionLabel="Retry"
-          actionDisabled={p.submitting}
-          onAction={p.submit}
-        />
-      )}
+      <Fold
+        className="pop-notice-fold"
+        innerClassName="pop-notice-fold-inner"
+        open={Boolean(p.errorMessage)}
+      >
+        {p.errorMessage && (
+          <InlineError
+            message={p.errorMessage}
+            actionLabel="Retry"
+            actionDisabled={p.submitting}
+            onAction={p.submit}
+          />
+        )}
+      </Fold>
       {!thread?.resolved && !submittedNote && (
         <PopoverComposer p={p} fill={props.fillComposer} />
       )}
     </div>
   );
-}
-
-function resolveSheetClear(
-  dockSlot: DockSlot,
-  dockFolded: boolean,
-): { topClear: number; bottomClear: number } {
-  const side = edgeOfSlot(dockSlot);
-  const statusTop = Math.max(0, readTopConsoleClearance() - 12);
-  if (side === "top") {
-    return { topClear: Math.max(58, statusTop), bottomClear: 0 };
-  }
-  if (side !== "bottom") return { topClear: statusTop, bottomClear: 0 };
-  return { topClear: statusTop, bottomClear: dockFolded ? 56 : 64 };
 }
 
 function NewTargetBoxes({ p }: { p: PopoverModel }): ReactElement | null {
@@ -560,44 +581,33 @@ interface PopoverProps {
   readonly idKey: string;
 }
 
-/** Drag, resize, and a desktop position that stays put until it must move. */
-function usePopoverPlacement(props: PopoverProps, p: PopoverModel) {
-  const { target, idKey } = props;
-  const { dockSlot, dockFolded, dockSafe } = useOverlayContext();
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const { topClear, bottomClear } = resolveSheetClear(dockSlot, dockFolded);
-  const interaction = useSurfaceInteraction({
-    key: p.thread ? "thread" : "popover",
-    surfaceRef: dialogRef,
-    resetKey: idKey,
-  });
-  const layoutInput = {
-    target,
-    idKey,
-    wide: p.wide,
-    dockSlot,
-    dockFolded,
-    dockSafe,
-    currentRoute: p.currentRoute,
-    artifactId: p.artifactId,
-    size: interaction.size,
-  };
-  const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
-    () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
-  );
-  const { style, nextLocked } = resolveLockedPopoverLayout(
-    layoutInput,
-    lockedLayout,
-  );
-  if (nextLocked !== lockedLayout) setLockedLayout(nextLocked);
-  return { dialogRef, interaction, style, topClear, bottomClear };
-}
-
 const SHEET_FOCUS = {
   autoFocus: false,
   focusContainer: false,
   lockScroll: true,
 } as const;
+
+function usePopoverSurfacePlacement(props: PopoverProps, p: PopoverModel) {
+  const { dockSlot, dockFolded, dockSafe } = useOverlayContext();
+  return usePopoverPlacement({
+    target: props.target,
+    idKey: props.idKey,
+    hasThread: p.thread !== null,
+    resolved: Boolean(p.thread?.resolved),
+    wide: p.wide,
+    hasRunError: Boolean(p.runError),
+    hasErrorBanner: Boolean(p.errorMessage),
+    hasOfflineNotice: p.offlineAskNotice,
+    draftKey: `${p.draft.text.length}:${p.draft.attachments.length}`,
+    messageCount: p.thread?.messages.length ?? 0,
+    hasStatus: Boolean(p.statusText),
+    dockSlot,
+    dockFolded,
+    dockSafe,
+    currentRoute: p.currentRoute,
+    artifactId: p.artifactId,
+  });
+}
 
 export function Popover(props: PopoverProps): ReactElement {
   useLayoutTick();
@@ -605,7 +615,7 @@ export function Popover(props: PopoverProps): ReactElement {
   const p = usePopoverModel(props.surface, target);
   const { mode, anchor } = p.meta;
   const { dialogRef, interaction, style, topClear, bottomClear } =
-    usePopoverPlacement(props, p);
+    usePopoverSurfacePlacement(props, p);
   const [prevExternalFocus] = useState(captureExternalFocus);
   const surfaceMode = useSurfaceMode();
   const anchorHidden = isTargetAnchorHidden(
@@ -619,6 +629,7 @@ export function Popover(props: PopoverProps): ReactElement {
     prevExternalFocus,
     anchorHidden,
     anchor,
+    onEscape: p.close,
   });
 
   const isDocAnchored = style.position === "absolute";

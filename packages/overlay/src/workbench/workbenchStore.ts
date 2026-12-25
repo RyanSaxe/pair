@@ -1,9 +1,18 @@
-import { type KeyboardEvent, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
-import { isCoarsePointer, readVisualViewport } from "../viewport.ts";
+import type {
+  SheetInitialTab,
+  SheetPendingReplyDraft,
+} from "../store/overlayStore.ts";
+import type {
+  HubArchiveToast,
+  HubSection,
+  HubStatusFilter,
+} from "./hubModel.ts";
 import {
-  matchStepDeltaForKey,
   isWaitingOnYouItem,
+  listItemUpdates,
   type WorkbenchItem,
   type WorkbenchView,
   hasNamespaceToken,
@@ -13,91 +22,22 @@ import {
   type PageVersionEntry,
   type PendingWorkbenchReply,
 } from "./workbenchModel.ts";
-import type { WorkbenchContextValue } from "./useCommandSheet.ts";
-import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import type {
-  SheetInitialTab,
-  SheetPendingReplyDraft,
-} from "../store/overlayStore.ts";
-import type { HubArchiveToast, HubStatusFilter } from "./hubModel.ts";
+import { isPhoneViewport, stepThrough } from "./workbenchKeys.ts";
 
-type Delta = -1 | 1;
-type KeyDeltas = Readonly<Record<string, Delta>>;
-
-const WORKBENCH_TABS = ["inbox", "waiting", "hubs", "search"] as const;
-const CTRL_MOVE_KEYS: KeyDeltas = { j: 1, k: -1 };
-const ARROW_MOVE_KEYS: KeyDeltas = { ArrowDown: 1, ArrowUp: -1 };
-const ALT_TAB_KEYS: KeyDeltas = { ArrowLeft: -1, ArrowRight: 1 };
-const BRACKET_TAB_KEYS: KeyDeltas = { "[": -1, "]": 1 };
-
-export const isPhoneViewport = (): boolean => readVisualViewport().narrow;
-
-type KeyModifiers = Pick<
-  globalThis.KeyboardEvent,
-  "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"
->;
-
-/** Marks a key as handled so neither the dialog nor the page sees it again. */
-export function consumeKey(ev: KeyboardEvent, opts?: { native: true }): true {
-  ev.preventDefault();
-  ev.stopPropagation();
-  if (opts?.native) ev.nativeEvent.stopImmediatePropagation();
-  return true;
-}
-
-export function listMoveDeltaForKey(ev: KeyModifiers): Delta | 0 {
-  if (ev.metaKey || ev.altKey || ev.shiftKey) return 0;
-  if (ev.ctrlKey) return CTRL_MOVE_KEYS[ev.key.toLowerCase()] ?? 0;
-  return ARROW_MOVE_KEYS[ev.key] ?? 0;
-}
-
-const isPlainCtrlKey = (ev: KeyModifiers, key: string): boolean =>
-  ev.ctrlKey &&
-  !ev.metaKey &&
-  !ev.altKey &&
-  !ev.shiftKey &&
-  ev.key.toLowerCase() === key;
-
-export const isEnterPaneKey = (ev: KeyModifiers): boolean =>
-  isPlainCtrlKey(ev, "l");
-
-export const isShiftTab = (ev: KeyModifiers): boolean =>
-  ev.key === "Tab" && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
-
-export const isPaneReturnSearchKey = (ev: KeyModifiers): boolean =>
-  isPlainCtrlKey(ev, "h") || isShiftTab(ev);
-
-export function resolveTabSwitchForKey(
-  ev: KeyModifiers,
-  current: WorkbenchView,
-  allowBracket: boolean,
-): WorkbenchView | null {
-  if (ev.metaKey || ev.shiftKey) return null;
-  if (ev.ctrlKey) {
-    return (!ev.altKey && WORKBENCH_TABS[Number(ev.key) - 1]) || null;
-  }
-  const bracketDelta = allowBracket ? BRACKET_TAB_KEYS[ev.key] : undefined;
-  const delta = ev.altKey ? ALT_TAB_KEYS[ev.key] : bracketDelta;
-  return delta ? stepThrough(WORKBENCH_TABS, current, delta) : null;
-}
-
-/** Steps with wraparound; an unknown current entry starts from the first one. */
-export function stepThrough<T>(
-  list: readonly T[],
-  current: T | null,
-  delta: number,
-): T | null {
-  const idx = current === null ? -1 : list.indexOf(current);
-  const next = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
-  return list[next] ?? null;
-}
+export {
+  consumeKey,
+  handleWorkbenchDialogKeyDown,
+  isEnterPaneKey,
+  isPaneReturnSearchKey,
+  isPhoneViewport,
+  isShiftTab,
+  keepSearchFocus,
+  listMoveDeltaForKey,
+  resolveTabSwitchForKey,
+  stepThrough,
+} from "./workbenchKeys.ts";
 
 // ── Focus ──
-
-/** Rows and buttons take clicks without taking focus from the search input. */
-export function keepSearchFocus(ev: { preventDefault: () => void }): void {
-  if (!isCoarsePointer()) ev.preventDefault();
-}
 
 function activeElementNear(el: Element | null): Element | null {
   const root = el?.getRootNode();
@@ -155,6 +95,23 @@ export function pickNextUnreadWorkbenchItem(
   return stepThrough(waiting, current, 1);
 }
 
+/** Selects the next remaining row, or the previous one when removing the tail. */
+export function pickNeighbourKey(
+  orderedKeys: readonly string[],
+  leavingKeys: ReadonlySet<string>,
+  currentKey: string | null,
+): string | null {
+  if (!currentKey || !leavingKeys.has(currentKey)) return currentKey;
+  const idx = orderedKeys.indexOf(currentKey);
+  const keep = (key: string): boolean => !leavingKeys.has(key);
+  if (idx < 0) return orderedKeys.find(keep) ?? null;
+  return (
+    orderedKeys.slice(idx + 1).find(keep) ??
+    orderedKeys.slice(0, idx).findLast(keep) ??
+    null
+  );
+}
+
 function findInitialItem(
   items: readonly WorkbenchItem[],
   opts: {
@@ -167,8 +124,7 @@ function findInitialItem(
   return items.find((item) =>
     initialThreadId
       ? item.kind === "thread" && item.threadId === initialThreadId
-      : item.kind === "notification" &&
-        item.notification.id === initialNotificationId,
+      : listItemUpdates(item).some((u) => u.id === initialNotificationId),
   );
 }
 
@@ -207,146 +163,22 @@ export function includeInitialThread(options: {
     : [initial, ...visibleItems];
 }
 
-// ── Dialog shortcuts ──
+// ── Store ──
 
-type DialogKeyEvent = KeyboardEvent<HTMLDialogElement>;
-type DialogKeyRule = (
-  ev: DialogKeyEvent,
-  ctx: WorkbenchContextValue,
-) => boolean;
-
-const isWithin = (ev: DialogKeyEvent, selector: string): boolean =>
-  ev.target instanceof Element && ev.target.closest(selector) !== null;
-
-const isTextArea = (ev: DialogKeyEvent): boolean =>
-  ev.target instanceof HTMLTextAreaElement;
-
-const isEditable = (ev: DialogKeyEvent): boolean =>
-  ev.target instanceof HTMLElement &&
-  (ev.target.isContentEditable ||
-    ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName));
-
-const hasCommandModifier = (ev: DialogKeyEvent): boolean =>
-  ev.metaKey || ev.ctrlKey || ev.altKey;
-
-const undoArchive: DialogKeyRule = (ev, { model, handlers }) => {
-  const isUndo =
-    (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key.toLowerCase() === "z";
-  const canUndo = model.isHubsView && model.state.hubArchiveToast !== null;
-  if (!isUndo || !canUndo || isEditable(ev)) return false;
-  ev.preventDefault();
-  handlers.undoArchive();
-  return true;
-};
-
-const switchTab: DialogKeyRule = (ev, { model, handlers }) => {
-  if (isTextArea(ev)) return false;
-  const { view, query } = model.state;
-  const next = resolveTabSwitchForKey(ev, view, !isEditable(ev) || !query);
-  if (!next) return false;
-  handlers.changeView(next);
-  return consumeKey(ev);
-};
-
-const stepMatch: DialogKeyRule = (ev, { onStepMatch }) => {
-  const delta = matchStepDeltaForKey(ev);
-  if (delta === 0 || !onStepMatch) return false;
-  onStepMatch(delta);
-  return consumeKey(ev);
-};
-
-const crossPane: DialogKeyRule = (ev, { handlers }) => {
-  if (isWithin(ev, ".cw-pane")) {
-    if (!isPaneReturnSearchKey(ev)) return false;
-    handlers.focusSearch();
-    return consumeKey(ev, { native: true });
-  }
-  const rightFromList = ev.key === "ArrowRight" && isWithin(ev, ".cw-list");
-  if (!isEnterPaneKey(ev) && !rightFromList) return false;
-  handlers.enterPane();
-  return consumeKey(ev);
-};
-
-const cycleUnread: DialogKeyRule = (ev, { handlers }) => {
-  if (ev.key.toLowerCase() !== "u") return false;
-  if (hasCommandModifier(ev) || isEditable(ev)) return false;
-  handlers.cycleUnread(ev.shiftKey ? "target" : "global");
-  return consumeKey(ev);
-};
-
-const pickByNumber: DialogKeyRule = (ev, { model, handlers }) => {
-  const { selected, active, isHubsView } = model;
-  if (hasCommandModifier(ev) || isEditable(ev) || isPhoneViewport()) {
-    return false;
-  }
-  if (isHubsView || selected?.kind !== "thread" || selected.resolved) {
-    return false;
-  }
-  const option = selected.options[Number(ev.key) - 1];
-  if (!option || active.draft.trim()) return false;
-  ev.preventDefault();
-  handlers.pickOption(option);
-  return true;
-};
-
-const moveList: DialogKeyRule = (ev, { handlers }) => {
-  const delta = listMoveDeltaForKey(ev);
-  if (delta === 0 || (isTextArea(ev) && !ev.ctrlKey)) return false;
-  handlers.moveActiveList(delta);
-  return consumeKey(ev);
-};
-
-const openSelected: DialogKeyRule = (ev, { model, handlers }) => {
-  if (!model.selected && !model.isHubsView) return false;
-  handlers.activateActive();
-  return consumeKey(ev);
-};
-
-const openByCommand: DialogKeyRule = (ev, ctx) =>
-  ev.key === "Enter" &&
-  (ev.metaKey || ev.ctrlKey) &&
-  !isTextArea(ev) &&
-  openSelected(ev, ctx);
-
-const openFromList: DialogKeyRule = (ev, ctx) =>
-  ev.key === "Enter" &&
-  !ev.shiftKey &&
-  !hasCommandModifier(ev) &&
-  (ev.target === ev.currentTarget || isWithin(ev, ".cw-list")) &&
-  openSelected(ev, ctx);
-
-/** An open filter menu owns the arrow keys and Enter. */
-const deferToFilterMenu: DialogKeyRule = (_ev, { model }) =>
-  model.state.openFilterMenu !== null;
-
-const DIALOG_KEY_RULES: readonly DialogKeyRule[] = [
-  undoArchive,
-  openByCommand,
-  switchTab,
-  stepMatch,
-  crossPane,
-  cycleUnread,
-  pickByNumber,
-  deferToFilterMenu,
-  moveList,
-  openFromList,
-];
-
-export function handleWorkbenchDialogKeyDown(
-  ev: DialogKeyEvent,
-  ctx: WorkbenchContextValue,
-): void {
-  if (ev.nativeEvent.isComposing) return;
-  DIALOG_KEY_RULES.some((rule) => rule(ev, ctx));
-}
-
-interface WorkbenchOpenOptions {
+export interface WorkbenchOpenOptions {
   readonly openKey?: string;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
   readonly initialNotificationId?: string;
   readonly pendingReplyDraft?: SheetPendingReplyDraft;
 }
+
+export const sheetOpenKey = (opts: {
+  readonly initialTab?: SheetInitialTab;
+  readonly initialThreadId?: string;
+  readonly initialNotificationId?: string;
+}): string =>
+  `${opts.initialTab ?? "default"}:${opts.initialThreadId ?? ""}:${opts.initialNotificationId ?? ""}`;
 
 export interface WorkbenchState {
   readonly openKey: string | null;
@@ -358,6 +190,8 @@ export interface WorkbenchState {
   readonly selectedKinds: readonly string[];
   readonly openFilterMenu: OpenFilterMenu;
   readonly selectedKey: string | null;
+  /** Incremented only for explicit keyboard/unread moves that should scroll a row into view. */
+  readonly revealSeq: number;
   /** Rows read while open keep their unread rank so they stay under the cursor. */
   readonly stickyKeys: ReadonlySet<string>;
   readonly mobileView: "list" | "detail";
@@ -377,7 +211,9 @@ export interface WorkbenchState {
   readonly hubStatusFilter: HubStatusFilter;
   readonly hubSelectedKind: string | null;
   readonly selectedHubId: string | null;
+  readonly hubRevealSeq: number;
   readonly hubArchiveToast: HubArchiveToast | null;
+  readonly expandedHubSections: readonly HubSection[];
 }
 
 type WorkbenchAction = Readonly<
@@ -388,7 +224,24 @@ type WorkbenchAction = Readonly<
   | { type: "set_scope"; localOnly: boolean; namespace: string | null }
   | { type: "toggle_kind"; label: string | null }
   | { type: "clear_filters" }
-  | { type: "select_item"; key: string; mobileDetail?: boolean }
+  | {
+      type: "select_item";
+      key: string;
+      mobileDetail?: boolean;
+      reveal?: boolean;
+    }
+  | {
+      type: "select_after_removal";
+      nextKey: string | null;
+      returnToListOnPhone?: boolean;
+    }
+  | {
+      type: "select_hub";
+      hubId: string;
+      mobileDetail?: boolean;
+      reveal?: boolean;
+    }
+  | { type: "toggle_hub_section"; section: HubSection }
   | { type: "latch_selection"; key: string }
   | { type: "add_sticky_key"; key: string }
   | { type: "set_draft"; key: string; text: string }
@@ -438,6 +291,7 @@ export function createInitialWorkbenchState(
     selectedKinds: [],
     openFilterMenu: null,
     selectedKey: draft?.threadKey ?? null,
+    revealSeq: 0,
     drafts: draft ? { [draft.threadKey]: draft.text } : {},
     draftAttachments: draft ? { [draft.threadKey]: draft.attachments } : {},
     stickyKeys: new Set(),
@@ -454,7 +308,9 @@ export function createInitialWorkbenchState(
     hubStatusFilter: "all",
     hubSelectedKind: null,
     selectedHubId: null,
+    hubRevealSeq: 0,
     hubArchiveToast: null,
+    expandedHubSections: [],
   };
 }
 
@@ -531,11 +387,30 @@ const TRANSITIONS: {
     localOnly: false,
     selectedKinds: [],
   }),
-  select_item: (state, { key, mobileDetail }) => ({
+  select_item: (state, { key, mobileDetail, reveal }) => ({
     selectedKey: key,
     openFilterMenu: null,
     uploadError: null,
     mobileView: mobileDetail ? "detail" : state.mobileView,
+    ...(reveal ? { revealSeq: state.revealSeq + 1 } : {}),
+  }),
+  select_after_removal: (state, { nextKey, returnToListOnPhone }) => ({
+    selectedKey: nextKey,
+    openFilterMenu: null,
+    uploadError: null,
+    mobileView:
+      returnToListOnPhone && isPhoneViewport() ? "list" : state.mobileView,
+  }),
+  select_hub: (state, { hubId, mobileDetail, reveal }) => ({
+    selectedHubId: hubId,
+    openFilterMenu: null,
+    mobileView: mobileDetail ? "detail" : state.mobileView,
+    ...(reveal ? { hubRevealSeq: state.hubRevealSeq + 1 } : {}),
+  }),
+  toggle_hub_section: ({ expandedHubSections: open }, { section }) => ({
+    expandedHubSections: open.includes(section)
+      ? open.filter((key) => key !== section)
+      : [...open, section],
   }),
   latch_selection: (state, { key }) =>
     state.selectedKey === null ? { selectedKey: key } : null,
@@ -603,11 +478,14 @@ export function createWorkbenchStore(): WorkbenchStore {
   let state = createInitialWorkbenchState();
   let cycleHandler: ((scope: UnreadJumpScope) => void) | null = null;
   const listeners = new Set<() => void>();
+  const notify = (): void => {
+    for (const listener of listeners) listener();
+  };
   const dispatch = (action: WorkbenchAction): void => {
     const next = reduceWorkbenchState(state, action);
     if (next === state) return;
     state = next;
-    for (const listener of listeners) listener();
+    notify();
   };
   return {
     getState: () => state,
@@ -630,8 +508,10 @@ export function createWorkbenchStore(): WorkbenchStore {
           ...next.draftAttachments,
         },
       };
+      notify();
     },
     clearSession: (): void => {
+      if (state.openKey === null) return;
       state = { ...state, openKey: null };
     },
     triggerCycleUnread: (scope): void => cycleHandler?.(scope),

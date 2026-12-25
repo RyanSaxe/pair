@@ -101,15 +101,52 @@ export function animateHighlightWash(el: HTMLElement, durationMs = 800): void {
 
 const EXIT_PROPERTIES = new Set(["transform", "opacity"]);
 
+function setPhaseOpen(els: readonly HTMLElement[], open: boolean): void {
+  for (const el of els) {
+    if (open) el.dataset.phase = "open";
+    else delete el.dataset.phase;
+  }
+}
+
+function waitPresenceExit(lead: HTMLElement, onDone: () => void): () => void {
+  const onEnd = (ev: TransitionEvent): void => {
+    if (ev.target === lead && EXIT_PROPERTIES.has(ev.propertyName)) onDone();
+  };
+  lead.addEventListener("transitionend", onEnd);
+  const timer = window.setTimeout(onDone, 600);
+  return (): void => {
+    lead.removeEventListener("transitionend", onEnd);
+    window.clearTimeout(timer);
+  };
+}
+
+function openPresenceTargets(opts: {
+  readonly els: readonly HTMLElement[];
+  readonly lead: HTMLElement;
+  readonly wasOpened: boolean;
+  readonly skipInitial: boolean;
+  readonly openedRef: RefObject<HTMLElement | null>;
+}): (() => void) | undefined {
+  const open = (): void => {
+    opts.openedRef.current = opts.lead;
+    setPhaseOpen(opts.els, true);
+  };
+  if (!opts.wasOpened && !opts.skipInitial) return afterFirstPaint(open);
+  open();
+  return undefined;
+}
+
 export function usePresencePhase(options: {
   readonly targets: readonly RefObject<HTMLElement | null>[];
   readonly present: boolean;
   readonly closing: boolean;
+  readonly initialOpen?: boolean;
   readonly onBeforePhase?: () => void;
   readonly onExited: () => void;
 }): void {
   const optionsRef = useRef(options);
   const openedRef = useRef<HTMLElement | null>(null);
+  const initialConsumedRef = useRef(false);
   const { present, closing } = options;
 
   useLayoutEffect(() => {
@@ -127,36 +164,23 @@ export function usePresencePhase(options: {
     }
     cur.onBeforePhase?.();
     const wasOpened = openedRef.current === lead;
-    const setOpen = (open: boolean): void => {
-      for (const el of els) {
-        if (open) el.dataset.phase = "open";
-        else delete el.dataset.phase;
-      }
-    };
+    const skipInitial = cur.initialOpen === true && !initialConsumedRef.current;
+    initialConsumedRef.current = true;
     if (!closing) {
-      const open = (): void => {
-        openedRef.current = lead;
-        setOpen(true);
-      };
-      if (!wasOpened) return afterFirstPaint(open);
-      open();
-      return undefined;
+      return openPresenceTargets({
+        els,
+        lead,
+        wasOpened,
+        skipInitial,
+        openedRef,
+      });
     }
-    setOpen(false);
+    setPhaseOpen(els, false);
     if (!wasOpened || prefersReducedMotion()) {
       cur.onExited();
       return undefined;
     }
-    const done = (): void => optionsRef.current.onExited();
-    const onEnd = (ev: TransitionEvent): void => {
-      if (ev.target === lead && EXIT_PROPERTIES.has(ev.propertyName)) done();
-    };
-    lead.addEventListener("transitionend", onEnd);
-    const timer = window.setTimeout(done, 600);
-    return (): void => {
-      lead.removeEventListener("transitionend", onEnd);
-      window.clearTimeout(timer);
-    };
+    return waitPresenceExit(lead, () => optionsRef.current.onExited());
   }, [present, closing]);
 }
 
@@ -280,42 +304,28 @@ export function useBlurOnClose(
   }, [closing, dialogRef]);
 }
 
-const DOCK_EASE = "170ms cubic-bezier(0.2, 0.9, 0.3, 1)";
-const DOCK_TRANSITION = [
-  "width",
-  "height",
-  "margin-left",
-  "margin-right",
-  "margin-top",
-  "margin-bottom",
-  "border-radius",
-]
-  .map((p) => `${p} ${DOCK_EASE}`)
-  .concat("box-shadow 170ms ease")
-  .join(", ");
-const DOCK_MORPH_PROPS = new Set([
-  "width",
-  "height",
-  "margin-left",
-  "margin-right",
-  "margin-top",
-]);
+const DOCK_MORPH_EASE = "cubic-bezier(0.2, 0.9, 0.3, 1)";
+const DOCK_MORPH_MS = 180;
+const BOX_MORPH_MS = 200;
+
+type BorderRadii = readonly [string, string, string, string];
+type MorphAxis = "both" | "width";
 
 interface MorphRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-  w: number;
-  h: number;
-  anchorAxis: string;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly w: number;
+  readonly h: number;
+  readonly radii: BorderRadii;
 }
 
-interface BoxMorphOptions<T extends HTMLElement> {
+export interface BoxMorphOptions<T extends HTMLElement> {
   readonly morphKey: string;
   readonly resetKey?: string;
   readonly liveRectKey?: string;
-  readonly observeResize?: boolean;
+  readonly axis?: MorphAxis;
   readonly disabled?: boolean;
   readonly requireOpenPhase?: boolean;
   readonly positionFlip?: boolean;
@@ -326,51 +336,76 @@ interface BoxMorphOptions<T extends HTMLElement> {
   ) => void;
 }
 
-function readAnchorAxis(el: HTMLElement): string {
-  const isR = el.style.right !== "" && el.style.right !== "auto";
-  const isB = el.style.bottom !== "" && el.style.bottom !== "auto";
-  return `${isR ? "r" : "l"}:${isB ? "b" : "t"}`;
+function readBorderRadii(cs: CSSStyleDeclaration): BorderRadii {
+  return [
+    cs.borderTopLeftRadius || "0px",
+    cs.borderTopRightRadius || "0px",
+    cs.borderBottomRightRadius || "0px",
+    cs.borderBottomLeftRadius || "0px",
+  ];
+}
+
+function readTransformShift(cs: CSSStyleDeclaration): { x: number; y: number } {
+  const raw = cs.transform;
+  if (!raw || raw === "none" || typeof DOMMatrixReadOnly === "undefined") {
+    return { x: 0, y: 0 };
+  }
+  try {
+    const m = new DOMMatrixReadOnly(raw);
+    return { x: m.e, y: m.f };
+  } catch {
+    return { x: 0, y: 0 };
+  }
 }
 
 function readMorphRect(el: HTMLElement): MorphRect | null {
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  if (w <= 0 || h <= 0) return null;
   const r = el.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return null;
+  const cs = window.getComputedStyle(el);
+  const shift = readTransformShift(cs);
+  const left = r.left + r.width / 2 - shift.x - w / 2;
+  const top = r.top + r.height / 2 - shift.y - h / 2;
   return {
-    left: r.left,
-    right: r.right,
-    top: r.top,
-    bottom: r.bottom,
-    w: r.width,
-    h: r.height,
-    anchorAxis: readAnchorAxis(el),
+    left,
+    right: left + w,
+    top,
+    bottom: top + h,
+    w,
+    h,
+    radii: readBorderRadii(cs),
   };
 }
 
-const MORPH_STYLE_PROPS = [
-  "width",
-  "height",
-  "max-width",
-  "max-height",
-  "margin-left",
-  "margin-right",
-  "margin-top",
-  "margin-bottom",
-  "overflow",
-  "transition",
-] as const;
-
-function clearMorphStyles(el: HTMLElement): void {
-  for (const prop of MORPH_STYLE_PROPS) el.style.removeProperty(prop);
-  delete el.dataset.morphing;
-}
-
-function applyMorphStart(
+function buildMorphKeyframes(
   el: HTMLElement,
-  opts: { prev: MorphRect; next: MorphRect; positionFlip: boolean },
-): void {
-  const { prev, next, positionFlip } = opts;
-  el.dataset.morphing = "true";
-  el.style.transition = "none";
+  opts: {
+    readonly prev: MorphRect;
+    readonly next: MorphRect;
+    readonly axis: MorphAxis;
+    readonly positionFlip: boolean;
+  },
+): [Keyframe, Keyframe] {
+  const { prev, next, axis, positionFlip } = opts;
+  const from: Keyframe = {
+    width: `${Math.round(prev.w)}px`,
+    borderTopLeftRadius: prev.radii[0],
+    borderTopRightRadius: prev.radii[1],
+    borderBottomRightRadius: prev.radii[2],
+    borderBottomLeftRadius: prev.radii[3],
+  };
+  const to: Keyframe = {
+    width: `${Math.round(next.w)}px`,
+    borderTopLeftRadius: next.radii[0],
+    borderTopRightRadius: next.radii[1],
+    borderBottomRightRadius: next.radii[2],
+    borderBottomLeftRadius: next.radii[3],
+  };
+  if (axis === "both") {
+    from.height = `${Math.round(prev.h)}px`;
+    to.height = `${Math.round(next.h)}px`;
+  }
   if (positionFlip) {
     const isR = el.style.right !== "" && el.style.right !== "auto";
     const isB = el.style.bottom !== "" && el.style.bottom !== "auto";
@@ -378,123 +413,121 @@ function applyMorphStart(
       isR ? next.right - prev.right : prev.left - next.left,
     );
     const dy = Math.round(
-      isB ? prev.bottom - next.bottom : prev.top - next.top,
+      isB ? next.bottom - prev.bottom : prev.top - next.top,
     );
-    el.style.overflow = "hidden";
-    el.style.maxWidth = "none";
-    el.style.maxHeight = "none";
-    el.style.width = `${Math.round(prev.w)}px`;
-    el.style.height = `${Math.round(prev.h)}px`;
-    if (isR) el.style.marginRight = `${dx}px`;
-    else el.style.marginLeft = `${dx}px`;
-    if (isB) el.style.marginBottom = `${-dy}px`;
-    else el.style.marginTop = `${dy}px`;
-  } else {
-    el.style.maxWidth = "none";
-    el.style.width = `${prev.w}px`;
-    el.style.height = `${prev.h}px`;
+    if (isR) {
+      from.marginRight = `${dx}px`;
+      to.marginRight = "0px";
+    } else {
+      from.marginLeft = `${dx}px`;
+      to.marginLeft = "0px";
+    }
+    if (isB) {
+      from.marginBottom = `${dy}px`;
+      to.marginBottom = "0px";
+    } else {
+      from.marginTop = `${dy}px`;
+      to.marginTop = "0px";
+    }
   }
-  el.getBoundingClientRect();
-  el.style.transition = positionFlip ? DOCK_TRANSITION : "";
-  el.style.width = `${next.w}px`;
-  el.style.height = `${next.h}px`;
-  if (positionFlip) {
-    el.style.marginLeft = "0px";
-    el.style.marginRight = "0px";
-    el.style.marginTop = "0px";
-    el.style.marginBottom = "0px";
-  }
+  return [from, to];
 }
 
 function startBoxMorph(
   el: HTMLElement,
   opts: {
-    prev: MorphRect;
-    next: MorphRect;
-    positionFlip: boolean;
-    onMorphEnd?: () => void;
+    readonly prev: MorphRect;
+    readonly next: MorphRect;
+    readonly axis: MorphAxis;
+    readonly positionFlip: boolean;
+    readonly onMorphEnd?: () => void;
   },
 ): () => void {
-  const { prev, next, positionFlip, onMorphEnd } = opts;
-  const pending = new Set<string>();
-  if (!positionFlip) {
-    if (Math.abs(prev.w - next.w) > 1) pending.add("width");
-    if (Math.abs(prev.h - next.h) > 1) pending.add("height");
-  }
-  applyMorphStart(el, { prev, next, positionFlip });
-  let finished = false;
-  let timerId: number | null = null;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
-    el.removeEventListener("transitionend", onEnd);
-    if (timerId !== null) window.clearTimeout(timerId);
-    clearMorphStyles(el);
+  const { positionFlip, onMorphEnd } = opts;
+  if (typeof el.animate !== "function") {
     onMorphEnd?.();
-  };
-  const onEnd = (ev: TransitionEvent): void => {
-    if (ev.target !== el) return;
+    return () => {};
+  }
+  const prevMaxW = el.style.maxWidth;
+  const prevMaxH = el.style.maxHeight;
+  const prevOverflow = el.style.overflow;
+  el.dataset.morphing = "true";
+  el.style.maxWidth = "none";
+  if (positionFlip) {
+    el.style.maxHeight = "none";
+    el.style.overflow = "hidden";
+  }
+  const keyframes = buildMorphKeyframes(el, opts);
+  const anim = el.animate(keyframes, {
+    duration: positionFlip ? DOCK_MORPH_MS : BOX_MORPH_MS,
+    easing: positionFlip ? DOCK_MORPH_EASE : MOTION_EASE,
+  });
+  let settled = false;
+  const restore = (): void => {
+    el.style.maxWidth = prevMaxW;
     if (positionFlip) {
-      if (DOCK_MORPH_PROPS.has(ev.propertyName)) finish();
-      return;
+      el.style.maxHeight = prevMaxH;
+      el.style.overflow = prevOverflow;
     }
-    pending.delete(ev.propertyName);
-    if (pending.size === 0) finish();
+    delete el.dataset.morphing;
   };
-  el.addEventListener("transitionend", onEnd);
-  timerId = window.setTimeout(finish, positionFlip ? 200 : 360);
-  return finish;
+  anim.addEventListener(
+    "finish",
+    () => {
+      if (settled) return;
+      settled = true;
+      restore();
+      onMorphEnd?.();
+    },
+    { once: true },
+  );
+  return (): void => {
+    if (settled) return;
+    settled = true;
+    anim.cancel();
+    restore();
+  };
 }
 
 function measureMorphTarget<T extends HTMLElement>(
   el: T,
   resolveTarget?: BoxMorphOptions<T>["resolveTargetPosition"],
 ): MorphRect | null {
-  clearMorphStyles(el);
   if (!resolveTarget) return readMorphRect(el);
-  const nat = el.getBoundingClientRect();
-  const w = Math.round(nat.width);
-  const h = Math.round(nat.height);
+  const w = Math.round(el.offsetWidth);
+  const h = Math.round(el.offsetHeight);
   if (w <= 0 || h <= 0) return null;
   resolveTarget(el, { w, h });
-  const t = el.getBoundingClientRect();
-  return {
-    left: t.left,
-    right: t.right,
-    top: t.top,
-    bottom: t.bottom,
-    w,
-    h,
-    anchorAxis: readAnchorAxis(el),
-  };
+  return readMorphRect(el);
 }
 
 function isMorphSignificant(
   prev: MorphRect,
   next: MorphRect,
-  positionFlip: boolean,
+  opts: { readonly axis: MorphAxis; readonly positionFlip: boolean },
 ): boolean {
-  if (Math.abs(prev.w - next.w) > 1 || Math.abs(prev.h - next.h) > 1) {
-    return true;
-  }
-  if (!positionFlip) return false;
+  if (Math.abs(prev.w - next.w) > 1) return true;
+  if (opts.axis === "both" && Math.abs(prev.h - next.h) > 1) return true;
+  if (!opts.positionFlip) return false;
   return (
     Math.abs(prev.left - next.left) > 1 || Math.abs(prev.top - next.top) > 1
   );
 }
 
 function canRunMorph(opts: {
-  el: HTMLElement;
-  prev: MorphRect | null;
-  next: MorphRect | null;
-  positionFlip: boolean;
-  requireOpenPhase: boolean;
+  readonly el: HTMLElement;
+  readonly prev: MorphRect | null;
+  readonly next: MorphRect | null;
+  readonly axis: MorphAxis;
+  readonly positionFlip: boolean;
+  readonly requireOpenPhase: boolean;
 }): { prev: MorphRect; next: MorphRect } | null {
-  const { el, prev, next, positionFlip, requireOpenPhase } = opts;
+  const { el, prev, next, axis, positionFlip, requireOpenPhase } = opts;
   if (!prev || !next || prefersReducedMotion()) return null;
   if (requireOpenPhase && el.dataset.phase !== "open") return null;
-  if (positionFlip && prev.anchorAxis !== next.anchorAxis) return null;
-  return isMorphSignificant(prev, next, positionFlip) ? { prev, next } : null;
+  return isMorphSignificant(prev, next, { axis, positionFlip })
+    ? { prev, next }
+    : null;
 }
 
 export function useBoxMorph<T extends HTMLElement>(
@@ -505,7 +538,7 @@ export function useBoxMorph<T extends HTMLElement>(
     morphKey,
     resetKey = "",
     liveRectKey,
-    observeResize = false,
+    axis = "both",
     disabled = false,
     requireOpenPhase = false,
     positionFlip = false,
@@ -527,25 +560,6 @@ export function useBoxMorph<T extends HTMLElement>(
     if (rect) prevRectRef.current = rect;
   }, [ref]);
 
-  useEffect(() => {
-    const el = ref.current;
-    if (
-      !observeResize ||
-      disabled ||
-      !el ||
-      typeof ResizeObserver === "undefined"
-    ) {
-      return undefined;
-    }
-    const ro = new ResizeObserver(() => {
-      if (el.dataset.morphing === "true") return;
-      const rect = readMorphRect(el);
-      if (rect) prevRectRef.current = rect;
-    });
-    ro.observe(el);
-    return (): void => ro.disconnect();
-  }, [disabled, observeResize, ref]);
-
   const resetPending = useCallback((): void => {
     cleanupRef.current?.();
     cleanupRef.current = null;
@@ -564,25 +578,29 @@ export function useBoxMorph<T extends HTMLElement>(
     const next = measureMorphTarget(el, cbRef.current.resolveTargetPosition);
     const prev = didReset ? null : prevRectRef.current;
     prevRectRef.current = next;
+    const onEndForMorph = cbRef.current.onMorphEnd;
     const pair = canRunMorph({
       el,
       prev,
       next,
+      axis,
       positionFlip,
       requireOpenPhase,
     });
     if (!pair) {
-      cbRef.current.onMorphEnd?.();
+      onEndForMorph?.();
       return undefined;
     }
-    const finish = startBoxMorph(el, {
+    const cancel = startBoxMorph(el, {
       ...pair,
+      axis,
       positionFlip,
-      onMorphEnd: () => cbRef.current.onMorphEnd?.(),
+      onMorphEnd: onEndForMorph,
     });
-    cleanupRef.current = finish;
-    return finish;
+    cleanupRef.current = cancel;
+    return cancel;
   }, [
+    axis,
     captureRect,
     disabled,
     morphKey,

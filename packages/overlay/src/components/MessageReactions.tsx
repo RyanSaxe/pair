@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Search, SmilePlus } from "lucide-react";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import { useEmojiPickerPosition } from "../hooks/usePinLifecycle.ts";
 import { usePopupMenu } from "../hooks/useDomPrimitives.ts";
 import {
@@ -164,6 +165,9 @@ export function MessageReactions(props: ReactionProps): ReactElement {
     close,
     toggle: toggleMenu,
   } = usePopupMenu();
+  const pickerPresence = useFoldPresence(open ? true : null, 200, {
+    animateOnMount: true,
+  });
   const toggle = (emoji: string): void => {
     close(open);
     props.onReaction(props.message.id, emoji);
@@ -205,8 +209,10 @@ export function MessageReactions(props: ReactionProps): ReactElement {
       >
         <SmilePlus size={15} />
       </button>
-      {open && (
+      {pickerPresence.mounted && (
         <EmojiPickerPopover
+          open={pickerPresence.open}
+          active={open}
           selected={props.message.reactions}
           onPick={toggle}
           anchor={triggerRef}
@@ -218,13 +224,17 @@ export function MessageReactions(props: ReactionProps): ReactElement {
 
 export function EmojiPickerPopover(props: {
   anchor: RefObject<HTMLButtonElement | null>;
+  open?: boolean;
+  active?: boolean;
   selected?: readonly string[];
   onPick: (emoji: string) => void;
 }): ReactElement {
   const picker = useRef<HTMLDialogElement>(null);
-  const [recent] = useState(recentEmojis);
+  const [recent, setRecent] = useState(recentEmojis);
   const [query, setQuery] = useState("");
-  useEmojiPickerPosition(picker, props.anchor);
+  const isOpen = props.open ?? true;
+  const isActive = props.active ?? isOpen;
+  useEmojiPickerPosition(picker, props.anchor, isActive);
 
   const button = (emoji: string): ReactElement => (
     <button
@@ -233,6 +243,8 @@ export function EmojiPickerPopover(props: {
       aria-pressed={props.selected?.includes(emoji) ?? false}
       onClick={() => {
         rememberEmoji(emoji);
+        setRecent(recentEmojis());
+        setQuery("");
         props.onPick(emoji);
       }}
     >
@@ -253,6 +265,9 @@ export function EmojiPickerPopover(props: {
     <dialog
       className="reaction-picker ov-fg"
       popover="manual"
+      data-open={isOpen ? "true" : "false"}
+      aria-hidden={!isActive || undefined}
+      inert={!isActive || undefined}
       ref={picker}
       aria-label="Choose emoji"
     >

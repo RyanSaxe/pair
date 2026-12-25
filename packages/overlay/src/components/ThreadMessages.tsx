@@ -8,20 +8,24 @@ import type {
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  isSafeLinkHref,
-  renderBlockMarkdown,
-  renderInlineMarkdown,
-} from "../lib/markdown.tsx";
+import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import { stableItemKey } from "../store/overlayStore.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
 } from "../workbench/workbenchModel.ts";
-import { AttachmentStrip, MessageRichFrames } from "./AttachmentStrip.tsx";
+import {
+  AttachmentStrip,
+  MessageRichFrames,
+  MessageSourcesAndSteps,
+} from "./AttachmentStrip.tsx";
 import { MessageReactions } from "./MessageReactions.tsx";
 import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
+import {
+  isReplyMessageReady,
+  useReplyFrameReadinessVersion,
+} from "../hooks/useLivePagePreview.ts";
 import { useThreadSearchHighlight } from "../hooks/usePinLifecycle.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import {
@@ -43,80 +47,6 @@ interface ThreadMessageModel {
   readonly steps?: readonly StepRef[];
   readonly delivery?: DeliveryReceipt;
   readonly createdAt: string;
-}
-
-const STEP_META: Readonly<
-  Record<StepRef["status"], { dotClass: string; label: string }>
-> = {
-  done: { dotClass: "status-dot is-ok", label: "Done" },
-  running: {
-    dotClass: "status-dot is-accent is-pulse",
-    label: "Running",
-  },
-  error: { dotClass: "status-dot is-red", label: "Error" },
-  pending: { dotClass: "status-dot", label: "Pending" },
-};
-
-function firstStringField(obj: object, keys: readonly string[]): string {
-  for (const key of keys) {
-    const val: unknown = Reflect.get(obj, key);
-    if (typeof val === "string" && val.trim().length > 0) return val.trim();
-  }
-  return "";
-}
-
-function resolveStepMeta(status: string): { dotClass: string; label: string } {
-  if (status === "active") return STEP_META.running;
-  if (status === "done" || status === "running" || status === "error") {
-    return STEP_META[status];
-  }
-  return STEP_META.pending;
-}
-
-function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
-  const label = firstStringField(src, ["label", "title", "path", "url"]);
-  if (!label) return null;
-  const hint = firstStringField(src, ["path", "excerpt"]);
-  const tooltip = hint && hint !== label ? hint : undefined;
-  const href = firstStringField(src, ["url"]);
-  if (href && isSafeLinkHref(href)) {
-    return (
-      <a
-        key={`${idx}:${label}`}
-        className="source-chip ov-fg-2"
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={tooltip}
-      >
-        {label}
-      </a>
-    );
-  }
-  return (
-    <span
-      key={`${idx}:${label}`}
-      className="source-chip ov-fg-2"
-      title={tooltip}
-    >
-      {label}
-    </span>
-  );
-}
-
-function renderStepRow(step: StepRef, idx: number): ReactElement | null {
-  const text = firstStringField(step, ["title", "label", "detail"]);
-  if (!text) return null;
-  const meta = resolveStepMeta(firstStringField(step, ["status"]));
-  const detail = firstStringField(step, ["detail"]);
-  const fullText = detail && detail !== text ? `${text} — ${detail}` : text;
-  return (
-    <div key={`${idx}:${text}`} className="step-item ov-gap-6">
-      <span className={meta.dotClass} aria-hidden="true" />
-      <span className="step-label ov-fixed ov-fg">{meta.label}</span>
-      <span className="ov-fg-2">{renderInlineMarkdown(fullText)}</span>
-    </div>
-  );
 }
 
 function MessageTimestamp(props: {
@@ -226,29 +156,6 @@ function MessageRowHeader(props: {
   );
 }
 
-function MessageSourcesAndSteps(props: {
-  readonly sources?: readonly SourceRef[];
-  readonly steps?: readonly StepRef[];
-}): ReactElement | null {
-  const sourceChips = (props.sources ?? [])
-    .map((src, idx) => renderSourceChip(src, idx))
-    .filter((el): el is ReactElement => el !== null);
-  const stepRows = (props.steps ?? [])
-    .map((step, idx) => renderStepRow(step, idx))
-    .filter((el): el is ReactElement => el !== null);
-  if (sourceChips.length === 0 && stepRows.length === 0) return null;
-  return (
-    <>
-      {sourceChips.length > 0 && (
-        <div className="reply-sources ov-gap-6">{sourceChips}</div>
-      )}
-      {stepRows.length > 0 && (
-        <div className="steps-list ov-fg-2 ov-gap-4">{stepRows}</div>
-      )}
-    </>
-  );
-}
-
 function MessageMeta(props: {
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
@@ -297,19 +204,21 @@ function MessageRowBody(props: {
   readonly msg: ThreadMessageModel;
   readonly apiBase: string;
   readonly theme: "light" | "dark";
+  readonly pendingFrame?: boolean;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
-  const { msg } = props;
+  const { msg, pendingFrame } = props;
   const isWorkbench = props.variant === "workbench";
   const inner = (
     <>
-      {isWorkbench ? (
-        <EditorialProse text={msg.markdown} />
-      ) : (
-        msg.markdown.trim().length > 0 && (
-          <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
-        )
-      )}
+      {!pendingFrame &&
+        (isWorkbench ? (
+          <EditorialProse text={msg.markdown} />
+        ) : (
+          msg.markdown.trim().length > 0 && (
+            <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
+          )
+        ))}
       <MessageRichFrames
         apiBase={props.apiBase}
         threadId={props.threadId}
@@ -317,16 +226,23 @@ function MessageRowBody(props: {
         html={msg.html}
         tsx={msg.tsx}
         theme={props.theme}
+        hidden={pendingFrame}
       />
-      <AttachmentStrip
-        attachments={msg.attachments}
-        apiBase={props.apiBase}
-        className={isWorkbench ? "atts ov-row ov-gap-8 cw-msg-atts" : undefined}
-        itemClassName={isWorkbench ? "att ov-fixed att-open" : undefined}
-        fileIconSize={isWorkbench ? 12 : undefined}
-        onPreviewAttachment={props.onPreviewAttachment}
-      />
-      <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
+      {!pendingFrame && (
+        <AttachmentStrip
+          attachments={msg.attachments}
+          apiBase={props.apiBase}
+          className={
+            isWorkbench ? "atts ov-row ov-gap-8 cw-msg-atts" : undefined
+          }
+          itemClassName={isWorkbench ? "att ov-fixed att-open" : undefined}
+          fileIconSize={isWorkbench ? 12 : undefined}
+          onPreviewAttachment={props.onPreviewAttachment}
+        />
+      )}
+      {!pendingFrame && (
+        <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
+      )}
     </>
   );
   return isWorkbench ? <div className="cw-msg-body">{inner}</div> : inner;
@@ -346,12 +262,37 @@ function resolveMessageRowClass(
   return author === "reviewer" ? "msg ov-msg you" : "msg ov-msg agent";
 }
 
+function PendingTurnHeader(props: {
+  readonly statusText: string;
+}): ReactElement {
+  return (
+    <>
+      <div className="who ov-who">
+        <Sparkles size={13} aria-hidden="true" />
+        <b>Agent</b>
+      </div>
+      <div className="working">{props.statusText}</div>
+    </>
+  );
+}
+
+function resolveTurnState(
+  turnKey: string | undefined,
+  pendingFrame: boolean | undefined,
+): string | undefined {
+  if (!turnKey) return undefined;
+  return pendingFrame ? "loading" : "reply";
+}
+
 export function ThreadMessageRow(props: {
   readonly variant: "popover" | "workbench";
   readonly threadId?: string;
   readonly msg: ThreadMessageModel;
   readonly apiBase: string;
   readonly theme: "light" | "dark";
+  readonly turnKey?: string;
+  readonly pendingFrame?: boolean;
+  readonly pendingStatusText?: string;
   readonly opening?: boolean;
   readonly pending?: boolean;
   readonly acknowledged?: boolean;
@@ -361,27 +302,35 @@ export function ThreadMessageRow(props: {
   readonly onRetryWake?: RetryWake;
   readonly onRetrySend?: () => void;
 }): ReactElement {
-  const { msg, variant } = props;
+  const { msg, variant, pendingFrame } = props;
   return (
     <div
       className={resolveMessageRowClass(variant, msg.author, props.opening)}
       data-msg-id={msg.id ? stableItemKey(msg.id) : undefined}
+      data-turn-key={props.turnKey}
+      data-turn-state={resolveTurnState(props.turnKey, pendingFrame)}
+      data-working-row={pendingFrame ? "true" : undefined}
       data-pending={props.pending ? "" : undefined}
     >
-      <MessageRowHeader
-        variant={variant}
-        msg={msg}
-        onReaction={props.onReaction}
-      />
+      {pendingFrame ? (
+        <PendingTurnHeader statusText={props.pendingStatusText ?? "Working…"} />
+      ) : (
+        <MessageRowHeader
+          variant={variant}
+          msg={msg}
+          onReaction={props.onReaction}
+        />
+      )}
       <MessageRowBody
         variant={variant}
         threadId={props.threadId}
         msg={msg}
         apiBase={props.apiBase}
         theme={props.theme}
+        pendingFrame={pendingFrame}
         onPreviewAttachment={props.onPreviewAttachment}
       />
-      {variant === "popover" && props.threadId && (
+      {!pendingFrame && variant === "popover" && props.threadId && (
         <PopoverMessageFooter
           threadId={props.threadId}
           msg={msg}
@@ -436,6 +385,7 @@ export function ThreadRunErrorRow(props: {
 
 export function ThreadWorkingRow(props: {
   readonly statusText: string;
+  readonly turnKey?: string;
   readonly rowClassName?: string;
   readonly whoClassName?: string;
   readonly iconClassName?: string;
@@ -444,6 +394,8 @@ export function ThreadWorkingRow(props: {
     <div
       className={props.rowClassName ?? "msg ov-msg agent"}
       data-working-row="true"
+      data-turn-key={props.turnKey}
+      data-turn-state={props.turnKey ? "working" : undefined}
     >
       <div className={props.whoClassName ?? "who ov-who"}>
         <Sparkles
@@ -562,61 +514,117 @@ function ThreadOptionsBlock(props: {
   );
 }
 
+function agentTurnKeyAfter(
+  prevMsg: { readonly id: string } | undefined,
+): string {
+  return `turn:${prevMsg ? stableItemKey(prevMsg.id) : "start"}`;
+}
+
+function resolveReviewerDeliveryFlags(opts: {
+  readonly msg: ThreadMessage;
+  readonly isLast: boolean;
+  readonly acknowledgedMessageId: string | undefined;
+  readonly visibleStatusText: string | undefined;
+}): { readonly acknowledged: boolean; readonly showDeliveryWarning: boolean } {
+  if (!opts.isLast || opts.msg.author !== "reviewer") {
+    return { acknowledged: false, showDeliveryWarning: false };
+  }
+  const acknowledged =
+    opts.acknowledgedMessageId === opts.msg.id && !opts.visibleStatusText;
+  const showDeliveryWarning =
+    !acknowledged &&
+    (isWakeDeliveryFailed(opts.msg) || !opts.visibleStatusText);
+  return { acknowledged, showDeliveryWarning };
+}
+
+function renderPopoverMessageItem(opts: {
+  readonly props: ThreadMessagesProps;
+  readonly msg: ThreadMessage;
+  readonly idx: number;
+  readonly visibleStatusText: string | undefined;
+}): ReactElement {
+  const { props, msg, idx, visibleStatusText } = opts;
+  const msgKey = stableItemKey(msg.id);
+  if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
+  const isAgent = msg.author === "agent";
+  const turnKey = isAgent
+    ? agentTurnKeyAfter(props.messages[idx - 1])
+    : undefined;
+  const pendingFrame = isAgent && !isReplyMessageReady(props.threadId, msg);
+  const delivery = resolveReviewerDeliveryFlags({
+    msg,
+    isLast: idx === props.messages.length - 1,
+    acknowledgedMessageId: props.acknowledgedMessageId,
+    visibleStatusText,
+  });
+  return (
+    <ThreadMessageRow
+      key={turnKey ?? msgKey}
+      turnKey={turnKey}
+      pendingFrame={pendingFrame}
+      pendingStatusText={visibleStatusText || "Working…"}
+      variant="popover"
+      threadId={props.threadId}
+      msg={msg}
+      acknowledged={delivery.acknowledged}
+      showDeliveryWarning={delivery.showDeliveryWarning}
+      apiBase={props.apiBase}
+      theme={props.theme ?? "light"}
+      onReaction={props.onReaction}
+      onPreviewAttachment={props.onPreviewAttachment}
+      onRetryWake={props.onRetryWake}
+    />
+  );
+}
+
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
-  const lastIndex = props.messages.length - 1;
+  const readyVersion = useReplyFrameReadinessVersion();
   const visibleStatusText = resolveVisibleStatusText(
     props.messages,
     props.statusText,
   );
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const highlightQuery = props.highlightQuery?.trim() ?? "";
   const threadMotion = useThreadLiveMotion({
     scrollRef,
+    trackRef,
     threadKey: props.threadId,
     messages: props.messages,
     pendingCount: 0,
     statusText: visibleStatusText,
+    readyVersion,
     scrollToBottomOnOpen: highlightQuery.length === 0,
   });
   useThreadSearchHighlight(scrollRef, highlightQuery, props.messages.length);
 
+  const lastMsg = props.messages.at(-1);
+  const lastIsPendingFrame =
+    lastMsg !== undefined &&
+    lastMsg.author === "agent" &&
+    !isReplyMessageReady(props.threadId, lastMsg);
+  const workingTurnKey = agentTurnKeyAfter(lastMsg);
+
   return (
-    <div ref={scrollRef} className="thread ov-col ov-scroll">
-      {props.messages.map((msg, idx) => {
-        const msgKey = stableItemKey(msg.id);
-        if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
-        const isLastReviewer = idx === lastIndex && msg.author === "reviewer";
-        const acknowledged =
-          isLastReviewer &&
-          props.acknowledgedMessageId === msg.id &&
-          !visibleStatusText;
-        return (
-          <ThreadMessageRow
-            key={msgKey}
-            variant="popover"
-            threadId={props.threadId}
-            msg={msg}
-            acknowledged={acknowledged}
-            showDeliveryWarning={
-              isLastReviewer &&
-              !acknowledged &&
-              (isWakeDeliveryFailed(msg) || !visibleStatusText)
-            }
-            apiBase={props.apiBase}
-            theme={props.theme ?? "light"}
-            onReaction={props.onReaction}
-            onPreviewAttachment={props.onPreviewAttachment}
-            onRetryWake={props.onRetryWake}
+    <div ref={scrollRef} className="thread ov-scroll">
+      <div ref={trackRef} className="thread-track">
+        {props.messages.map((msg, idx) =>
+          renderPopoverMessageItem({ props, msg, idx, visibleStatusText }),
+        )}
+        <ThreadOptionsBlock
+          messages={props.messages}
+          options={props.options}
+          onPickOption={props.onPickOption}
+        />
+        {props.runError && <ThreadRunErrorRow message={props.runError} />}
+        {visibleStatusText && !lastIsPendingFrame && (
+          <ThreadWorkingRow
+            key={workingTurnKey}
+            turnKey={workingTurnKey}
+            statusText={visibleStatusText}
           />
-        );
-      })}
-      <ThreadOptionsBlock
-        messages={props.messages}
-        options={props.options}
-        onPickOption={props.onPickOption}
-      />
-      {props.runError && <ThreadRunErrorRow message={props.runError} />}
-      {visibleStatusText && <ThreadWorkingRow statusText={visibleStatusText} />}
+        )}
+      </div>
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}
         sticky

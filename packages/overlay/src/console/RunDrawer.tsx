@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
-import { usePingRun } from "../hooks/useConsoleLifecycle.ts";
+import { usePingRun, useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
 import { formatUpdatedAgo } from "../state/storeUtils.ts";
 import {
   isRunCurrentlyOpen,
@@ -89,36 +89,52 @@ function PingRunButton(props: {
   );
 }
 
+const stepSlotKey = (step: LiveRunStep): string => `${step.at}:${step.text}`;
+const runSlotKey = (run: CalmRunSummary): string => run.runId;
+
 function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   const { run } = props;
+  const { slots, activeByKey, prune } = useTrackedSlots(
+    run.recentSteps,
+    stepSlotKey,
+  );
+  const lastStep = run.recentSteps.at(-1);
+  const lastKey = lastStep ? stepSlotKey(lastStep) : null;
   return (
     <ol className="tec-tl ov-col ov-min0" aria-label={`${run.label} steps`}>
-      {run.recentSteps.map((step, idx) => {
-        const key = `${step.at}:${step.text}`;
-        const state = resolveStepState(
-          step,
-          idx === run.recentSteps.length - 1,
-          run.state,
-        );
-        const clock = formatStepClock(step.at);
-        return (
-          <li
-            key={key}
-            data-step-key={key}
-            className="tec-tl-item ov-min0 ov-fg-2"
-            data-state={state}
-          >
-            <span className="tec-tl-inner ov-min0">
-              {clock && (
-                <span className="tec-tl-time ov-num ov-fixed ov-fg-3">
-                  {clock}
-                </span>
-              )}
-              <span className="tec-tl-text ov-min0">{step.text}</span>
-            </span>
-          </li>
-        );
-      })}
+      {slots.map((slot) => (
+        <li key={slot.key} className="tec-tl-slot ov-min0">
+          <FoldShelf
+            value={activeByKey.get(slot.key) ?? null}
+            animateOnMount={slot.animateOnMount}
+            onExited={() => prune(slot.key)}
+            render={(step) => {
+              const state = resolveStepState(
+                step,
+                slot.key === lastKey,
+                run.state,
+              );
+              const clock = formatStepClock(step.at);
+              return (
+                <div
+                  data-step-key={slot.key}
+                  className="tec-tl-item ov-min0 ov-fg-2"
+                  data-state={state}
+                >
+                  <span className="tec-tl-inner ov-min0">
+                    {clock && (
+                      <span className="tec-tl-time ov-num ov-fixed ov-fg-3">
+                        {clock}
+                      </span>
+                    )}
+                    <span className="tec-tl-text ov-min0">{step.text}</span>
+                  </span>
+                </div>
+              );
+            }}
+          />
+        </li>
+      ))}
     </ol>
   );
 }
@@ -376,6 +392,50 @@ function OfflineDrawerBody(props: {
   );
 }
 
+function TrackedRunList(props: {
+  readonly runs: readonly CalmRunSummary[];
+  readonly soloEligible: boolean;
+  readonly activeRunId: string | null;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
+  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}): ReactElement {
+  const { slots, activeByKey, prune } = useTrackedSlots(props.runs, runSlotKey);
+  const solo = props.soloEligible && props.runs.length === 1;
+  return (
+    <>
+      {slots.map((slot) => (
+        <FoldShelf
+          key={slot.key}
+          value={activeByKey.get(slot.key) ?? null}
+          animateOnMount={slot.animateOnMount}
+          onExited={() => prune(slot.key)}
+          render={(run) => (
+            <RunRow
+              run={run}
+              expanded={solo || props.activeRunId === run.runId}
+              canToggle={!solo}
+              openThreadId={props.openThreadId}
+              staleRunMinutes={props.staleRunMinutes}
+              nowMs={props.nowMs}
+              onToggle={() =>
+                solo
+                  ? undefined
+                  : props.onToggleRun(run.runId, props.activeRunId)
+              }
+              onOpenRun={props.onOpenRun}
+              onPingRun={props.onPingRun}
+            />
+          )}
+        />
+      ))}
+    </>
+  );
+}
+
 export function RunDrawer(props: {
   readonly status: StatusPillModel;
   readonly expandedRunId: string | null | undefined;
@@ -399,23 +459,6 @@ export function RunDrawer(props: {
       ? (primary[0]?.runId ?? null)
       : props.expandedRunId;
 
-  const renderRow = (run: CalmRunSummary, solo: boolean): ReactElement => (
-    <RunRow
-      key={run.runId}
-      run={run}
-      expanded={solo || activeRunId === run.runId}
-      canToggle={!solo}
-      openThreadId={props.openThreadId}
-      staleRunMinutes={props.staleRunMinutes}
-      nowMs={props.nowMs}
-      onToggle={() =>
-        solo ? undefined : props.onToggleRun(run.runId, activeRunId)
-      }
-      onOpenRun={props.onOpenRun}
-      onPingRun={props.onPingRun}
-    />
-  );
-
   return (
     <section
       className="tec-drawer ov-fixed ov-min0 ov-gap-2"
@@ -427,7 +470,17 @@ export function RunDrawer(props: {
           onCopyFallback={props.onCopyFallback}
         />
       ) : (
-        primary.map((run) => renderRow(run, primary.length === 1))
+        <TrackedRunList
+          runs={primary}
+          soloEligible
+          activeRunId={activeRunId}
+          openThreadId={props.openThreadId}
+          staleRunMinutes={props.staleRunMinutes}
+          nowMs={props.nowMs}
+          onToggleRun={props.onToggleRun}
+          onOpenRun={props.onOpenRun}
+          onPingRun={props.onPingRun}
+        />
       )}
       {earlier.length > 0 && (
         <div className="tec-earlier ov-min0 ov-gap-2">
@@ -442,7 +495,19 @@ export function RunDrawer(props: {
           </button>
           <FoldShelf
             value={props.showEarlier ? earlier : null}
-            render={(rows) => <>{rows.map((run) => renderRow(run, false))}</>}
+            render={(rows) => (
+              <TrackedRunList
+                runs={rows}
+                soloEligible={false}
+                activeRunId={activeRunId}
+                openThreadId={props.openThreadId}
+                staleRunMinutes={props.staleRunMinutes}
+                nowMs={props.nowMs}
+                onToggleRun={props.onToggleRun}
+                onOpenRun={props.onOpenRun}
+                onPingRun={props.onPingRun}
+              />
+            )}
           />
         </div>
       )}

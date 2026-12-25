@@ -3,7 +3,7 @@
  * `ConsoleStore`, `useOverlayPrefsLive`, and `useVisualViewport`, with all
  * external DOM/browser synchronization in `hooks/useConsoleLifecycle.ts`.
  */
-import { type ReactElement, useMemo, useRef } from "react";
+import { type ReactElement, useMemo, useRef, useState } from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import {
@@ -23,6 +23,7 @@ import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { useVisualViewport } from "../viewport.ts";
 import {
   deriveConsoleModel,
+  hasStatusDrawer,
   resolveRunAction,
   resolveStatusSlotAttrs,
   resolveUnsuppressedStatus,
@@ -60,9 +61,20 @@ function PrimaryLabel(props: {
 }): ReactElement {
   const { status } = props;
   const { label, meta } = readPillLabel(status);
+  const [swap, setSwap] = useState({ label, animated: false });
+  if (swap.label !== label) setSwap({ label, animated: true });
   return (
     <span className="tec-label-wrap ov-min0">
-      <span className="tec-title ov-truncate ov-fg">{label}</span>
+      <span
+        key={label}
+        className={
+          swap.animated
+            ? "tec-title ov-truncate ov-fg is-swapped"
+            : "tec-title ov-truncate ov-fg"
+        }
+      >
+        {label}
+      </span>
       {meta && (
         <span
           className="tec-meta ov-num ov-fixed ov-nowrap ov-fg-3"
@@ -100,16 +112,6 @@ function ConsoleHairline(props: {
   );
 }
 
-function primaryRowKey(status: StatusPillModel): string {
-  return [
-    status.tone,
-    status.busy ? "1" : "0",
-    readPillLabel(status).label,
-    status.action?.kind ?? "",
-    status.dismissKey ?? "",
-  ].join("|");
-}
-
 function PrimaryRow(props: {
   readonly status: StatusPillModel;
   readonly hasDrawer: boolean;
@@ -128,11 +130,7 @@ function PrimaryRow(props: {
     </>
   );
   return (
-    <div
-      key={primaryRowKey(status)}
-      className="tec-row ov-split ov-fixed"
-      data-tone={status.tone}
-    >
+    <div className="tec-row ov-split ov-fixed" data-tone={status.tone}>
       {hasDrawer ? (
         <button
           type="button"
@@ -316,16 +314,12 @@ export function TopEdgeConsole(
   const { edge, align } = resolveStatusSlotAttrs(statusSlot);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
 
-  const effectiveStatus = useMemo(
-    () =>
-      resolveUnsuppressedStatus(status, idleStatus, {
-        hidden,
-        statusVisibility,
-      }),
-    [status, idleStatus, hidden, statusVisibility],
+  const resolvedStatus = useMemo(
+    () => resolveUnsuppressedStatus(status, idleStatus, statusVisibility),
+    [status, idleStatus, statusVisibility],
   );
   const { shownStatus, shownPast, visible } = useShownConsole({
-    status: effectiveStatus,
+    status: resolvedStatus,
     pastRevision,
     hidden,
     consoleRef,
@@ -339,6 +333,7 @@ export function TopEdgeConsole(
   const { captureRect } = useConsoleLifecycle({
     store: consoleStore,
     model,
+    heldHasDrawer: hasStatusDrawer(resolvedStatus),
     drawerOpen: state.drawerOpen,
     visible,
     statusSlot,
@@ -346,7 +341,7 @@ export function TopEdgeConsole(
   });
   useSyncStatusClearanceVars({
     consoleRef,
-    active: effectiveStatus !== null || pastRevision !== null,
+    active: resolvedStatus !== null || pastRevision !== null,
     edge,
     tucked: model.tucked && shownStatus !== null,
     narrow: vp.narrow,
@@ -389,32 +384,41 @@ export function TopEdgeConsole(
         data-busy={flagAttr(model.primary?.busy)}
         data-idle={flagAttr(model.primary?.idle)}
       >
-        {tuckedPrimary ? (
-          <ConsoleTuckedContent
-            status={tuckedPrimary}
-            narrow={vp.narrow}
-            edge={edge}
-            onExpand={() => {
-              captureRect();
-              consoleStore.dispatch({
-                type: "expand",
-                attentionKey: model.attentionKey,
-              });
-            }}
-          />
-        ) : (
-          <ConsoleExpandedBody
-            model={model}
-            state={state}
-            consoleStore={consoleStore}
-            openThreadId={overlay.effectiveOpenThreadId}
-            staleRunMinutes={prefs.staleRunMinutes}
-            nowMs={overlay.calmNowMs}
-            actions={actions}
-            onPingRun={props.onPingRun}
-            captureRect={captureRect}
-          />
-        )}
+        <FoldShelf
+          className="tec-tuck-fold"
+          value={tuckedPrimary}
+          render={(tuckedStatus) => (
+            <ConsoleTuckedContent
+              status={tuckedStatus}
+              narrow={vp.narrow}
+              edge={edge}
+              onExpand={() => {
+                captureRect();
+                consoleStore.dispatch({
+                  type: "expand",
+                  attentionKey: model.attentionKey,
+                });
+              }}
+            />
+          )}
+        />
+        <FoldShelf
+          className="tec-expanded-fold"
+          value={tuckedPrimary ? null : model}
+          render={(expandedModel) => (
+            <ConsoleExpandedBody
+              model={expandedModel}
+              state={state}
+              consoleStore={consoleStore}
+              openThreadId={overlay.effectiveOpenThreadId}
+              staleRunMinutes={prefs.staleRunMinutes}
+              nowMs={overlay.calmNowMs}
+              actions={actions}
+              onPingRun={props.onPingRun}
+              captureRect={captureRect}
+            />
+          )}
+        />
         {model.primary && (
           <ConsoleHairline
             status={model.primary}

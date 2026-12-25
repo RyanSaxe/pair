@@ -59,6 +59,19 @@ function storeClosed(closed: boolean): void {
 
 const POP_CLOSE_MS = 160;
 const popCloseTimers = new WeakMap<HTMLElement, number>();
+const SCROLL_LOCK_LISTENER_OPTS = { capture: true, passive: false } as const;
+
+function isScrollableRailTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const scroller = target.closest<HTMLElement>(".pair-nav, .pair-pop");
+  return scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
+}
+
+function preventBackgroundScroll(evt: Event): void {
+  if (!isScrollableRailTarget(evt.target) && evt.cancelable) {
+    evt.preventDefault();
+  }
+}
 
 function finishClosePop(el: HTMLElement): void {
   popCloseTimers.delete(el);
@@ -99,6 +112,35 @@ export function createRailController(deps: RailControllerDeps) {
   let wasMobile = isMobileViewport();
   let resizeTimer: number | undefined;
   let roundState: RoundState = boot;
+  let scrollLocked = false;
+
+  function syncScrollLock(locked: boolean): void {
+    if (locked === scrollLocked) return;
+    scrollLocked = locked;
+    if (locked) {
+      window.addEventListener(
+        "touchmove",
+        preventBackgroundScroll,
+        SCROLL_LOCK_LISTENER_OPTS,
+      );
+      window.addEventListener(
+        "wheel",
+        preventBackgroundScroll,
+        SCROLL_LOCK_LISTENER_OPTS,
+      );
+    } else {
+      window.removeEventListener(
+        "touchmove",
+        preventBackgroundScroll,
+        SCROLL_LOCK_LISTENER_OPTS,
+      );
+      window.removeEventListener(
+        "wheel",
+        preventBackgroundScroll,
+        SCROLL_LOCK_LISTENER_OPTS,
+      );
+    }
+  }
 
   function isCollapsed(): boolean {
     return isMobileViewport()
@@ -149,6 +191,7 @@ export function createRailController(deps: RailControllerDeps) {
     const open = isMobileViewport() && !isCollapsed();
     app?.classList.toggle("collapsed", isCollapsed());
     root.toggleAttribute("data-pair-sidebar-open", open);
+    syncScrollLock(open);
     syncHostDrawerPins();
     dispatchOverlayEvent("pair-overlay:sidebar-toggled", { open });
     setOverlayDockHidden(open);

@@ -180,12 +180,6 @@
   --ov-row-py: 10px;
   --ov-pane-px: 16px;
 }
-.ov-root[data-vv-kb="true"] {
-  --ov-pane-px: 14px;
-}
-.ov-root[data-vv-narrow="true"][data-vv-kb="true"] {
-  --ov-safe-b: 0px;
-}
-.ov-root[data-vv-short="true"][data-vv-kb="true"] {
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] {
   --ov-hd-h: 36px;
 }

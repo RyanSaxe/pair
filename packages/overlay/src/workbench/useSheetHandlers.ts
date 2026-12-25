@@ -6,9 +6,12 @@ import type {
 import type { CommandSheetProps, SheetModel } from "./useCommandSheet.ts";
 import {
   type PendingWorkbenchReply,
+  type WorkbenchNoteItem,
   type WorkbenchThreadItem,
   applyNamespaceCompletion,
   isNeedsAnswerItem,
+  isReviewAttentionItem,
+  listItemUpdates,
   type WorkbenchItem,
   type WorkbenchView,
 } from "./workbenchModel.ts";
@@ -27,14 +30,21 @@ import {
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import type { PopoverDraft, SheetInitialTab } from "../store/overlayStore.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import { type CrossTargetPatch, safeHref } from "./hubDataClient.ts";
+import {
+  type CrossTargetPatch,
+  type HubArchiveBatchResult,
+  safeHref,
+} from "./hubDataClient.ts";
+import type { HubSection } from "./hubModel.ts";
 import {
   focusElementInsidePane,
   isFocusInsideElement,
   isPhoneViewport,
   isSearchOrRowFocused,
+  pickNeighbourKey,
   pickNextUnreadWorkbenchItem,
   stepThrough,
+  type WorkbenchStore,
 } from "./workbenchStore.ts";
 
 function createReplyActions(
@@ -152,6 +162,60 @@ interface SheetRefs {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }
 
+function applyArchiveResultToStore(opts: {
+  readonly store: WorkbenchStore;
+  readonly res: HubArchiveBatchResult;
+  readonly archived: boolean;
+  readonly orderedIds: readonly string[];
+  readonly currentId: string | null;
+}): void {
+  const { store, res, archived, orderedIds, currentId } = opts;
+  if (!res.ok || res.updatedIds.length === 0) return;
+  const leaving = new Set([...res.updatedIds, ...res.cascadedIds]);
+  const isLeaving = currentId !== null && leaving.has(currentId);
+  const nextHubId = isLeaving
+    ? pickNeighbourKey(orderedIds, leaving, currentId)
+    : currentId;
+  const count = res.updatedIds.length;
+  const noun = count === 1 ? "Hub" : `${count} hubs`;
+  store.patch({
+    hubArchiveToast: {
+      updatedIds: res.updatedIds,
+      cascadedIds: res.cascadedIds,
+      archived,
+      label: `${noun} ${archived ? "archived" : "restored"}`,
+    },
+    ...(isLeaving && {
+      selectedHubId: nextHubId,
+      ...(isPhoneViewport() ? { mobileView: "list" } : {}),
+    }),
+  });
+}
+
+function advanceSelectionAfterResolve(opts: {
+  readonly store: WorkbenchStore;
+  readonly item: WorkbenchThreadItem;
+  readonly view: WorkbenchView;
+  readonly visibleItems: readonly WorkbenchItem[];
+  readonly selectedKey: string | null;
+}): void {
+  const { store, item, view, visibleItems, selectedKey } = opts;
+  if (view === "inbox" || view === "waiting") {
+    const nextKey = pickNeighbourKey(
+      visibleItems.map((i) => i.key),
+      new Set([item.key]),
+      selectedKey,
+    );
+    store.dispatch({
+      type: "select_after_removal",
+      nextKey,
+      returnToListOnPhone: true,
+    });
+    return;
+  }
+  if (isPhoneViewport()) store.patch({ mobileView: "list" });
+}
+
 function resolveThreadHref(item: WorkbenchThreadItem): string | null {
   const { sourceHref, threadId, anchorRoute } = item;
   if (sourceHref) {
@@ -216,13 +280,21 @@ export function useSheetHandlers(
       ...patch,
     });
   const markItemRead = (item: WorkbenchItem): void => {
-    if (!item.unread || isNeedsAnswerItem(item) || isExplicitPreviewUrl()) {
+    if (
+      !item.unread ||
+      isNeedsAnswerItem(item) ||
+      isReviewAttentionItem(item) ||
+      isExplicitPreviewUrl()
+    ) {
       return;
     }
     store.dispatch({ type: "add_sticky_key", key: item.key });
-    if (item.kind === "notification") {
-      props.onMarkNotificationRead(item.notification.id);
-    } else if (item.kind === "thread") {
+    for (const update of listItemUpdates(item)) {
+      if (update.unread && update.attention !== "review") {
+        props.onMarkNotificationRead(update.id);
+      }
+    }
+    if (item.kind === "thread") {
       markThreadNotificationsRead(item.threadId);
       if (item.isLocal) props.onMarkThreadRead(item.threadId);
       else patchRemote(item, { unread: false });
@@ -230,8 +302,16 @@ export function useSheetHandlers(
   };
   // ── Selection and opening ──
 
-  const selectAndRead = (item: WorkbenchItem, mobileDetail = false): void => {
-    store.dispatch({ type: "select_item", key: item.key, mobileDetail });
+  const selectAndRead = (
+    item: WorkbenchItem,
+    opts?: { readonly mobileDetail?: boolean; readonly reveal?: boolean },
+  ): void => {
+    store.dispatch({
+      type: "select_item",
+      key: item.key,
+      mobileDetail: opts?.mobileDetail,
+      reveal: opts?.reveal,
+    });
     markItemRead(item);
   };
   const moveList = (delta: number): void => {
@@ -239,7 +319,7 @@ export function useSheetHandlers(
     const next = stepThrough(visibleItems, current, delta);
     if (!next) return;
     const keepFocus = isSearchOrRowFocused(refs.searchRef.current);
-    selectAndRead(next);
+    selectAndRead(next, { reveal: true });
     if (!keepFocus) focusSearchHome();
   };
   const openHub = (item: ArtifactIndexEntry | null): void => {
@@ -324,7 +404,7 @@ export function useSheetHandlers(
     enterPane,
     markItemRead,
     selectRow: (item: WorkbenchItem): void => {
-      selectAndRead(item, isPhoneViewport());
+      selectAndRead(item, { mobileDetail: isPhoneViewport(), reveal: false });
       focusSearch();
     },
     moveList,
@@ -334,13 +414,20 @@ export function useSheetHandlers(
         return;
       }
       const next = stepThrough(hubs.ordered, hubs.selectedHub, delta);
-      if (next) store.patch({ selectedHubId: next.artifactId });
+      if (next) {
+        store.dispatch({
+          type: "select_hub",
+          hubId: next.artifactId,
+          reveal: true,
+        });
+      }
     },
-    selectHub: ({ artifactId: selectedHubId }: ArtifactIndexEntry): void => {
-      store.patch({
-        openFilterMenu: null,
-        selectedHubId,
-        ...(isPhoneViewport() && { mobileView: "detail" }),
+    selectHub: ({ artifactId: hubId }: ArtifactIndexEntry): void => {
+      store.dispatch({
+        type: "select_hub",
+        hubId,
+        mobileDetail: isPhoneViewport(),
+        reveal: false,
       });
       focusSearch();
     },
@@ -383,7 +470,7 @@ export function useSheetHandlers(
         store.dispatch({ type: "set_view", view: "inbox" });
         store.dispatch({ type: "clear_filters" });
       }
-      selectAndRead(next);
+      selectAndRead(next, { reveal: true });
     },
     /** Backs out one layer at a time, and closes the Workbench last. */
     handleEscape: (): boolean => {
@@ -403,27 +490,80 @@ export function useSheetHandlers(
       } else props.onClose();
       return true;
     },
-    archiveHub: (item: ArtifactIndexEntry, archived: boolean): void => {
+    archiveHubs: (
+      items: readonly ArtifactIndexEntry[],
+      archived: boolean,
+      opts?: { readonly bulk?: boolean },
+    ): void => {
+      const first = items[0];
+      if (!first) return;
       focusSearchHome();
-      void client.setHubArchived(item, archived).then((ok) => {
-        if (ok) store.patch({ hubArchiveToast: { item, archived } });
-      });
+      const orderedIds = hubs.ordered.map((h) => h.artifactId);
+      const currentId = hubs.selectedHub?.artifactId ?? null;
+      const request =
+        opts?.bulk || items.length > 1
+          ? client.archiveHubsBatch(
+              items.map((item) => item.artifactId),
+              archived,
+              { skipActive: opts?.bulk === true },
+            )
+          : client.setHubArchived(first, archived);
+      void request.then((res) =>
+        applyArchiveResultToStore({
+          store,
+          res,
+          archived,
+          orderedIds,
+          currentId,
+        }),
+      );
+    },
+    toggleHubSection: (section: HubSection): void => {
+      store.dispatch({ type: "toggle_hub_section", section });
+      focusSearch();
     },
     undoArchive: (): void => {
       const toast = state.hubArchiveToast;
       if (!toast) return;
-      const selectedHubId = toast.item.artifactId;
-      store.patch({ hubArchiveToast: null, selectedHubId });
+      const targetIds = [...toast.updatedIds, ...toast.cascadedIds];
+      store.patch({
+        hubArchiveToast: null,
+        selectedHubId: toast.updatedIds[0] ?? null,
+      });
       focusSearchHome();
-      void client.setHubArchived(toast.item, !toast.archived);
+      void client.archiveHubsBatch(targetIds, !toast.archived);
     },
     resolveThread: (item: WorkbenchThreadItem): void => {
       const resolved = !item.resolved;
-      if (resolved) markThreadNotificationsRead(item.threadId);
+      if (resolved) {
+        advanceSelectionAfterResolve({
+          store,
+          item,
+          view: state.view,
+          visibleItems,
+          selectedKey: selected?.key ?? null,
+        });
+        markThreadNotificationsRead(item.threadId);
+      }
       if (item.isLocal) {
         if (resolved) props.onMarkThreadRead(item.threadId);
         props.onResolveThread(item.threadId, resolved);
       } else patchRemote(item, { resolved });
+      focusSearchHome();
+    },
+    deleteNote: (item: WorkbenchNoteItem): void => {
+      if (!props.onDeleteNote) return;
+      const nextKey = pickNeighbourKey(
+        visibleItems.map((i) => i.key),
+        new Set([item.key]),
+        selected?.key ?? null,
+      );
+      store.dispatch({
+        type: "select_after_removal",
+        nextKey,
+        returnToListOnPhone: true,
+      });
+      props.onDeleteNote(item.note.id);
       focusSearchHome();
     },
     toggleReaction: (messageId: string, emoji: string): void => {

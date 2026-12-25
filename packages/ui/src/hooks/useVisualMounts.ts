@@ -6,7 +6,16 @@
 import type * as PlotModule from "@observablehq/plot";
 import type * as EChartsModule from "echarts";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { trackSettling } from "../settling.ts";
 import { usePageTheme } from "./useArtifactBridge.ts";
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 const CHART_COLOR_TOKENS = [
   "--pk-accent",
@@ -84,17 +93,19 @@ export function usePeleDiagram(
       renderMountError(el, "Diagram requires a non-empty source string.");
       return undefined;
     }
-    void import("pele")
-      .then(({ mount }) => {
-        if (cancelled) return;
-        const mounted = mount(el, source);
-        destroy = (): void => {
-          mounted.destroy();
-        };
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) renderMountError(el, err);
-      });
+    void trackSettling(
+      import("pele")
+        .then(({ mount }) => {
+          if (cancelled) return;
+          const mounted = mount(el, source);
+          destroy = (): void => {
+            mounted.destroy();
+          };
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) renderMountError(el, err);
+        }),
+    );
     return (): void => {
       cancelled = true;
       destroy?.();
@@ -107,16 +118,19 @@ function applyChartOption(opts: {
   readonly chart: EChartsModule.ECharts;
   readonly option: EChartsModule.EChartsOption;
   readonly theme: "light" | "dark";
+  readonly initial?: boolean;
 }): void {
-  const { el, chart, option, theme } = opts;
+  const { el, chart, option, theme, initial } = opts;
   const fontFamily = getComputedStyle(document.body).fontFamily;
   const palette = readChartPalette(el, theme);
+  const disableAnimation = initial || prefersReducedMotion();
   chart.setOption(
     {
       backgroundColor: "transparent",
       ...(palette ? { color: palette } : {}),
       textStyle: { fontFamily },
       ...option,
+      ...(disableAnimation ? { animation: false } : {}),
     },
     { notMerge: true },
   );
@@ -141,32 +155,35 @@ export function useECharts(
     let stopResize: (() => void) | null = null;
     let chart: EChartsModule.ECharts | null = null;
 
-    void import("echarts")
-      .then((echarts) => {
-        if (cancelled) return;
-        const sync = (): void => {
-          if (cancelled || el.clientWidth <= 0) return;
-          if (!chart) {
-            chart = echarts.init(el, theme === "dark" ? "dark" : undefined, {
-              renderer: "svg",
-            });
-            chartRef.current = chart;
-            applyChartOption({
-              el,
-              chart,
-              option: optionRef.current,
-              theme,
-            });
-            return;
-          }
-          chart.resize();
-        };
-        sync();
-        stopResize = observeElementResize(el, sync);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) renderMountError(el, err);
-      });
+    void trackSettling(
+      import("echarts")
+        .then((echarts) => {
+          if (cancelled) return;
+          const sync = (): void => {
+            if (cancelled || el.clientWidth <= 0) return;
+            if (!chart) {
+              chart = echarts.init(el, theme === "dark" ? "dark" : undefined, {
+                renderer: "svg",
+              });
+              chartRef.current = chart;
+              applyChartOption({
+                el,
+                chart,
+                option: optionRef.current,
+                theme,
+                initial: true,
+              });
+              return;
+            }
+            chart.resize();
+          };
+          sync();
+          stopResize = observeElementResize(el, sync);
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) renderMountError(el, err);
+        }),
+    );
 
     return (): void => {
       cancelled = true;
@@ -200,19 +217,21 @@ export function useObservablePlot(
     let cancelled = false;
     let stopResize: (() => void) | null = null;
 
-    void import("@observablehq/plot")
-      .then((Plot) => {
-        if (cancelled) return;
-        const draw = (): void => {
-          const width = Math.max(280, Math.round(el.clientWidth || 640));
-          el.replaceChildren(renderPlot(Plot, width, theme));
-        };
-        draw();
-        stopResize = observeElementResize(el, draw);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) renderMountError(el, err);
-      });
+    void trackSettling(
+      import("@observablehq/plot")
+        .then((Plot) => {
+          if (cancelled) return;
+          const draw = (): void => {
+            const width = Math.max(280, Math.round(el.clientWidth || 640));
+            el.replaceChildren(renderPlot(Plot, width, theme));
+          };
+          draw();
+          stopResize = observeElementResize(el, draw);
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) renderMountError(el, err);
+        }),
+    );
 
     return (): void => {
       cancelled = true;

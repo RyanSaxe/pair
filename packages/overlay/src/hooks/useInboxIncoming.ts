@@ -1,14 +1,16 @@
 /**
- * Single-owner state machine for Inbox sticky row ordering and Option 3
- * Hybrid incoming unread handling: preserves `unread -> read` row positions
- * under the cursor, promotes incoming unread rows when at scroll top, and
- * defers them behind the floating `↑ N new unread` pill when scrolled down.
+ * Single-owner state machine for Inbox sticky row ordering and Hybrid incoming
+ * unread handling: settles order synchronously during render (one commit per
+ * reply), preserves `unread -> read` row positions under the cursor, promotes
+ * incoming unread rows when at scroll top, and defers them behind the floating
+ * `↑ N new unread` pill when scrolled down.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorkbenchItem,
   WorkbenchListSection,
 } from "../workbench/workbenchModel.ts";
+import { prefersReducedMotion } from "./surfaceMotion.ts";
 
 const INBOX_UNREAD_SECTION = "Unread";
 const TOP_SCROLL_THRESHOLD_PX = 8;
@@ -16,6 +18,7 @@ const INCOMING_ANIM_CLEAR_MS = 1150;
 
 interface InboxOrderState {
   readonly epochKey: string;
+  readonly scrolledDown: boolean;
   readonly rankByKey: ReadonlyMap<string, number>;
   readonly sectionByKey: ReadonlyMap<string, string | null>;
   readonly sectionOrder: readonly (string | null)[];
@@ -27,6 +30,7 @@ interface InboxOrderState {
   readonly pillPulseSeq: number;
   readonly lastSurfacedKeys: readonly string[];
   readonly lastSurfacedSeq: number;
+  readonly lastRevealSeq: number;
 }
 
 interface OrderDraft {
@@ -47,6 +51,16 @@ function collectUnreadKeys(
   return unread;
 }
 
+function collectRawSectionByKey(
+  rawSections: readonly WorkbenchListSection[],
+): Map<string, string | null> {
+  const map = new Map<string, string | null>();
+  for (const s of rawSections) {
+    for (const item of s.items) map.set(item.key, s.title);
+  }
+  return map;
+}
+
 function createInboxOrderState(
   epochKey: string,
   rawSections: readonly WorkbenchListSection[],
@@ -61,6 +75,7 @@ function createInboxOrderState(
   appendUnseenItems(draft, rawSections);
   return {
     epochKey,
+    scrolledDown: false,
     ...draft,
     knownUnreadKeys: collectUnreadKeys(rawSections),
     deferredUnreadKeys: new Set(),
@@ -68,6 +83,7 @@ function createInboxOrderState(
     pillPulseSeq: 0,
     lastSurfacedKeys: [],
     lastSurfacedSeq: 0,
+    lastRevealSeq: 0,
   };
 }
 
@@ -129,20 +145,33 @@ function parkDeferredNewItems(
   }
 }
 
-function promoteKeysToTopUnread(
+function ensureSectionPosition(
+  sectionOrder: Array<string | null>,
+  target: string | null,
+): void {
+  if (target === INBOX_UNREAD_SECTION) {
+    const existing = sectionOrder.indexOf(INBOX_UNREAD_SECTION);
+    if (existing !== 0) {
+      if (existing > 0) sectionOrder.splice(existing, 1);
+      sectionOrder.unshift(INBOX_UNREAD_SECTION);
+    }
+    return;
+  }
+  if (!sectionOrder.includes(target)) sectionOrder.push(target);
+}
+
+function promoteKeysToTop(
   draft: OrderDraft,
   keys: readonly string[],
+  rawSectionByKey: ReadonlyMap<string, string | null>,
 ): string[] {
-  const existing = draft.sectionOrder.indexOf(INBOX_UNREAD_SECTION);
-  if (existing !== 0) {
-    if (existing > 0) draft.sectionOrder.splice(existing, 1);
-    draft.sectionOrder.unshift(INBOX_UNREAD_SECTION);
-  }
   const surfaced: string[] = [];
   for (const key of keys.toReversed()) {
+    const targetSection = rawSectionByKey.get(key) ?? INBOX_UNREAD_SECTION;
+    ensureSectionPosition(draft.sectionOrder, targetSection);
     draft.minRank -= 1;
     draft.rankByKey.set(key, draft.minRank);
-    draft.sectionByKey.set(key, INBOX_UNREAD_SECTION);
+    draft.sectionByKey.set(key, targetSection);
     surfaced.push(key);
   }
   return surfaced;
@@ -180,7 +209,8 @@ function applyIncomingBatch(
     parkDeferredNewItems(draft, rawSections, ctx.newlyUnread);
     return { surfaced: [], bumped };
   }
-  const surfaced = promoteKeysToTopUnread(draft, ctx.newlyUnread);
+  const rawSectionByKey = collectRawSectionByKey(rawSections);
+  const surfaced = promoteKeysToTop(draft, ctx.newlyUnread, rawSectionByKey);
   for (const key of surfaced) ctx.deferred.delete(key);
   return { surfaced, bumped: false };
 }
@@ -213,7 +243,6 @@ function reconcileInboxOrderState(
   opts: {
     readonly epochKey: string;
     readonly trackIncomingUnread: boolean;
-    readonly listScrolledDown: boolean;
   },
 ): InboxOrderState {
   if (prev.epochKey !== opts.epochKey) {
@@ -238,7 +267,7 @@ function reconcileInboxOrderState(
     const batch = applyIncomingBatch(draft, rawSections, {
       newlyUnread,
       deferred,
-      scrolledDown: opts.listScrolledDown,
+      scrolledDown: prev.scrolledDown,
     });
     surfaced = batch.surfaced;
     if (batch.bumped) pillPulseSeq += 1;
@@ -266,22 +295,31 @@ function reconcileInboxOrderState(
 function flushDeferredInboxUnread(
   prev: InboxOrderState,
   rawSections: readonly WorkbenchListSection[],
+  opts: { readonly fromRevealPill: boolean },
 ): InboxOrderState {
-  if (prev.deferredUnreadKeys.size === 0) return prev;
+  const base = opts.fromRevealPill ? { ...prev, scrolledDown: false } : prev;
+  if (base.deferredUnreadKeys.size === 0) return base;
   const unreadKeys = collectUnreadKeys(rawSections);
-  const toPromote = Array.from(prev.deferredUnreadKeys).filter((k) =>
+  const toPromote = Array.from(base.deferredUnreadKeys).filter((k) =>
     unreadKeys.has(k),
   );
-  if (toPromote.length === 0) return { ...prev, deferredUnreadKeys: new Set() };
-  const draft = cloneDraft(prev);
-  const surfaced = promoteKeysToTopUnread(draft, toPromote);
+  if (toPromote.length === 0) {
+    return { ...base, deferredUnreadKeys: new Set() };
+  }
+  const draft = cloneDraft(base);
+  const surfaced = promoteKeysToTop(
+    draft,
+    toPromote,
+    collectRawSectionByKey(rawSections),
+  );
   return {
-    ...prev,
+    ...base,
     ...draft,
     deferredUnreadKeys: new Set(),
-    animatingKeys: mergeAnimatingKeys(prev.animatingKeys, surfaced),
+    animatingKeys: mergeAnimatingKeys(base.animatingKeys, surfaced),
     lastSurfacedKeys: surfaced,
-    lastSurfacedSeq: prev.lastSurfacedSeq + 1,
+    lastSurfacedSeq: base.lastSurfacedSeq + 1,
+    ...(opts.fromRevealPill ? { lastRevealSeq: base.lastRevealSeq + 1 } : {}),
   };
 }
 
@@ -304,7 +342,8 @@ function projectInboxOrderSections(
     if (!list || list.length === 0) continue;
     list.sort(
       (a, b) =>
-        (state.rankByKey.get(a.key) ?? 0) - (state.rankByKey.get(b.key) ?? 0),
+        (state.rankByKey.get(a.key) ?? Number.MAX_SAFE_INTEGER) -
+        (state.rankByKey.get(b.key) ?? Number.MAX_SAFE_INTEGER),
     );
     out.push({ title, items: list });
   }
@@ -317,7 +356,6 @@ export function useInboxIncomingSections(opts: {
   readonly trackIncomingUnread: boolean;
 }) {
   const listScrollRef = useRef<HTMLElement | null>(null);
-  const scrolledDownRef = useRef(false);
   const rawSectionsRef = useRef(opts.rawSections);
   const [orderState, setOrderState] = useState<InboxOrderState>(() =>
     createInboxOrderState(opts.epochKey, opts.rawSections),
@@ -325,6 +363,13 @@ export function useInboxIncomingSections(opts: {
   const clearTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
+
+  // Settle synchronously during render so every incoming reply is ONE commit.
+  const settled = reconcileInboxOrderState(orderState, opts.rawSections, {
+    epochKey: opts.epochKey,
+    trackIncomingUnread: opts.trackIncomingUnread,
+  });
+  if (settled !== orderState) setOrderState(settled);
 
   useEffect(() => {
     rawSectionsRef.current = opts.rawSections;
@@ -339,8 +384,8 @@ export function useInboxIncomingSections(opts: {
   );
 
   useEffect(() => {
-    if (orderState.lastSurfacedSeq === 0) return;
-    for (const key of orderState.lastSurfacedKeys) {
+    if (settled.lastSurfacedSeq === 0) return;
+    for (const key of settled.lastSurfacedKeys) {
       const existing = clearTimersRef.current.get(key);
       if (existing !== undefined) clearTimeout(existing);
       clearTimersRef.current.set(
@@ -351,69 +396,54 @@ export function useInboxIncomingSections(opts: {
         }, INCOMING_ANIM_CLEAR_MS),
       );
     }
-  }, [orderState.lastSurfacedSeq, orderState.lastSurfacedKeys]);
-
-  useEffect(() => {
-    const listScrolledDown =
-      (listScrollRef.current?.scrollTop ?? 0) > TOP_SCROLL_THRESHOLD_PX ||
-      scrolledDownRef.current;
-    setOrderState((prev) =>
-      reconcileInboxOrderState(prev, opts.rawSections, {
-        epochKey: opts.epochKey,
-        trackIncomingUnread: opts.trackIncomingUnread,
-        listScrolledDown,
-      }),
-    );
-  }, [opts.rawSections, opts.epochKey, opts.trackIncomingUnread]);
-
-  const flushNow = useCallback((scrollToTop: boolean) => {
-    setOrderState((prev) =>
-      flushDeferredInboxUnread(prev, rawSectionsRef.current),
-    );
-    if (!scrollToTop || !listScrollRef.current) return;
-    scrolledDownRef.current = false;
-    const reduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const scrollEl = listScrollRef.current;
-    requestAnimationFrame(() => {
-      scrollEl.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
-    });
-  }, []);
+  }, [settled.lastSurfacedSeq, settled.lastSurfacedKeys]);
 
   const onListMount = useCallback((el: HTMLElement | null) => {
     listScrollRef.current = el;
   }, []);
 
-  const onListScrollTop = useCallback(
-    (scrollTop: number) => {
-      const nowDown = scrollTop > TOP_SCROLL_THRESHOLD_PX;
-      const wasDown = scrolledDownRef.current;
-      scrolledDownRef.current = nowDown;
-      if (wasDown && !nowDown && orderState.deferredUnreadKeys.size > 0) {
-        flushNow(false);
+  const onListScrollTop = useCallback((scrollTop: number) => {
+    const nowDown = scrollTop > TOP_SCROLL_THRESHOLD_PX;
+    setOrderState((prev) => {
+      if (prev.scrolledDown === nowDown) return prev;
+      const next: InboxOrderState = { ...prev, scrolledDown: nowDown };
+      if (!nowDown && prev.deferredUnreadKeys.size > 0) {
+        return flushDeferredInboxUnread(next, rawSectionsRef.current, {
+          fromRevealPill: false,
+        });
       }
-    },
-    [orderState.deferredUnreadKeys.size, flushNow],
-  );
+      return next;
+    });
+  }, []);
 
-  const onRevealIncoming = useCallback(() => flushNow(true), [flushNow]);
+  const onRevealIncoming = useCallback(() => {
+    setOrderState((prev) =>
+      flushDeferredInboxUnread(prev, rawSectionsRef.current, {
+        fromRevealPill: true,
+      }),
+    );
+    const scrollEl = listScrollRef.current;
+    if (!scrollEl) return;
+    requestAnimationFrame(() => {
+      scrollEl.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    });
+  }, []);
 
-  const effective =
-    orderState.epochKey === opts.epochKey
-      ? orderState
-      : createInboxOrderState(opts.epochKey, opts.rawSections);
   const sections = useMemo(
-    () => projectInboxOrderSections(opts.rawSections, effective),
-    [opts.rawSections, effective],
+    () => projectInboxOrderSections(opts.rawSections, settled),
+    [opts.rawSections, settled],
   );
   return {
     sections,
     deferredUnreadCount: opts.trackIncomingUnread
-      ? effective.deferredUnreadKeys.size
+      ? settled.deferredUnreadKeys.size
       : 0,
-    pillPulseSeq: effective.pillPulseSeq,
-    incomingAnimKeys: effective.animatingKeys,
+    pillPulseSeq: settled.pillPulseSeq,
+    revealSeq: settled.lastRevealSeq,
+    incomingAnimKeys: settled.animatingKeys,
     onListMount,
     onListScrollTop,
     onRevealIncoming,

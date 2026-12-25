@@ -570,7 +570,10 @@ function writeVisualViewportVars(
   el.style.setProperty("--vv-left", `${snap.left}px`);
   el.style.setProperty("--vv-w", `${snap.width}px`);
   el.style.setProperty("--vv-h", `${snap.height}px`);
+  el.style.setProperty("--vv-lh", `${snap.layoutHeight}px`);
   el.style.setProperty("--vv-kb", `${snap.kb}px`);
+  el.style.setProperty("--vv-kb-inset", `${snap.keyboardInset}px`);
+  el.style.setProperty("--vv-kb-ms", `${snap.keyboardTransitionMs}ms`);
   const flags = {
     vvCoarse: snap.coarse,
     vvXs: snap.width <= XS_VIEWPORT_MAX_PX,
@@ -578,7 +581,7 @@ function writeVisualViewportVars(
     vvCompactW: snap.width <= COMPACT_WIDTH_MAX_PX,
     vvMediumW: snap.width <= MEDIUM_WIDTH_MAX_PX,
     vvShort: snap.short,
-    vvCompactH: snap.height <= COMPACT_HEIGHT_MAX_PX,
+    vvCompactH: snap.layoutHeight <= COMPACT_HEIGHT_MAX_PX,
     vvKb: snap.keyboardOpen,
   };
   for (const [name, on] of Object.entries(flags)) {

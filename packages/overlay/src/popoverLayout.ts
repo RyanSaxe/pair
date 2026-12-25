@@ -434,6 +434,7 @@ function buildDesktopFingerprint(input: LockedLayoutInput): string {
   const vp = readViewportSize();
   return [
     input.idKey,
+    input.target.kind,
     input.wide ? 1 : 0,
     input.dockSlot ?? "",
     input.dockFolded ? 1 : 0,

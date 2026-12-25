@@ -24,16 +24,14 @@ import {
   type NotificationsController,
 } from "../workbench/hubDataClient.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
+import type { HubArchiveToast } from "../workbench/hubModel.ts";
 import {
   isNeedsAnswerItem,
+  isReviewAttentionItem,
   type WorkbenchItem,
 } from "../workbench/workbenchModel.ts";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
-import {
-  animateOpenHeight,
-  MOTION_EASE,
-  prefersReducedMotion,
-} from "./surfaceMotion.ts";
+import { MOTION_EASE, prefersReducedMotion } from "./surfaceMotion.ts";
 import { useHandlerRef } from "./useSurfaceLifecycle.ts";
 
 export * from "./useLivePagePreview.ts";
@@ -191,8 +189,24 @@ export function useHubsRefreshSignal(
   }, [hubBase, refreshSignal]);
 }
 
+function isAutoReadBlocked(
+  paneVisible: boolean,
+  allowAutoMarkRead: boolean,
+  selected: WorkbenchItem | null,
+): boolean {
+  return (
+    !paneVisible ||
+    !allowAutoMarkRead ||
+    !selected ||
+    isNeedsAnswerItem(selected) ||
+    isReviewAttentionItem(selected)
+  );
+}
+
 export function useWorkbenchLifecycle(opts: {
   readonly store: WorkbenchStore;
+  readonly openKey: string;
+  readonly focusSearchOnSessionChange: boolean;
   readonly dialogRef?: RefObject<HTMLDialogElement | null>;
   readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
   readonly onEscape: () => boolean;
@@ -202,16 +216,26 @@ export function useWorkbenchLifecycle(opts: {
   readonly selected: WorkbenchItem | null;
   readonly markItemRead: (item: WorkbenchItem) => void;
   readonly onActiveThreadChange?: (threadId: string | null) => void;
-  readonly hasHubArchiveToast: boolean;
+  readonly hubArchiveToast: HubArchiveToast | null;
   readonly onRestoreSearchFocus?: () => void;
 }): void {
-  const { store, paneVisible, allowAutoMarkRead, selected } = opts;
+  const { store, openKey, paneVisible, allowAutoMarkRead, selected } = opts;
   const unboundEscapeRef = useRef<(() => boolean) | null>(null);
   useHandlerRef(opts.escapeHandlerRef ?? unboundEscapeRef, opts.onEscape);
   const cycleUnread = useEffectEvent(opts.onCycleUnread);
   const reportActiveThread = useEffectEvent((threadId: string | null): void =>
     opts.onActiveThreadChange?.(threadId),
   );
+  const restoreSearchFocus = useEffectEvent((): void =>
+    opts.onRestoreSearchFocus?.(),
+  );
+
+  const prevOpenKeyRef = useRef(openKey);
+  useEffect(() => {
+    if (prevOpenKeyRef.current === openKey) return;
+    prevOpenKeyRef.current = openKey;
+    if (opts.focusSearchOnSessionChange) restoreSearchFocus();
+  }, [openKey, opts.focusSearchOnSessionChange]);
 
   useEffect(() => (): void => store.clearSession(), [store]);
 
@@ -220,14 +244,10 @@ export function useWorkbenchLifecycle(opts: {
     return (): void => store.bindCycleUnreadHandler(null);
   }, [store]);
 
-  const blocked =
-    !paneVisible ||
-    !allowAutoMarkRead ||
-    !selected ||
-    isNeedsAnswerItem(selected);
-  const shouldAutoRead = !blocked && selected.unread;
+  const blocked = isAutoReadBlocked(paneVisible, allowAutoMarkRead, selected);
+  const shouldAutoRead = !blocked && selected?.unread === true;
   const activeThreadId =
-    !blocked && selected.kind === "thread" ? selected.threadId : null;
+    !blocked && selected?.kind === "thread" ? selected.threadId : null;
   const selectedItemKey = selected?.key ?? null;
 
   useEffect(() => {
@@ -279,10 +299,10 @@ export function useWorkbenchLifecycle(opts: {
     if (focused?.closest(".cw-toast")) opts.onRestoreSearchFocus?.();
   });
   useEffect(() => {
-    if (!opts.hasHubArchiveToast) return undefined;
+    if (!opts.hubArchiveToast) return undefined;
     const timer = window.setTimeout(() => dismissArchiveToast(), 4500);
     return (): void => window.clearTimeout(timer);
-  }, [opts.hasHubArchiveToast]);
+  }, [opts.hubArchiveToast]);
 }
 
 export function useSearchTokenAnchorSync(opts: {
@@ -309,26 +329,12 @@ export function useSearchTokenAnchorSync(opts: {
   }, [wrapRef, tokRef, tokenStart, scrollLeft]);
 }
 
-export function useIncomingRowMotion(
-  rowRef: RefObject<HTMLButtonElement | null>,
-  incoming: boolean,
-): void {
-  useLayoutEffect(() => {
-    if (!incoming || !rowRef.current) return undefined;
-    const anim = animateOpenHeight(rowRef.current, {
-      durationMs: 220,
-      collapseBox: true,
-    });
-    return (): void => anim?.cancel();
-  }, [rowRef, incoming]);
-}
-
 export function useListSelectionSync(opts: {
   readonly listRef: RefObject<HTMLDivElement | null>;
   readonly scrollContainerRef?: RefObject<HTMLElement | null>;
   readonly resetScrollKey?: string;
   readonly onResetScroll?: () => void;
-  readonly scrollKey: string | null;
+  readonly revealSeq: number;
   readonly pillRef?: RefObject<HTMLButtonElement | null>;
   readonly incomingCount?: number;
   readonly incomingPulseSeq?: number;
@@ -337,13 +343,14 @@ export function useListSelectionSync(opts: {
     listRef,
     scrollContainerRef,
     resetScrollKey,
-    scrollKey,
+    revealSeq,
     pillRef,
     incomingCount = 0,
     incomingPulseSeq = 0,
   } = opts;
   const prevPulseRef = useRef(incomingPulseSeq);
   const prevResetRef = useRef(resetScrollKey);
+  const prevRevealRef = useRef(revealSeq);
   const notifyReset = useEffectEvent(() => opts.onResetScroll?.());
 
   useLayoutEffect(() => {
@@ -371,8 +378,10 @@ export function useListSelectionSync(opts: {
   }, [pillRef, incomingPulseSeq, incomingCount]);
 
   useEffect(() => {
+    if (revealSeq === prevRevealRef.current) return;
+    prevRevealRef.current = revealSeq;
     const box = listRef.current;
-    if (!box || !scrollKey) return;
+    if (!box) return;
     const active = box.querySelector('[aria-selected="true"]');
     if (!(active instanceof HTMLElement)) return;
     active.scrollIntoView({ block: "nearest" });
@@ -388,5 +397,5 @@ export function useListSelectionSync(opts: {
     ) {
       active.focus({ preventScroll: true });
     }
-  }, [listRef, scrollKey]);
+  }, [listRef, revealSeq]);
 }

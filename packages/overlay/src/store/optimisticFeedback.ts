@@ -48,6 +48,7 @@ function reconcileOptimisticList<T extends { readonly id: string }>(
     readonly pending: readonly T[];
   },
   isMatch: (opt: T, incoming: T) => boolean,
+  onMatch?: (opt: T, match: T) => void,
 ): void {
   const prevIds = new Set(lists.prev.map((item) => item.id));
   const incoming = lists.next.filter((item) => !prevIds.has(item.id));
@@ -63,6 +64,29 @@ function reconcileOptimisticList<T extends { readonly id: string }>(
     if (match) {
       used.add(match.id);
       aliasItemKey(opt.id, match.id);
+      onMatch?.(opt, match);
+    }
+  }
+}
+
+function aliasMatchedThreadMessages(opt: Thread, match: Thread): void {
+  const used = new Set<string>();
+  for (const optMsg of opt.messages) {
+    if (
+      !optMsg.id.startsWith(OPTIMISTIC_ID_PREFIX) ||
+      resolvedItemIds.has(optMsg.id)
+    ) {
+      continue;
+    }
+    const found = match.messages.find(
+      (msg) =>
+        !used.has(msg.id) &&
+        msg.author === optMsg.author &&
+        msg.markdown === optMsg.markdown,
+    );
+    if (found) {
+      used.add(found.id);
+      aliasItemKey(optMsg.id, found.id);
     }
   }
 }
@@ -82,6 +106,7 @@ export function reconcileOptimisticAliases(
     (opt, item) =>
       item.anchor.kind === opt.anchor.kind &&
       item.messages[0]?.markdown === opt.messages[0]?.markdown,
+    aliasMatchedThreadMessages,
   );
   const prevById = new Map(prev.threads.map((t) => [t.id, t]));
   for (const nextThread of next.threads) {

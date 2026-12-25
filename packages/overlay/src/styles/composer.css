@@ -1,13 +1,10 @@
 /* Attachment thumbnails, file chips, and the composer attachment shelf. */
 
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) {
+.ov-root[data-vv-short="true"] {
   --att-size: 38px;
   --att-file-chip-h: 38px;
 }
-.ov-root[data-vv-coarse="true"]:is(
-    [data-vv-short="true"],
-    [data-vv-kb="true"]
-  ) {
+.ov-root[data-vv-coarse="true"][data-vv-short="true"] {
   --att-size: 44px;
 }
 .ov-root[data-vv-coarse="true"] {
@@ -193,9 +190,6 @@
   width: 20px;
   height: 20px;
 }
-.ov-root[data-vv-kb="true"] .cw-reply .composer-atts-shelf {
-  padding: 3px 6px 2px;
-}
 .send-att-chips :is(.att, .att-file-chip) {
   animation: send-chip-in 180ms var(--ease);
 }
@@ -213,9 +207,6 @@
 .ov-root[data-vv-short="true"] {
   --composer-scroll-max-h: 84px;
   --composer-pad: 7px 10px 4px;
-}
-.ov-root[data-vv-kb="true"] {
-  --composer-scroll-max-h: max(36px, calc(var(--vv-h, 100dvh) - 168px));
 }
 .ov-root[data-vv-coarse="true"] {
   --enter-size: 40px;
@@ -381,35 +372,26 @@
 .ov-root[data-vv-short="true"] .composer-bar {
   padding: 3px 5px 4px 6px;
 }
-.ov-root[data-vv-kb="true"] .composer textarea {
-  max-height: min(120px, max(36px, calc(var(--vv-h, 100dvh) - 204px)));
-}
-.ov-root[data-vv-kb="true"] .composer-bar {
-  padding: 4px 6px;
-}
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) .composer-atts-shelf {
+.ov-root[data-vv-short="true"] .composer-atts-shelf {
   padding: 6px 8px 2px;
 }
 .ov-root[data-vv-coarse="true"] .cw-reply .composer-bar .icon-btn {
   min-width: 38px;
   min-height: 38px;
 }
-.ov-root[data-vv-kb="true"] .cw-reply .composer-bar {
-  padding: 3px 6px;
-}
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer {
   margin-top: 0;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf)) {
   flex-direction: row;
   align-items: flex-end;
   border-radius: 12px;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-scroll {
@@ -417,7 +399,7 @@
   min-height: 36px;
   max-height: 40px;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   textarea {
@@ -425,28 +407,28 @@
   max-height: 40px;
   padding: 7px 10px;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-footer {
   border-top: 0;
   background: transparent;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar {
   padding: 2px 3px 2px 2px;
   gap: 2px;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar
   .grow {
   display: none;
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"]
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
   .popover[data-has-thread="true"]
   .check {
   height: 22px;
@@ -518,23 +500,22 @@
   font-weight: 400;
   opacity: 0;
   transform: translateY(6px) scale(0.97);
+  pointer-events: none;
   transition:
     opacity 180ms ease,
-    transform 180ms var(--ease),
-    display 180ms allow-discrete,
-    overlay 180ms allow-discrete;
+    transform 180ms var(--ease);
+}
+.reaction-picker[data-side="above"] {
+  transform: translateY(-6px) scale(0.97);
 }
 .reaction-picker:popover-open {
   display: flex;
   flex-direction: column;
+}
+.reaction-picker:popover-open[data-open="true"] {
   opacity: 1;
   transform: translateY(0) scale(1);
-}
-@starting-style {
-  .reaction-picker:popover-open {
-    opacity: 0;
-    transform: translateY(6px) scale(0.97);
-  }
+  pointer-events: auto;
 }
 .reaction-picker fieldset {
   min-width: 0;

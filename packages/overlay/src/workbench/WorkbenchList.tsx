@@ -1,27 +1,6 @@
-import { type ReactElement, Fragment, useCallback, useRef } from "react";
+import { type ReactElement, type RefObject, Fragment, useRef } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  DropdownMenu,
-  type DropdownMenuOption,
-  type DropdownMenuProps,
-  HighlightedText,
-} from "../components/OverlayControls.tsx";
-import {
-  activeThreadStatus,
-  resolveVisibleStatusText,
-} from "../store/optimisticFeedback.ts";
-import { markAllHubsSeen } from "./hubModel.ts";
-import { useWorkbenchContext } from "./useCommandSheet.ts";
-import { pluralizeKind } from "./workbenchItems.ts";
-import {
-  type OpenFilterMenu,
-  isDuplicateText,
-  stripLeadingTitle,
-  summarizeLine,
-  VIEWS,
-  type WorkbenchItem,
-} from "./workbenchModel.ts";
-import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
 import {
   ArrowUp,
   Bell,
@@ -32,11 +11,32 @@ import {
   Pin,
   StickyNote,
 } from "lucide-react";
-import { useListFlip } from "../hooks/threadMotion.ts";
 import {
-  useIncomingRowMotion,
-  useListSelectionSync,
-} from "../hooks/useWorkbenchLifecycle.ts";
+  DropdownMenu,
+  type DropdownMenuOption,
+  type DropdownMenuProps,
+  HighlightedText,
+} from "../components/OverlayControls.tsx";
+import { useListMotion } from "../hooks/listMotion.ts";
+import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
+import {
+  activeThreadStatus,
+  resolveVisibleStatusText,
+} from "../store/optimisticFeedback.ts";
+import { markAllHubsSeen } from "./hubModel.ts";
+import { useWorkbenchContext } from "./useCommandSheet.ts";
+import { pluralizeKind } from "./workbenchItems.ts";
+import {
+  type OpenFilterMenu,
+  isDuplicateText,
+  listItemUpdates,
+  stripLeadingTitle,
+  summarizeLine,
+  VIEWS,
+  type WorkbenchItem,
+  type WorkbenchThreadItem,
+} from "./workbenchModel.ts";
+import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
 import { ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
 
 function FilterMenu(
@@ -66,7 +66,7 @@ function formatKindsLabel([first, ...others]: readonly string[]): string {
     : `${others.length + 1} kinds`;
 }
 
-export function WorkbenchFilterBar(): ReactElement {
+export function WorkbenchFilterItems(): ReactElement {
   const { props, model, handlers } = useWorkbenchContext();
   const { localOnly, selectedKinds } = model.state;
   const { knownNamespaces, parsedQuery, scopedCount, kindCounts } = model.data;
@@ -120,11 +120,7 @@ export function WorkbenchFilterBar(): ReactElement {
   ];
 
   return (
-    <div
-      className="cw-filters ov-row ov-min0 ov-gap-6"
-      role="toolbar"
-      aria-label="Filters"
-    >
+    <>
       <FilterMenu
         menu="scope"
         label={scopeLabel}
@@ -141,7 +137,7 @@ export function WorkbenchFilterBar(): ReactElement {
         triggerDataAttrs={{ "data-filter-menu": "kind" }}
         items={kindItems}
       />
-    </div>
+    </>
   );
 }
 
@@ -152,7 +148,7 @@ const HUB_STATUSES = [
   { status: "archived", label: "Archived" },
 ] as const;
 
-export function WorkbenchHubFilterBar(): ReactElement {
+export function WorkbenchHubFilterItems(): ReactElement {
   const { props, model, handlers } = useWorkbenchContext();
   const { hubStatusFilter, hubSelectedKind } = model.state;
   const { statusCounts, kindCounts, unseenCount, all } = model.hubs;
@@ -181,11 +177,7 @@ export function WorkbenchHubFilterBar(): ReactElement {
   }));
 
   return (
-    <div
-      className="cw-filters ov-row ov-min0 ov-gap-6"
-      role="toolbar"
-      aria-label="Hub filters"
-    >
+    <>
       <FilterMenu
         menu="status"
         label={statusItems.find((item) => item.selected)?.label ?? ""}
@@ -225,7 +217,7 @@ export function WorkbenchHubFilterBar(): ReactElement {
           Mark seen
         </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -236,16 +228,33 @@ const EMPTY_LABELS = {
   search: "Nothing here yet.",
 } as const;
 
+/** Updates arriving at or after the thread's last message (older statuses fade away). */
+function listCurrentThreadUpdates(
+  item: WorkbenchThreadItem,
+): readonly NotificationItem[] {
+  const lastReplyAt = item.messages.at(-1)?.createdAt ?? "";
+  return item.updates.filter((update) => update.createdAt >= lastReplyAt);
+}
+
+function threadPreviewCandidates(
+  item: WorkbenchThreadItem,
+): readonly (string | null)[] {
+  const newsSummary =
+    listCurrentThreadUpdates(item).find((u) => !u.statusLabel)?.summary ?? null;
+  return [
+    newsSummary,
+    item.messages.at(-1)?.markdown ?? null,
+    item.messages[0]?.markdown ?? null,
+    item.anchorQuote,
+    item.options.map((opt) => opt.label).join(" · "),
+    item.targetTitle,
+  ];
+}
+
 function previewCandidates(item: WorkbenchItem): readonly (string | null)[] {
   switch (item.kind) {
     case "thread":
-      return [
-        item.messages.at(-1)?.markdown ?? null,
-        item.messages[0]?.markdown ?? null,
-        item.anchorQuote,
-        item.options.map((opt) => opt.label).join(" · "),
-        item.targetTitle,
-      ];
+      return threadPreviewCandidates(item);
     case "note":
       return [item.anchorQuote, item.note.text];
     case "notification":
@@ -310,6 +319,71 @@ function resolveRowActiveStatus(
   return visible && visible !== "Sent to agent" ? visible : undefined;
 }
 
+interface StatusBadge {
+  readonly key: string;
+  readonly label: string;
+  readonly review: boolean;
+}
+
+/** Collects distinct status chips without letting an older status hide newer replies. */
+function collectRowStatuses(item: WorkbenchItem): readonly StatusBadge[] {
+  const source =
+    item.kind === "thread"
+      ? listCurrentThreadUpdates(item)
+      : listItemUpdates(item);
+  const seen = new Set<string>();
+  const badges: StatusBadge[] = [];
+  for (const update of source) {
+    const label = update.statusLabel?.trim();
+    if (!label) continue;
+    const key = update.groupKey ?? label;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    badges.push({
+      key: `${key}:${label}`,
+      label,
+      review: update.attention === "review",
+    });
+    if (badges.length >= 2) break;
+  }
+  return badges;
+}
+
+function formatFoldedUpdatesLabel(item: WorkbenchItem): string | null {
+  const count = listItemUpdates(item).length;
+  if (item.kind === "thread") {
+    if (count <= 0) return null;
+    return count === 1 ? "1 update" : `${count} updates`;
+  }
+  return count > 1 ? `${count} updates` : null;
+}
+
+function RowStatus({
+  item,
+}: {
+  readonly item: WorkbenchItem;
+}): ReactElement | null {
+  const statuses = collectRowStatuses(item);
+  const updatesLabel = formatFoldedUpdatesLabel(item);
+  if (statuses.length === 0 && !updatesLabel) return null;
+  return (
+    <span className="cw-row-status ov-inline ov-fixed ov-nowrap ov-gap-5">
+      {updatesLabel && (
+        <span className="cw-updates-n ov-num ov-fg-3">{updatesLabel}</span>
+      )}
+      {statuses.map((badge) => (
+        <span
+          key={badge.key}
+          className="cw-status"
+          data-attention={badge.review ? "review" : undefined}
+        >
+          {badge.label}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -318,13 +392,10 @@ function WorkbenchRow(props: {
   const { item, incoming } = props;
   const { props: sheet, model, handlers } = useWorkbenchContext();
   const { searchText, activeNamespace } = model.data.parsedQuery;
-  const rowRef = useRef<HTMLButtonElement | null>(null);
-  useIncomingRowMotion(rowRef, incoming);
   const isResolved = item.kind === "thread" && item.resolved;
   const activeStatus = resolveRowActiveStatus(item, sheet.feedback);
   return (
     <ListRow
-      rowRef={rowRef}
       rowKey={item.key}
       title={item.title}
       selected={props.selected}
@@ -362,40 +433,40 @@ function WorkbenchRow(props: {
           query={searchText}
         />
       </span>
+      <RowStatus item={item} />
     </ListRow>
   );
 }
 
-export function WorkbenchList(): ReactElement {
-  const { state, data, inboxOrder, visibleItems, selected } =
-    useWorkbenchContext().model;
+export function WorkbenchListContent(props: {
+  readonly navRef: RefObject<HTMLElement | null>;
+}): ReactElement {
+  const { props: sheet, model } = useWorkbenchContext();
+  const { state, data, inboxOrder, visibleItems, selected } = model;
   const { parsedQuery, isFiltered } = data;
   const { searchText, activeNamespace, unknownNamespace } = parsedQuery;
-  const navRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const incomingCount = inboxOrder.deferredUnreadCount;
   const listKey = `${state.view}:${isFiltered ? 1 : 0}`;
-  const { onListMount, onListScrollTop } = inboxOrder;
-  const bindNavRef = useCallback(
-    (el: HTMLElement | null): void => {
-      navRef.current = el;
-      onListMount(el);
-    },
-    [onListMount],
-  );
+  const orderSignature = inboxOrder.sections
+    .map((sec) => [sec.title ?? "", ...sec.items.map((i) => i.key)].join("\0"))
+    .join("\x1e");
 
-  useListFlip(
-    listRef,
-    `${listKey}:${searchText}:${activeNamespace ?? ""}`,
-    visibleItems.map((item) => item.key).join("\0"),
-  );
+  useListMotion({
+    containerRef: listRef,
+    scrollContainerRef: props.navRef,
+    epochKey: `${sheet.openKey}:${listKey}:${searchText}:${activeNamespace ?? ""}`,
+    orderSignature,
+    suppressFlipSeq: inboxOrder.revealSeq,
+    anchorScrollWhenScrolledDown: true,
+  });
   useListSelectionSync({
     listRef,
-    scrollContainerRef: navRef,
-    resetScrollKey: state.view,
-    onResetScroll: () => onListScrollTop(0),
-    scrollKey: selected && `${listKey}:${selected.key}`,
+    scrollContainerRef: props.navRef,
+    resetScrollKey: `${sheet.openKey}:${state.view}`,
+    onResetScroll: () => inboxOrder.onListScrollTop(0),
+    revealSeq: state.revealSeq,
     pillRef,
     incomingCount,
     incomingPulseSeq: inboxOrder.pillPulseSeq,
@@ -406,12 +477,7 @@ export function WorkbenchList(): ReactElement {
   else if (isFiltered) emptyLabel = "No matching results.";
 
   return (
-    <nav
-      ref={bindNavRef}
-      className="cw-list ov-scroll"
-      aria-label="Workbench list"
-      onScroll={(ev) => onListScrollTop(ev.currentTarget.scrollTop)}
-    >
+    <div key={state.view} className="cw-view-fade">
       <div className="cw-incoming-anchor" aria-live="polite">
         <button
           ref={pillRef}
@@ -436,7 +502,12 @@ export function WorkbenchList(): ReactElement {
         {inboxOrder.sections.map((section) => (
           <Fragment key={section.title ?? "__all__"}>
             {section.title && (
-              <div className="cw-sec ov-fg-3">{section.title}</div>
+              <div
+                className="cw-sec ov-fg-3"
+                data-flip-key={`sec:${section.title}`}
+              >
+                {section.title}
+              </div>
             )}
             {section.items.map((item) => (
               <WorkbenchRow
@@ -449,6 +520,6 @@ export function WorkbenchList(): ReactElement {
           </Fragment>
         ))}
       </RowList>
-    </nav>
+    </div>
   );
 }

@@ -21,9 +21,9 @@ import {
   tickLiveTimes,
 } from "./dom.ts";
 import {
-  fadeInSwap,
   morphHtml,
   replaceServerHtml,
+  swapView,
   trackMotion,
 } from "./morph.ts";
 import type { MorphMotion } from "./morph.ts";
@@ -45,11 +45,10 @@ import {
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
-  ".pair-work-progress > *, .pair-prog-row, [data-proposal], .pair-step-row, .pair-work-live, .pair-work-activity, .pair-work-activity-row, .pair-loading-log-row";
+  ".pair-work-progress > *, .pair-prog-row, [data-proposal], .pair-prop-origin, [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity, .pair-work-activity-row, .pair-loading-log-row";
 
 export interface NavigationDeps {
   readonly boot: MutableShellBoot;
-  readonly app: HTMLElement | null;
   readonly seen: SeenPagesController;
   readonly getRail: () => RailController;
   readonly getWork: () => WorkController;
@@ -97,7 +96,7 @@ function revealGoLatestInRoundPop(): void {
 }
 
 export function createNavigationController(deps: NavigationDeps) {
-  const { boot, app, seen } = deps;
+  const { boot, seen } = deps;
   const tsxStage = createTsxStage();
   const viewHistory = createViewHistory();
   let activeSeq = 0;
@@ -181,26 +180,32 @@ export function createNavigationController(deps: NavigationDeps) {
         page,
         fragment: data,
         isCurrent: () => apply.seq === activeSeq,
+        swap: apply.inPlace ? async (update) => update() : swapView,
         onCommitted: () => {
           syncTailwindCss(data.tailwindCss ?? "");
           reopenDetails();
           options.restoreScroll();
-          if (!apply.inPlace) fadeInSwap(docEl);
           tickLiveTimes();
         },
       });
       return null;
     }
-    tsxStage.unmount();
-    syncTailwindCss(data.tailwindCss ?? "");
     if (apply.inPlace && canMorph(docEl, data)) {
+      tsxStage.unmount();
+      syncTailwindCss(data.tailwindCss ?? "");
       const motion = trackMotion(docEl, LIVE_ITEMS);
       morphHtml(docEl, data.html, motion.hooks);
       return motion;
     }
-    replaceServerHtml(docEl, data.html);
-    reopenDetails();
-    if (!apply.inPlace) fadeInSwap(docEl);
+    const replace = (): void => {
+      tsxStage.unmount();
+      syncTailwindCss(data.tailwindCss ?? "");
+      replaceServerHtml(docEl, data.html);
+      reopenDetails();
+      options.restoreScroll();
+    };
+    if (apply.inPlace) replace();
+    else await swapView(replace);
     return null;
   }
 
@@ -255,7 +260,6 @@ export function createNavigationController(deps: NavigationDeps) {
   }): void {
     const { docEl, data, options } = view;
     const work = deps.getWork();
-    document.documentElement.removeAttribute("data-pair-nav-loading");
     if (data.documentTitle) document.title = data.documentTitle;
     const hash = viewHistory.update(data.route, options);
     markSeen(docEl, data, options);
@@ -295,7 +299,6 @@ export function createNavigationController(deps: NavigationDeps) {
   function beginNavigation(mode: NavMode): {
     readonly seq: number;
     readonly controller: AbortController;
-    readonly timer: number;
   } {
     if (mode !== "refresh") {
       seen.flushPending();
@@ -305,12 +308,7 @@ export function createNavigationController(deps: NavigationDeps) {
     pendingNavigation?.abort();
     const controller = new AbortController();
     pendingNavigation = controller;
-    app?.classList.remove("loading-view");
-    const timer = window.setTimeout(
-      () => app?.classList.add("loading-view"),
-      80,
-    );
-    return { seq, controller, timer };
+    return { seq, controller };
   }
 
   async function navigateInPlace(
@@ -320,7 +318,7 @@ export function createNavigationController(deps: NavigationDeps) {
   ): Promise<boolean> {
     const target = preservePreviewHref(href, window.location.search);
     const { mode = "push", trustedGesture } = resolveMode(modeOrOptions);
-    const { seq, controller, timer } = beginNavigation(mode);
+    const { seq, controller } = beginNavigation(mode);
     try {
       const applied = await fetchAndApply(
         { href: target, trustedGesture },
@@ -330,10 +328,8 @@ export function createNavigationController(deps: NavigationDeps) {
     } catch {
       // Fall back to a document navigation below, for the current request only.
     } finally {
-      window.clearTimeout(timer);
       if (pendingNavigation === controller) {
         pendingNavigation = null;
-        app?.classList.remove("loading-view");
         dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
       }
     }

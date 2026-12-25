@@ -285,23 +285,6 @@ function resolveDialogStyle(
   };
 }
 
-function setSheetRestOffset(
-  dialog: HTMLDialogElement | null,
-  stage: HTMLDivElement | null,
-): void {
-  if (!dialog || !stage) return;
-  const rest = -(dialog.offsetTop + dialog.offsetHeight);
-  const value = `${Math.round(rest)}px`;
-  if (dialog.style.getPropertyValue("--ov-sheet-rest") === value) return;
-  const resting = dialog.dataset.phase !== "open";
-  if (resting) dialog.style.transition = "none";
-  dialog.style.setProperty("--ov-sheet-rest", value);
-  if (resting) {
-    dialog.getBoundingClientRect();
-    dialog.style.transition = "";
-  }
-}
-
 function shouldShowScrim(
   scrim: OverlaySurfaceScrim,
   isFloating: boolean,
@@ -402,8 +385,6 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
     targets: [dialogRef, stageRef],
     present: true,
     closing,
-    onBeforePhase: () =>
-      setSheetRestOffset(dialogRef.current, stageRef.current),
     onExited,
   });
   useModalFocus(

@@ -34,7 +34,6 @@ import {
 } from "./useDomPrimitives.ts";
 
 const FOLD_CLICK_GUARD_MS = 220;
-const FOLD_ANIM_MS = 210;
 const POST_FOLD_TIP_SUPPRESS_MS = 240;
 
 function setOrRemoveProperty(
@@ -194,11 +193,12 @@ function useDockMeasure(ctx: DockRuntimeContext): void {
     const el = dockRef.current;
     if (!el) return undefined;
     const measure = (): void => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      const w = Math.round(el.offsetWidth);
+      const h = Math.round(el.offsetHeight);
+      if (w <= 0 || h <= 0) return;
       dockStore.dispatch({
         type: "dock_measured",
-        size: { w: Math.round(rect.width), h: Math.round(rect.height) },
+        size: { w, h },
         orientation,
         compact,
       });
@@ -232,34 +232,34 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
   );
   useEffect(() => {
     if (state.foldSeq === 0) return undefined;
-    const animId = window.setTimeout(
-      () =>
-        dockStore.dispatch({ type: "finish_fold_anim", orientation, compact }),
-      FOLD_ANIM_MS,
-    );
     const tipId = window.setTimeout(
       () => dockStore.dispatch({ type: "clear_tip_suppress" }),
       POST_FOLD_TIP_SUPPRESS_MS,
     );
     return (): void => {
-      window.clearTimeout(animId);
       window.clearTimeout(tipId);
     };
-  }, [compact, dockStore, orientation, state.foldSeq]);
+  }, [dockStore, state.foldSeq]);
   useDockPlacementSync(ctx, frameSeamAttached);
   useDockClearanceVars(ctx, frameSeamAttached);
   useHostPopupOverlap(ctx);
   useBlurWhenShielded(ctx);
 
   const viewportKey = `${viewport.w}x${viewport.h}`;
+  const activeFoldSeq = state.foldSeq;
   const { captureRect } = useBoxMorph(dockRef, {
     morphKey: ctx.morphKey,
     liveRectKey: `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewportKey}`,
     resetKey: viewportKey,
-    disabled: ctx.hidden || state.drag.active || state.still,
+    disabled: state.drag.active || state.still,
     positionFlip: true,
     onMorphEnd: () =>
-      dockStore.dispatch({ type: "finish_fold_anim", orientation, compact }),
+      dockStore.dispatch({
+        type: "finish_fold_anim",
+        foldSeq: activeFoldSeq,
+        orientation,
+        compact,
+      }),
     resolveTargetPosition: (el, naturalSize) =>
       applyDockTranslate(el, {
         coord: resolveDockTargetCoord({

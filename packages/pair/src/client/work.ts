@@ -127,6 +127,10 @@ export function createWorkController(deps: WorkControllerDeps) {
       const isActive = tab.dataset.workTabBtn === selectedTab;
       tab.setAttribute("aria-selected", String(isActive));
       tab.tabIndex = isActive ? 0 : -1;
+      const label = tab.firstElementChild;
+      if (label instanceof HTMLElement && !label.dataset.label) {
+        label.dataset.label = label.textContent ?? "";
+      }
     }
     syncTabInk(animateInk);
     const cards = queryCards();
@@ -136,7 +140,7 @@ export function createWorkController(deps: WorkControllerDeps) {
   function selectTab(tab: WorkTabId, focus = false): void {
     menu.close();
     const cards = queryCards();
-    const fromHeight = cards?.offsetHeight ?? 0;
+    const fromHeight = cards?.getBoundingClientRect().height ?? 0;
     const isNew = tab !== selectedTab;
     selectedTab = tab;
     staying.clear();
@@ -485,18 +489,36 @@ function handleRowKey(key: string, active: Element): boolean {
 /** The menu of other ways to start a proposal. At most one is open. */
 function createProposalMenu(deps: { readonly onToggle: () => void }) {
   let openedAtY = 0;
+  const closeTimers = new WeakMap<HTMLElement, number>();
+
+  function cancelCloseTimer(menu: HTMLElement): void {
+    const timer = closeTimers.get(menu);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    closeTimers.delete(menu);
+  }
 
   function close(returnFocus = false): void {
     const menu = openMenu();
     if (!menu) return;
+    cancelCloseTimer(menu);
     const toggle = menu
       .closest(".pair-prop-split")
       ?.querySelector<HTMLElement>(MENU_TOGGLE);
     toggle?.setAttribute("aria-expanded", "false");
     if (returnFocus) toggle?.focus();
     menu.dataset.closing = "true";
-    if (prefersReducedMotion()) hideMenu(menu);
-    else window.setTimeout(() => hideMenu(menu), MENU_CLOSE_MS);
+    if (prefersReducedMotion()) {
+      hideMenu(menu);
+    } else {
+      closeTimers.set(
+        menu,
+        window.setTimeout(() => {
+          closeTimers.delete(menu);
+          hideMenu(menu);
+        }, MENU_CLOSE_MS),
+      );
+    }
     deps.onToggle();
   }
 
@@ -504,6 +526,7 @@ function createProposalMenu(deps: { readonly onToggle: () => void }) {
     const menu = menuFor(toggle);
     if (!menu) return;
     close();
+    cancelCloseTimer(menu);
     delete menu.dataset.closing;
     menu.hidden = false;
     openedAtY = window.scrollY;

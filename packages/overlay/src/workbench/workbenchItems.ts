@@ -1,4 +1,4 @@
-import type { SearchHit } from "@ryansaxe/pair-protocol";
+import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
   Note,
@@ -13,9 +13,11 @@ import {
   normalizeRoutePath,
 } from "../route.ts";
 import {
-  notificationMatchesThread,
-  countUnifiedInboxItems,
-} from "../state/notifications.ts";
+  coalesceActivity,
+  countActionableActivity,
+  hasActionableUpdate,
+  type UpdateActivity,
+} from "../state/activity.ts";
 import { findNoteOutcome } from "../store/anchorReveal.ts";
 import { type SearchSnapshot, safeHref } from "./hubDataClient.ts";
 import type { CommandSheetProps } from "./useCommandSheet.ts";
@@ -28,6 +30,7 @@ import {
   type WorkbenchThreadItem,
   collectNamespaces,
   isNeedsAnswerItem,
+  isReviewAttentionItem,
   isWaitingOnAgentItem,
   isWaitingOnYouItem,
   parseWorkbenchQuery,
@@ -156,56 +159,78 @@ function describeThread(
   return local ? mergeLocalThread(details, local) : details;
 }
 
+function isAskThread(
+  details: ReturnType<typeof describeThread>,
+  isExternal: boolean,
+  resolved: boolean,
+): boolean {
+  if (details.options.length > 0) return true;
+  return details.messages[0]?.author === "agent" && (isExternal || !resolved);
+}
+
 function toThreadItem(
   thread: JoinedThread,
+  updates: readonly NotificationItem[],
   input: DeriveWorkbenchInput,
 ): WorkbenchThreadItem {
-  const { id, targetId, resolved, unread, local, remote } = thread;
+  const { id, targetId, resolved, local, remote } = thread;
   const details = describeThread(thread, input);
+  const latestUpdate = updates[0]?.createdAt ?? "";
   const key = `thread:${targetId}:${id}`;
   const isExternal = remote?.anchorType === "external";
-  const agentStarted = details.messages[0]?.author === "agent";
-  const isAsk =
-    details.options.length > 0 || (agentStarted && (isExternal || !resolved));
   return {
     kind: "thread",
-    typeLabel: isAsk ? "Ask" : "Thread",
+    typeLabel: isAskThread(details, isExternal, resolved) ? "Ask" : "Thread",
     key,
     threadId: id,
     targetId,
     resolved,
-    unread,
+    unread: thread.unread || hasActionableUpdate(updates),
     isExternal,
     isLocal: targetId === input.artifactId,
     isOnCurrentRoute:
       local !== undefined &&
       anchorMatchesRoute(local.anchor, input.currentRoute, input.artifactId),
     isPinned: input.search.pinnedDocIds.has(key),
+    updates,
     ...details,
+    updatedAt:
+      latestUpdate > details.updatedAt ? latestUpdate : details.updatedAt,
   };
+}
+
+/** Keeps a row's selection and place when more linked updates join its group. */
+function activityKey(
+  updates: readonly NotificationItem[],
+  { targetId, groupKey, attention }: NotificationItem,
+): string {
+  if (!groupKey) return `notif:${updates.at(-1)?.id ?? ""}`;
+  return attention === "review"
+    ? `activity:${targetId}:${groupKey}:review`
+    : `activity:${targetId}:${groupKey}`;
 }
 
 function buildNotificationItems(
   input: DeriveWorkbenchInput,
-  threadIds: ReadonlySet<string>,
+  activities: readonly UpdateActivity[],
 ): WorkbenchItem[] {
-  return input.notifications
-    .filter((notif) => !notificationMatchesThread(notif, threadIds))
-    .map((notification) => {
-      const key = `notif:${notification.id}`;
-      return {
-        kind: "notification",
-        typeLabel: "Update",
-        key,
-        targetId: notification.targetId,
-        notification,
-        title: notification.title,
-        namespace: notification.namespace,
-        unread: notification.unread,
-        isPinned: input.search.pinnedDocIds.has(key),
-        updatedAt: notification.createdAt,
-      };
-    });
+  return activities.map(({ latest, updates }) => {
+    const key = activityKey(updates, latest);
+    const named = updates.find((update) => update.statusLabel) ?? latest;
+    return {
+      kind: "notification",
+      typeLabel: "Update",
+      key,
+      targetId: latest.targetId,
+      notification: latest,
+      updates,
+      title: named.title,
+      namespace: latest.namespace,
+      unread: hasActionableUpdate(updates),
+      isPinned: input.search.pinnedDocIds.has(key),
+      updatedAt: latest.createdAt,
+    };
+  });
 }
 
 function toNoteItem(note: Note, input: DeriveWorkbenchInput): WorkbenchItem {
@@ -285,12 +310,13 @@ function toSearchPageItem(
 function buildWorkbenchItems(
   input: DeriveWorkbenchInput,
   threads: readonly WorkbenchThreadItem[],
+  standalone: readonly UpdateActivity[],
 ): WorkbenchItem[] {
   const { search, hubs, feedback } = input;
   const threadKeys = new Set(threads.map((t) => t.key));
   return [
     ...threads,
-    ...buildNotificationItems(input, new Set(threads.map((t) => t.threadId))),
+    ...buildNotificationItems(input, standalone),
     ...feedback.notes.map((note) => toNoteItem(note, input)),
     ...(search.available
       ? search.hits
@@ -310,9 +336,10 @@ function searchFields(item: WorkbenchItem): readonly (string | null)[] {
         item.targetTitle,
         ...item.messages.map((msg) => msg.markdown),
         ...item.options.map((opt) => opt.label),
+        ...item.updates.flatMap((update) => [update.title, update.summary]),
       ];
     case "notification":
-      return [item.notification.summary];
+      return item.updates.flatMap((update) => [update.title, update.summary]);
     case "note":
       return [item.note.text, item.anchorQuote];
     case "page":
@@ -355,6 +382,7 @@ type SortMode = "default" | "inbox" | "search";
 
 function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
   if (isNeedsAnswerItem(item)) return 0;
+  if (isReviewAttentionItem(item)) return 2;
   if (item.unread || isSticky) return 1;
   if (isWaitingOnYouItem(item)) return 3;
   return 4;
@@ -418,6 +446,7 @@ function resolveSectionKey(
   input: DeriveWorkbenchInput,
 ): SectionKey {
   if (input.view === "inbox") {
+    if (isReviewAttentionItem(item)) return "waiting";
     const keepInUnread =
       item.unread ||
       input.stickyKeys.has(item.key) ||
@@ -493,8 +522,11 @@ export function deriveWorkbench(input: DeriveWorkbenchInput) {
     ...input,
     localThreads: input.feedback.threads,
   });
-  const threads = joined.map((thread) => toThreadItem(thread, input));
-  const allItems = buildWorkbenchItems(input, threads);
+  const activity = coalesceActivity({ threads: joined, notifications });
+  const threads = activity.threads.map(({ thread, updates }) =>
+    toThreadItem(thread, updates, input),
+  );
+  const allItems = buildWorkbenchItems(input, threads, activity.standalone);
 
   const knownNamespaces = collectNamespaces({
     hits: [],
@@ -532,7 +564,7 @@ export function deriveWorkbench(input: DeriveWorkbenchInput) {
     isSearching,
     hasActiveFilters,
     isFiltered,
-    inboxCount: countUnifiedInboxItems({ threads: joined, notifications }),
+    inboxCount: countActionableActivity({ threads: joined, notifications }),
     waitingCount: threads.filter(isWaitingOnAgentItem).length,
     scopedCount: scoped.length,
     kindCounts: countKinds(scoped),

@@ -32,6 +32,7 @@ import {
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
   useMenuDismiss,
   usePageVersions,
@@ -53,18 +54,20 @@ export function ListRow(props: {
   readonly dataAttrs?: Readonly<Record<string, string | undefined>>;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
+  /** An adjacent control beside the row button (buttons cannot nest). */
+  readonly action?: ReactElement;
   readonly children: ReactNode;
 }): ReactElement {
-  const { title, unread } = props;
+  const { title, unread, action } = props;
   const age = formatCompactAge(props.updatedAt);
-  return (
+  const row = (
     <button
       ref={props.rowRef}
       type="button"
       role="tab"
       className={props.className ?? "cw-row ov-col ov-block ov-fg-2 ov-gap-2"}
       aria-selected={props.selected}
-      data-flip-key={props.rowKey}
+      data-flip-key={action ? undefined : props.rowKey}
       data-unread={unread ? "" : undefined}
       {...props.dataAttrs}
       title={title}
@@ -77,7 +80,10 @@ export function ListRow(props: {
           className="cw-unread-gutter ov-center ov-fixed"
           aria-hidden="true"
         >
-          {unread && <span className="cw-dot ov-fixed" />}
+          <span
+            className="cw-dot cw-row-dot ov-fixed"
+            data-unread={unread ? "true" : undefined}
+          />
         </span>
         <span className="ic" data-tone={props.tone} aria-hidden="true">
           {props.icon}
@@ -90,6 +96,13 @@ export function ListRow(props: {
       </span>
       <span className="cw-row-bottom ov-split ov-min0">{props.children}</span>
     </button>
+  );
+  if (!action) return row;
+  return (
+    <div className="cw-row-wrap" data-flip-key={props.rowKey}>
+      {row}
+      {action}
+    </div>
   );
 }
 
@@ -107,6 +120,7 @@ export function RowList(props: {
   return (
     <div
       ref={props.listRef}
+      className="cw-rows"
       role="tablist"
       aria-orientation="vertical"
       aria-label={props.label}
@@ -116,19 +130,29 @@ export function RowList(props: {
   );
 }
 
-export function UndoToast(props: {
-  readonly className?: string;
+export interface UndoToastSpec {
   readonly label: string;
   readonly onUndo: () => void;
-}): ReactElement {
+}
+
+export function UndoToast(props: {
+  readonly className?: string;
+  readonly toast: UndoToastSpec | null;
+}): ReactElement | null {
+  const presence = useFoldPresence(props.toast, 160, { animateOnMount: true });
+  if (!presence.mounted || !presence.value) return null;
+  const active = presence.value;
   return (
     <output
       className={
         props.className ?? "cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8"
       }
+      data-open={presence.open ? "true" : "false"}
+      aria-hidden={!props.toast || undefined}
+      inert={!props.toast || undefined}
     >
-      <span>{props.label}</span>
-      <button type="button" onClick={props.onUndo}>
+      <span>{active.label}</span>
+      <button type="button" onClick={active.onUndo}>
         Undo
       </button>
     </output>
@@ -215,6 +239,9 @@ function PageVersionPicker(props: {
     [onReturnFocus],
   );
   useMenuDismiss(open, wrapRef, dismiss);
+  const presence = useFoldPresence(open ? versions : null, 150, {
+    animateOnMount: true,
+  });
 
   const total = Math.max(versions.length, versions[0]?.revision ?? 1);
   return (
@@ -239,15 +266,18 @@ function PageVersionPicker(props: {
           aria-hidden="true"
         />
       </button>
-      {open && (
+      {presence.mounted && presence.value && (
         <div
           className="cw-split-menu ov-col ov-gap-2 cw-split-ver-menu"
           role="menu"
           tabIndex={-1}
           aria-label="Page versions"
+          data-open={presence.open ? "true" : "false"}
+          aria-hidden={!open || undefined}
+          inert={!open || undefined}
           onKeyDown={(ev) => handleVersionMenuKey(ev, () => dismiss(true))}
         >
-          {versions.map((entry) => {
+          {presence.value.map((entry) => {
             const isActive = entry === activeVersion;
             const age = formatRelativeAge(entry.updatedAt);
             return (
@@ -360,10 +390,7 @@ function ItemActions({ item }: ItemProps): ReactElement {
           label="Delete"
           className="danger cw-delete"
           icon={<Trash2 size={14} />}
-          onClick={() => {
-            onDeleteNote(item.note.id);
-            handlers.focusSearchHome();
-          }}
+          onClick={() => handlers.deleteNote(item)}
         />
       )}
     </>
@@ -497,12 +524,6 @@ export function WorkbenchPaneHeader({ item }: ItemProps): ReactElement {
   return (
     <div className="cw-pane-bar ov-row ov-fixed ov-min0">
       <PaneBackButton />
-      {item.kind === "thread" && item.resolved && (
-        <span className="cw-resolved">
-          <Check size={13} />
-          Resolved
-        </span>
-      )}
       {isAnswerOnlyItem(item) ? (
         <PaneMeta item={item} meta={meta} />
       ) : (

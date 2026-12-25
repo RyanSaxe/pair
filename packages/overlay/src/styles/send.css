@@ -26,7 +26,10 @@
 .send-body {
   flex: 0 0 auto;
   padding: var(--send-body-pad, 12px 12px 10px);
-  gap: var(--send-body-gap, 10px);
+}
+.send-body > :not(.send-sec-wrap-fold) + :not(.send-sec-wrap-fold),
+.send-body > .send-sec-wrap-fold + :not(.send-sec-wrap-fold) {
+  margin-top: var(--send-body-gap, 10px);
 }
 .send-compose {
   flex-shrink: 0;
@@ -36,8 +39,44 @@
 .send-compose > :not(.send-banner-fold) + :not(.send-banner-fold) {
   margin-top: 8px;
 }
-.send-compose:first-child {
+.send-compose:first-child,
+.send-compose-fold:first-child .send-compose {
   border-top: 0;
+}
+:is(.send-body-fold, .send-compose-fold, .send-sec-wrap-fold, .send-msg-fold) {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease;
+}
+:is(
+  .send-body-fold[data-open="true"],
+  .send-compose-fold[data-open="true"],
+  .send-sec-wrap-fold[data-open="true"],
+  .send-msg-fold[data-open="true"]
+) {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+:is(
+  .send-body-fold-inner,
+  .send-compose-fold-inner,
+  .send-sec-wrap-fold-inner,
+  .send-msg-fold-inner
+) {
+  overflow: hidden;
+  min-height: 0;
+}
+.send-sec-wrap-fold-inner {
+  display: flow-root;
+}
+.send-sec-wrap-fold:not(:first-child) .send-sec-wrap-fold-inner > .send-sec {
+  margin-top: var(--send-body-gap, 10px);
 }
 .send-msg-bar {
   flex-shrink: 0;
@@ -72,10 +111,13 @@
 .send-sec-count {
   font: 500 11.5px/1.4 var(--sans);
 }
-.send-banner-fold[data-open="true"] {
+.send-banner-fold-inner {
+  display: flow-root;
+}
+.send-banner-fold:not(:first-child) .send-banner-fold-inner > * {
   margin-top: 8px;
 }
-.send-banner-fold[data-open="true"]:first-child {
+.send-banner-fold:first-child .send-banner-fold-inner > .inline-error {
   margin-top: 0;
 }
 .send-upload-label {
@@ -325,6 +367,9 @@
 .ov-root[data-vv-short="true"] .send-ft {
   padding: 4px 10px;
 }
-.ov-root[data-vv-kb="true"] .send-msg-bar .summary-field textarea {
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
+  .send-msg-bar
+  .summary-field
+  textarea {
   max-height: 44px;
 }

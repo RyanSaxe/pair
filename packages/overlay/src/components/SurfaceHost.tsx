@@ -21,6 +21,7 @@ import {
   type BoxRect,
 } from "../targeting/domTarget.ts";
 import { CommandSheet } from "../workbench/CommandSheet.tsx";
+import { sheetOpenKey } from "../workbench/workbenchStore.ts";
 import type {
   OverlaySurface,
   PopoverSurface,
@@ -251,9 +252,6 @@ function StageHost({ surface }: { surface: StageSurface }): ReactElement {
   );
 }
 
-const sheetOpenKey = (surface: SheetSurface): string =>
-  `${surface.initialTab ?? "default"}:${surface.initialThreadId ?? ""}:${surface.initialNotificationId ?? ""}`;
-
 type SurfaceRenderers = {
   readonly [K in OverlaySurface["kind"]]: (
     surface: Extract<OverlaySurface, { kind: K }>,
@@ -264,10 +262,9 @@ type SurfaceRenderers = {
 const RENDERERS: SurfaceRenderers = {
   idle: () => null,
   popover: renderPopover,
-  sheet: (surface) => {
-    const openKey = sheetOpenKey(surface);
-    return <SheetHost key={openKey} openKey={openKey} surface={surface} />;
-  },
+  sheet: (surface) => (
+    <SheetHost openKey={sheetOpenKey(surface)} surface={surface} />
+  ),
   // Passed as a prop so the panel keeps its files while it animates out.
   send: (_surface, { sendUploads }) => (
     <SendPopover attachments={sendUploads.attachments} />

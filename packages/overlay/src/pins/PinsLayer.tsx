@@ -11,8 +11,10 @@ import {
   type ReactElement,
 } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
   useHostDrawerOpen,
+  usePinClusterPresence,
   usePinEngineTick,
   useScrollContainerSync,
 } from "../hooks/usePinLifecycle.ts";
@@ -101,6 +103,7 @@ function handleTriggerKeyboardClick(
 interface MarksSharedProps {
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
+  readonly routeKey: string;
   readonly keyForId?: (id: string) => string;
   readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
@@ -164,18 +167,24 @@ function MarksLayerContent(
 ): ReactElement {
   const offsetLeft = props.offsetLeft ?? 0;
   const offsetTop = props.offsetTop ?? 0;
+  const entries = usePinClusterPresence({
+    clusters: props.clusters,
+    routeKey: props.routeKey,
+    keyForId: props.keyForId,
+  });
   return (
     <>
-      {props.clusters.map((cluster) => {
+      {entries.map(({ key, cluster, phase }) => {
         const [primary] = cluster.items;
-        const active = cluster.items.some((item) => item.id === props.activeId);
-        const hovered = cluster.items.some(
-          (item) => item.id === props.hoveredId,
-        );
+        const exiting = phase === "exiting";
+        const active =
+          !exiting && cluster.items.some((item) => item.id === props.activeId);
+        const hovered =
+          !exiting && cluster.items.some((item) => item.id === props.hoveredId);
         const kind = primary.anchor.kind === "region" ? "region" : "element";
         return (
           <div
-            key={props.keyForId?.(primary.id) ?? primary.id}
+            key={key}
             className={`mark-frame mark-${kind}`}
             data-mark-id={primary.id}
             data-mark-ids={
@@ -185,9 +194,12 @@ function MarksLayerContent(
             }
             data-kind={kind}
             data-variant={cluster.variant}
+            data-pin-phase={phase}
             data-compact={cluster.compact ? "true" : undefined}
             data-active={active ? "true" : undefined}
             data-hovered={hovered ? "true" : undefined}
+            aria-hidden={exiting || undefined}
+            inert={exiting || undefined}
             style={{
               left: `${cluster.box.left - offsetLeft}px`,
               top: `${cluster.box.top - offsetTop}px`,
@@ -301,6 +313,7 @@ function ActivePinsLayer(props: {
   const shared: MarksSharedProps = {
     activeId: layerProps.activeId,
     hoveredId: layerProps.hoveredId,
+    routeKey: `${layerProps.currentRoute ?? ""}\0${layerProps.artifactId ?? ""}`,
     keyForId: layerProps.keyForId,
     onActivate,
     onHoverItem: layerProps.onHoverItem,
@@ -336,11 +349,9 @@ function ActivePinsLayer(props: {
           offsetTop={stickyTop}
         />
       )}
-      {layout.fixedMarks.length > 0 && (
-        <div className="pins-fixed-layer">
-          <MarksLayerContent {...shared} clusters={layout.fixedMarks} />
-        </div>
-      )}
+      <div className="pins-fixed-layer">
+        <MarksLayerContent {...shared} clusters={layout.fixedMarks} />
+      </div>
     </>
   );
 }
@@ -354,6 +365,11 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
   });
-  if (props.hidden || hostDrawerOpen || items.length === 0) return null;
+  const visible = !props.hidden && !hostDrawerOpen;
+  const presence = useFoldPresence(
+    visible && items.length > 0 ? true : null,
+    200,
+  );
+  if (!visible || !presence.mounted) return null;
   return <ActivePinsLayer layerProps={props} items={items} />;
 }

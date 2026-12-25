@@ -46,10 +46,8 @@ import {
   attachRouteToAnchor,
   currentNormalizedRoute,
 } from "./route.ts";
-import {
-  resolveHubBase,
-  countUnifiedInboxItems,
-} from "./state/notifications.ts";
+import { countActionableActivity } from "./state/activity.ts";
+import { resolveHubBase } from "./state/notifications.ts";
 import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
 import { createOverlayCommands } from "./store/commands.ts";
 import {
@@ -74,7 +72,10 @@ import {
 import { createPointerStore } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { createFileUploader } from "./store/feedbackSubmit.ts";
-import { createWorkbenchStore } from "./workbench/workbenchStore.ts";
+import {
+  createWorkbenchStore,
+  sheetOpenKey,
+} from "./workbench/workbenchStore.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import {
   NavProgressBar,
@@ -107,13 +108,27 @@ type OverlayKernel = ReturnType<typeof createOverlayKernel>;
 function createOverlayKernel({ config, transport }: OverlayAppProps) {
   const store = createOverlayStore(config);
   const runtime = createOverlaySyncRuntime({ store, config, transport });
+  const workbenchStore = createWorkbenchStore();
+  const syncSheetSession = (): void => {
+    const { surface } = store.getState();
+    if (surface.kind !== "sheet") return;
+    workbenchStore.syncOpenSession({
+      openKey: sheetOpenKey(surface),
+      initialTab: surface.initialTab,
+      initialThreadId: surface.initialThreadId,
+      initialNotificationId: surface.initialNotificationId,
+      pendingReplyDraft: surface.pendingReplyDraft,
+    });
+  };
+  syncSheetSession();
+  store.subscribe(syncSheetSession);
   return {
     store,
     runtime,
     commands: createOverlayCommands({ store, runtime, config, transport }),
     dockStore: createDockStore(config.artifactId),
     consoleStore: createConsoleStore(),
-    workbenchStore: createWorkbenchStore(),
+    workbenchStore,
     pointerStore: createPointerStore(),
     pinEngine: createPinEngine(),
   };
@@ -420,7 +435,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const { notifications, remoteThreads } = ctx.notifications;
-  const bellUnreadCount = countUnifiedInboxItems({
+  const bellUnreadCount = countActionableActivity({
     threads: summarizeUnifiedThreads({
       remoteThreads,
       localThreads: state.feedback.threads,

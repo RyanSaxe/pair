@@ -207,7 +207,7 @@ function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
 
 function useHubsModel(props: CommandSheetProps, state: WorkbenchState) {
   const { artifactId, hubBase = "" } = props;
-  const { hubs, loaded, busyId } = useHubsSnapshot(hubBase);
+  const { hubs, loaded, busyIds } = useHubsSnapshot(hubBase);
   const seenMap = useHubSeenMap();
   useHubsRefreshSignal(hubBase, props.hubsRefreshSignal);
   useRecordCurrentHubSeen(hubs.find((item) => item.artifactId === artifactId));
@@ -224,10 +224,11 @@ function useHubsModel(props: CommandSheetProps, state: WorkbenchState) {
       statusFilter: state.hubStatusFilter,
       selectedKind: state.hubSelectedKind,
       selectedHubId: state.selectedHubId,
+      expandedSections: state.expandedHubSections,
     }),
     all: hubs,
     loaded,
-    busyId,
+    busyIds,
     seenMap,
     lastVisitedId,
     unseenCount: computeTotalHubUnseenCount(hubs, seenMap, artifactId),
@@ -236,7 +237,6 @@ function useHubsModel(props: CommandSheetProps, state: WorkbenchState) {
 
 export function useCommandSheetModel(props: CommandSheetProps) {
   const { workbenchStore, hubBase = "" } = props;
-  workbenchStore.syncOpenSession(props);
   const state = useWorkbenchStore(workbenchStore);
   const data = useDerivedWorkbench(props, state);
   const hubs = useHubsModel(props, state);

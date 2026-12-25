@@ -72,6 +72,7 @@
   :is(
     .pk-tab,
     .pk-accordion-trigger,
+    .pk-fold-summary,
     button.pk-code-ln,
     .pk-formula-stage
   ):focus-visible {
@@ -174,6 +175,7 @@
   /* Motion safety across all animated @/ui components */
   @media (prefers-reduced-motion: reduce) {
     .pk-tab,
+    .pk-tabs-ink,
     .pk-tabs-nav,
     .pk-btn,
     .pk-input,

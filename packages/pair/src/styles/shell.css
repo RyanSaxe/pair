@@ -1,3 +1,31 @@
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+  ::view-transition {
+    pointer-events: none;
+  }
+  /* Keep the old view opaque under the new one so shared pixels never flash white. */
+  ::view-transition-old(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  ::view-transition-new(root) {
+    animation: pair-view-in 180ms ease-out both;
+    mix-blend-mode: normal;
+  }
+  @keyframes pair-view-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
 @layer components {
   :root {
     --page-width: 1160px;
@@ -105,14 +133,14 @@
     align-self: flex-start;
     height: 100dvh;
     z-index: 30;
-    transition: margin-left 0.24s var(--ease);
+    transition: margin-left 220ms var(--ease);
   }
   :where(:root[data-sidebar="closed"]) .pair-rail {
     margin-left: calc(-1 * var(--sidebar-width));
     visibility: hidden;
     transition:
-      margin-left 0.24s var(--ease),
-      visibility 0s 0.24s;
+      margin-left 220ms var(--ease),
+      visibility 0s 220ms;
   }
   :root[data-resizing] .pair-rail,
   :root[data-resizing] .pair-scrim {
@@ -125,32 +153,6 @@
     min-width: 0;
     position: relative;
     background: var(--card);
-  }
-  #pairApp.loading-view::before,
-  :root[data-pair-nav-loading="1"]::before {
-    content: "";
-    position: fixed;
-    inset: 0 0 auto;
-    height: 2.5px;
-    background: var(--accent);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
-    pointer-events: none;
-    z-index: 2147483640;
-    transform-origin: left;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    #pairApp.loading-view::before,
-    :root[data-pair-nav-loading="1"]::before {
-      animation: pair-view-progress 3s ease-out forwards;
-    }
-    @keyframes pair-view-progress {
-      from {
-        transform: scaleX(0.1);
-      }
-      to {
-        transform: scaleX(0.95);
-      }
-    }
   }
   .pair-scroll {
     position: relative;

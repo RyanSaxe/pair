@@ -10,6 +10,7 @@ import type {
   ReactNode,
 } from "react";
 import { useRef, useState } from "react";
+import { useHeightSwap, useTabInk } from "../hooks/useTabMotion.ts";
 import {
   scrollTabsByPage,
   useTabOverflow,
@@ -277,6 +278,8 @@ export function Tabs(props: TabsProps): ReactElement {
   const [activeId, setActiveId] = useState(props.defaultTab ?? firstTabId);
   const barRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const inkRef = useRef<HTMLSpanElement | null>(null);
+  const panelsRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const tabIds = props.tabs.map((tab) => tab.id);
@@ -290,6 +293,13 @@ export function Tabs(props: TabsProps): ReactElement {
     tabCount: props.tabs.length,
     activeId: resolvedActiveId,
   });
+  useTabInk({
+    scrollerRef,
+    inkRef,
+    tabRefs,
+    activeId: resolvedActiveId,
+  });
+  useHeightSwap(panelsRef, resolvedActiveId);
 
   const handleTabKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -341,6 +351,7 @@ export function Tabs(props: TabsProps): ReactElement {
                 type="button"
                 role="tab"
                 className="pk-tab"
+                data-label={tab.label}
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => setActiveId(tab.id)}
@@ -350,6 +361,7 @@ export function Tabs(props: TabsProps): ReactElement {
               </button>
             );
           })}
+          <span ref={inkRef} className="pk-tabs-ink" aria-hidden="true" />
         </div>
         <TabsNavButton
           direction="right"
@@ -358,16 +370,18 @@ export function Tabs(props: TabsProps): ReactElement {
           onClick={() => scrollTabsByPage(scrollerRef.current, 1)}
         />
       </div>
-      {props.tabs.map((tab) => (
-        <div
-          key={tab.id}
-          role="tabpanel"
-          data-pair-tab-id={tab.id}
-          hidden={tab.id !== resolvedActiveId}
-        >
-          {tab.content}
-        </div>
-      ))}
+      <div ref={panelsRef} className="pk-tabs-panels">
+        {props.tabs.map((tab) => (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            data-pair-tab-id={tab.id}
+            hidden={tab.id !== resolvedActiveId}
+          >
+            {tab.content}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

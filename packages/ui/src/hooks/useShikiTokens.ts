@@ -5,6 +5,7 @@
  * 64 items) without blocking initial DOM rendering.
  */
 import { useEffect, useState } from "react";
+import { trackSettling } from "../settling.ts";
 import { usePageTheme } from "./useArtifactBridge.ts";
 
 export interface CodeToken {
@@ -162,12 +163,12 @@ export function useShikiTokens(
   useEffect(() => {
     if (isEmpty || TOKEN_CACHE.has(cacheKey)) return undefined;
     let active = true;
-    void requestHighlight(cacheKey, { code, language, theme }).then(
-      (parsed) => {
+    void trackSettling(
+      requestHighlight(cacheKey, { code, language, theme }).then((parsed) => {
         if (active && parsed) {
           setLoaded({ key: cacheKey, state: parsed });
         }
-      },
+      }),
     );
     return (): void => {
       active = false;

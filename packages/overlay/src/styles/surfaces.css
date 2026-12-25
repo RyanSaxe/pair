@@ -5,7 +5,7 @@
   top: var(--vv-top, 0px);
   left: var(--vv-left, 0px);
   width: var(--vv-w, 100vw);
-  height: var(--vv-h, 100dvh);
+  height: var(--vv-lh, 100dvh);
   display: flex;
   pointer-events: none;
   z-index: var(--stage-z, var(--z-panel, 2147483024));
@@ -52,21 +52,18 @@
   justify-content: center;
   padding-top: max(8px, env(safe-area-inset-top, 0px));
 }
-.ov-root[data-vv-short="true"] .ov-stage,
-.ov-root[data-vv-kb="true"] .ov-stage {
+.ov-root[data-vv-short="true"] .ov-stage {
   padding: max(8px, env(safe-area-inset-top, 0px))
     max(10px, env(safe-area-inset-right, 0px)) 8px
     max(10px, env(safe-area-inset-left, 0px));
 }
-.ov-root[data-vv-short="true"][data-vv-kb="true"] .ov-stage {
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .ov-stage {
   padding: max(4px, env(safe-area-inset-top, 0px))
     max(8px, env(safe-area-inset-right, 0px)) 4px
     max(8px, env(safe-area-inset-left, 0px));
 }
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"],
 .ov-root[data-vv-narrow="true"][data-vv-short="true"]
-  .ov-stage[data-placement="sheet-top"],
-.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
   .ov-stage[data-placement="sheet-top"] {
   padding: 0;
 }
@@ -98,16 +95,28 @@
 }
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage) > .ov-surface {
   transition:
-    transform var(--ov-motion-in) var(--ov-motion-ease),
-    translate var(--ov-motion-out) var(--ov-motion-ease),
-    height var(--ov-motion-in) var(--ov-motion-ease),
-    max-height var(--ov-motion-in) var(--ov-motion-ease);
+    transform var(--ov-motion-in) var(--ov-slide-ease),
+    translate var(--ov-motion-out) var(--ov-slide-ease),
+    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
+    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage)
   > .ov-surface:not([data-phase="open"]) {
-  transform: translateY(var(--ov-sheet-rest, -100%));
-  transition-duration: var(--ov-motion-out);
+  transform: translateY(calc(-100% - 24px));
+  transition-duration:
+    var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
+    var(--vv-kb-ms, 0ms);
   will-change: transform;
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .ov-surface[data-tray-tall="true"] {
+  padding-bottom: var(--vv-kb-inset, 0px);
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .ov-surface:not([data-tray-tall="true"]) {
+  max-height: calc(100% - var(--vv-kb-inset, 0px));
 }
 :where(.ov-root[data-surface-mode="floating"]) .ov-surface {
   transition:
@@ -182,12 +191,6 @@
   > .ov-surface[data-tray-tall="true"] {
   height: 100%;
   max-height: 100%;
-}
-.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
-  .ov-stage[data-placement="sheet-top"]
-  > .ov-surface[data-tray-tall="true"] {
-  border-radius: 0;
-  border-bottom: 0;
 }
 .ov-hd {
   position: relative;

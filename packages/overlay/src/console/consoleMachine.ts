@@ -37,7 +37,6 @@ export interface ConsoleState {
   readonly expandedForKey: string | null;
   readonly expandedRunId: string | null | undefined;
   readonly showEarlier: boolean;
-  readonly drawerMorphTick: number;
   readonly dismissedReplies: ReadonlySet<string>;
   readonly copyFallback: { readonly key: string; readonly text: string } | null;
 }
@@ -108,7 +107,6 @@ export function createInitialConsoleState(): ConsoleState {
     ...CLOSED_DRAWER_RESET,
     tuckedForKey: null,
     expandedForKey: null,
-    drawerMorphTick: 0,
     dismissedReplies: new Set(),
     copyFallback: null,
   };
@@ -145,12 +143,10 @@ const HANDLERS: ActionHandlers<ConsoleState, ConsoleActions> = {
   toggle_run: (state, { runId, activeRunId }) => ({
     ...state,
     expandedRunId: activeRunId === runId ? null : runId,
-    drawerMorphTick: state.drawerMorphTick + 1,
   }),
   toggle_earlier: (state) => ({
     ...state,
     showEarlier: !state.showEarlier,
-    drawerMorphTick: state.drawerMorphTick + 1,
   }),
   set_copy_fallback: (state, { key, text }) => ({
     ...state,
@@ -260,18 +256,14 @@ function stackUnderIdle(
 export function resolveUnsuppressedStatus(
   status: StatusPillModel | null,
   idleStatus: StatusPillModel | null | undefined,
-  opts: {
-    readonly hidden: boolean;
-    readonly statusVisibility: StatusVisibility;
-  },
+  statusVisibility: StatusVisibility,
 ): StatusPillModel | null {
-  if (opts.hidden) return null;
-  if (opts.statusVisibility === "hidden") {
+  if (statusVisibility === "hidden") {
     return status?.action && INTERACTIVE_TOOL_KINDS.has(status.action.kind)
       ? status
       : null;
   }
-  if (opts.statusVisibility === "active") return status;
+  if (statusVisibility === "active") return status;
   return stackUnderIdle(status, idleStatus) ?? status ?? idleStatus ?? null;
 }
 
@@ -330,42 +322,20 @@ function isTucked(opts: {
   );
 }
 
-const statusMorphParts = (s: StatusPillModel) => [
-  s.tone,
-  Boolean(s.busy),
-  s.calmLabel,
-  s.text,
-  s.elapsedText,
-  s.action?.kind,
-  s.dismissKey,
-  s.runs?.map(
-    (r) => `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
-  ),
-];
-
-/** Changes whenever the console's box should animate to a new size. */
-function buildMorphKey(
-  view: Omit<ConsoleViewModel, "morphKey">,
-  drawerMorphTick: number,
-): string {
-  const { primary, pastRevision } = view;
+/**
+ * Changes only when the console's width should morph: entering/leaving tucked
+ * mode, or changing the tucked pill's text. Folds own all height transitions.
+ */
+function buildMorphKey(view: Omit<ConsoleViewModel, "morphKey">): string {
+  const { primary, pastRevision, tucked } = view;
   if (!primary && !pastRevision) return "hidden";
-  return JSON.stringify([
-    view.tucked,
-    view.showDrawer,
-    view.copyFallbackText !== null,
-    primary && statusMorphParts(primary),
-    view.shelves.map(
-      (s) => `${shelfItemKey(s)}:${s.text}:${s.action?.kind ?? ""}`,
-    ),
-    pastRevision?.currentRevision,
-    pastRevision?.latestRevision,
-    view.replyShelf?.key,
-    drawerMorphTick,
-  ]);
+  if (!tucked || !primary) return "expanded";
+  const label = primary.calmLabel ?? primary.shortText ?? primary.text;
+  const meta = primary.calmLabel ? (primary.elapsedText ?? "") : "";
+  return `tucked:${label}:${meta}`;
 }
 
-const hasStatusDrawer = (status: StatusPillModel | null): boolean =>
+export const hasStatusDrawer = (status: StatusPillModel | null): boolean =>
   Boolean(
     status?.drawerEnabled &&
     (status.runs?.length || status.drawerOfflineHandoff),
@@ -420,5 +390,5 @@ export function deriveConsoleModel(opts: {
     shellClass: resolveShellClass(tucked, isCard),
     shellTone: status?.tone ?? "warn",
   } satisfies Omit<ConsoleViewModel, "morphKey">;
-  return { ...view, morphKey: buildMorphKey(view, state.drawerMorphTick) };
+  return { ...view, morphKey: buildMorphKey(view) };
 }

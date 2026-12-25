@@ -17,7 +17,13 @@ import {
   createInitialConsoleState,
   deriveConsoleModel,
   reduceConsoleState,
+  resolveUnsuppressedStatus,
 } from "../src/console/consoleMachine.ts";
+import {
+  INITIAL_KEYBOARD_STATE,
+  KEYBOARD_INSET_ANIM_MS,
+  reduceKeyboardState,
+} from "../src/viewport.ts";
 import { selectStatusPill } from "../src/console/statusModel.ts";
 import {
   DOCK_ICON_PRIORITIES,
@@ -462,8 +468,18 @@ void test("reduceDockState keeps overflow closed while folded or dragging and se
     compact: false,
   });
   assert.equal(state.settledSizes.bar, null);
+  // Stale foldSeq from an interrupted fold is ignored
   state = reduceDockState(state, {
     type: "finish_fold_anim",
+    foldSeq: 1,
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.animatingFold, true);
+  assert.equal(state.settledSizes.bar, null);
+  state = reduceDockState(state, {
+    type: "finish_fold_anim",
+    foldSeq: state.foldSeq,
     orientation: "horizontal",
     compact: false,
   });
@@ -475,7 +491,7 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   let state = createInitialConsoleState();
   assert.equal(state.drawerOpen, false);
 
-  // Opening drawer requires hasDrawer: true; run/earlier toggles bump morph tick
+  // Opening drawer requires hasDrawer: true; run/earlier toggles update drawer state
   state = reduceConsoleState(state, {
     type: "toggle_drawer",
     hasDrawer: false,
@@ -491,7 +507,6 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   assert.equal(state.expandedRunId, "run-2");
   state = reduceConsoleState(state, { type: "toggle_earlier" });
   assert.equal(state.showEarlier, true);
-  assert.equal(state.drawerMorphTick, 2);
 
   // Tucking collapses open drawer + copy fallback and resets run/earlier selection
   state = reduceConsoleState(state, {
@@ -516,7 +531,8 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   assert.equal(state.expandedForKey, "calm##");
   assert.equal(state.drawerOpen, true);
 
-  // deriveConsoleModel reflects reply dismissal and suppresses tuck when shelves are visible
+  // deriveConsoleModel reflects reply dismissal, suppresses tuck with shelves,
+  // and keeps morphKey steady while expanded so folds own height transitions.
   const model = deriveConsoleModel({
     status: {
       tone: "accent",
@@ -544,6 +560,7 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   });
   assert.equal(model.showDrawer, true);
   assert.equal(model.tucked, false);
+  assert.equal(model.morphKey, "expanded");
   assert.ok(model.replyShelf !== null);
 
   state = reduceConsoleState(state, {
@@ -558,6 +575,78 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   });
   assert.equal(afterDismiss.replyShelf, null);
   assert.equal(afterDismiss.showDrawer, false);
+  assert.equal(afterDismiss.tucked, true);
+  assert.equal(afterDismiss.morphKey, "tucked:Working · just now:");
+
+  const expandedModel = deriveConsoleModel({
+    status: model.primary,
+    pastRevision: null,
+    statusVisibility: "visible",
+    state: reduceConsoleState(state, {
+      type: "expand",
+      attentionKey: afterDismiss.attentionKey,
+    }),
+  });
+  assert.equal(expandedModel.tucked, false);
+  assert.equal(expandedModel.morphKey, "expanded");
+
+  const idlePill = {
+    tone: "neutral" as const,
+    text: "No agents working",
+    idle: true,
+  };
+  assert.equal(resolveUnsuppressedStatus(null, idlePill, "visible"), idlePill);
+  assert.equal(resolveUnsuppressedStatus(null, idlePill, "active"), null);
+});
+
+void test("reduceKeyboardState animates single-jump keyboard transitions and applies stepped updates directly", () => {
+  // Single-jump open -> settle -> single-jump close -> settle
+  let kb = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 364,
+  });
+  assert.equal(kb.phase, "opening");
+  assert.equal(kb.inset, 364);
+  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  kb = reduceKeyboardState(kb, { type: "settle" });
+  assert.equal(kb.phase, "open");
+  assert.equal(kb.transitionMs, 0);
+
+  kb = reduceKeyboardState(kb, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+  });
+  assert.equal(kb.phase, "closing");
+  assert.equal(kb.inset, 0);
+  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  kb = reduceKeyboardState(kb, { type: "settle" });
+  assert.deepEqual(kb, INITIAL_KEYBOARD_STATE);
+
+  // Stepped keyboard updates switch to direct tracking (0ms) and close cleanly
+  let stepped = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 144,
+  });
+  stepped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 284,
+  });
+  assert.equal(stepped.phase, "open");
+  assert.equal(stepped.transitionMs, 0);
+  assert.equal(stepped.stepping, true);
+
+  stepped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+  });
+  assert.deepEqual(stepped, INITIAL_KEYBOARD_STATE);
 });
 
 void test("reducePointerPhase transitions hover, drag-box, and selection cleanly without leaking stale rects", () => {

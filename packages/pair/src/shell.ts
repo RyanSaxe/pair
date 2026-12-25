@@ -34,6 +34,7 @@ import {
   buildPairImportMapTag,
   buildPairThemeCss,
   buildTsxCompileErrorMarkup,
+  buildTsxModulePreloadTags,
   buildTsxMountScript,
   buildTsxRootMarkup,
   renderSnapshotInputsTag,
@@ -123,12 +124,6 @@ try {
   const sidebar = Number(localStorage.getItem("pair:sidebar-width"));
   if (Number.isInteger(sidebar) && sidebar >= 225 && sidebar <= 400)
     root.style.setProperty("--sidebar-saved", sidebar + "px");
-  const navTs = Number(sessionStorage.getItem("pair:nav-pending-ts"));
-  if (navTs) {
-    sessionStorage.removeItem("pair:nav-pending-ts");
-    if (Date.now() - navTs < 8000)
-      root.setAttribute("data-pair-nav-loading", "1");
-  }
 } catch {}
 </script>`;
 
@@ -339,6 +334,25 @@ function buildOverlayPreloadTag(url: string): string {
   return url ? `<link rel="modulepreload" href="${escapeHtml(url)}" />` : "";
 }
 
+function resolveTsxShellAssets(
+  options: RenderPairShellOptions,
+  isTsx: boolean,
+): { readonly mountScript: string; readonly preloadTags: string } {
+  if (!isTsx || !options.tsxModuleUrl) {
+    return { mountScript: "", preloadTags: "" };
+  }
+  return {
+    mountScript: buildTsxMountScript(
+      options.tsxModuleUrl,
+      options.getAssetHash,
+    ),
+    preloadTags: buildTsxModulePreloadTags(
+      options.tsxModuleUrl,
+      options.getAssetHash,
+    ),
+  };
+}
+
 export function renderPairShellPage(options: RenderPairShellOptions): string {
   const { view, theme, overlayPrefs, getAssetHash } = options;
   const isReadOnly = isReadOnlyView(options);
@@ -355,10 +369,8 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     getAssetHash,
   );
   const kitCssUrl = resolveVendorAssetUrl("kit.css", getAssetHash);
-  const tsxMountScript =
-    isTsx && options.tsxModuleUrl
-      ? buildTsxMountScript(options.tsxModuleUrl, getAssetHash)
-      : "";
+  const { mountScript: tsxMountScript, preloadTags: tsxPreloadTags } =
+    resolveTsxShellAssets(options, isTsx);
   const shellBoot = buildShellBoot(
     options,
     isReadOnly,
@@ -373,14 +385,15 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
 <title>${escapeHtml(documentTitle(options))}</title>
 ${FAVICON}
 <script>${SUBRESOURCE_RETRY_JS}</script>
+${buildPairImportMapTag(getAssetHash)}
 ${buildOverlayPreloadTag(overlayUrl)}
+${tsxPreloadTags}
 <link rel="stylesheet" href="${escapeHtml(kitCssUrl)}" />
 ${formatInlineStyleTag(buildPairThemeCss(theme))}
 <link rel="stylesheet" href="${escapeHtml(pairClientAssetUrl("shell.css"))}" />
 ${options.userThemeCss ? formatInlineStyleTag(options.userThemeCss) : ""}
 ${renderTailwindTag(options.tailwindCss)}
 ${PRE_PAINT_SCRIPT}
-${buildPairImportMapTag(getAssetHash)}
 </head>
 <body class="pair-shell-body">
 <div class="pair-app" id="pairApp">

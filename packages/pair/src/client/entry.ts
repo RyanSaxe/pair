@@ -66,7 +66,6 @@ function bootPairShell(): void {
   const seen = createSeenPages(boot, navEl);
   const nav = createNavigationController({
     boot,
-    app,
     seen,
     getRail: () => rail,
     getWork: () => work,
@@ -120,9 +119,6 @@ function bootPairShell(): void {
   work.focusProposal(window.location.hash);
   tickLiveTimes();
   window.setInterval(tickLiveTimes, 15_000);
-  if (!document.querySelector('#__pair_tsx_root__[data-tsx-loading="1"]')) {
-    document.documentElement.removeAttribute("data-pair-nav-loading");
-  }
 
   const syncOverlay = (): void => {
     seen.syncBadges();
@@ -222,10 +218,6 @@ function bootPairShell(): void {
       return false;
     }
     rail.closeAllPops();
-    try {
-      window.sessionStorage.setItem("pair:nav-pending-ts", String(Date.now()));
-    } catch {}
-    app?.classList.add("loading-view");
     dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
     return true;
   }

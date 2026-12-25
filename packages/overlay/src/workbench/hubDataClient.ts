@@ -257,7 +257,14 @@ function buildPageVersions(opts: {
 interface HubsSnapshot {
   readonly hubs: readonly ArtifactIndexEntry[];
   readonly loaded: boolean;
-  readonly busyId: string | null;
+  readonly busyIds: ReadonlySet<string>;
+}
+
+export interface HubArchiveBatchResult {
+  readonly ok: boolean;
+  readonly updatedIds: readonly string[];
+  readonly skippedIds: readonly string[];
+  readonly cascadedIds: readonly string[];
 }
 
 interface InboxSnapshot {
@@ -295,13 +302,32 @@ export interface CrossTargetPatch {
   readonly resolved?: boolean;
 }
 
+function applyArchivedIds(
+  hubs: readonly ArtifactIndexEntry[],
+  changedIds: ReadonlySet<string>,
+  archived: boolean,
+): ArtifactIndexEntry[] {
+  return hubs.map((entry) => {
+    if (!changedIds.has(entry.artifactId)) return entry;
+    const restored =
+      entry.liveness === "archived" ? "offline" : (entry.liveness ?? "offline");
+    return {
+      ...entry,
+      archived,
+      liveness: archived ? "archived" : restored,
+      ...(!archived && entry.scratch ? { scratch: false } : {}),
+    };
+  });
+}
+
 function createHubsTopic(hubBase: string) {
   const topic = createTopic<HubsSnapshot>({
     hubs: [],
     loaded: false,
-    busyId: null,
+    busyIds: new Set(),
   });
   const api = `${hubBase}/__pair/api/artifacts`;
+  const batchApi = `${hubBase}/__pair/api/targets/archive-batch`;
   const poll = createCoalescedPoll({
     coalesceMs: 250,
     shouldRun: topic.hasListeners,
@@ -313,33 +339,62 @@ function createHubsTopic(hubBase: string) {
       });
     },
   });
+  const commitArchive = (
+    changedIds: ReadonlySet<string>,
+    archived: boolean,
+  ): void => {
+    topic.patch({
+      busyIds: new Set(),
+      hubs: applyArchivedIds(topic.get().hubs, changedIds, archived),
+    });
+    poll.schedule(true);
+  };
   return {
     useHubs: topic.useSnapshot,
     refreshHubs: poll.schedule,
     setHubArchived: async (
       { artifactId }: ArtifactIndexEntry,
       archived: boolean,
-    ): Promise<boolean> => {
-      topic.patch({ busyId: artifactId });
-      const { ok } = await requestHub(
+    ): Promise<HubArchiveBatchResult> => {
+      topic.patch({ busyIds: new Set([artifactId]) });
+      const res = await requestHub(
         `${api}/${encodeURIComponent(artifactId)}/archive`,
         "POST",
         { archived },
       );
-      if (!ok) {
-        topic.patch({ busyId: null });
-        return false;
+      if (!res.ok) {
+        topic.patch({ busyIds: new Set() });
+        return { ok: false, updatedIds: [], skippedIds: [], cascadedIds: [] };
       }
-      topic.patch({
-        busyId: null,
-        hubs: patchWhere(
-          topic.get().hubs,
-          (entry) => entry.artifactId === artifactId,
-          { archived, liveness: archived ? "archived" : "offline" },
-        ),
+      const cascadedIds = readStrings(toRecord(res.body)?.cascadedIds);
+      const updatedIds = [artifactId];
+      commitArchive(new Set([...updatedIds, ...cascadedIds]), archived);
+      return { ok: true, updatedIds, skippedIds: [], cascadedIds };
+    },
+    archiveHubsBatch: async (
+      targetIds: readonly string[],
+      archived: boolean,
+      opts?: { readonly skipActive?: boolean },
+    ): Promise<HubArchiveBatchResult> => {
+      if (targetIds.length === 0) {
+        return { ok: false, updatedIds: [], skippedIds: [], cascadedIds: [] };
+      }
+      topic.patch({ busyIds: new Set(targetIds) });
+      const res = await requestHub(batchApi, "POST", {
+        targetIds,
+        archived,
+        ...(opts?.skipActive ? { skipActive: true } : {}),
       });
-      poll.schedule(true);
-      return true;
+      if (!res.ok) {
+        topic.patch({ busyIds: new Set() });
+        return { ok: false, updatedIds: [], skippedIds: [], cascadedIds: [] };
+      }
+      const rec = toRecord(res.body);
+      const updatedIds = readStrings(rec?.updatedIds);
+      const skippedIds = readStrings(rec?.skippedIds);
+      const cascadedIds = readStrings(rec?.cascadedIds);
+      commitArchive(new Set([...updatedIds, ...cascadedIds]), archived);
+      return { ok: true, updatedIds, skippedIds, cascadedIds };
     },
   };
 }

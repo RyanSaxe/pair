@@ -7,6 +7,7 @@ import type { RefObject } from "react";
 import { useEffect, useState } from "react";
 import type TemmlNamespace from "temml";
 import type { FormulaTone } from "../formulaTex.ts";
+import { trackSettling } from "../settling.ts";
 
 export type TemmlRenderer = Pick<typeof TemmlNamespace, "renderToString">;
 
@@ -78,15 +79,17 @@ export function useTemml(): {
   useEffect(() => {
     if (temml) return undefined;
     let active = true;
-    void loadTemml()
-      .then((loaded) => {
-        if (active) setTemml(loaded);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setLoadError(err instanceof Error ? err.message : String(err));
-        }
-      });
+    void trackSettling(
+      loadTemml()
+        .then((loaded) => {
+          if (active) setTemml(loaded);
+        })
+        .catch((err: unknown) => {
+          if (active) {
+            setLoadError(err instanceof Error ? err.message : String(err));
+          }
+        }),
+    );
     return (): void => {
       active = false;
     };

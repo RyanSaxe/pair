@@ -154,8 +154,8 @@ function assertGlides(
     if (delta > 0.01) steps += 1;
   }
   assert.ok(
-    steps >= 1,
-    `${label}: jumped in ${steps} steps: ${values.join(",")}`,
+    steps >= 2,
+    `${label}: jumped in ${steps} step(s): ${values.join(",")}`,
   );
 }
 
@@ -358,7 +358,18 @@ void test("a desktop modal fades in and out without changing size, and the conso
     consoleOut.map((f) => f.top),
     -1,
   );
-  assert.equal(await overlay(page, CONSOLE).count(), 0);
+  const hiddenConsole = await overlay(page, CONSOLE).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return {
+      inert: el.closest("[inert]") !== null,
+      bottom: r.bottom,
+    };
+  });
+  assert.equal(hiddenConsole.inert, true);
+  assert.ok(
+    hiddenConsole.bottom <= 2,
+    `expected console slid off top edge, got bottom=${hiddenConsole.bottom}`,
+  );
 
   const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
     page.keyboard.press("Escape"),

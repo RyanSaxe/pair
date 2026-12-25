@@ -354,46 +354,44 @@ export function trackMotion(root: Element, items: string): MorphMotion {
   };
 }
 
-const swapFades = new WeakMap<Element, Animation>();
+let activeViewTransition: ViewTransition | null = null;
 
-/** Subtle motion-safe fade-in on full content swaps (cancelled on rapid nav). */
-export function fadeInSwap(el: Element): void {
-  swapFades.get(el)?.cancel();
-  swapFades.delete(el);
-  if (prefersReducedMotion()) return;
-  const animation = el.animate([{ opacity: 0 }, { opacity: 1 }], {
-    duration: 160,
-    easing: EASE,
-  });
-  swapFades.set(el, animation);
-  animation.addEventListener("finish", () => {
-    if (swapFades.get(el) === animation) swapFades.delete(el);
-  });
+/** Replaces what is on screen, crossfading from the old pixels to the new. */
+export async function swapView(update: () => void): Promise<void> {
+  const prior = activeViewTransition;
+  activeViewTransition = null;
+  try {
+    prior?.skipTransition();
+  } catch {}
+  if (
+    prefersReducedMotion() ||
+    typeof document.startViewTransition !== "function"
+  ) {
+    update();
+    return;
+  }
+  const transition = document.startViewTransition(update);
+  activeViewTransition = transition;
+  const clear = (): void => {
+    if (activeViewTransition === transition) activeViewTransition = null;
+  };
+  transition.ready.catch(() => {});
+  transition.finished.then(clear, clear);
+  await transition.updateCallbackDone.catch(() => {});
 }
 
-/** Swaps a region's contents with a subtle crossfade, without blanking or clipping. */
+/** Animates a region's height in either direction from its live rendered state. */
 export function animateSwap(el: HTMLElement, fromHeight: number): void {
+  const liveOpacity = Number.parseFloat(getComputedStyle(el).opacity);
+  const startOpacity = Number.isFinite(liveOpacity) ? liveOpacity : 1;
   cancelLayout(el);
-  if (prefersReducedMotion() || fromHeight === 0) return;
-  const animation = el.animate(
-    [
-      {
-        minHeight: `${fromHeight}px`,
-        opacity: 0.72,
-        transform: "translateY(3px)",
-      },
-      {
-        minHeight: `${el.offsetHeight}px`,
-        opacity: 1,
-        transform: "none",
-      },
-    ],
-    { duration: 160, easing: EASE },
-  );
-  layoutAnimations.set(el, animation);
-  animation.addEventListener("finish", () => {
-    if (layoutAnimations.get(el) === animation) layoutAnimations.delete(el);
-  });
+  if (prefersReducedMotion() || fromHeight <= 0) return;
+  const toHeight = el.getBoundingClientRect().height;
+  if (Math.abs(toHeight - fromHeight) <= 1 && startOpacity >= 0.99) return;
+  runLayout(el, [
+    { height: `${fromHeight}px`, opacity: startOpacity },
+    { height: `${toHeight}px`, opacity: 1 },
+  ]);
 }
 
 export function toggleHeight(el: HTMLElement, open: boolean): void {

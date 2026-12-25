@@ -6,7 +6,10 @@
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { RemoteEnrichedThread } from "../workbench/workbenchModel.ts";
-import { notificationMatchesThread } from "./notifications.ts";
+import {
+  isNotificationActionable,
+  notificationMatchesThread,
+} from "./notifications.ts";
 
 export type UnreadJumpScope = "global" | "target";
 
@@ -148,7 +151,7 @@ export function pickNextUnreadOrWaitingTarget(options: {
     ...options.notifications
       .filter(
         (n) =>
-          n.unread &&
+          isNotificationActionable(n) &&
           !notificationMatchesThread(n, allThreadIds) &&
           inScope(n.targetId),
       )

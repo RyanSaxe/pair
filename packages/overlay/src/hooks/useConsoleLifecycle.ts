@@ -12,16 +12,12 @@ import {
   useState,
   type RefObject,
 } from "react";
-import {
-  shelfItemKey,
-  type ConsoleShortcutKind,
-  type ConsoleStore,
-  type ConsoleViewModel,
-} from "../console/consoleMachine.ts";
 import type {
-  StatusPillModel,
-  StatusShelfItem,
-} from "../console/statusModel.ts";
+  ConsoleShortcutKind,
+  ConsoleStore,
+  ConsoleViewModel,
+} from "../console/consoleMachine.ts";
+import type { StatusPillModel } from "../console/statusModel.ts";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { HttpTransportError } from "../transport.ts";
@@ -37,9 +33,44 @@ const PING_ERROR_MS = 4500;
 interface ShownConsoleSnapshot {
   readonly status: StatusPillModel | null;
   readonly past: PastRevisionConsoleInfo | null;
+  readonly exitedWhileHidden: boolean;
 }
 
-const EMPTY_SHOWN: ShownConsoleSnapshot = { status: null, past: null };
+const EMPTY_SHOWN: ShownConsoleSnapshot = {
+  status: null,
+  past: null,
+  exitedWhileHidden: false,
+};
+
+function syncShownSnapshot(
+  prev: ShownConsoleSnapshot,
+  next: {
+    readonly status: StatusPillModel | null;
+    readonly past: PastRevisionConsoleInfo | null;
+    readonly hasContent: boolean;
+    readonly visible: boolean;
+  },
+): ShownConsoleSnapshot {
+  if (next.hasContent) {
+    const nextExited = next.visible ? false : prev.exitedWhileHidden;
+    if (
+      prev.status !== next.status ||
+      prev.past !== next.past ||
+      prev.exitedWhileHidden !== nextExited
+    ) {
+      return {
+        status: next.status,
+        past: next.past,
+        exitedWhileHidden: nextExited,
+      };
+    }
+    return prev;
+  }
+  if (prev.exitedWhileHidden && (prev.status !== null || prev.past !== null)) {
+    return EMPTY_SHOWN;
+  }
+  return prev;
+}
 
 export function useShownConsole(opts: {
   readonly status: StatusPillModel | null;
@@ -48,22 +79,40 @@ export function useShownConsole(opts: {
   readonly consoleRef: RefObject<HTMLOutputElement | null>;
 }) {
   const { status, pastRevision, hidden, consoleRef } = opts;
-  const visible = (status !== null || pastRevision !== null) && !hidden;
+  const hasContent = status !== null || pastRevision !== null;
+  const visible = hasContent && !hidden;
+  const [openedOnMount] = useState(() => visible);
   const [shown, setShown] = useState<ShownConsoleSnapshot>(() =>
-    visible ? { status, past: pastRevision } : EMPTY_SHOWN,
+    hasContent
+      ? { status, past: pastRevision, exitedWhileHidden: hidden }
+      : EMPTY_SHOWN,
   );
-  if (visible && (shown.status !== status || shown.past !== pastRevision)) {
-    setShown({ status, past: pastRevision });
-  }
-  const active = visible ? { status, past: pastRevision } : shown;
-  const handleExited = useCallback(() => setShown(EMPTY_SHOWN), []);
+  const synced = syncShownSnapshot(shown, {
+    status,
+    past: pastRevision,
+    hasContent,
+    visible,
+  });
+  if (synced !== shown) setShown(synced);
+
+  const onExited = useEffectEvent((): void => {
+    if (!hasContent) {
+      setShown(EMPTY_SHOWN);
+      return;
+    }
+    setShown((prev) =>
+      prev.exitedWhileHidden ? prev : { ...prev, exitedWhileHidden: true },
+    );
+  });
+
   usePresencePhase({
     targets: [consoleRef],
-    present: active.status !== null || active.past !== null,
+    present: synced.status !== null || synced.past !== null,
     closing: !visible,
-    onExited: handleExited,
+    initialOpen: openedOnMount,
+    onExited,
   });
-  return { shownStatus: active.status, shownPast: active.past, visible };
+  return { shownStatus: synced.status, shownPast: synced.past, visible };
 }
 
 function resolveSteadyStatusHeight(opts: {
@@ -75,7 +124,7 @@ function resolveSteadyStatusHeight(opts: {
   const { el, tucked, narrow, coarse } = opts;
   const target = el?.querySelector(tucked ? ".tec-tuck-btn" : ".tec-row");
   if (target instanceof HTMLElement) {
-    const measured = Math.round(target.getBoundingClientRect().height);
+    const measured = Math.round(target.offsetHeight);
     if (measured > 0) return measured;
   }
   if (tucked) {
@@ -148,16 +197,25 @@ function runConsoleShortcut(
 export function useConsoleLifecycle(opts: {
   readonly store: ConsoleStore;
   readonly model: ConsoleViewModel;
+  readonly heldHasDrawer: boolean;
   readonly drawerOpen: boolean;
   readonly visible: boolean;
   readonly statusSlot: StatusSlot;
   readonly consoleRef: RefObject<HTMLOutputElement | null>;
 }): { readonly captureRect: () => void } {
-  const { store, model, drawerOpen, visible, statusSlot, consoleRef } = opts;
+  const {
+    store,
+    model,
+    heldHasDrawer,
+    drawerOpen,
+    visible,
+    statusSlot,
+    consoleRef,
+  } = opts;
   const { captureRect } = useBoxMorph(consoleRef, {
     morphKey: model.morphKey,
     resetKey: statusSlot,
-    observeResize: true,
+    axis: "width",
     disabled: model.morphKey === "hidden",
     requireOpenPhase: true,
   });
@@ -167,10 +225,10 @@ export function useConsoleLifecycle(opts: {
   });
 
   useEffect(() => {
-    if (drawerOpen && !model.hasDrawer) {
+    if (drawerOpen && !heldHasDrawer) {
       store.dispatch({ type: "close_drawer" });
     }
-  }, [drawerOpen, model.hasDrawer, store]);
+  }, [drawerOpen, heldHasDrawer, store]);
 
   useEffect(() => {
     store.bindShortcutHandler((kind) => onShortcut(kind));
@@ -192,37 +250,69 @@ export function useConsoleLifecycle(opts: {
   return { captureRect };
 }
 
-interface TrackedShelfSlot {
+export interface TrackedSlot {
   readonly key: string;
   readonly animateOnMount: boolean;
 }
 
-function mergeTrackedShelfSlots(
-  prev: readonly TrackedShelfSlot[],
-  shelves: readonly StatusShelfItem[],
-): readonly TrackedShelfSlot[] | null {
-  const known = new Set(prev.map((slot) => slot.key));
-  const added = new Set(
-    shelves.map(shelfItemKey).filter((key) => !known.has(key)),
-  );
-  return added.size === 0
-    ? null
-    : [...prev, ...Array.from(added, (key) => ({ key, animateOnMount: true }))];
+function collectExitingPrefix(
+  opts: {
+    readonly prev: readonly TrackedSlot[];
+    readonly startIdx: number;
+    readonly activeSet: ReadonlySet<string>;
+  },
+  out: TrackedSlot[],
+): number {
+  let idx = opts.startIdx;
+  while (idx < opts.prev.length) {
+    const slot = opts.prev[idx];
+    if (!slot || opts.activeSet.has(slot.key)) break;
+    out.push(slot);
+    idx += 1;
+  }
+  return idx;
 }
 
-export function useTrackedShelfSlots(shelves: readonly StatusShelfItem[]): {
-  readonly slots: readonly TrackedShelfSlot[];
-  readonly activeByKey: ReadonlyMap<string, StatusShelfItem>;
+function mergeTrackedSlots(
+  prev: readonly TrackedSlot[],
+  keys: readonly string[],
+): readonly TrackedSlot[] | null {
+  const prevByKey = new Map(prev.map((slot) => [slot.key, slot]));
+  const activeSet = new Set(keys);
+  const next: TrackedSlot[] = [];
+  let prevIdx = 0;
+  for (const key of keys) {
+    prevIdx = collectExitingPrefix(
+      { prev, startIdx: prevIdx, activeSet },
+      next,
+    );
+    next.push(prevByKey.get(key) ?? { key, animateOnMount: true });
+    if (prev[prevIdx]?.key === key) prevIdx += 1;
+  }
+  for (let i = prevIdx; i < prev.length; i += 1) {
+    const tail = prev[i];
+    if (tail && !activeSet.has(tail.key)) next.push(tail);
+  }
+  const same =
+    next.length === prev.length &&
+    next.every((slot, i) => slot.key === prev[i]?.key);
+  return same ? null : next;
+}
+
+export function useTrackedSlots<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): {
+  readonly slots: readonly TrackedSlot[];
+  readonly activeByKey: ReadonlyMap<string, T>;
   readonly prune: (key: string) => void;
 } {
-  const [slots, setSlots] = useState<readonly TrackedShelfSlot[]>(() =>
-    shelves.map((item) => ({ key: shelfItemKey(item), animateOnMount: false })),
+  const [slots, setSlots] = useState<readonly TrackedSlot[]>(() =>
+    items.map((item) => ({ key: keyOf(item), animateOnMount: false })),
   );
-  const merged = mergeTrackedShelfSlots(slots, shelves);
+  const merged = mergeTrackedSlots(slots, items.map(keyOf));
   if (merged !== null) setSlots(merged);
-  const activeByKey = new Map(
-    shelves.map((item) => [shelfItemKey(item), item]),
-  );
+  const activeByKey = new Map(items.map((item) => [keyOf(item), item]));
   const prune = useCallback((key: string): void => {
     setSlots((prev) => prev.filter((slot) => slot.key !== key));
   }, []);

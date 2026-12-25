@@ -499,6 +499,8 @@ const STATUS_HEIGHTS: Readonly<Record<string, number>> = {
   tucked: 22,
 };
 
+const COMPACT_DOCK_HEIGHT_PX = 49;
+
 /** Reserves the compact dock and status bar space before the overlay loads. */
 export function buildClearanceStyle(
   overlayPrefs: OverlayConfig["overlayPrefs"],
@@ -507,6 +509,6 @@ export function buildClearanceStyle(
   const dockOnTop = compact?.dockSlot === "tc";
   const status = STATUS_HEIGHTS[compact?.statusVisibility ?? ""] ?? 44;
   return dockOnTop
-    ? `--pair-ssr-dock-top:48px;--pair-ssr-dock-bottom:0px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:${status}px;`
-    : `--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:${status}px;--pair-ssr-status-bottom:0px;`;
+    ? `--pair-ssr-dock-top:${COMPACT_DOCK_HEIGHT_PX}px;--pair-ssr-dock-bottom:0px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:${status}px;`
+    : `--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:${COMPACT_DOCK_HEIGHT_PX}px;--pair-ssr-status-top:${status}px;--pair-ssr-status-bottom:0px;`;
 }

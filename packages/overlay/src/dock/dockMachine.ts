@@ -72,7 +72,7 @@ interface DockMode {
 
 interface DockActions {
   readonly toggle_folded: object;
-  readonly finish_fold_anim: DockMode;
+  readonly finish_fold_anim: DockMode & { readonly foldSeq: number };
   readonly clear_tip_suppress: object;
   readonly mount_settled: object;
   readonly drag_move: Omit<DockDragSession, "active">;
@@ -173,11 +173,18 @@ const HANDLERS: ActionHandlers<DockState, DockActions> = {
     overflowOpen: false,
     foldSeq: state.foldSeq + 1,
   }),
-  finish_fold_anim: (state, mode) => {
-    if (!state.animatingFold) return state;
+  finish_fold_anim: (state, { foldSeq, orientation, compact }) => {
+    if (!state.animatingFold || state.foldSeq !== foldSeq) return state;
     const next = { ...state, animatingFold: false };
     return next.measuredSize
-      ? { ...next, settledSizes: settleSizes(next, mode, next.measuredSize) }
+      ? {
+          ...next,
+          settledSizes: settleSizes(
+            next,
+            { orientation, compact },
+            next.measuredSize,
+          ),
+        }
       : next;
   },
   clear_tip_suppress: (state) => setField(state, "suppressTips", false),
@@ -278,7 +285,9 @@ export const useActiveDockSlot = (): DockSlot =>
   );
 
 export function commitFrameSeamEdge(edge: FrameSeamEdge): void {
-  setAttachToFrame(true);
+  if (!readOverlayPrefs().desktop.attachToFrame) {
+    setAttachToFrame(true);
+  }
   if (edge === "right") {
     clearDesktopDockOverride();
     return;

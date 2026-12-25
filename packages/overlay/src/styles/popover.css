@@ -27,7 +27,7 @@
     0 0 0 1px color-mix(in srgb, var(--pop-cue) 26%, transparent),
     var(--ov-surface-shadow, var(--shadow-pop));
   --ov-surface-transitions:
-    width 0.16s var(--ease), box-shadow 0.16s var(--ease);
+    border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
 .popover[data-mode="note"] {
   --pop-cue: var(--note);
@@ -92,7 +92,6 @@
 .mode-pill.on {
   background: transparent;
   color: var(--fg);
-  font-weight: 600;
 }
 .mode-pill.on.note,
 .mode-pill.on.note svg {
@@ -231,30 +230,40 @@
 }
 .orig-note-fold {
   font-size: 12.5px;
-  interpolate-size: allow-keywords;
 }
-.orig-note-fold::details-content {
-  block-size: 0;
-  opacity: 0;
-  overflow: clip;
-  transition:
-    block-size 200ms var(--ease),
-    opacity 160ms ease,
-    content-visibility 200ms allow-discrete;
-}
-.orig-note-fold[open]::details-content {
-  block-size: auto;
-  opacity: 1;
-}
-.orig-note-fold summary {
+.orig-note-toggle {
   cursor: pointer;
   color: var(--fg-2);
   font-size: 12px;
   user-select: none;
   padding: 2px 0;
+  transition: color 140ms ease;
 }
-.orig-note-fold summary:hover {
+.orig-note-toggle:hover {
   color: var(--fg);
+}
+.orig-note-chev {
+  flex: none;
+  transition: transform 180ms var(--ease);
+}
+.orig-note-fold[data-open="true"] .orig-note-chev {
+  transform: rotate(90deg);
+}
+.orig-note-body-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease;
+}
+.orig-note-body-fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.orig-note-body-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 .orig-note-content {
   overflow-wrap: anywhere;
@@ -304,11 +313,6 @@
   .popover:not([data-has-thread="true"])
   .pop-body {
   padding-bottom: 10px;
-}
-.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
-  .popover:not([data-has-thread="true"])
-  .pop-body {
-  padding-bottom: 8px;
 }
 .ov-root[data-vv-short="true"] .pop-body {
   --ov-pad-x: 10px;

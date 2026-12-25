@@ -2,7 +2,56 @@ import { type ReactElement, useRef, useState } from "react";
 import { useReplyFrame } from "../hooks/useLivePagePreview.ts";
 import { resolveReplyBase, attachmentUrl } from "../transport.ts";
 import { FileText, Pencil, X } from "lucide-react";
-import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  Attachment,
+  SourceRef,
+  StepRef,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { isSafeLinkHref, renderInlineMarkdown } from "../lib/markdown.tsx";
+
+function postReplyFrameInit(
+  iframe: HTMLIFrameElement | null,
+  theme: "light" | "dark",
+): void {
+  const win = iframe?.contentWindow;
+  if (!win) return;
+  win.postMessage({ type: "pair-reply-theme", theme }, "*");
+  win.postMessage({ type: "pair-reply-measure" }, "*");
+}
+
+function buildReplyFrameSrc(props: {
+  readonly apiBase: string;
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly kind: "html" | "tsx";
+  readonly theme: "light" | "dark";
+  readonly frameId: string;
+}): string {
+  const params = new URLSearchParams({
+    kind: props.kind,
+    theme: props.theme,
+    frameId: props.frameId,
+  });
+  return `${resolveReplyBase(props.apiBase)}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}?${params.toString()}`;
+}
+
+function buildReplyFrameAttrs(
+  frame: ReturnType<typeof useReplyFrame>,
+  visible: boolean,
+) {
+  const preload = !visible;
+  return {
+    "data-measured": frame.measured ? "true" : "false",
+    "data-revealed": visible ? "true" : "false",
+    "data-loading": preload ? "true" : undefined,
+    "data-animate-height": frame.animateHeight && visible ? "true" : undefined,
+    "aria-hidden": preload || undefined,
+    tabIndex: preload ? -1 : undefined,
+    style: visible
+      ? { height: `${frame.height}px`, touchAction: "pan-y" }
+      : { touchAction: "pan-y" },
+  };
+}
 
 function ReplyFrame(props: {
   readonly apiBase: string;
@@ -10,43 +59,132 @@ function ReplyFrame(props: {
   readonly messageId: string;
   readonly kind: "html" | "tsx";
   readonly theme: "light" | "dark";
+  readonly hidden?: boolean;
 }): ReactElement {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
-  const { height, measured, revealed, onLoaded } = useReplyFrame(
-    iframeRef,
-    frameId,
-    props.theme,
-  );
+  const frame = useReplyFrame(iframeRef, frameId, props.theme);
   const [initialTheme] = useState(() => props.theme);
-  const params = new URLSearchParams({
-    kind: props.kind,
-    theme: initialTheme,
-    frameId,
-  });
-  const src = `${resolveReplyBase(props.apiBase)}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}?${params.toString()}`;
+  const src = buildReplyFrameSrc({ ...props, theme: initialTheme, frameId });
+  const visible = frame.revealed && !props.hidden;
+  const title =
+    props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply";
   return (
-    <iframe
-      ref={iframeRef}
-      className="reply-frame ov-min0"
-      data-reply-kind={props.kind}
-      data-measured={measured ? "true" : "false"}
-      data-revealed={revealed ? "true" : "false"}
-      src={src}
-      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-      scrolling="no"
-      title={
-        props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply"
-      }
-      style={{ height: `${height}px`, touchAction: "pan-y" }}
-      onLoad={() => {
-        onLoaded();
-        const win = iframeRef.current?.contentWindow;
-        if (!win) return;
-        win.postMessage({ type: "pair-reply-theme", theme: props.theme }, "*");
-        win.postMessage({ type: "pair-reply-measure" }, "*");
-      }}
-    />
+    <>
+      {frame.failed && !props.hidden && (
+        <output className="reply-frame-fallback ov-fg-2">
+          Could not load rich reply.
+        </output>
+      )}
+      <iframe
+        ref={iframeRef}
+        className="reply-frame ov-min0"
+        data-reply-kind={props.kind}
+        {...buildReplyFrameAttrs(frame, visible)}
+        src={src}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        scrolling="no"
+        title={title}
+        onLoad={() => postReplyFrameInit(iframeRef.current, props.theme)}
+      />
+    </>
+  );
+}
+
+const STEP_META: Readonly<
+  Record<StepRef["status"], { dotClass: string; label: string }>
+> = {
+  done: { dotClass: "status-dot is-ok", label: "Done" },
+  running: {
+    dotClass: "status-dot is-accent is-pulse",
+    label: "Running",
+  },
+  error: { dotClass: "status-dot is-red", label: "Error" },
+  pending: { dotClass: "status-dot", label: "Pending" },
+};
+
+function firstStringField(obj: object, keys: readonly string[]): string {
+  for (const key of keys) {
+    const val: unknown = Reflect.get(obj, key);
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+  }
+  return "";
+}
+
+function resolveStepMeta(status: string): { dotClass: string; label: string } {
+  if (status === "active") return STEP_META.running;
+  if (status === "done" || status === "running" || status === "error") {
+    return STEP_META[status];
+  }
+  return STEP_META.pending;
+}
+
+function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
+  const label = firstStringField(src, ["label", "title", "path", "url"]);
+  if (!label) return null;
+  const hint = firstStringField(src, ["path", "excerpt"]);
+  const tooltip = hint && hint !== label ? hint : undefined;
+  const href = firstStringField(src, ["url"]);
+  if (href && isSafeLinkHref(href)) {
+    return (
+      <a
+        key={`${idx}:${label}`}
+        className="source-chip ov-fg-2"
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={tooltip}
+      >
+        {label}
+      </a>
+    );
+  }
+  return (
+    <span
+      key={`${idx}:${label}`}
+      className="source-chip ov-fg-2"
+      title={tooltip}
+    >
+      {label}
+    </span>
+  );
+}
+
+function renderStepRow(step: StepRef, idx: number): ReactElement | null {
+  const text = firstStringField(step, ["title", "label", "detail"]);
+  if (!text) return null;
+  const meta = resolveStepMeta(firstStringField(step, ["status"]));
+  const detail = firstStringField(step, ["detail"]);
+  const fullText = detail && detail !== text ? `${text} — ${detail}` : text;
+  return (
+    <div key={`${idx}:${text}`} className="step-item ov-gap-6">
+      <span className={meta.dotClass} aria-hidden="true" />
+      <span className="step-label ov-fixed ov-fg">{meta.label}</span>
+      <span className="ov-fg-2">{renderInlineMarkdown(fullText)}</span>
+    </div>
+  );
+}
+
+export function MessageSourcesAndSteps(props: {
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
+}): ReactElement | null {
+  const sourceChips = (props.sources ?? [])
+    .map((src, idx) => renderSourceChip(src, idx))
+    .filter((el): el is ReactElement => el !== null);
+  const stepRows = (props.steps ?? [])
+    .map((step, idx) => renderStepRow(step, idx))
+    .filter((el): el is ReactElement => el !== null);
+  if (sourceChips.length === 0 && stepRows.length === 0) return null;
+  return (
+    <>
+      {sourceChips.length > 0 && (
+        <div className="reply-sources ov-gap-6">{sourceChips}</div>
+      )}
+      {stepRows.length > 0 && (
+        <div className="steps-list ov-fg-2 ov-gap-4">{stepRows}</div>
+      )}
+    </>
   );
 }
 
@@ -57,8 +195,9 @@ export function MessageRichFrames(props: {
   readonly html?: string;
   readonly tsx?: string;
   readonly theme: "light" | "dark";
+  readonly hidden?: boolean;
 }): ReactElement | null {
-  const { apiBase, threadId, messageId, theme } = props;
+  const { apiBase, threadId, messageId, theme, hidden } = props;
   if (!threadId || !messageId) return null;
   const kinds = (["tsx", "html"] as const).filter((kind) =>
     props[kind]?.trim(),
@@ -73,6 +212,7 @@ export function MessageRichFrames(props: {
           messageId={messageId}
           kind={kind}
           theme={theme}
+          hidden={hidden}
         />
       ))}
     </>

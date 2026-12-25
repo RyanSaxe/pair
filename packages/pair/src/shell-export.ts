@@ -339,6 +339,30 @@ export function buildTsxRootMarkup(options?: TsxMountOptions): string {
 <script id="pair-revision-data" type="application/json"${dataUrlAttr}>${dataJson}</script>`;
 }
 
+const TSX_PRELOAD_VENDOR_FILES = [
+  "react.js",
+  "react-jsx-runtime.js",
+  "react-dom-client.js",
+  "kit.js",
+  "mount.js",
+] as const;
+
+export function buildTsxModulePreloadTags(
+  moduleUrl: string,
+  getAssetHash?: AssetHashLookup,
+): string {
+  const urls = [
+    ...TSX_PRELOAD_VENDOR_FILES.map((file) =>
+      resolveVendorAssetUrl(file, getAssetHash),
+    ),
+    moduleUrl,
+  ];
+  return urls
+    .filter(Boolean)
+    .map((url) => `<link rel="modulepreload" href="${escapeHtml(url)}" />`)
+    .join("\n");
+}
+
 export function buildTsxMountScript(
   moduleUrl: string,
   getAssetHash?: AssetHashLookup,
@@ -357,9 +381,7 @@ export function buildTsxMountScript(
     data,
     retry: false,
     storeGlobalRoot: true,
-    onCommitted: () => {
-      document.documentElement.removeAttribute("data-pair-nav-loading");
-    },
+    settleMs: 250,
   });
 </script>`;
 }
