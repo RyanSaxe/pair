@@ -168,9 +168,26 @@ export type PairSessionNotification = z.infer<
   typeof PairSessionNotificationSchema
 >;
 
+export const RoundSeenPagesSchema = z.preprocess(
+  (raw) => {
+    if (Array.isArray(raw)) {
+      const migrated: Record<string, number> = {};
+      for (const item of raw) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          migrated[item.trim()] = 1;
+        }
+      }
+      return migrated;
+    }
+    return raw;
+  },
+  z.record(z.string(), z.number().int().positive()),
+);
+export type RoundSeenPages = z.infer<typeof RoundSeenPagesSchema>;
+
 /** Highest page revision the reviewer has seen, by page ID, for each round. */
 export const SeenPagesMapSchema = z
-  .record(z.string(), z.record(z.string(), z.number().int().positive()))
+  .record(z.string(), RoundSeenPagesSchema)
   .default({});
 
 export const PairSessionSchema = z.object({
