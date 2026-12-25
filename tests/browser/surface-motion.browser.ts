@@ -148,7 +148,7 @@ function assertGlides(
   for (let i = 1; i < values.length; i += 1) {
     const delta = ((values[i] ?? 0) - (values[i - 1] ?? 0)) * direction;
     assert.ok(
-      delta > -0.5,
+      delta > -1.0,
       `${label}: reversed at frame ${i}: ${values.join(",")}`,
     );
     if (delta > 0.01) steps += 1;

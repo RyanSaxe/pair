@@ -21,8 +21,7 @@
 .stage-bar::-webkit-scrollbar {
   display: none;
 }
-.stage-scrim,
-.lightbox-scrim {
+.stage-scrim {
   position: fixed;
   top: var(--vv-top, 0px);
   left: var(--vv-left, 0px);
@@ -33,8 +32,6 @@
   display: grid;
   place-items: center;
   touch-action: none;
-}
-.stage-scrim {
   z-index: var(--z-stage, 2147483040);
   user-select: none;
   -webkit-user-select: none;
@@ -42,6 +39,9 @@
 .lightbox-scrim {
   z-index: var(--z-lightbox, 2147483050);
   padding: 20px;
+  pointer-events: auto;
+  background: var(--scrim);
+  touch-action: none;
 }
 .stage-wrap,
 .lightbox-box {
@@ -222,14 +222,20 @@
   font: 500 max(12.5px, var(--ov-input-fs))/var(--ov-input-lh, 24px) var(--sans);
   outline: 0;
 }
+.ov-stage > .ov-surface.lightbox-box,
 .lightbox-box {
   max-width: calc(var(--vv-w, 100vw) - 40px);
   max-height: calc(var(--vv-h, 100dvh) - 40px);
   gap: 10px;
 }
+.lightbox-box .stage-bar {
+  flex-shrink: 0;
+}
 .lightbox-viewport {
   display: grid;
   place-items: center;
+  flex: 0 1 auto;
+  min-height: 0;
   max-width: calc(var(--vv-w, 100vw) - 40px);
   max-height: calc(var(--vv-h, 100dvh) - 124px);
   overflow: auto;

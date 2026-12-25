@@ -220,23 +220,49 @@ function isRestorablePrevFocus(
   );
 }
 
-function restoreModalFocus(
-  prevFocus: HTMLElement | null,
-  rootNode: Node,
-  restoreSelector: string | undefined,
-): void {
+function hasOtherOpenSurface(rootNode: Node, container: HTMLElement): boolean {
+  const root = rootNode instanceof ShadowRoot ? rootNode : document;
+  for (const el of root.querySelectorAll(
+    '.ov-surface:not([data-closing="true"])',
+  )) {
+    if (el !== container) return true;
+  }
+  return false;
+}
+
+function restoreModalFocus(opts: {
+  readonly prevFocus: HTMLElement | null;
+  readonly rootNode: Node;
+  readonly container: HTMLElement;
+  readonly restoreSelector: string | undefined;
+}): void {
+  const { prevFocus, rootNode, container, restoreSelector } = opts;
+  if (hasOtherOpenSurface(rootNode, container)) return;
   if (prevFocus && prevFocus.isConnected) {
     prevFocus.focus({ preventScroll: true });
     return;
   }
   if (!restoreSelector) return;
   requestAnimationFrame(() => {
+    if (hasOtherOpenSurface(rootNode, container)) return;
     const root = rootNode instanceof ShadowRoot ? rootNode : document;
     const fallback = root.querySelector(restoreSelector);
     if (fallback instanceof HTMLElement && fallback.isConnected) {
       fallback.focus({ preventScroll: true });
     }
   });
+}
+
+function focusModalInitial(
+  container: HTMLElement,
+  focusContainer: boolean,
+): void {
+  const currentActive = activeOverlayElement(container);
+  if (currentActive && container.contains(currentActive)) return;
+  const target = focusContainer
+    ? container
+    : (listFocusable(container)[0] ?? container);
+  target.focus({ preventScroll: true });
 }
 
 export function useModalFocus(
@@ -252,24 +278,17 @@ export function useModalFocus(
   const openedAtRef = useRef<number>(0);
 
   useEffect(() => {
-    openedAtRef.current = performance.now();
-    const container = containerRef.current;
+    const enabled = autoFocus || Boolean(restoreSelector) || lockScroll;
+    const container = enabled ? containerRef.current : null;
     if (!container) return undefined;
+    openedAtRef.current = performance.now();
     const rootNode = container.getRootNode();
     const rawPrev = activeOverlayElement(container);
     const prevFocus = isRestorablePrevFocus(rawPrev, container)
       ? rawPrev
       : null;
 
-    if (autoFocus) {
-      const currentActive = activeOverlayElement(container);
-      if (!currentActive || !container.contains(currentActive)) {
-        const target = focusContainer
-          ? container
-          : (listFocusable(container)[0] ?? container);
-        target.focus({ preventScroll: true });
-      }
-    }
+    if (autoFocus) focusModalInitial(container, focusContainer);
 
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Tab") return;
@@ -294,7 +313,7 @@ export function useModalFocus(
     return (): void => {
       detachScrollLock?.();
       container.removeEventListener("keydown", onKeyDown);
-      restoreModalFocus(prevFocus, rootNode, restoreSelector);
+      restoreModalFocus({ prevFocus, rootNode, container, restoreSelector });
     };
   }, [containerRef, autoFocus, focusContainer, restoreSelector, lockScroll]);
 
