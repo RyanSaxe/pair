@@ -30,6 +30,7 @@
       --accent-soft,
       color-mix(in srgb, var(--pk-accent) 12%, transparent)
     );
+    --pk-note: var(--note, light-dark(#8839ef, #cba6f7));
     --pk-ok: var(--ok, light-dark(#40a02b, #a6e3a1));
     --pk-ok-soft: color-mix(in srgb, var(--pk-ok) 12%, transparent);
     --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
@@ -127,22 +128,27 @@
   }
 
   :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(button, [type="button"], [type="submit"], [type="reset"]) {
+    :where(
+      button,
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      input,
+      select,
+      textarea,
+      optgroup
+    ) {
     font: inherit;
     letter-spacing: inherit;
     color: inherit;
-    background-color: transparent;
-    border: 0 solid var(--border);
-    padding: 0;
     margin: 0;
   }
 
   :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(input, select, textarea, optgroup) {
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
-    margin: 0;
+    :where(button, [type="button"], [type="submit"], [type="reset"]) {
+    background-color: transparent;
+    border: 0 solid var(--border);
+    padding: 0;
   }
 
   :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)

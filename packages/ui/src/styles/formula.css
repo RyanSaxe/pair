@@ -78,19 +78,10 @@
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
-    background: var(--pk-surface);
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
   }
 
   .pk-formula-stage {
     display: flex;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
     padding: 22px 20px;
     background-color: var(--pk-surface);
     background-image:
@@ -127,8 +118,6 @@
   }
 
   .pk-formula-stage:focus-visible {
-    outline: 2px solid var(--pk-accent);
-    outline-offset: -2px;
     border-radius: var(--pk-radius);
   }
 
@@ -302,16 +291,13 @@
   .pk-formula[data-active-tone="rose"] math [data-tone="rose"],
   .pk-formula[data-active-tone="violet"] math [data-tone="violet"],
   .pk-formula[data-active-tone="teal"] math [data-tone="teal"] {
-    opacity: 1;
-    background-color: light-dark(
+    --pk-f-hl: light-dark(
       color-mix(in srgb, var(--pk-f-tone) 11%, transparent),
       color-mix(in srgb, var(--pk-f-tone) 17%, transparent)
     );
-    box-shadow: 0 0 0 3px
-      light-dark(
-        color-mix(in srgb, var(--pk-f-tone) 11%, transparent),
-        color-mix(in srgb, var(--pk-f-tone) 17%, transparent)
-      );
+    opacity: 1;
+    background-color: var(--pk-f-hl);
+    box-shadow: 0 0 0 3px var(--pk-f-hl);
   }
 
   .pk-formula[data-active-tone="blue"] .pk-formula-part[data-tone="blue"],
@@ -338,14 +324,6 @@
     .pk-formula-part {
       column-gap: 12px;
       padding-inline: 8px;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .pk-formula math [data-part],
-    .pk-formula-part,
-    .pk-formula-copy {
-      transition: none;
     }
   }
 }

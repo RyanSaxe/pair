@@ -419,6 +419,7 @@ void test("tokens.css Catppuccin light-dark() fallbacks match THEME_PRESETS.catp
     ["--pk-muted", "fg-2"],
     ["--pk-accent", "accent"],
     ["--pk-accent-fg", "on-accent"],
+    ["--pk-note", "note"],
     ["--pk-ok", "ok"],
     ["--pk-warn", "warn"],
     ["--pk-danger", "red"],

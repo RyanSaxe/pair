@@ -9,61 +9,65 @@ import {
 } from "@ryansaxe/pair-server";
 import { createTempDir, startHub } from "../../../tests/helpers/hub.ts";
 
-void test("readOverlaySidecar lazily upgrades legacy disk state without mutating the file", (t) => {
-  const dir = createTempDir(t, "pair-migrate-");
+void test("readOverlaySidecar normalizes anchor routes without mutating disk and recovers cleanly from corrupt overlay.json", (t) => {
+  const dir = createTempDir(t, "pair-sidecar-");
   const store = new PairStore(dir);
-  const targetDir = path.join(dir, "targets", "legacy-art");
+  const targetDir = path.join(dir, "targets", "art-norm");
   mkdirSync(targetDir, { recursive: true });
-  const legacyPayload = {
+  const payload = {
     lastEventId: 4,
     nextSeq: 3,
     notes: [
       {
-        id: "note-legacy",
-        anchor: { kind: "page", route: "/a/legacy-art/rev/2?rev=2#top" },
-        text: "Legacy note without draft flag",
+        id: "note-1",
+        anchor: { kind: "page", route: "/a/art-norm/rev/2?rev=2#top" },
+        text: "Note on revision route",
+        draft: false,
         attachments: [
           {
             id: "att-1",
             kind: "image",
             mimeType: "image/png",
-            name: "shot.png",
-            path: "uploads/legacy-art/shot.png",
+            fileName: "shot.png",
+            filePath: "uploads/art-norm/shot.png",
+            width: 0,
+            height: 0,
           },
         ],
         createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
       },
-      { bad: "ignored-entry" },
     ],
     inputs: { choice: "a" },
     threadExtras: {
       "thr-1": {
         seq: 1,
-        anchor: { kind: "page", route: "/a/legacy-art/rev/3?rev=3" },
+        anchor: { kind: "page", route: "/a/art-norm/rev/3?rev=3" },
       },
-      "thr-bad": "not-an-object",
     },
-    status: "invalid-status-does-not-wipe-sidecar",
   };
   const filePath = path.join(targetDir, "overlay.json");
-  const rawJson = JSON.stringify(legacyPayload);
+  const rawJson = JSON.stringify(payload);
   writeFileSync(filePath, rawJson);
 
-  const sidecar = readOverlaySidecar(store, "legacy-art");
+  const sidecar = readOverlaySidecar(store, "art-norm");
   assert.equal(sidecar.lastEventId, 4);
   assert.equal(sidecar.nextSeq, 3);
   assert.deepEqual(sidecar.inputs, { choice: "a" });
   assert.equal(sidecar.notes.length, 1);
-  assert.equal(sidecar.notes[0]?.draft, false);
-  assert.equal(sidecar.notes[0]?.anchor.route, "/a/legacy-art");
-  assert.equal(sidecar.notes[0]?.attachments[0]?.fileName, "shot.png");
-  assert.equal(
-    sidecar.notes[0]?.attachments[0]?.filePath,
-    "uploads/legacy-art/shot.png",
-  );
-  assert.equal(sidecar.threadExtras["thr-1"]?.anchor?.route, "/a/legacy-art");
-  assert.equal(sidecar.status, undefined);
+  assert.equal(sidecar.notes[0]?.anchor.route, "/a/art-norm");
+  assert.equal(sidecar.threadExtras["thr-1"]?.anchor?.route, "/a/art-norm");
   assert.equal(readFileSync(filePath, "utf8"), rawJson);
+
+  const badDir = path.join(dir, "targets", "art-corrupt");
+  mkdirSync(badDir, { recursive: true });
+  writeFileSync(
+    path.join(badDir, "overlay.json"),
+    JSON.stringify({ status: "bad" }),
+  );
+  const recovered = readOverlaySidecar(store, "art-corrupt");
+  assert.equal(recovered.lastEventId, 0);
+  assert.deepEqual(recovered.notes, []);
 });
 
 void test("PairStore reads, writes, and lists generic collection plugin state files", (t) => {
@@ -95,52 +99,6 @@ void test("PairStore reads, writes, and lists generic collection plugin state fi
   assert.deepEqual(store.listCollectionIdsWithPluginState("other"), []);
   assert.throws(() => store.readCollectionPluginState("../escape", "custom"));
   assert.throws(() => store.readCollectionPluginState("col-1", "../escape"));
-});
-
-void test("PairStore lazily materializes legacy embedded threads and reactions from targets/<id>/overlay.json", (t) => {
-  const dir = createTempDir(t, "pair-overlay-threads-");
-  const targetDir = path.join(dir, "targets", "legacy-art");
-  mkdirSync(targetDir, { recursive: true });
-  const overlayPath = path.join(targetDir, "overlay.json");
-  const legacyOverlay = {
-    lastEventId: 2,
-    nextSeq: 2,
-    notes: [],
-    inputs: {},
-    threads: [
-      {
-        id: "thr-embedded-1",
-        targetId: "legacy-art",
-        revision: 1,
-        anchor: { type: "page" },
-        state: "open",
-        unread: true,
-        messages: [
-          {
-            id: "msg-1",
-            author: "agent",
-            text: "Legacy embedded thread body",
-            reactions: ["👍", "🔥"],
-            createdAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      },
-    ],
-  };
-  const rawOverlayJson = JSON.stringify(legacyOverlay, null, 2);
-  writeFileSync(overlayPath, rawOverlayJson);
-
-  const store = new PairStore(dir);
-  const listed = store.listThreads("legacy-art");
-  assert.equal(listed.length, 1);
-  assert.equal(listed[0]?.id, "thr-embedded-1");
-  assert.deepEqual(listed[0]?.messages[0]?.reactions, ["👍", "🔥"]);
-
-  const fetched = store.getThread("legacy-art", "thr-embedded-1");
-  assert.equal(fetched?.messages[0]?.text, "Legacy embedded thread body");
-  assert.equal(readFileSync(overlayPath, "utf8"), rawOverlayJson);
 });
 
 void test("PairIndexDb deletes and rebuilds a corrupted cache/index.sqlite on boot", async (t) => {

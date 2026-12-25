@@ -11,36 +11,35 @@ import { usePageTheme } from "./useArtifactBridge.ts";
 const CHART_COLOR_TOKENS = [
   "--pk-accent",
   "--pk-muted",
-  "--note",
+  "--pk-note",
   "--pk-ok",
   "--pk-warn",
 ] as const;
 
-const CHART_FALLBACK_LIGHT = [
-  "#1e66f5",
-  "#5c5f77",
-  "#8839ef",
-  "#40a02b",
-  "#df8e1d",
-] as const;
-
-const CHART_FALLBACK_DARK = [
-  "#89b4fa",
-  "#a6adc8",
-  "#cba6f7",
-  "#a6e3a1",
-  "#f9e2af",
-] as const;
-
-function readChartPalette(el: HTMLElement, theme: "light" | "dark"): string[] {
-  const fallbacks =
-    theme === "dark" ? CHART_FALLBACK_DARK : CHART_FALLBACK_LIGHT;
-  const styles = getComputedStyle(el);
-  return CHART_COLOR_TOKENS.map((token, idx) => {
-    const raw = styles.getPropertyValue(token).trim();
-    if (raw && !raw.startsWith("light-dark(")) return raw;
-    return fallbacks[idx] ?? "#1e66f5";
-  });
+function readChartPalette(
+  el: HTMLElement,
+  theme: "light" | "dark",
+): string[] | undefined {
+  const probe = document.createElement("span");
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.cssText =
+    "position:absolute;visibility:hidden;pointer-events:none";
+  probe.style.colorScheme = theme;
+  el.append(probe);
+  const colors: string[] = [];
+  try {
+    const inherited = getComputedStyle(el);
+    for (const token of CHART_COLOR_TOKENS) {
+      if (!inherited.getPropertyValue(token).trim()) continue;
+      probe.style.color = "";
+      probe.style.color = `var(${token})`;
+      const resolved = getComputedStyle(probe).color.trim();
+      if (resolved) colors.push(resolved);
+    }
+  } finally {
+    probe.remove();
+  }
+  return colors.length > 0 ? colors : undefined;
 }
 
 function observeElementResize(
@@ -123,9 +122,10 @@ export function useECharts(
           renderer: "svg",
         });
         const fontFamily = getComputedStyle(document.body).fontFamily;
+        const palette = readChartPalette(el, theme);
         chart.setOption({
           backgroundColor: "transparent",
-          color: readChartPalette(el, theme),
+          ...(palette ? { color: palette } : {}),
           textStyle: { fontFamily },
           ...option,
         });

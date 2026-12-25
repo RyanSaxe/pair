@@ -11,7 +11,7 @@ import {
   readOverlaySidecar,
 } from "./target-state.ts";
 import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
-import { buildCollectionOutline } from "./routes-lifecycle.ts";
+import { buildCollectionOutline } from "./routes-collections.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { SseEventName } from "./sse.ts";
 

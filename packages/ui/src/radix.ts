@@ -5,19 +5,21 @@
  */
 export {
   Accordion,
-  Dialog,
-  Popover,
   Select,
   Slider,
   Switch,
-  Tooltip,
   type AccordionItemSpec,
   type AccordionProps,
-  type DialogProps,
-  type PopoverProps,
   type SelectOption,
   type SelectProps,
   type SliderProps,
   type SwitchProps,
+} from "./components/RadixControls.tsx";
+export {
+  Dialog,
+  Popover,
+  Tooltip,
+  type DialogProps,
+  type PopoverProps,
   type TooltipProps,
-} from "./components/RadixPrimitives.tsx";
+} from "./components/RadixOverlays.tsx";

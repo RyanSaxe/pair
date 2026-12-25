@@ -5,9 +5,6 @@
 @layer components {
   /* Decision & Checklist review blocks with custom token-drawn controls */
   .pk-decision {
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
-    background: var(--pk-surface);
     padding: 16px 18px;
     margin: 0;
   }
@@ -56,18 +53,22 @@
     background: var(--pk-accent-soft);
   }
 
-  .pk-decision-opt input[type="radio"] {
+  .pk-decision-opt input[type="radio"],
+  .pk-check-item input[type="checkbox"] {
     appearance: none;
     width: 16px;
     height: 16px;
     margin: 3px 0 0;
     flex-shrink: 0;
-    border-radius: 999px;
     border: 1.5px solid var(--pk-border-strong);
     background: var(--pk-surface);
+    cursor: pointer;
+  }
+
+  .pk-decision-opt input[type="radio"] {
+    border-radius: 999px;
     display: grid;
     place-items: center;
-    cursor: pointer;
   }
 
   .pk-decision-opt input[type="radio"]:checked {
@@ -108,16 +109,8 @@
   }
 
   .pk-check-item input[type="checkbox"] {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin: 3px 0 0;
-    flex-shrink: 0;
     border-radius: 4px;
-    border: 1.5px solid var(--pk-border-strong);
-    background: var(--pk-surface);
     position: relative;
-    cursor: pointer;
   }
 
   .pk-check-item input[type="checkbox"]:checked {
@@ -159,9 +152,6 @@
 
   /* Sources & Steps */
   .pk-fold {
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
-    background: var(--pk-surface);
     overflow: hidden;
   }
 

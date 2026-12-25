@@ -22,7 +22,7 @@ export interface SnapshotQueryOptions {
   ) => readonly SnapshotSummary[] | undefined;
 }
 
-const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/]+)/;
+const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/[^/]+)*\/p\/([^/]+)/;
 
 function extractRoutePath(rawRoute: string | undefined): string | null {
   if (!rawRoute) return null;

@@ -3,12 +3,13 @@
  * thread replies (`tsx` using the full @/ui + @/components/<name> compiler
  * pipeline and arbitrary `html` with custom CSS, SVG, or scripts).
  */
-import { buildImportMap, safeJsonForScript, vendorAssetUrl } from "./shell.ts";
+import { buildImportMap, vendorAssetUrl } from "./shell.ts";
 import {
   escapeInlineStyleCss,
   ThemeConfigSchema,
 } from "@ryansaxe/pair-protocol";
 import { formatPageThemeCss } from "../html.ts";
+import { escapeJsonForScript, renderHtmlDocument } from "../http-utils.ts";
 
 export type ReplyTheme = "light" | "dark";
 
@@ -152,7 +153,7 @@ function buildResizeAndThemeScript(
   frameId: string,
   wrapTables = false,
 ): string {
-  const safeFrameId = safeJsonForScript(frameId);
+  const safeFrameId = escapeJsonForScript(frameId);
   const wrapHelper = wrapTables
     ? `
     function wrapLooseTables() {
@@ -276,21 +277,16 @@ export function buildHtmlReplyShellHtml(options: {
   }
 
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
-  return `<!doctype html>
-<html lang="en" data-theme="${options.theme}">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <base target="_blank" />
-  <link rel="stylesheet" href="${kitCssUrl}" />
-  ${tokenStyle}
-  <style>${REPLY_BASE_STYLE}</style>
-</head>
-<body>
-  <div id="__pair_reply_root__">${options.html}</div>
-  ${resizeScript}
-</body>
-</html>`;
+  return renderHtmlDocument({
+    htmlAttrs: `data-theme="${options.theme}"`,
+    head: [
+      `<base target="_blank" />`,
+      `<link rel="stylesheet" href="${kitCssUrl}" />`,
+      tokenStyle,
+      `<style>${REPLY_BASE_STYLE}</style>`,
+    ],
+    body: [`<div id="__pair_reply_root__">${options.html}</div>`, resizeScript],
+  });
 }
 
 export function buildTsxReplyShellHtml(options: {
@@ -301,31 +297,29 @@ export function buildTsxReplyShellHtml(options: {
   getAssetHash?: (relPath: string) => string | undefined;
   userKitCss?: string;
 }): string {
-  const importMapJson = safeJsonForScript(
+  const importMapJson = escapeJsonForScript(
     buildImportMap(options.vendorEntries, options.getAssetHash),
   );
-  const safeModuleUrl = safeJsonForScript(options.moduleUrl);
-  const safeMountUrl = safeJsonForScript(
+  const safeModuleUrl = escapeJsonForScript(options.moduleUrl);
+  const safeMountUrl = escapeJsonForScript(
     vendorAssetUrl("mount.js", options.getAssetHash),
   );
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
   const resizeScript = buildResizeAndThemeScript(options.frameId);
   const tokenStyle = formatReplyTokensTag(options.userKitCss);
 
-  return `<!doctype html>
-<html lang="en" data-theme="${options.theme}">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <base target="_blank" />
-  <link rel="stylesheet" href="${kitCssUrl}" />
-  ${tokenStyle}
-  <style>${REPLY_BASE_STYLE}</style>
-  <script type="importmap">${importMapJson}</script>
-</head>
-<body>
-  <div id="__pair_reply_root__"></div>
-  <script type="module">
+  return renderHtmlDocument({
+    htmlAttrs: `data-theme="${options.theme}"`,
+    head: [
+      `<base target="_blank" />`,
+      `<link rel="stylesheet" href="${kitCssUrl}" />`,
+      tokenStyle,
+      `<style>${REPLY_BASE_STYLE}</style>`,
+      `<script type="importmap">${importMapJson}</script>`,
+    ],
+    body: [
+      `<div id="__pair_reply_root__"></div>`,
+      `<script type="module">
     import { mountTsxModule } from ${safeMountUrl};
     await mountTsxModule({
       rootEl: document.getElementById("__pair_reply_root__"),
@@ -334,8 +328,8 @@ export function buildTsxReplyShellHtml(options: {
       title: null,
       retry: false,
     });
-  </script>
-  ${resizeScript}
-</body>
-</html>`;
+  </script>`,
+      resizeScript,
+    ],
+  });
 }

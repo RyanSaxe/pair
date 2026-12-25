@@ -5,7 +5,11 @@
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
-import { SUBRESOURCE_RETRY_JS } from "../http-utils.ts";
+import {
+  SUBRESOURCE_RETRY_JS,
+  escapeJsonForScript,
+  renderHtmlDocument,
+} from "../http-utils.ts";
 
 export function vendorAssetUrl(
   fileName: string,
@@ -32,10 +36,6 @@ export function buildImportMap(
   return { imports };
 }
 
-export function safeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replaceAll("<", "\\u003c");
-}
-
 export function buildTsxErrorHtml(
   title: string,
   message: string,
@@ -43,23 +43,19 @@ export function buildTsxErrorHtml(
 ): string {
   const kitCssUrl = vendorAssetUrl("kit.css", getAssetHash);
   const cleanMessage = message.replace(/^TSX compile error:\s*/i, "");
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>${escapeHtml(title)}</title>
-  <link rel="stylesheet" href="${kitCssUrl}" />
-</head>
-<body>
-  <main class="pk-page">
+  return renderHtmlDocument({
+    viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
+    title,
+    head: [`<link rel="stylesheet" href="${kitCssUrl}" />`],
+    body: [
+      `<main class="pk-page">
     <section class="pk-callout" data-tone="danger">
       <div class="pk-callout-title">TSX compile error</div>
       <pre class="pk-error-pre">${escapeHtml(cleanMessage)}</pre>
     </section>
-  </main>
-</body>
-</html>`;
+  </main>`,
+    ],
+  });
 }
 
 export function buildTsxShellHtml(options: {
@@ -77,19 +73,19 @@ export function buildTsxShellHtml(options: {
   readOnly?: boolean;
   snapshotInputs?: Record<string, unknown>;
 }): string {
-  const importMapJson = safeJsonForScript(
+  const importMapJson = escapeJsonForScript(
     buildImportMap(options.vendorEntries, options.getAssetHash),
   );
-  const dataJson = safeJsonForScript(options.data);
+  const dataJson = escapeJsonForScript(options.data);
   const revisionDataTag = options.hasData
-    ? `\n  <script id="pair-revision-data" type="application/json">${safeJsonForScript(options.rawData ?? options.data)}</script>`
-    : "";
+    ? `<script id="pair-revision-data" type="application/json">${escapeJsonForScript(options.rawData ?? options.data)}</script>`
+    : undefined;
   const snapshotInputsTag =
     options.snapshotInputs === undefined
-      ? ""
-      : `\n  <script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(options.snapshotInputs)}</script>`;
-  const safeModuleUrl = safeJsonForScript(options.moduleUrl);
-  const safeMountUrl = safeJsonForScript(
+      ? undefined
+      : `<script id="__pair_snapshot_inputs__" type="application/json">${escapeJsonForScript(options.snapshotInputs)}</script>`;
+  const safeModuleUrl = escapeJsonForScript(options.moduleUrl);
+  const safeMountUrl = escapeJsonForScript(
     vendorAssetUrl("mount.js", options.getAssetHash),
   );
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
@@ -101,24 +97,28 @@ export function buildTsxShellHtml(options: {
     options.tailwindCss,
     "__pair_tw__",
   );
-  const themeAttrs = options.htmlThemeAttrs ? ` ${options.htmlThemeAttrs}` : "";
-  const readOnlyAttr = options.readOnly ? ' data-pair-readonly="1"' : "";
-  const overlayBlock = options.overlayHtml ? `\n  ${options.overlayHtml}` : "";
+  const htmlAttrs = [
+    options.htmlThemeAttrs?.trim(),
+    options.readOnly ? 'data-pair-readonly="1"' : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
-  return `<!doctype html>
-<html lang="en"${themeAttrs}${readOnlyAttr}>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>${escapeHtml(options.meta.title)}</title>
-  <script>${SUBRESOURCE_RETRY_JS}</script>
-  <link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}
-  <script type="importmap">${importMapJson}</script>${revisionDataTag}
-</head>
-<body>
-  <div id="__pair_tsx_root__"></div>
-  <script id="__pair_data__" type="application/json">${dataJson}</script>${snapshotInputsTag}
-  <script type="module">
+  return renderHtmlDocument({
+    htmlAttrs,
+    viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
+    title: options.meta.title,
+    head: [
+      `<script>${SUBRESOURCE_RETRY_JS}</script>`,
+      `<link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}`,
+      `<script type="importmap">${importMapJson}</script>`,
+      revisionDataTag,
+    ],
+    body: [
+      `<div id="__pair_tsx_root__"></div>`,
+      `<script id="__pair_data__" type="application/json">${dataJson}</script>`,
+      snapshotInputsTag,
+      `<script type="module">
     import { mountTsxModule } from ${safeMountUrl};
     const dataEl = document.getElementById("__pair_data__");
     const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
@@ -128,7 +128,8 @@ export function buildTsxShellHtml(options: {
       data,
       wrapInMain: true,
     });
-  </script>${overlayBlock}
-</body>
-</html>`;
+  </script>`,
+      options.overlayHtml,
+    ],
+  });
 }

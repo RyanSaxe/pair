@@ -157,8 +157,10 @@ export async function serveTsxModule(options: {
     sendError(ctx.res, 404, "TSX revision not found.");
     return;
   }
-  const cacheKey = `${artifactId}:rev:${read.revision.number}`;
-  const code = await ctx.tsxCompiler.compileModule(read.content, cacheKey);
+  const code = await ctx.tsxCompiler.compileModule(
+    read.content,
+    `${artifactId}:rev:${read.revision.number}`,
+  );
   const buf = Buffer.from(code, "utf8");
   ctx.res.writeHead(200, {
     "Access-Control-Allow-Origin": "*",
@@ -178,30 +180,24 @@ async function renderTsxRevisionHtml(options: {
   readOnly: boolean;
   snapshotInputs?: Record<string, unknown>;
 }): Promise<string> {
-  const {
-    ctx,
-    result,
-    queryRev,
-    tailwindCss,
-    overlayScriptTag,
-    readOnly,
-    snapshotInputs,
-  } = options;
-  const meta = toTsxArtifactMeta(result.artifact, result.title);
-  const dataRecord = toDataRecord(result.data);
+  const { ctx, result, queryRev } = options;
   const theme = ctx.getConfig().theme;
-  return ctx.tsxCompiler.renderDocument(meta, result.content, {
-    data: dataRecord,
-    ...(queryRev === undefined ? {} : { revision: result.revision.number }),
-    hasData: result.hasData,
-    rawData: result.data,
-    userKitCss: formatPageThemeCss(theme),
-    tailwindCss,
-    htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
-    overlayHtml: overlayScriptTag,
-    readOnly,
-    snapshotInputs,
-  });
+  return ctx.tsxCompiler.renderDocument(
+    toTsxArtifactMeta(result.artifact, result.title),
+    result.content,
+    {
+      data: toDataRecord(result.data),
+      ...(queryRev === undefined ? {} : { revision: result.revision.number }),
+      hasData: result.hasData,
+      rawData: result.data,
+      userKitCss: formatPageThemeCss(theme),
+      tailwindCss: options.tailwindCss,
+      htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
+      overlayHtml: options.overlayScriptTag,
+      readOnly: options.readOnly,
+      snapshotInputs: options.snapshotInputs,
+    },
+  );
 }
 
 function buildArtifactOverlayScriptTag(options: {
@@ -316,6 +312,7 @@ export async function renderStoredArtifactResponse(options: {
           override: options.overlayConfig,
         }),
       mountPrefix: `/a/${encodeURIComponent(result.artifact.id)}`,
+      bypassPrefixes: ctx.plugins.listRoutePrefixes(),
       subPath,
       search: ctx.url.search,
       timeoutMs: ctx.upstreamTimeoutMs,
@@ -333,15 +330,6 @@ export async function renderStoredArtifactResponse(options: {
     overlayConfig: options.overlayConfig,
   });
   return true;
-}
-
-async function serveArtifactRevision(options: {
-  ctx: ServerRouteContext;
-  artifactId: string;
-  revisionNum?: number;
-  subPath?: string;
-}): Promise<void> {
-  await renderStoredArtifactResponse(options);
 }
 
 export function serveRevisionDataJson(
@@ -425,12 +413,13 @@ const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     pattern: /^\/a\/([^/]+)(\/.*)?$/,
-    handle: (ctx, m) =>
-      serveArtifactRevision({
+    handle: async (ctx, m) => {
+      await renderStoredArtifactResponse({
         ctx,
         artifactId: decodeSegment(m[1] ?? ""),
         subPath: m[2] || undefined,
-      }),
+      });
+    },
   },
 ];
 

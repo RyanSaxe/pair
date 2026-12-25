@@ -5,9 +5,6 @@
 @layer components {
   .pk-figure {
     margin: 0;
-    background: var(--pk-surface);
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
     padding: 16px;
   }
 

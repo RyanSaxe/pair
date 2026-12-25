@@ -7,13 +7,15 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { lazy, Suspense } from "react";
 import type {
   AccordionProps,
-  DialogProps,
-  PopoverProps,
   SelectProps,
   SliderProps,
   SwitchProps,
+} from "./RadixControls.tsx";
+import type {
+  DialogProps,
+  PopoverProps,
   TooltipProps,
-} from "./RadixPrimitives.tsx";
+} from "./RadixOverlays.tsx";
 
 type RadixModule = typeof import("../radix.ts");
 

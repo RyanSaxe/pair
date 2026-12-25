@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   type Anchor as ProtocolAnchor,
   type Artifact,
@@ -11,7 +10,6 @@ import {
   type OverlayAnchor,
   type OverlayAttachment,
   type OverlaySidecar,
-  OverlaySidecarSchema,
   type OverlaySubmission,
   type OverlayThread,
   type OverlayThreadMessage,
@@ -29,55 +27,24 @@ import type {
   ArtifactMeta,
   ArtifactSnapshot,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { assertSafeId, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 import type { PairStore } from "./storage.ts";
 import {
-  buildLegacyThreadLastSentMap,
-  ensureTargetItemSeqs,
-  migrateOverlaySidecar,
+  buildThreadLastSentMap,
+  ensureOverlayItemSeqs,
+  markThreadActiveForReview,
   normalizeOverlayAnchor,
-} from "./storage-migrate.ts";
+  readOverlaySidecar,
+  writeOverlaySidecar,
+} from "./target-sidecar.ts";
 import { normalizeAnchorRoute } from "./thread-meta.ts";
 
-export { normalizeOverlayAnchor } from "./storage-migrate.ts";
-
-function sidecarPath(store: PairStore, targetId: string): string {
-  return path.join(
-    store.stateDir,
-    "targets",
-    assertSafeId(targetId, "targetId"),
-    "overlay.json",
-  );
-}
-
-export function readOverlaySidecar(
-  store: PairStore,
-  targetId: string,
-): OverlaySidecar {
-  return migrateOverlaySidecar(readJsonIfExists(sidecarPath(store, targetId)));
-}
-
-export function ensureOverlayItemSeqs(
-  store: PairStore,
-  targetId: string,
-  threads?: readonly ProtocolThread[],
-): OverlaySidecar {
-  return ensureTargetItemSeqs(
-    store.stateDir,
-    targetId,
-    threads ?? store.listThreads(targetId),
-  );
-}
-
-export function writeOverlaySidecar(
-  store: PairStore,
-  targetId: string,
-  sidecar: OverlaySidecar,
-): OverlaySidecar {
-  const validated = OverlaySidecarSchema.parse(sidecar);
-  writeJsonAtomic(sidecarPath(store, targetId), validated);
-  return validated;
-}
+export {
+  ensureOverlayItemSeqs,
+  markThreadActiveForReview,
+  normalizeOverlayAnchor,
+  readOverlaySidecar,
+  writeOverlaySidecar,
+};
 
 export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
   return protocolizeOverlayAnchor(anchor, normalizeAnchorRoute);
@@ -247,10 +214,7 @@ export function collectSubmissionThreads(options: {
     resolved?: boolean;
   }>;
 } {
-  const legacyLastSent = buildLegacyThreadLastSentMap(
-    options.batches,
-    options.sidecar,
-  );
+  const lastSent = buildThreadLastSentMap(options.batches, options.sidecar);
   const activeThreadIds = options.threads
     .filter((t) =>
       options.requestedThreadIds
@@ -258,7 +222,7 @@ export function collectSubmissionThreads(options: {
         : resolveThreadIncludeInReview(
             t,
             options.sidecar.threadExtras[t.id],
-            legacyLastSent.get(t.id),
+            lastSent.get(t.id),
           ),
     )
     .map((t) => t.id);
@@ -281,25 +245,6 @@ export function collectSubmissionThreads(options: {
     }
   }
   return { activeThreadIds, newlyResolvedIds, batchThreads };
-}
-
-export function markThreadActiveForReview(
-  store: PairStore,
-  targetId: string,
-  thread: ProtocolThread,
-): void {
-  if (thread.state === "resolved") return;
-  const sidecar = readOverlaySidecar(store, targetId);
-  writeOverlaySidecar(store, targetId, {
-    ...sidecar,
-    threadExtras: {
-      ...sidecar.threadExtras,
-      [thread.id]: {
-        ...sidecar.threadExtras[thread.id],
-        includeInReview: true,
-      },
-    },
-  });
 }
 
 function buildReplyCard(
@@ -351,11 +296,11 @@ export function buildFeedbackState(
   const sidecar = ensureOverlayItemSeqs(store, targetId, rawThreads);
   const isCollection = store.getCollection(targetId) !== null;
   const batches = store.listFeedback(targetId);
-  const legacyLastSent = buildLegacyThreadLastSentMap(batches, sidecar);
+  const lastSent = buildThreadLastSentMap(batches, sidecar);
   const threads = rawThreads.map((thread) =>
     protocolThreadToOverlay(thread, sidecar, {
       isCollection,
-      legacyLastSentAt: legacyLastSent.get(thread.id),
+      legacyLastSentAt: lastSent.get(thread.id),
     }),
   );
   let lastInputs: Record<string, unknown> = {};

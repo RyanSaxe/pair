@@ -4,7 +4,7 @@
  * parsing (Decision options, Checklist items, Formula parts), and lazy-loaded
  * Pele Mermaid syntax validation.
  */
-import type { ParsedAttr } from "./tsx-ui-rules.ts";
+import type { ParsedAttr } from "./tsx-ui-manifest.ts";
 
 export interface StaticPropValue {
   readonly staticString: string | null;

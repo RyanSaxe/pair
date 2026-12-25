@@ -1,36 +1,40 @@
 /**
- * SSR-safe React hook tracking a CSS media query via window.matchMedia.
+ * SSR-safe React hook tracking a CSS media query via window.matchMedia
+ * backed by useSyncExternalStore.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-function matchesMedia(query: string): boolean {
+function getMediaQueryList(query: string): MediaQueryList | null {
   if (
     typeof window === "undefined" ||
     typeof window.matchMedia !== "function"
   ) {
-    return false;
+    return null;
   }
-  return window.matchMedia(query).matches;
+  return window.matchMedia(query);
+}
+
+function getServerSnapshot(): boolean {
+  return false;
 }
 
 export function useCompactMedia(query = "(max-width: 640px)"): boolean {
-  const [matches, setMatches] = useState<boolean>(() => matchesMedia(query));
+  const subscribe = useCallback(
+    (onStoreChange: () => void): (() => void) => {
+      const mql = getMediaQueryList(query);
+      if (!mql) return (): void => undefined;
+      mql.addEventListener("change", onStoreChange);
+      return (): void => {
+        mql.removeEventListener("change", onStoreChange);
+      };
+    },
+    [query],
+  );
 
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return undefined;
-    }
-    const mql = window.matchMedia(query);
-    const update = (): void => setMatches(mql.matches);
-    update();
-    mql.addEventListener("change", update);
-    return (): void => {
-      mql.removeEventListener("change", update);
-    };
-  }, [query]);
+  const getSnapshot = useCallback(
+    (): boolean => getMediaQueryList(query)?.matches ?? false,
+    [query],
+  );
 
-  return matches;
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

@@ -251,6 +251,16 @@ export class PluginHost implements ExtendedPluginContext {
     return this.routes;
   }
 
+  listRoutePrefixes(): string[] {
+    const prefixes = new Set<string>();
+    for (const route of this.routes) {
+      if (route.prefix) {
+        prefixes.add(normalizePrefix(route.prefix));
+      }
+    }
+    return [...prefixes];
+  }
+
   async collectSearchDocuments(): Promise<SearchDocument[]> {
     const docs: SearchDocument[] = [];
     for (const adapter of this.searchAdapters.values()) {

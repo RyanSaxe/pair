@@ -1,0 +1,194 @@
+/**
+ * Shared component-layer utilities and cross-component rules for @/ui:
+ * screen-reader helper, shared card/scroll surfaces, semantic tone variables,
+ * unified focus rings, thin theme-matched scrollbars, coarse-pointer touch
+ * sizing, and reduced-motion.
+ */
+@layer components {
+  .pk-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Shared elevated card surface across layout, data, review, and figure blocks */
+  .pk-card,
+  .pk-metric,
+  .pk-table-wrap,
+  .pk-accordion,
+  .pk-decision,
+  .pk-fold,
+  .pk-figure,
+  .pk-formula {
+    background: var(--pk-surface);
+    border: 1px solid var(--pk-border);
+    border-radius: var(--pk-radius);
+  }
+
+  /* Shared horizontal scroll containers (code blocks, split panes, formulas) */
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-formula-stage {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Semantic tone variables shared by Badge, Callout/Alert, and Progress */
+  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="accent"] {
+    --pk-tone: var(--pk-accent);
+    --pk-tone-soft: var(--pk-accent-soft);
+  }
+
+  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="ok"] {
+    --pk-tone: var(--pk-ok);
+    --pk-tone-soft: var(--pk-ok-soft);
+  }
+
+  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="warn"] {
+    --pk-tone: var(--pk-warn);
+    --pk-tone-soft: var(--pk-warn-soft);
+  }
+
+  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="danger"] {
+    --pk-tone: var(--pk-danger);
+    --pk-tone-soft: var(--pk-danger-soft);
+  }
+
+  /* Shared keyboard focus rings */
+  :is(.pk-btn, .pk-table-sort-btn, .pk-dialog-close, .pk-switch):focus-visible {
+    outline: 2px solid var(--pk-accent);
+    outline-offset: 2px;
+  }
+
+  :is(
+    .pk-tab,
+    .pk-accordion-trigger,
+    button.pk-code-ln,
+    .pk-formula-stage
+  ):focus-visible {
+    outline: 2px solid var(--pk-accent);
+    outline-offset: -2px;
+  }
+
+  :is(.pk-input, .pk-textarea, .pk-select-trigger):focus-visible {
+    outline: none;
+    border-color: var(--pk-accent);
+    box-shadow: 0 0 0 3px var(--pk-accent-soft);
+  }
+
+  /* Crisp, thin, theme-matched scrollbars across @/ui scroll containers
+     (fine pointers only; leave root html unstyled so macOS keeps native overlay scrollbars) */
+  @media (pointer: fine) {
+    :where(
+      .pk-page *,
+      .pk-code-scroll,
+      .pk-split-pane,
+      .pk-figure-stage,
+      .pk-formula-stage,
+      .pk-error-pre
+    ) {
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-2, var(--pk-border-strong)) transparent;
+    }
+
+    :where(
+      .pk-page *,
+      .pk-code-scroll,
+      .pk-split-pane,
+      .pk-figure-stage,
+      .pk-formula-stage,
+      .pk-error-pre
+    )::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    :where(
+      .pk-page *,
+      .pk-code-scroll,
+      .pk-split-pane,
+      .pk-figure-stage,
+      .pk-formula-stage,
+      .pk-error-pre
+    )::-webkit-scrollbar-track,
+    :where(
+      .pk-page *,
+      .pk-code-scroll,
+      .pk-split-pane,
+      .pk-figure-stage,
+      .pk-formula-stage,
+      .pk-error-pre
+    )::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    :where(
+      .pk-page *,
+      .pk-code-scroll,
+      .pk-split-pane,
+      .pk-figure-stage,
+      .pk-formula-stage,
+      .pk-error-pre
+    )::-webkit-scrollbar-thumb {
+      background: var(--line-2, var(--pk-border-strong));
+      border-radius: 999px;
+    }
+
+    :where(
+        .pk-page *,
+        .pk-code-scroll,
+        .pk-split-pane,
+        .pk-figure-stage,
+        .pk-formula-stage,
+        .pk-error-pre
+      )::-webkit-scrollbar-thumb:hover {
+      background: var(--fg-3, var(--pk-muted));
+    }
+  }
+
+  /* Touch inputs >= 16px to prevent iOS Safari zoom */
+  @media (pointer: coarse), (max-width: 768px) {
+    .pk-input,
+    .pk-textarea,
+    .pk-table-search {
+      font-size: 16px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .pk-select-trigger,
+    .pk-select-item {
+      font-size: 16px;
+    }
+  }
+
+  /* Motion safety across all animated @/ui components */
+  @media (prefers-reduced-motion: reduce) {
+    .pk-tab,
+    .pk-tabs-nav,
+    .pk-btn,
+    .pk-input,
+    .pk-textarea,
+    .pk-accordion-chevron,
+    .pk-switch,
+    .pk-switch-thumb,
+    .pk-formula math [data-part],
+    .pk-formula-part,
+    .pk-formula-copy {
+      transition: none;
+    }
+
+    .pk-progress-bar::-webkit-progress-value {
+      transition: none;
+    }
+  }
+}

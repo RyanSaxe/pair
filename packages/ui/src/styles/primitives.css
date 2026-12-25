@@ -59,9 +59,6 @@
   }
 
   .pk-card {
-    background: var(--pk-surface);
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
     padding: 18px 20px;
     min-width: 0;
     max-width: 100%;
@@ -99,9 +96,6 @@
   }
 
   .pk-metric {
-    background: var(--pk-surface);
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
     padding: 14px 16px;
   }
 
@@ -139,28 +133,17 @@
     border: 1px solid var(--pk-border);
   }
 
-  .pk-badge[data-tone="accent"] {
-    background: var(--pk-accent-soft);
-    color: var(--pk-accent);
-    border-color: color-mix(in srgb, var(--pk-accent) 22%, transparent);
-  }
-
-  .pk-badge[data-tone="ok"] {
-    background: var(--pk-ok-soft);
-    color: var(--pk-ok);
-    border-color: transparent;
-  }
-
-  .pk-badge[data-tone="warn"] {
-    background: var(--pk-warn-soft);
-    color: var(--pk-warn);
-    border-color: transparent;
-  }
-
+  .pk-badge[data-tone="accent"],
+  .pk-badge[data-tone="ok"],
+  .pk-badge[data-tone="warn"],
   .pk-badge[data-tone="danger"] {
-    background: var(--pk-danger-soft);
-    color: var(--pk-danger);
+    background: var(--pk-tone-soft);
+    color: var(--pk-tone);
     border-color: transparent;
+  }
+
+  .pk-badge[data-tone="accent"] {
+    border-color: color-mix(in srgb, var(--pk-accent) 22%, transparent);
   }
 
   /* Soft inset callout & alert — no coloured edge stripe */
@@ -177,24 +160,16 @@
     background: var(--pk-surface);
   }
 
-  .pk-callout[data-tone="accent"] {
-    background: var(--pk-accent-soft);
-    border-color: color-mix(in srgb, var(--pk-accent) 26%, transparent);
-  }
-
-  .pk-callout[data-tone="ok"] {
-    background: var(--pk-ok-soft);
-    border-color: color-mix(in srgb, var(--pk-ok) 24%, transparent);
-  }
-
-  .pk-callout[data-tone="warn"] {
-    background: var(--pk-warn-soft);
-    border-color: color-mix(in srgb, var(--pk-warn) 24%, transparent);
-  }
-
+  .pk-callout[data-tone="accent"],
+  .pk-callout[data-tone="ok"],
+  .pk-callout[data-tone="warn"],
   .pk-callout[data-tone="danger"] {
-    background: var(--pk-danger-soft);
-    border-color: color-mix(in srgb, var(--pk-danger) 24%, transparent);
+    background: var(--pk-tone-soft);
+    border-color: color-mix(in srgb, var(--pk-tone) 24%, transparent);
+  }
+
+  .pk-callout[data-tone="accent"] {
+    border-color: color-mix(in srgb, var(--pk-accent) 26%, transparent);
   }
 
   .pk-callout-title {
@@ -245,46 +220,32 @@
     display: none;
   }
 
-  .pk-tabs-scroller[data-fade-left="true"] {
+  .pk-tabs-scroller[data-fade-left="true"],
+  .pk-tabs-scroller[data-fade-right="true"] {
+    --pk-fade-l: #000;
+    --pk-fade-r: #000;
     -webkit-mask-image: linear-gradient(
       to right,
-      transparent,
+      var(--pk-fade-l),
       #000 24px,
-      #000 100%
+      #000 calc(100% - 24px),
+      var(--pk-fade-r)
     );
-    mask-image: linear-gradient(to right, transparent, #000 24px, #000 100%);
+    mask-image: linear-gradient(
+      to right,
+      var(--pk-fade-l),
+      #000 24px,
+      #000 calc(100% - 24px),
+      var(--pk-fade-r)
+    );
+  }
+
+  .pk-tabs-scroller[data-fade-left="true"] {
+    --pk-fade-l: transparent;
   }
 
   .pk-tabs-scroller[data-fade-right="true"] {
-    -webkit-mask-image: linear-gradient(
-      to right,
-      #000 0,
-      #000 calc(100% - 24px),
-      transparent
-    );
-    mask-image: linear-gradient(
-      to right,
-      #000 0,
-      #000 calc(100% - 24px),
-      transparent
-    );
-  }
-
-  .pk-tabs-scroller[data-fade-left="true"][data-fade-right="true"] {
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 24px,
-      #000 calc(100% - 24px),
-      transparent
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 24px,
-      #000 calc(100% - 24px),
-      transparent
-    );
+    --pk-fade-r: transparent;
   }
 
   .pk-tab {
@@ -309,11 +270,6 @@
   .pk-tab:hover {
     color: var(--pk-fg);
     background: color-mix(in srgb, var(--pk-fg) 6%, transparent);
-  }
-
-  .pk-tab:focus-visible {
-    outline: 2px solid var(--pk-accent);
-    outline-offset: -2px;
   }
 
   .pk-tab[aria-selected="true"],
@@ -380,89 +336,9 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .pk-tab,
-    .pk-tabs-nav {
-      transition: none;
-    }
-  }
-
   @media (max-width: 640px) {
     .pk-page {
       padding: 24px 14px calc(112px + env(safe-area-inset-bottom, 0px));
-    }
-  }
-
-  /* Crisp, thin, theme-matched scrollbars across @/ui scroll containers
-     (fine pointers only; leave root html unstyled so macOS keeps native overlay scrollbars) */
-  @media (pointer: fine) {
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    ) {
-      scrollbar-width: thin;
-      scrollbar-color: var(--line-2, var(--pk-border-strong)) transparent;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-thumb {
-      background: var(--line-2, var(--pk-border-strong));
-      border-radius: 999px;
-    }
-
-    :where(
-        .pk-page *,
-        .pk-code-scroll,
-        .pk-split-pane,
-        .pk-figure-stage,
-        .pk-formula-stage,
-        .pk-error-pre
-      )::-webkit-scrollbar-thumb:hover {
-      background: var(--fg-3, var(--pk-muted));
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-corner {
-      background: transparent;
     }
   }
 }

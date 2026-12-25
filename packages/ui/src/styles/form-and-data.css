@@ -3,18 +3,6 @@
  * Textarea, Table, DataTable, Progress, Separator, and Alert.
  */
 @layer components {
-  .pk-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-  }
-
   /* Button */
   .pk-btn {
     display: inline-flex;
@@ -42,11 +30,6 @@
 
   .pk-btn:hover:not(:disabled) {
     opacity: 0.92;
-  }
-
-  .pk-btn:focus-visible {
-    outline: 2px solid var(--pk-accent);
-    outline-offset: 2px;
   }
 
   .pk-btn:disabled {
@@ -84,17 +67,13 @@
     color: var(--pk-fg);
   }
 
-  .pk-btn[data-variant="outline"]:hover:not(:disabled) {
-    opacity: 1;
-    background: var(--pk-surface-2);
-  }
-
   .pk-btn[data-variant="ghost"] {
     background: transparent;
     border-color: transparent;
     color: var(--pk-fg);
   }
 
+  .pk-btn[data-variant="outline"]:hover:not(:disabled),
   .pk-btn[data-variant="ghost"]:hover:not(:disabled) {
     opacity: 1;
     background: var(--pk-surface-2);
@@ -120,15 +99,17 @@
     color: var(--pk-fg);
   }
 
-  .pk-field-hint {
+  .pk-field-hint,
+  .pk-field-error {
     margin: 0;
     font-size: 12px;
+  }
+
+  .pk-field-hint {
     color: var(--pk-muted);
   }
 
   .pk-field-error {
-    margin: 0;
-    font-size: 12px;
     color: var(--pk-danger);
   }
 
@@ -164,13 +145,6 @@
     color: var(--pk-muted);
   }
 
-  .pk-input:focus-visible,
-  .pk-textarea:focus-visible {
-    outline: none;
-    border-color: var(--pk-accent);
-    box-shadow: 0 0 0 3px var(--pk-accent-soft);
-  }
-
   .pk-input[aria-invalid="true"],
   .pk-textarea[aria-invalid="true"] {
     border-color: var(--pk-danger);
@@ -178,6 +152,7 @@
 
   .pk-input[aria-invalid="true"]:focus-visible,
   .pk-textarea[aria-invalid="true"]:focus-visible {
+    border-color: var(--pk-danger);
     box-shadow: 0 0 0 3px var(--pk-danger-soft);
   }
 
@@ -188,7 +163,8 @@
   }
 
   /* Table & DataTable */
-  .pk-datatable {
+  .pk-datatable,
+  .pk-table-block {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -196,10 +172,7 @@
   }
 
   .pk-table-block {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
-    min-width: 0;
   }
 
   .pk-dt-caption {
@@ -234,9 +207,6 @@
     max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    border: 1px solid var(--pk-border);
-    border-radius: var(--pk-radius);
-    background: var(--pk-surface);
   }
 
   .pk-table {
@@ -297,8 +267,6 @@
   }
 
   .pk-table-sort-btn:focus-visible {
-    outline: 2px solid var(--pk-accent);
-    outline-offset: 2px;
     border-radius: 4px;
   }
 
@@ -315,23 +283,11 @@
 
   /* Progress */
   .pk-progress {
-    --pk-progress-color: var(--pk-accent);
+    --pk-tone: var(--pk-accent);
     display: flex;
     flex-direction: column;
     gap: 6px;
     min-width: 0;
-  }
-
-  .pk-progress[data-tone="ok"] {
-    --pk-progress-color: var(--pk-ok);
-  }
-
-  .pk-progress[data-tone="warn"] {
-    --pk-progress-color: var(--pk-warn);
-  }
-
-  .pk-progress[data-tone="danger"] {
-    --pk-progress-color: var(--pk-danger);
   }
 
   .pk-progress-head {
@@ -361,7 +317,7 @@
     background: var(--pk-surface-2);
     border: 1px solid var(--pk-border);
     overflow: hidden;
-    color: var(--pk-progress-color);
+    color: var(--pk-tone);
   }
 
   .pk-progress-bar::-webkit-progress-bar {
@@ -370,13 +326,13 @@
   }
 
   .pk-progress-bar::-webkit-progress-value {
-    background: var(--pk-progress-color);
+    background: var(--pk-tone);
     border-radius: 999px;
     transition: width 0.2s ease;
   }
 
   .pk-progress-bar::-moz-progress-bar {
-    background: var(--pk-progress-color);
+    background: var(--pk-tone);
     border-radius: 999px;
   }
 
@@ -395,25 +351,5 @@
     width: 1px;
     align-self: stretch;
     min-height: 1em;
-  }
-
-  @media (pointer: coarse), (max-width: 768px) {
-    .pk-input,
-    .pk-textarea,
-    .pk-table-search {
-      font-size: 16px;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .pk-btn,
-    .pk-input,
-    .pk-textarea {
-      transition: none;
-    }
-
-    .pk-progress-bar::-webkit-progress-value {
-      transition: none;
-    }
   }
 }
