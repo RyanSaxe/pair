@@ -1,7 +1,6 @@
 /**
- * Desktop `.dock`-rect panel anchoring (`computeDesktopDockPanelStyle`,
- * `sendPopoverStyle`, `fitFixedPanelSize`) and selection bar / dock-aware
- * mobile selection pill placement.
+ * Anchors desktop panels to the live dock: beside a rail, or above or below a
+ * bar, sized to the room that leaves.
  */
 import type { CSSProperties } from "react";
 import { OVERLAY_HOST_ID } from "../lib/dom.ts";
@@ -12,22 +11,18 @@ import {
   type SafeInsets,
 } from "../viewport.ts";
 import {
+  clampRound,
   dockEdgeMargin,
   edgeOfSlot,
   orientationOfSlot,
-  type DockCoord,
   type DockSize,
   type DockSlot,
-} from "./dockGeometry.ts";
+} from "./dockSlots.ts";
 
-export interface SelectionBarRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  docLeft?: number;
-  docTop?: number;
-}
+export {
+  computeSelectionBarPosition,
+  type SelectionBarRect,
+} from "./selectionPlacement.ts";
 
 const PANEL_GAP = 12;
 const PANEL_MIN_W = 240;
@@ -35,12 +30,39 @@ const PANEL_MIN_H = 180;
 const PANEL_DEFAULT_MAX_H = 520;
 
 interface LiveDockMetrics {
-  readonly rect: { left: number; top: number; width: number; height: number };
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
   readonly isVertical: boolean;
 }
 
-const clampRound = (val: number, min: number, max: number): number =>
-  Math.round(max < min ? min : Math.max(min, Math.min(max, val)));
+interface PanelInput {
+  readonly dock: LiveDockMetrics;
+  readonly width: number;
+  readonly safe: SafeInsets;
+  readonly viewport: DockSize;
+  readonly maxHeightCap: number;
+}
+
+/** The part of the viewport a panel may cover, as absolute positions. */
+function panelBounds({ safe, viewport }: PanelInput) {
+  const edge = dockEdgeMargin(viewport.w);
+  const left = edge + safe.left;
+  const top = edge + safe.top;
+  return {
+    left,
+    top,
+    right: Math.max(left, viewport.w - edge - safe.right),
+    bottom: Math.max(top, viewport.h - edge - safe.bottom),
+  };
+}
+
+const px = (value: number): string => `${Math.round(value)}px`;
+
+/** Room left for the panel, never below its minimum or above its cap. */
+const panelMaxHeight = (cap: number, room: number): string =>
+  px(Math.min(cap, Math.max(PANEL_MIN_H, room)));
 
 function chooseSecondarySide(
   primary: number,
@@ -81,130 +103,109 @@ function readLiveDockMetrics(dockSlot: DockSlot): LiveDockMetrics | null {
   const rect = dock.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const shift = readTransformTranslation(dock);
-  const isVertical =
-    dock.classList.contains("rail") ||
-    rect.height > rect.width * 1.2 ||
-    (rect.width <= rect.height * 1.2 &&
-      orientationOfSlot(dockSlot) === "vertical");
+  const left = rect.left - shift.x;
+  const top = rect.top - shift.y;
   return {
-    rect: {
-      left: rect.left - shift.x,
-      top: rect.top - shift.y,
-      width: rect.width,
-      height: rect.height,
-    },
-    isVertical,
+    left,
+    top,
+    right: left + rect.width,
+    bottom: top + rect.height,
+    isVertical:
+      dock.classList.contains("rail") ||
+      rect.height > rect.width * 1.2 ||
+      (rect.width <= rect.height * 1.2 &&
+        orientationOfSlot(dockSlot) === "vertical"),
   };
 }
 
-function computeVerticalAnchoredStyle(opts: {
-  readonly dock: LiveDockMetrics;
-  readonly width: number;
-  readonly safe: SafeInsets;
-  readonly viewport: DockSize;
-  readonly maxHeightCap: number;
-}): CSSProperties {
-  const { dock, safe, viewport, maxHeightCap } = opts;
-  const edge = dockEdgeMargin(viewport.w);
-  const minLeft = edge + safe.left;
-  const minRight = edge + safe.right;
-  const maxRightEdge = Math.max(minLeft, viewport.w - minRight);
-  const dockRight = dock.rect.left + dock.rect.width;
-  const spaceLeft = dock.rect.left - PANEL_GAP - minLeft;
-  const spaceRight = maxRightEdge - (dockRight + PANEL_GAP);
-  const requestedW = Math.min(
-    opts.width,
-    Math.max(PANEL_MIN_W, maxRightEdge - minLeft),
+/** Beside a rail, growing up from the rail's bottom edge. */
+function besideRailStyle(input: PanelInput): CSSProperties {
+  const { dock, viewport, maxHeightCap } = input;
+  const bounds = panelBounds(input);
+  const spaceLeft = dock.left - PANEL_GAP - bounds.left;
+  const spaceRight = bounds.right - (dock.right + PANEL_GAP);
+  const wanted = Math.min(
+    input.width,
+    Math.max(PANEL_MIN_W, bounds.right - bounds.left),
   );
-  const placeRight = chooseSecondarySide(spaceLeft, spaceRight, requestedW);
-  const chosenSpace = placeRight ? spaceRight : spaceLeft;
-  const finalW =
-    chosenSpace >= PANEL_MIN_W
-      ? Math.min(requestedW, Math.floor(chosenSpace))
-      : requestedW;
-  const horiz: CSSProperties = placeRight
-    ? {
-        left: `${clampRound(dockRight + PANEL_GAP, minLeft, maxRightEdge - finalW)}px`,
-        right: "auto",
-      }
-    : {
-        left: "auto",
-        right: `${clampRound(viewport.w - (dock.rect.left - PANEL_GAP), minRight, viewport.w - minLeft - finalW)}px`,
-      };
-  const minTop = edge + safe.top;
-  const minBottom = edge + safe.bottom;
-  const minHeadroom = Math.min(
+  const placeRight = chooseSecondarySide(spaceLeft, spaceRight, wanted);
+  const space = placeRight ? spaceRight : spaceLeft;
+  const width =
+    space >= PANEL_MIN_W ? Math.min(wanted, Math.floor(space)) : wanted;
+  const minBottom = viewport.h - bounds.bottom;
+  const headroom = Math.min(
     360,
-    Math.max(PANEL_MIN_H, viewport.h - minTop - minBottom),
+    Math.max(PANEL_MIN_H, bounds.bottom - bounds.top),
   );
   const bottom = clampRound(
-    viewport.h - (dock.rect.top + dock.rect.height),
+    viewport.h - dock.bottom,
     minBottom,
-    Math.max(minBottom, viewport.h - minTop - minHeadroom),
+    viewport.h - bounds.top - headroom,
+  );
+  const left = clampRound(
+    dock.right + PANEL_GAP,
+    bounds.left,
+    bounds.right - width,
+  );
+  const right = clampRound(
+    viewport.w - (dock.left - PANEL_GAP),
+    viewport.w - bounds.right,
+    viewport.w - bounds.left - width,
   );
   return {
     position: "fixed",
-    width: `${Math.round(finalW)}px`,
+    width: px(width),
     top: "auto",
-    bottom: `${bottom}px`,
-    maxHeight: `${Math.round(Math.min(maxHeightCap, Math.max(PANEL_MIN_H, viewport.h - bottom - minTop)))}px`,
-    ...horiz,
+    bottom: px(bottom),
+    maxHeight: panelMaxHeight(maxHeightCap, viewport.h - bottom - bounds.top),
+    left: placeRight ? px(left) : "auto",
+    right: placeRight ? "auto" : px(right),
   };
 }
 
-function computeHorizontalAnchoredStyle(opts: {
-  readonly dock: LiveDockMetrics;
-  readonly width: number;
-  readonly safe: SafeInsets;
-  readonly viewport: DockSize;
-  readonly maxHeightCap: number;
-}): CSSProperties {
-  const { dock, safe, viewport, maxHeightCap } = opts;
-  const edge = dockEdgeMargin(viewport.w);
-  const minLeft = edge + safe.left;
-  const maxRightEdge = Math.max(minLeft, viewport.w - edge - safe.right);
-  const minTop = edge + safe.top;
-  const maxBottomEdge = Math.max(minTop, viewport.h - edge - safe.bottom);
-  const finalW = Math.min(
-    opts.width,
-    Math.max(PANEL_MIN_W, maxRightEdge - minLeft),
+/** Centered above or below a horizontal bar, on the side with more room. */
+function overBarStyle(input: PanelInput): CSSProperties {
+  const { dock, viewport, maxHeightCap } = input;
+  const bounds = panelBounds(input);
+  const width = Math.min(
+    input.width,
+    Math.max(PANEL_MIN_W, bounds.right - bounds.left),
   );
+  const centered = (dock.left + dock.right - width) / 2;
   const base: CSSProperties = {
     position: "fixed",
-    left: `${clampRound(dock.rect.left + dock.rect.width / 2 - finalW / 2, minLeft, maxRightEdge - finalW)}px`,
+    left: px(clampRound(centered, bounds.left, bounds.right - width)),
     right: "auto",
-    width: `${Math.round(finalW)}px`,
+    width: px(width),
   };
-  const dockBottom = dock.rect.top + dock.rect.height;
   const placeBelow = chooseSecondarySide(
-    dock.rect.top - PANEL_GAP - minTop,
-    maxBottomEdge - (dockBottom + PANEL_GAP),
+    dock.top - PANEL_GAP - bounds.top,
+    bounds.bottom - (dock.bottom + PANEL_GAP),
     Math.min(360, maxHeightCap),
   );
   if (placeBelow) {
     const top = clampRound(
-      dockBottom + PANEL_GAP,
-      minTop,
-      Math.max(minTop, maxBottomEdge - PANEL_MIN_H),
+      dock.bottom + PANEL_GAP,
+      bounds.top,
+      bounds.bottom - PANEL_MIN_H,
     );
     return {
       ...base,
-      top: `${top}px`,
+      top: px(top),
       bottom: "auto",
-      maxHeight: `${Math.round(Math.min(maxHeightCap, Math.max(PANEL_MIN_H, maxBottomEdge - top)))}px`,
+      maxHeight: panelMaxHeight(maxHeightCap, bounds.bottom - top),
     };
   }
-  const minBottom = edge + safe.bottom;
   const bottom = clampRound(
-    viewport.h - dock.rect.top + PANEL_GAP,
-    minBottom,
-    Math.max(minBottom, viewport.h - minTop - PANEL_MIN_H),
+    viewport.h - dock.top + PANEL_GAP,
+    viewport.h - bounds.bottom,
+    viewport.h - bounds.top - PANEL_MIN_H,
   );
   return {
     ...base,
     top: "auto",
-    bottom: `${bottom}px`,
-    maxHeight: `${Math.round(Math.min(maxHeightCap, Math.max(PANEL_MIN_H, viewport.h - bottom - minTop)))}px`,
+    bottom: px(bottom),
+    maxHeight: panelMaxHeight(maxHeightCap, viewport.h - bottom - bounds.top),
   };
 }
 
@@ -279,7 +280,7 @@ export function computeDesktopDockPanelStyle(opts: {
   const cap = opts.maxHeightCap ?? PANEL_DEFAULT_MAX_H;
   const liveDock = readLiveDockMetrics(opts.dockSlot);
   if (liveDock) {
-    const anchorOpts = {
+    const input = {
       dock: liveDock,
       width,
       safe,
@@ -287,9 +288,7 @@ export function computeDesktopDockPanelStyle(opts: {
       maxHeightCap: cap,
     };
     return fitFixedPanelSize(
-      liveDock.isVertical
-        ? computeVerticalAnchoredStyle(anchorOpts)
-        : computeHorizontalAnchoredStyle(anchorOpts),
+      liveDock.isVertical ? besideRailStyle(input) : overBarStyle(input),
       opts.size,
     );
   }
@@ -329,106 +328,4 @@ export function sendPopoverStyle(options: {
 }): CSSProperties {
   if (readVisualViewport().surfaceMode === "sheet") return {};
   return computeDesktopDockPanelStyle({ ...options, defaultWidth: 360 });
-}
-
-// ── Selection bar & dock-aware selection pill placement ──
-
-export function computeSelectionBarPosition(input: {
-  rect: SelectionBarRect;
-  scrollX: number;
-  scrollY: number;
-  docWidth: number;
-  readOnlyNotes?: boolean;
-}): { left: number; top: number; placement: "above" | "below" } {
-  const { rect } = input;
-  const docLeft = rect.docLeft ?? rect.left + input.scrollX;
-  const docTop = rect.docTop ?? rect.top + input.scrollY;
-  const halfW = input.readOnlyNotes ? 38 : 78;
-  const maxRightPad = input.readOnlyNotes ? 96 : 172;
-  const preferAbove = rect.top > 52 && docTop > 52;
-  return {
-    left: Math.min(
-      Math.max(12, docLeft + rect.width / 2 - halfW),
-      Math.max(12, input.docWidth - maxRightPad),
-    ),
-    top: Math.max(12, preferAbove ? docTop - 44 : docTop + rect.height + 8),
-    placement: preferAbove ? "above" : "below",
-  };
-}
-
-function horizontalSelectionPillAnchor(
-  input: {
-    readonly slot: DockSlot;
-    readonly coord: DockCoord;
-    readonly size: DockSize;
-    readonly viewportWidth: number;
-  },
-  pads: { readonly left: number; readonly right: number },
-  centered: CSSProperties,
-): CSSProperties {
-  if (input.slot === "br" || input.slot === "tr") {
-    return {
-      right: `${Math.max(pads.right, input.viewportWidth - (input.coord.x + input.size.w))}px`,
-    };
-  }
-  if (input.slot === "bl" || input.slot === "tl") {
-    return { left: `${Math.max(pads.left, input.coord.x)}px` };
-  }
-  return centered;
-}
-
-export function computeDockSelectionPillPlacement(input: {
-  slot: DockSlot;
-  folded: boolean;
-  coord: DockCoord;
-  size: DockSize;
-  safe: SafeInsets;
-  viewportWidth: number;
-  viewportHeight: number;
-  keyboardOpen?: boolean;
-  kb?: number;
-}): { style: CSSProperties; direction: "above" | "below" } {
-  const edge = dockEdgeMargin(input.viewportWidth);
-  const padL = edge + input.safe.left;
-  const padR = edge + input.safe.right;
-  const centered: CSSProperties = {
-    left: `${padL}px`,
-    right: `${padR}px`,
-    width: "fit-content",
-    marginInline: "auto",
-    maxWidth: `min(460px, calc(100vw - ${padL + padR}px))`,
-  };
-  const kb = input.kb ?? 0;
-  if (input.keyboardOpen && kb > 0) {
-    return {
-      style: { bottom: `${Math.round(kb + 12)}px`, ...centered },
-      direction: "above",
-    };
-  }
-  const aboveBottom = Math.max(
-    edge + input.safe.bottom,
-    input.viewportHeight - input.coord.y + 8,
-  );
-  const side = edgeOfSlot(input.slot);
-  if (input.folded || side === "left" || side === "right") {
-    const bottom =
-      input.folded && input.slot === "bc"
-        ? aboveBottom
-        : edge + input.safe.bottom;
-    return {
-      style: { bottom: `${bottom}px`, ...centered },
-      direction: "above",
-    };
-  }
-  const horiz = horizontalSelectionPillAnchor(
-    input,
-    { left: padL, right: padR },
-    centered,
-  );
-  return side === "top"
-    ? {
-        style: { top: `${input.coord.y + input.size.h + 8}px`, ...horiz },
-        direction: "below",
-      }
-    : { style: { bottom: `${aboveBottom}px`, ...horiz }, direction: "above" };
 }

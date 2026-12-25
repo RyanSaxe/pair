@@ -3,19 +3,26 @@
  * `useSyncExternalStore` store (`createConsoleStore`), direct shortcut trigger,
  * and pure view-model derivation (`deriveConsoleModel`).
  */
-import { useSyncExternalStore } from "react";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { StatusVisibility } from "../state/overlayPrefs.ts";
+import {
+  createReducerStore,
+  type ActionHandlers,
+  type ActionOf,
+  type ReducerStore,
+} from "../state/reducerStore.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import {
   extractThreadIdFromRunId,
   parseTs,
   type CalmRunSummary,
-  type StatusPillAction,
-  type StatusPillModel,
-  type StatusPillTone,
-  type StatusShelfItem,
-} from "./statusModel.ts";
+} from "./statusRuns.ts";
+import type {
+  StatusPillAction,
+  StatusPillModel,
+  StatusPillTone,
+  StatusShelfItem,
+} from "./statusTypes.ts";
 
 export type ConsoleShortcutKind = "toggle_drawer" | "toggle_tuck";
 export type RunFreshness = "fresh" | "aging" | "stale";
@@ -37,35 +44,32 @@ export interface ConsoleState {
   readonly copyFallback: { readonly key: string; readonly text: string } | null;
 }
 
-export type ConsoleAction =
-  | { readonly type: "toggle_drawer"; readonly hasDrawer: boolean }
-  | { readonly type: "close_drawer" }
-  | { readonly type: "collapse" }
-  | { readonly type: "tuck"; readonly attentionKey: string }
-  | { readonly type: "expand"; readonly attentionKey: string }
-  | {
-      readonly type: "untuck_and_open";
-      readonly attentionKey: string;
-      readonly hasDrawer: boolean;
-    }
-  | {
-      readonly type: "toggle_run";
-      readonly runId: string;
-      readonly activeRunId: string | null;
-    }
-  | { readonly type: "toggle_earlier" }
-  | {
-      readonly type: "set_copy_fallback";
-      readonly key: string;
-      readonly text: string;
-    }
-  | { readonly type: "clear_copy_fallback" }
-  | { readonly type: "dismiss_reply"; readonly key: string };
+interface ConsoleActions {
+  readonly toggle_drawer: { readonly hasDrawer: boolean };
+  readonly close_drawer: object;
+  readonly collapse: object;
+  readonly tuck: { readonly attentionKey: string };
+  readonly expand: { readonly attentionKey: string };
+  readonly untuck_and_open: {
+    readonly attentionKey: string;
+    readonly hasDrawer: boolean;
+  };
+  readonly toggle_run: {
+    readonly runId: string;
+    readonly activeRunId: string | null;
+  };
+  readonly toggle_earlier: object;
+  readonly set_copy_fallback: { readonly key: string; readonly text: string };
+  readonly clear_copy_fallback: object;
+  readonly dismiss_reply: { readonly key: string };
+}
 
-export interface ConsoleStore {
-  readonly getState: () => ConsoleState;
-  readonly dispatch: (action: ConsoleAction) => void;
-  readonly subscribe: (listener: () => void) => () => void;
+type ConsoleAction = ActionOf<ConsoleActions>;
+
+export interface ConsoleStore extends ReducerStore<
+  ConsoleState,
+  ConsoleAction
+> {
   readonly triggerShortcut: (kind: ConsoleShortcutKind) => void;
   readonly bindShortcutHandler: (
     handler: ((kind: ConsoleShortcutKind) => void) | null,
@@ -94,13 +98,6 @@ const INTERACTIVE_TOOL_KINDS = new Set([
   "cancel_capture",
   "undo_delete",
 ]);
-const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
-  accent: "tec-chip is-accent",
-  ok: "tec-chip is-ok",
-  warn: "tec-chip is-warn",
-  danger: "tec-chip",
-  neutral: "tec-chip",
-};
 
 const CLOSED_DRAWER_RESET = {
   drawerOpen: false,
@@ -119,140 +116,74 @@ export function createInitialConsoleState(): ConsoleState {
   };
 }
 
-function reduceDrawerAction(
-  state: ConsoleState,
-  action: ConsoleAction,
-): ConsoleState | null {
-  switch (action.type) {
-    case "toggle_drawer": {
-      const nextOpen = action.hasDrawer ? !state.drawerOpen : false;
-      if (nextOpen === state.drawerOpen) return state;
-      return nextOpen
-        ? { ...state, drawerOpen: true }
-        : { ...state, ...CLOSED_DRAWER_RESET };
-    }
-    case "close_drawer":
-      return state.drawerOpen ? { ...state, ...CLOSED_DRAWER_RESET } : state;
-    case "collapse":
-      return state.drawerOpen || state.copyFallback !== null
-        ? { ...state, ...CLOSED_DRAWER_RESET, copyFallback: null }
-        : state;
-    default:
-      return null;
-  }
-}
-
-function reduceRunListAction(
-  state: ConsoleState,
-  action: ConsoleAction,
-): ConsoleState | null {
-  if (action.type === "toggle_run") {
-    return {
-      ...state,
-      expandedRunId: action.activeRunId === action.runId ? null : action.runId,
-      drawerMorphTick: state.drawerMorphTick + 1,
-    };
-  }
-  if (action.type === "toggle_earlier") {
-    return {
-      ...state,
-      showEarlier: !state.showEarlier,
-      drawerMorphTick: state.drawerMorphTick + 1,
-    };
-  }
-  return null;
-}
-
-function reduceRetractAction(
-  state: ConsoleState,
-  action: ConsoleAction,
-): ConsoleState | null {
-  if (action.type === "tuck") {
-    return {
-      ...state,
-      ...CLOSED_DRAWER_RESET,
-      copyFallback: null,
-      tuckedForKey: action.attentionKey,
-      expandedForKey: null,
-    };
-  }
-  if (action.type === "expand") {
-    return state.tuckedForKey === null &&
-      state.expandedForKey === action.attentionKey
+const HANDLERS: ActionHandlers<ConsoleState, ConsoleActions> = {
+  toggle_drawer: (state, { hasDrawer }) => {
+    if (state.drawerOpen) return { ...state, ...CLOSED_DRAWER_RESET };
+    return hasDrawer ? { ...state, drawerOpen: true } : state;
+  },
+  close_drawer: (state) =>
+    state.drawerOpen ? { ...state, ...CLOSED_DRAWER_RESET } : state,
+  collapse: (state) =>
+    state.drawerOpen || state.copyFallback
+      ? { ...state, ...CLOSED_DRAWER_RESET, copyFallback: null }
+      : state,
+  tuck: (state, { attentionKey }) => ({
+    ...state,
+    ...CLOSED_DRAWER_RESET,
+    copyFallback: null,
+    tuckedForKey: attentionKey,
+    expandedForKey: null,
+  }),
+  expand: (state, { attentionKey }) =>
+    state.tuckedForKey === null && state.expandedForKey === attentionKey
       ? state
-      : { ...state, tuckedForKey: null, expandedForKey: action.attentionKey };
-  }
-  if (action.type === "untuck_and_open") {
-    return {
-      ...state,
-      tuckedForKey: null,
-      expandedForKey: action.attentionKey,
-      drawerOpen: action.hasDrawer ? true : state.drawerOpen,
-    };
-  }
-  return null;
-}
-
-export function reduceConsoleState(
-  state: ConsoleState,
-  action: ConsoleAction,
-): ConsoleState {
-  const handled =
-    reduceDrawerAction(state, action) ??
-    reduceRunListAction(state, action) ??
-    reduceRetractAction(state, action);
-  if (handled !== null) return handled;
-  if (action.type === "set_copy_fallback") {
-    return {
-      ...state,
-      copyFallback: { key: action.key, text: action.text },
-    };
-  }
-  if (action.type === "clear_copy_fallback") {
-    return state.copyFallback === null
-      ? state
-      : { ...state, copyFallback: null };
-  }
-  if (action.type === "dismiss_reply") {
-    return state.dismissedReplies.has(action.key)
+      : { ...state, tuckedForKey: null, expandedForKey: attentionKey },
+  untuck_and_open: (state, { attentionKey, hasDrawer }) => ({
+    ...state,
+    tuckedForKey: null,
+    expandedForKey: attentionKey,
+    drawerOpen: hasDrawer || state.drawerOpen,
+  }),
+  toggle_run: (state, { runId, activeRunId }) => ({
+    ...state,
+    expandedRunId: activeRunId === runId ? null : runId,
+    drawerMorphTick: state.drawerMorphTick + 1,
+  }),
+  toggle_earlier: (state) => ({
+    ...state,
+    showEarlier: !state.showEarlier,
+    drawerMorphTick: state.drawerMorphTick + 1,
+  }),
+  set_copy_fallback: (state, { key, text }) => ({
+    ...state,
+    copyFallback: { key, text },
+  }),
+  clear_copy_fallback: (state) =>
+    state.copyFallback ? { ...state, copyFallback: null } : state,
+  dismiss_reply: (state, { key }) =>
+    state.dismissedReplies.has(key)
       ? state
       : {
           ...state,
-          dismissedReplies: new Set([...state.dismissedReplies, action.key]),
-        };
-  }
-  return state;
-}
+          dismissedReplies: new Set([...state.dismissedReplies, key]),
+        },
+};
+
+export const reduceConsoleState = <K extends keyof ConsoleActions>(
+  state: ConsoleState,
+  action: ActionOf<ConsoleActions, K>,
+): ConsoleState => HANDLERS[action.type](state, action);
 
 export function createConsoleStore(): ConsoleStore {
-  let state = createInitialConsoleState();
-  const listeners = new Set<() => void>();
   let shortcutHandler: ((kind: ConsoleShortcutKind) => void) | null = null;
   return {
-    getState: () => state,
-    dispatch: (action: ConsoleAction): void => {
-      const next = reduceConsoleState(state, action);
-      if (next === state) return;
-      state = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener: () => void): (() => void) => {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
-    triggerShortcut: (kind: ConsoleShortcutKind): void => {
-      shortcutHandler?.(kind);
-    },
-    bindShortcutHandler: (handler): void => {
+    ...createReducerStore(createInitialConsoleState(), reduceConsoleState),
+    triggerShortcut: (kind) => shortcutHandler?.(kind),
+    bindShortcutHandler: (handler) => {
       shortcutHandler = handler;
     },
   };
 }
-
-export const useConsoleStore = (store: ConsoleStore): ConsoleState =>
-  useSyncExternalStore(store.subscribe, store.getState, store.getState);
 
 // ── Run row, chip, slot, & view-model derivation helpers ──
 
@@ -283,21 +214,16 @@ export function resolveRunFreshness(
 const runThreadId = (run: CalmRunSummary): string | undefined =>
   run.threadId ?? extractThreadIdFromRunId(run.runId);
 
-export const isRunJumpable = (
-  run: CalmRunSummary,
-  openThreadId?: string | null,
-): boolean => {
-  const tid = runThreadId(run);
-  return tid ? tid !== openThreadId : Boolean(run.href);
-};
-
 export const isRunCurrentlyOpen = (
   run: CalmRunSummary,
   openThreadId?: string | null,
-): boolean => {
-  const tid = runThreadId(run);
-  return Boolean(tid && openThreadId && tid === openThreadId);
-};
+): boolean => Boolean(openThreadId) && runThreadId(run) === openThreadId;
+
+export const isRunJumpable = (
+  run: CalmRunSummary,
+  openThreadId?: string | null,
+): boolean =>
+  resolveRunAction(run) !== null && !isRunCurrentlyOpen(run, openThreadId);
 
 export function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
   const threadId = runThreadId(run);
@@ -305,26 +231,10 @@ export function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
   return run.href ? { kind: "navigate_href", href: run.href } : null;
 }
 
-export function resolveChipClass(
-  tone: StatusPillTone,
-  opts?: { primary?: boolean; actionTone?: "accent" | "ok" | "neutral" },
-): string {
-  if (opts?.primary) {
-    return tone === "danger" ? "tec-chip is-danger" : "tec-chip is-primary";
-  }
-  if (opts?.actionTone === "accent") return "tec-chip is-accent";
-  if (opts?.actionTone === "ok") return "tec-chip is-ok";
-  return CHIP_TONE_CLASS[tone];
-}
-
-export const hasInlineChips = (item: StatusShelfItem): boolean =>
-  Boolean(
-    item.retryTarget || item.copyText || (item.actionLabel && item.action),
-  );
-
 export const shelfItemKey = (item: StatusShelfItem): string =>
   item.dismissKey ?? `${item.tone}:${item.text}`;
 
+/** Shows the calm idle pill on top, with a passive notice as its shelf. */
 function stackUnderIdle(
   status: StatusPillModel | null,
   idleStatus: StatusPillModel | null | undefined,
@@ -332,15 +242,14 @@ function stackUnderIdle(
   if (!idleStatus || !status || status.busy || status.drawerEnabled) {
     return null;
   }
-  const { shelves, ...head } = status;
-  const stacked = shelves?.length ? [head, ...shelves] : [head];
-  const bypassSuppress =
-    Boolean(idleStatus.bypassSuppress) ||
-    stacked.some((item) => Boolean(item.bypassSuppress));
+  const { shelves = [], ...head } = status;
+  const stacked = [head, ...shelves];
   return {
     ...idleStatus,
-    ...(bypassSuppress ? { bypassSuppress: true } : {}),
-    shelves: [...(idleStatus.shelves ?? []), ...stacked],
+    ...(stacked.some((item) => item.bypassSuppress)
+      ? { bypassSuppress: true }
+      : {}),
+    shelves: stacked,
   };
 }
 
@@ -402,95 +311,76 @@ function statusAttentionKey(status: StatusPillModel | null): string {
   return `${urgentKey}#${secondaryKey}#${shelfKey}`;
 }
 
-function resolveTuckedFlag(opts: {
-  canRetract: boolean;
-  hasAnyShelf: boolean;
-  statusVisibility: StatusVisibility;
-  attentionKey: string;
-  state: ConsoleState;
+function isTucked(opts: {
+  readonly hasAnyShelf: boolean;
+  readonly statusVisibility: StatusVisibility;
+  readonly attentionKey: string;
+  readonly state: ConsoleState;
 }): boolean {
-  if (!opts.canRetract) return false;
-  if (opts.state.tuckedForKey === opts.attentionKey) return true;
-  if (opts.hasAnyShelf) return false;
+  const { state, attentionKey } = opts;
+  if (state.tuckedForKey === attentionKey) return true;
   return (
+    !opts.hasAnyShelf &&
     opts.statusVisibility === "tucked" &&
-    opts.state.expandedForKey !== opts.attentionKey
+    state.expandedForKey !== attentionKey
   );
 }
 
-function buildConsoleMorphKey(opts: {
-  readonly primary: StatusPillModel | null;
-  readonly shelves: readonly StatusShelfItem[];
-  readonly pastRevision: PastRevisionConsoleInfo | null;
-  readonly replyShelfKey: string;
-  readonly tucked: boolean;
-  readonly showDrawer: boolean;
-  readonly hasCopyFallback: boolean;
-  readonly drawerMorphTick: number;
-}): string {
-  if (!opts.primary && !opts.pastRevision) return "hidden";
-  const s = opts.primary;
+const statusMorphParts = (s: StatusPillModel) => [
+  s.tone,
+  Boolean(s.busy),
+  s.calmLabel,
+  s.text,
+  s.elapsedText,
+  s.action?.kind,
+  s.dismissKey,
+  s.runs?.map(
+    (r) => `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
+  ),
+];
+
+/** Changes whenever the console's box should animate to a new size. */
+function buildMorphKey(
+  view: Omit<ConsoleViewModel, "morphKey">,
+  drawerMorphTick: number,
+): string {
+  const { primary, pastRevision } = view;
+  if (!primary && !pastRevision) return "hidden";
   return JSON.stringify([
-    opts.tucked,
-    opts.showDrawer,
-    opts.hasCopyFallback,
-    s && [
-      s.tone,
-      Boolean(s.busy),
-      s.calmLabel,
-      s.text,
-      s.elapsedText,
-      s.action?.kind,
-      s.dismissKey,
-      s.runs?.map(
-        (r) => `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
-      ),
-    ],
-    opts.shelves.map(
-      (x) =>
-        `${x.dismissKey ?? ""}:${x.tone}:${x.text}:${x.action?.kind ?? ""}`,
+    view.tucked,
+    view.showDrawer,
+    view.copyFallbackText !== null,
+    primary && statusMorphParts(primary),
+    view.shelves.map(
+      (s) => `${shelfItemKey(s)}:${s.text}:${s.action?.kind ?? ""}`,
     ),
-    opts.pastRevision?.currentRevision,
-    opts.pastRevision?.latestRevision,
-    opts.replyShelfKey,
-    opts.drawerMorphTick,
+    pastRevision?.currentRevision,
+    pastRevision?.latestRevision,
+    view.replyShelf?.key,
+    drawerMorphTick,
   ]);
 }
 
 const hasStatusDrawer = (status: StatusPillModel | null): boolean =>
   Boolean(
     status?.drawerEnabled &&
-    ((status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true),
+    (status.runs?.length || status.drawerOfflineHandoff),
   );
 
 const canRetractStatus = (status: StatusPillModel | null): boolean =>
-  Boolean(
-    status &&
-    !status.dismissKey &&
-    !INTERACTIVE_TOOL_KINDS.has(status.action?.kind ?? ""),
-  );
+  status !== null &&
+  !status.dismissKey &&
+  !INTERACTIVE_TOOL_KINDS.has(status.action?.kind ?? "");
+
+const readCopyFallback = (
+  { copyFallback }: ConsoleState,
+  attentionKey: string,
+): string | null =>
+  copyFallback?.key === attentionKey ? copyFallback.text : null;
 
 function resolveShellClass(tucked: boolean, isCard: boolean): string {
   if (tucked) return "tec is-tucked";
   return isCard ? "tec is-card" : "tec";
-}
-
-function resolveShellTone(
-  status: StatusPillModel | null,
-  pastRevision: PastRevisionConsoleInfo | null,
-): StatusPillTone {
-  if (status) return status.tone;
-  return pastRevision ? "warn" : "neutral";
-}
-
-function resolveCopyFallback(
-  status: StatusPillModel | null,
-  copyFallback: ConsoleState["copyFallback"],
-  attentionKey: string,
-): string | null {
-  return status && copyFallback?.key === attentionKey
-    ? copyFallback.text
-    : null;
 }
 
 export function deriveConsoleModel(opts: {
@@ -499,28 +389,20 @@ export function deriveConsoleModel(opts: {
   readonly statusVisibility: StatusVisibility;
   readonly state: ConsoleState;
 }): ConsoleViewModel {
-  const { status, pastRevision, state } = opts;
+  const { status, pastRevision, statusVisibility, state } = opts;
   const shelves = status?.shelves ?? [];
   const replyShelf = buildReplyShelf(status, state.dismissedReplies);
   const attentionKey = statusAttentionKey(status);
   const hasDrawer = hasStatusDrawer(status);
-  const canRetract = canRetractStatus(status);
   const showDrawer = hasDrawer && state.drawerOpen;
-  const copyFallbackText = resolveCopyFallback(
-    status,
-    state.copyFallback,
-    attentionKey,
-  );
-  const hasAnyShelf = Boolean(pastRevision || replyShelf || shelves.length > 0);
-  const tucked = resolveTuckedFlag({
-    canRetract,
-    hasAnyShelf,
-    statusVisibility: opts.statusVisibility,
-    attentionKey,
-    state,
-  });
-  const hasCopyFallback = copyFallbackText !== null;
-  return {
+  const copyFallbackText = status && readCopyFallback(state, attentionKey);
+  const hasAnyShelf = [pastRevision, replyShelf, ...shelves].some(Boolean);
+  const canRetract = canRetractStatus(status);
+  const tucked =
+    canRetract &&
+    isTucked({ hasAnyShelf, statusVisibility, attentionKey, state });
+  const isCard = showDrawer || copyFallbackText !== null || hasAnyShelf;
+  const view = {
     primary: status,
     shelves,
     pastRevision,
@@ -531,20 +413,8 @@ export function deriveConsoleModel(opts: {
     canRetract,
     tucked,
     copyFallbackText,
-    shellClass: resolveShellClass(
-      tucked,
-      showDrawer || hasCopyFallback || hasAnyShelf,
-    ),
-    shellTone: resolveShellTone(status, pastRevision),
-    morphKey: buildConsoleMorphKey({
-      primary: status,
-      shelves,
-      pastRevision,
-      replyShelfKey: replyShelf?.key ?? "",
-      tucked,
-      showDrawer,
-      hasCopyFallback,
-      drawerMorphTick: state.drawerMorphTick,
-    }),
-  };
+    shellClass: resolveShellClass(tucked, isCard),
+    shellTone: status?.tone ?? "warn",
+  } satisfies Omit<ConsoleViewModel, "morphKey">;
+  return { ...view, morphKey: buildMorphKey(view, state.drawerMorphTick) };
 }

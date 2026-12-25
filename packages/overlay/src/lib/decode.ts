@@ -26,58 +26,39 @@ export function readString(
   return typeof val === "string" ? val : null;
 }
 
-export function readStringOr(
+export const readStringOr = (
   rec: Record<string, unknown>,
   key: string,
   fallback: string,
-): string {
-  const val = rec[key];
-  return typeof val === "string" ? val : fallback;
-}
+): string => readString(rec, key) ?? fallback;
 
-export function readNonEmptyString(
+export const readNonEmptyString = (
   rec: Record<string, unknown>,
   key: string,
-): string | null {
-  const val = rec[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
+): string | null => readString(rec, key) || null;
 
-export function readOptionalString(
+export const readOptionalString = (
   rec: Record<string, unknown>,
   key: string,
-): string | undefined {
-  return readNonEmptyString(rec, key) ?? undefined;
-}
+): string | undefined => readString(rec, key) || undefined;
 
-export function readRawString(raw: unknown): string | undefined {
-  return typeof raw === "string" ? raw : undefined;
-}
+export const readRawString = (raw: unknown): string | undefined =>
+  typeof raw === "string" ? raw : undefined;
 
-export function readNonEmptyValue(raw: unknown): string | undefined {
-  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
-}
+export const readNonEmptyValue = (raw: unknown): string | undefined =>
+  readRawString(raw) || undefined;
 
-export function readTrimmedString(raw: unknown): string {
-  return typeof raw === "string" ? raw.trim() : "";
-}
+export const readTrimmedString = (raw: unknown): string =>
+  readRawString(raw)?.trim() ?? "";
 
-export function readOptionalTrimmed(raw: unknown): string | undefined {
-  const value = readTrimmedString(raw);
-  return value || undefined;
-}
+export const readOptionalTrimmed = (raw: unknown): string | undefined =>
+  readTrimmedString(raw) || undefined;
 
-export function readFirstString(
+export const readFirstString = (
   rec: Record<string, unknown>,
   keys: readonly string[],
   fallback = "",
-): string {
-  for (const key of keys) {
-    const val = rec[key];
-    if (typeof val === "string" && val.length > 0) return val;
-  }
-  return fallback;
-}
+): string => keys.map((key) => readString(rec, key)).find(Boolean) ?? fallback;
 
 export function readBool(
   rec: Record<string, unknown>,
@@ -87,46 +68,31 @@ export function readBool(
   return typeof val === "boolean" ? val : undefined;
 }
 
-export function readFiniteNumber(raw: unknown): number | null {
-  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-}
+export const readFiniteNumber = (raw: unknown): number | null =>
+  typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 
-export function readFiniteOr(raw: unknown, fallback: number): number {
-  return typeof raw === "number" && Number.isFinite(raw) ? raw : fallback;
-}
+export const readFiniteOr = (raw: unknown, fallback: number): number =>
+  readFiniteNumber(raw) ?? fallback;
 
-export function readOptionalFiniteNumber(raw: unknown): number | undefined {
-  return readFiniteNumber(raw) ?? undefined;
-}
+export const readOptionalFiniteNumber = (raw: unknown): number | undefined =>
+  readFiniteNumber(raw) ?? undefined;
 
-export function readPositiveInt(raw: unknown): number | null {
-  return typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0
-    ? raw
-    : null;
-}
+export const readPositiveInt = (raw: unknown): number | null =>
+  typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
 
-export function readOptionalPositiveInt(raw: unknown): number | undefined {
-  return readPositiveInt(raw) ?? undefined;
-}
+export const readOptionalPositiveInt = (raw: unknown): number | undefined =>
+  readPositiveInt(raw) ?? undefined;
 
-export function readEnum<T extends string>(
+export const readEnum = <T extends string>(
   raw: unknown,
   allowed: ReadonlySet<T>,
-): T | undefined {
-  if (typeof raw !== "string") return undefined;
-  for (const item of allowed) {
-    if (item === raw) return item;
-  }
-  return undefined;
-}
+): T | undefined => [...allowed].find((item) => item === raw);
 
-export function readList<T>(
+export const readList = <T>(
   raw: unknown,
   parse: (item: unknown) => T | null,
-): T[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map(parse).filter((item): item is T => item !== null);
-}
+): T[] =>
+  Array.isArray(raw) ? raw.map(parse).filter((item) => item !== null) : [];
 
 export function readOptionalList<T>(
   raw: unknown,
@@ -136,16 +102,10 @@ export function readOptionalList<T>(
   return list.length > 0 ? list : undefined;
 }
 
-export function readStringArray(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const list = raw.filter(
-    (item): item is string => typeof item === "string" && item.length > 0,
-  );
-  return list.length > 0 ? list : undefined;
-}
+export const readStrings = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((item) => typeof item === "string") : [];
 
-export function readStrings(raw: unknown): string[] {
-  return Array.isArray(raw)
-    ? raw.filter((item): item is string => typeof item === "string")
-    : [];
+export function readStringArray(raw: unknown): string[] | undefined {
+  const list = readStrings(raw).filter(Boolean);
+  return list.length > 0 ? list : undefined;
 }

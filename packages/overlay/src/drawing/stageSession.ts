@@ -29,6 +29,7 @@ import {
   type OverlayTransport,
 } from "../transport.ts";
 import { readViewportSize } from "../viewport.ts";
+import { getStageAttachStatus, setStageAttachStatus } from "./attachStatus.ts";
 import {
   captureRegionToDataUrl,
   loadImageUrlToDataUrl,
@@ -39,10 +40,7 @@ import { exportSceneToPngBase64 } from "./render.ts";
 import {
   createBlankScene,
   fitSizeToViewport,
-  getStageAttachStatus,
   isExcalidrawScene,
-  setStageAttachStatus,
-  validateSceneForExport,
   type ExcalidrawScene,
 } from "./scene.ts";
 
@@ -164,6 +162,13 @@ export function launchBlankStage(
   });
 }
 
+function readTargetAnchor(
+  target: NonNullable<ReturnType<typeof resolvePopoverTarget>>,
+): Anchor {
+  if (target.kind === "new") return target.anchor;
+  return target.kind === "note" ? target.note.anchor : target.thread.anchor;
+}
+
 function resolveAnchorElement(
   popover: PopoverSurface,
   feedback: FeedbackState,
@@ -174,10 +179,7 @@ function resolveAnchorElement(
     feedback.threads,
   );
   if (!target || typeof document === "undefined") return null;
-  let anchor: Anchor;
-  if (target.kind === "new") anchor = target.anchor;
-  else if (target.kind === "note") anchor = target.note.anchor;
-  else anchor = target.thread.anchor;
+  const anchor = readTargetAnchor(target);
   if (anchor.kind === "page") return null;
   const selector =
     anchor.kind === "region" ? anchor.hostSelector : anchor.selector;
@@ -211,12 +213,7 @@ function resolvePopoverStageTarget(
   const rect = (mermaid ? mermaid.host : resolved.el).getBoundingClientRect();
   if (rect.width < 24 || rect.height < 24) return null;
   return {
-    rect: {
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-    },
+    rect,
     mermaidSource: mermaid?.source,
   };
 }
@@ -363,10 +360,33 @@ function formatAttachError(err: unknown, hasAltMode: boolean): string {
   const hint = hasAltMode
     ? "Try again or switch to Region mode."
     : "Check your connection and try again.";
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return `Could not attach drawing: ${err.message} ${hint}`;
+  const detail = err instanceof Error ? err.message.trim() : "";
+  return detail
+    ? `Could not attach drawing: ${detail} ${hint}`
+    : `Could not attach drawing. ${hint}`;
+}
+
+function deliverAttachment(
+  origin: StageOrigin,
+  attachment: Attachment,
+  env: StageEnv,
+): void {
+  if (origin.kind === "send") {
+    env.onSendAttached?.(attachment, origin.replaceAttachmentId);
+  } else if (origin.kind === "host-modal") {
+    const { attachments, spec, values } = origin.modal;
+    spec.onDraftChange?.({
+      values,
+      attachments: upsertAttachment(
+        attachments,
+        attachment,
+        origin.replaceAttachmentId,
+      ).map((att) =>
+        Object.assign({}, att, { url: attachmentUrl(att, env.apiBase) }),
+      ),
+    });
   }
-  return `Could not attach drawing. ${hint}`;
+  env.dispatch({ type: "stage_attached", origin, attachment });
 }
 
 export function attachStageAndUpload(
@@ -376,50 +396,20 @@ export function attachStageAndUpload(
 ): void {
   if (getStageAttachStatus().kind === "attaching") return;
   const hasAltMode = Boolean(stage.scenes.region && stage.mode === "diagram");
-  const invalid = validateSceneForExport(scene);
-  if (invalid) {
+  const fail = (err: unknown): void =>
     setStageAttachStatus({
       kind: "error",
-      message: formatAttachError(new Error(invalid), hasAltMode),
+      message: formatAttachError(err, hasAltMode),
     });
-    return;
-  }
   setStageAttachStatus({ kind: "attaching" });
   void uploadStageScene(stage, scene, env)
     .then((attachment) => {
       if (!attachment) {
-        setStageAttachStatus({
-          kind: "error",
-          message: formatAttachError(null, hasAltMode),
-        });
+        fail(null);
         return;
       }
       setStageAttachStatus({ kind: "idle" });
-      if (stage.origin.kind === "send") {
-        env.onSendAttached?.(attachment, stage.origin.replaceAttachmentId);
-      } else if (stage.origin.kind === "host-modal") {
-        const nextAttachments = upsertAttachment(
-          stage.origin.modal.attachments,
-          attachment,
-          stage.origin.replaceAttachmentId,
-        );
-        stage.origin.modal.spec.onDraftChange?.({
-          values: stage.origin.modal.values,
-          attachments: nextAttachments.map((att) =>
-            Object.assign({}, att, { url: attachmentUrl(att, env.apiBase) }),
-          ),
-        });
-      }
-      env.dispatch({
-        type: "stage_attached",
-        origin: stage.origin,
-        attachment,
-      });
+      deliverAttachment(stage.origin, attachment, env);
     })
-    .catch((err: unknown) => {
-      setStageAttachStatus({
-        kind: "error",
-        message: formatAttachError(err, hasAltMode),
-      });
-    });
+    .catch(fail);
 }

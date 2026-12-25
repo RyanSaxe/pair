@@ -2,10 +2,7 @@
  * Pure Bell inbox helpers: unified unread counting, substantive-reply
  * detection, and safe notification payload parsing.
  */
-import type {
-  NotificationCategory,
-  NotificationItem,
-} from "@ryansaxe/pair-protocol";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   DeliveryReceipt,
   FeedbackState,
@@ -13,7 +10,6 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
-  readEnum,
   readList,
   readNonEmptyString,
   readStringOr,
@@ -48,14 +44,11 @@ export interface UnifiedInboxThreadInput {
 
 function notifHrefMatchesThreadId(href: string, id: string): boolean {
   try {
-    const parsed = new URL(href, "http://127.0.0.1");
-    if (parsed.searchParams.get("thread") === id) return true;
+    const { searchParams, hash } = new URL(href, "http://127.0.0.1");
     const encoded = encodeURIComponent(id);
     return (
-      parsed.hash === `#${id}` ||
-      parsed.hash === `#${encoded}` ||
-      parsed.hash === `#thread=${id}` ||
-      parsed.hash === `#thread=${encoded}`
+      searchParams.get("thread") === id ||
+      [id, encoded, `thread=${id}`, `thread=${encoded}`].includes(hash.slice(1))
     );
   } catch {
     return false;
@@ -77,33 +70,26 @@ export function reconcileMarkedReadNotifications(
   });
 }
 
-export function notificationMatchesThread(
+export const notificationMatchesThread = (
   notif: Pick<NotificationItem, "id" | "href">,
   threadIds: ReadonlySet<string>,
-): boolean {
-  if (threadIds.has(notif.id)) return true;
-  for (const id of threadIds) {
-    if (notifHrefMatchesThreadId(notif.href, id)) return true;
-  }
-  return false;
-}
+): boolean =>
+  threadIds.has(notif.id) ||
+  [...threadIds].some((id) => notifHrefMatchesThreadId(notif.href, id));
 
+/** Unread threads, plus unread notifications that aren't about one of them. */
 export function countUnifiedInboxItems(options: {
   readonly threads: readonly UnifiedInboxThreadInput[];
   readonly notifications: readonly NotificationItem[];
 }): number {
-  const threadIds = new Set<string>();
-  let count = 0;
-  for (const thread of options.threads) {
-    threadIds.add(thread.id);
-    if (!thread.resolved && thread.unread) count += 1;
-  }
-  for (const notif of options.notifications) {
-    if (notif.unread && !notificationMatchesThread(notif, threadIds)) {
-      count += 1;
-    }
-  }
-  return count;
+  const { threads, notifications } = options;
+  const threadIds = new Set(threads.map((t) => t.id));
+  return (
+    threads.filter((t) => !t.resolved && t.unread).length +
+    notifications.filter(
+      (n) => n.unread && !notificationMatchesThread(n, threadIds),
+    ).length
+  );
 }
 
 export function hasSubstantiveContent(
@@ -120,50 +106,31 @@ export function hasSubstantiveContent(
 ): boolean {
   if (!msg) return false;
   return (
-    [msg.markdown, msg.html, msg.tsx].some(
-      (p) => typeof p === "string" && p.trim().length > 0,
-    ) ||
-    [msg.attachments, msg.sources, msg.steps].some(
-      (list) => Array.isArray(list) && list.length > 0,
-    )
+    [msg.markdown, msg.html, msg.tsx].some((part) => part?.trim()) ||
+    [msg.attachments, msg.sources, msg.steps].some((list) => list?.length)
   );
-}
-
-const VALID_CATEGORIES = new Set<NotificationCategory>([
-  "reply",
-  "feedback",
-  "round",
-  "proposal",
-  "progress",
-  "status",
-]);
-
-function parseNotificationRequired(rec: Record<string, unknown>) {
-  const id = readNonEmptyString(rec, "id");
-  const targetId = readNonEmptyString(rec, "targetId");
-  const title = readNonEmptyString(rec, "title");
-  const rawHref = readNonEmptyString(rec, "href");
-  return id && targetId && title && rawHref
-    ? { id, targetId, title, rawHref }
-    : null;
 }
 
 function parseNotificationItem(raw: unknown): NotificationItem | null {
   const rec = toRecord(raw);
-  const req = rec ? parseNotificationRequired(rec) : null;
-  if (!rec || !req) return null;
-  const rawFallback = readStringOr(rec, "fallbackHref", req.rawHref);
-  const safeFallback = isOriginRelativeHref(rawFallback) ? rawFallback : "/";
+  if (!rec) return null;
+  const id = readNonEmptyString(rec, "id");
+  const targetId = readNonEmptyString(rec, "targetId");
+  const title = readNonEmptyString(rec, "title");
+  const href = readNonEmptyString(rec, "href");
+  if (!id || !targetId || !title || !href) return null;
+  const rawFallback = readStringOr(rec, "fallbackHref", href);
+  const fallbackHref = isOriginRelativeHref(rawFallback) ? rawFallback : "/";
   return {
-    id: req.id,
+    id,
     providerId: readStringOr(rec, "providerId", "hub"),
     namespace: readStringOr(rec, "namespace", "default"),
-    targetId: req.targetId,
-    title: req.title,
-    summary: readStringOr(rec, "summary", req.title),
-    category: readEnum(rec.category, VALID_CATEGORIES) ?? "status",
-    href: isOriginRelativeHref(req.rawHref) ? req.rawHref : safeFallback,
-    fallbackHref: safeFallback,
+    targetId,
+    title,
+    summary: readStringOr(rec, "summary", title),
+    category: readNonEmptyString(rec, "category") ?? "status",
+    href: isOriginRelativeHref(href) ? href : fallbackHref,
+    fallbackHref,
     unread: rec.unread !== false,
     createdAt: readStringOr(rec, "createdAt", new Date().toISOString()),
   };
@@ -184,23 +151,15 @@ export interface SeenRepliesState {
 }
 
 export function threadLatestAgentReplyKey(thread: Thread): string | null {
-  let count = 0;
-  let lastId = "";
-  let lastAt = "";
-  for (const msg of thread.messages) {
-    if (msg.author === "agent") {
-      count += 1;
-      lastId = msg.id;
-      lastAt = msg.createdAt;
-    }
-  }
-  return count > 0 ? `${count}:${lastId}:${lastAt}` : null;
+  const replies = thread.messages.filter((msg) => msg.author === "agent");
+  const last = replies.at(-1);
+  return last ? `${replies.length}:${last.id}:${last.createdAt}` : null;
 }
 
 export const latestSubmissionReplyId = (
   feedback: FeedbackState,
 ): string | null =>
-  feedback.submissions.toReversed().find((s) => s.reply)?.reply?.id ?? null;
+  feedback.submissions.findLast((s) => s.reply)?.reply?.id ?? null;
 
 export function readSeenState(artifactId: string): SeenRepliesState {
   const rec = toRecord(
@@ -277,13 +236,10 @@ export function computeUnreadThreadIds(
   seenThreadReplyKeys: Readonly<Record<string, string>>,
   openThreadId?: string | null,
 ): Set<string> {
-  const unread = new Set<string>();
-  for (const thread of feedback.threads) {
-    if (thread.id === openThreadId || !thread.unread) continue;
+  const unread = feedback.threads.filter((thread) => {
+    if (thread.id === openThreadId || !thread.unread) return false;
     const key = threadLatestAgentReplyKey(thread);
-    if (key === null || seenThreadReplyKeys[thread.id] !== key) {
-      unread.add(thread.id);
-    }
-  }
-  return unread;
+    return key === null || seenThreadReplyKeys[thread.id] !== key;
+  });
+  return new Set(unread.map((thread) => thread.id));
 }

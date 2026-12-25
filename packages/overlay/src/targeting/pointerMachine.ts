@@ -3,7 +3,13 @@
  * external store (`createPointerStore`) owning comment-mode hover, region
  * drag-box, and text-selection phases.
  */
-import { useSyncExternalStore } from "react";
+import {
+  createReducerStore,
+  useReducerStore,
+  type ActionHandlers,
+  type ActionOf,
+  type ReducerStore,
+} from "../state/reducerStore.ts";
 import type { BoxRect, SelectionDraft } from "./domTarget.ts";
 
 export interface PointerPoint {
@@ -11,7 +17,7 @@ export interface PointerPoint {
   readonly y: number;
 }
 
-export type PointerPhase =
+type PointerPhase =
   | { readonly kind: "idle" }
   | { readonly kind: "hover"; readonly rect: BoxRect }
   | {
@@ -22,23 +28,22 @@ export type PointerPhase =
     }
   | { readonly kind: "selecting"; readonly draft: SelectionDraft };
 
-export type PointerAction =
-  | { readonly type: "hover_set"; readonly rect: BoxRect }
-  | { readonly type: "hover_clear" }
-  | {
-      readonly type: "drag_start";
-      readonly source: "shift" | "capture";
-      readonly origin: PointerPoint;
-    }
-  | {
-      readonly type: "drag_move";
-      readonly point: PointerPoint;
-      readonly threshold: number;
-    }
-  | { readonly type: "drag_end" }
-  | { readonly type: "selection_set"; readonly draft: SelectionDraft }
-  | { readonly type: "selection_clear" }
-  | { readonly type: "reset" };
+interface PointerActions {
+  readonly hover_set: { readonly rect: BoxRect };
+  readonly hover_clear: object;
+  readonly drag_start: {
+    readonly source: "shift" | "capture";
+    readonly origin: PointerPoint;
+  };
+  readonly drag_move: {
+    readonly point: PointerPoint;
+    readonly threshold: number;
+  };
+  readonly drag_end: object;
+  readonly selection_set: { readonly draft: SelectionDraft };
+  readonly selection_clear: object;
+  readonly reset: object;
+}
 
 export const IDLE_POINTER_PHASE: PointerPhase = { kind: "idle" };
 
@@ -70,97 +75,43 @@ function reduceDragMove(
   return sameRect(state.rect, nextRect) ? state : { ...state, rect: nextRect };
 }
 
-function reduceHoverSet(state: PointerPhase, rect: BoxRect): PointerPhase {
-  if (state.kind === "dragging" || state.kind === "selecting") return state;
-  if (state.kind === "hover" && sameRect(state.rect, rect)) return state;
-  return { kind: "hover", rect };
-}
-
-function reduceDragAction(
+const leavePhase = (
   state: PointerPhase,
-  action: Extract<
-    PointerAction,
-    { type: "drag_start" | "drag_move" | "drag_end" }
-  >,
-): PointerPhase {
-  if (action.type === "drag_start") {
-    return {
-      kind: "dragging",
-      source: action.source,
-      origin: action.origin,
-      rect: null,
-    };
-  }
-  if (action.type === "drag_move") {
-    return state.kind === "dragging"
-      ? reduceDragMove(state, action.point, action.threshold)
-      : state;
-  }
-  return state.kind === "dragging" ? IDLE_POINTER_PHASE : state;
-}
+  kind: PointerPhase["kind"],
+): PointerPhase => (state.kind === kind ? IDLE_POINTER_PHASE : state);
 
-function reduceSelectionOrReset(
+const HANDLERS: ActionHandlers<PointerPhase, PointerActions> = {
+  hover_set: (state, { rect }) => {
+    if (state.kind === "dragging" || state.kind === "selecting") return state;
+    return state.kind === "hover" && sameRect(state.rect, rect)
+      ? state
+      : { kind: "hover", rect };
+  },
+  hover_clear: (state) => leavePhase(state, "hover"),
+  drag_start: (_state, { source, origin }) => ({
+    kind: "dragging",
+    source,
+    origin,
+    rect: null,
+  }),
+  drag_move: (state, { point, threshold }) =>
+    state.kind === "dragging" ? reduceDragMove(state, point, threshold) : state,
+  drag_end: (state) => leavePhase(state, "dragging"),
+  selection_set: (_state, { draft }) => ({ kind: "selecting", draft }),
+  selection_clear: (state) => leavePhase(state, "selecting"),
+  reset: (state) => (state.kind === "idle" ? state : IDLE_POINTER_PHASE),
+};
+
+export const reducePointerPhase = <K extends keyof PointerActions>(
   state: PointerPhase,
-  action: Extract<
-    PointerAction,
-    { type: "selection_set" | "selection_clear" | "reset" }
-  >,
-): PointerPhase {
-  if (action.type === "selection_set") {
-    return { kind: "selecting", draft: action.draft };
-  }
-  if (action.type === "selection_clear") {
-    return state.kind === "selecting" ? IDLE_POINTER_PHASE : state;
-  }
-  return state.kind === "idle" ? state : IDLE_POINTER_PHASE;
-}
+  action: ActionOf<PointerActions, K>,
+): PointerPhase => HANDLERS[action.type](state, action);
 
-export function reducePointerPhase(
-  state: PointerPhase,
-  action: PointerAction,
-): PointerPhase {
-  if (action.type === "hover_set") return reduceHoverSet(state, action.rect);
-  if (action.type === "hover_clear") {
-    return state.kind === "hover" ? IDLE_POINTER_PHASE : state;
-  }
-  if (
-    action.type === "drag_start" ||
-    action.type === "drag_move" ||
-    action.type === "drag_end"
-  ) {
-    return reduceDragAction(state, action);
-  }
-  return reduceSelectionOrReset(state, action);
-}
+export type PointerStore = ReducerStore<PointerPhase, ActionOf<PointerActions>>;
 
-export interface PointerStore {
-  readonly getState: () => PointerPhase;
-  readonly dispatch: (action: PointerAction) => void;
-  readonly subscribe: (listener: () => void) => () => void;
-}
-
-export function createPointerStore(
+export const createPointerStore = (
   initial: PointerPhase = IDLE_POINTER_PHASE,
-): PointerStore {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  return {
-    getState: () => state,
-    dispatch: (action) => {
-      const next = reducePointerPhase(state, action);
-      if (next === state) return;
-      state = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
+): PointerStore => createReducerStore(initial, reducePointerPhase);
 
-export function usePointerPhase(store: PointerStore): PointerPhase {
-  return useSyncExternalStore(store.subscribe, store.getState, store.getState);
-}
+export const usePointerPhase: (store: PointerStore) => PointerPhase =
+  useReducerStore;

@@ -1,9 +1,16 @@
 /**
- * Unified SVG preview renderer and 2x HTML Canvas PNG exporter for
- * ExcalidrawScene elements, sharing arrow geometry and diagram palette styling.
+ * Renders scene elements as SVG for the live stage, and exports a scene as a 2x
+ * PNG by drawing that same SVG onto a canvas.
  */
 import { createElement, type ReactElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import {
+  createCanvas2d,
+  loadImageElement,
+  svgToDataUrl,
+} from "./canvasImage.ts";
 import {
   getDiagramPalette,
   resolveDrawingTheme,
@@ -13,7 +20,7 @@ import {
   type SceneElement,
 } from "./scene.ts";
 
-export interface ArrowGeometry {
+interface ArrowGeometry {
   x1: number;
   y1: number;
   x2: number;
@@ -27,7 +34,7 @@ export interface ArrowGeometry {
   p2y: number;
 }
 
-export function computeArrowGeometry(el: SceneElement): ArrowGeometry {
+function computeArrowGeometry(el: SceneElement): ArrowGeometry {
   const x1 = el.x;
   const y1 = el.y;
   const x2 = el.x + el.width;
@@ -59,21 +66,6 @@ export function computeArrowGeometry(el: SceneElement): ArrowGeometry {
     p2y: y2 - 10 * Math.sin(angle + 0.5),
   };
 }
-
-export function loadImageElement(
-  src: string,
-  crossOrigin?: string,
-): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    if (crossOrigin) img.crossOrigin = crossOrigin;
-    img.addEventListener("load", () => resolve(img), { once: true });
-    img.addEventListener("error", () => resolve(null), { once: true });
-    img.src = src;
-  });
-}
-
-// ── SVG Element Renderer ──
 
 function renderArrowSvg(
   el: SceneElement,
@@ -148,10 +140,11 @@ function renderRectangleSvg(
     "g",
     { key: el.id },
     createElement("rect", {
-      x: el.x,
-      y: el.y,
-      width: Math.max(1, el.width),
-      height: Math.max(1, el.height),
+      // A box drawn up or left has a negative size.
+      x: Math.min(el.x, el.x + el.width),
+      y: Math.min(el.y, el.y + el.height),
+      width: Math.max(1, Math.abs(el.width)),
+      height: Math.max(1, Math.abs(el.height)),
       rx: 8,
       fill: isNode ? palette.fill : "none",
       stroke: isNode ? palette.stroke : el.strokeColor,
@@ -174,7 +167,13 @@ function renderRectangleSvg(
             : lines.map((line, i) =>
                 createElement(
                   "tspan",
-                  { key: `${el.id}-l-${i}`, x: cx, y: startY + i * 20 },
+                  {
+                    key: `${el.id}-l-${i}`,
+                    x: cx,
+                    y: startY + i * 20,
+                    // WebKit does not inherit this from the parent <text>.
+                    dominantBaseline: "central",
+                  },
                   line,
                 ),
               ),
@@ -220,144 +219,38 @@ export function renderSvgElement(
   );
 }
 
-// ── 2x HTML Canvas PNG Exporter ──
+// ── PNG export ──
 
-const FONT_STACK = "-apple-system, BlinkMacSystemFont, sans-serif";
+const EXPORT_SCALE = 2;
+const PNG_PREFIX = "data:image/png;base64,";
 
-function drawArrowCanvas(
-  ctx: CanvasRenderingContext2D,
-  el: SceneElement,
-  palette: DiagramPalette,
-): void {
-  const g = computeArrowGeometry(el);
-  ctx.strokeStyle = el.id.startsWith("edge-") ? palette.edge : el.strokeColor;
-  ctx.beginPath();
-  ctx.moveTo(g.x1, g.y1);
-  if (g.ctrl) ctx.quadraticCurveTo(g.ctrl.x, g.ctrl.y, g.x2, g.y2);
-  else ctx.lineTo(g.x2, g.y2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(g.p1x, g.p1y);
-  ctx.lineTo(g.x2, g.y2);
-  ctx.lineTo(g.p2x, g.p2y);
-  ctx.stroke();
-  if (!el.text) return;
-  ctx.font = `500 11.5px ${FONT_STACK}`;
-  const boxW = Math.ceil(ctx.measureText(el.text).width) + 12;
-  ctx.fillStyle = palette.fill;
-  ctx.beginPath();
-  ctx.roundRect(g.labelX - boxW / 2, g.labelY - 10, boxW, 20, 4);
-  ctx.fill();
-  ctx.fillStyle = palette.text;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(el.text, g.labelX, g.labelY);
-}
-
-function drawRectangleCanvas(
-  ctx: CanvasRenderingContext2D,
-  el: SceneElement,
-  palette: DiagramPalette,
-): void {
-  const isNode = el.id.startsWith("node-") || Boolean(el.text);
-  ctx.beginPath();
-  ctx.roundRect(el.x, el.y, el.width, el.height, 8);
-  if (isNode) {
-    ctx.fillStyle = palette.fill;
-    ctx.fill();
-  }
-  ctx.strokeStyle = isNode ? palette.stroke : el.strokeColor;
-  ctx.stroke();
-  if (!el.text) return;
-  ctx.fillStyle = isNode ? palette.text : el.strokeColor;
-  ctx.font = `500 13px ${FONT_STACK}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const lines = el.text.split("\n");
-  const startY = el.y + el.height / 2 - ((lines.length - 1) * 20) / 2;
-  lines.forEach((line, i) =>
-    ctx.fillText(line, el.x + el.width / 2, startY + i * 20),
+function renderElementsMarkup(
+  elements: readonly SceneElement[],
+  theme: PageTheme,
+  size: { readonly width: number; readonly height: number },
+): string {
+  const { width, height } = size;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  flushSync(() =>
+    root.render(
+      createElement(
+        "svg",
+        {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: width * EXPORT_SCALE,
+          height: height * EXPORT_SCALE,
+          viewBox: `0 0 ${width} ${height}`,
+          fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif",
+        },
+        elements.map((el) => renderSvgElement(el, theme)),
+      ),
+    ),
   );
-}
-
-function drawElementOnCanvas(
-  ctx: CanvasRenderingContext2D,
-  el: SceneElement,
-  palette: DiagramPalette,
-): void {
-  ctx.lineWidth = 2.25;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (el.type === "freedraw" && el.points && el.points.length > 0) {
-    ctx.strokeStyle = el.strokeColor;
-    ctx.beginPath();
-    el.points.forEach((pt, i) => {
-      if (i === 0) ctx.moveTo(el.x + pt[0], el.y + pt[1]);
-      else ctx.lineTo(el.x + pt[0], el.y + pt[1]);
-    });
-    ctx.stroke();
-  } else if (el.type === "arrow") {
-    drawArrowCanvas(ctx, el, palette);
-  } else if (el.type === "rectangle") {
-    drawRectangleCanvas(ctx, el, palette);
-  } else if (el.type === "text" && el.text) {
-    ctx.fillStyle = el.strokeColor;
-    ctx.font = `600 14px ${FONT_STACK}`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(el.text, el.x, el.y);
-  }
-}
-
-export function createCanvas2d(opts: {
-  width: number;
-  height: number;
-  scale?: number;
-  bgFill?: string;
-}): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  const scale = opts.scale ?? 1;
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(opts.width * scale));
-  canvas.height = Math.max(1, Math.round(opts.height * scale));
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  if (scale !== 1) ctx.scale(scale, scale);
-  if (opts.bgFill) {
-    ctx.fillStyle = opts.bgFill;
-    ctx.fillRect(0, 0, opts.width, opts.height);
-  }
-  return { canvas, ctx };
-}
-
-async function drawSceneBackground(
-  ctx: CanvasRenderingContext2D,
-  scene: ExcalidrawScene,
-): Promise<void> {
-  if (!scene.backgroundDataUrl || !scene.backgroundRect) return;
-  const img = await loadImageElement(scene.backgroundDataUrl);
-  if (!img) return;
-  try {
-    const bg = scene.backgroundRect;
-    ctx.drawImage(img, bg.x, bg.y, bg.w, bg.h);
-  } catch {
-    // Ignore background draw errors on restricted images
-  }
-}
-
-function renderVectorFallback(opts: {
-  width: number;
-  height: number;
-  scale: number;
-  bgFill: string;
-  elements: readonly SceneElement[];
-  palette: DiagramPalette;
-}): string {
-  const clean = createCanvas2d(opts);
-  if (!clean) return "";
-  for (const el of opts.elements) {
-    drawElementOnCanvas(clean.ctx, el, opts.palette);
-  }
-  return clean.canvas.toDataURL("image/png");
+  const svg = container.firstElementChild;
+  const markup = svg ? new XMLSerializer().serializeToString(svg) : "";
+  root.unmount();
+  return markup;
 }
 
 export async function exportSceneToPngBase64(
@@ -366,40 +259,43 @@ export async function exportSceneToPngBase64(
 ): Promise<{ dataBase64: string; width: number; height: number }> {
   const invalid = validateSceneForExport(scene);
   if (invalid) throw new Error(invalid);
-  const scale = 2;
   const width = Math.round(scene.canvasWidth);
   const height = Math.round(scene.canvasHeight);
   const bgFill =
     scene.backgroundColor ?? (theme === "dark" ? "#1e1e2e" : "#f8f9fb");
-  const surface = createCanvas2d({ width, height, scale, bgFill });
-  if (!surface) throw new Error("Canvas 2D context unavailable");
-
-  await drawSceneBackground(surface.ctx, scene);
-  const palette = getDiagramPalette(theme);
-  for (const el of scene.elements) {
-    drawElementOnCanvas(surface.ctx, el, palette);
-  }
-
-  let dataUrl = "";
-  try {
-    dataUrl = surface.canvas.toDataURL("image/png");
-  } catch {
-    // WebKit may taint canvas when drawing SVG foreignObject fallback; export vectors cleanly
-    dataUrl = renderVectorFallback({
+  const { backgroundDataUrl, backgroundRect: bg } = scene;
+  const [vectors, background] = await Promise.all([
+    loadImageElement(
+      svgToDataUrl(
+        renderElementsMarkup(scene.elements, theme, { width, height }),
+      ),
+    ),
+    backgroundDataUrl && bg ? loadImageElement(backgroundDataUrl) : null,
+  ]);
+  if (!vectors) throw new Error("Could not render drawing image.");
+  const encode = (backdrop: HTMLImageElement | null): string => {
+    const surface = createCanvas2d({
       width,
       height,
-      scale,
+      scale: EXPORT_SCALE,
       bgFill,
-      elements: scene.elements,
-      palette,
     });
+    if (!surface) throw new Error("Canvas 2D context unavailable");
+    const { canvas, ctx } = surface;
+    if (backdrop && bg) ctx.drawImage(backdrop, bg.x, bg.y, bg.w, bg.h);
+    ctx.drawImage(vectors, 0, 0, width, height);
+    return canvas.toDataURL("image/png");
+  };
+  let dataUrl: string;
+  try {
+    dataUrl = encode(background);
+  } catch (error) {
+    // WebKit taints the canvas when a region capture stayed a foreignObject SVG.
+    if (!background) throw error;
+    dataUrl = encode(null);
   }
-  const prefix = "data:image/png;base64,";
-  const dataBase64 = dataUrl.startsWith(prefix)
-    ? dataUrl.slice(prefix.length)
-    : "";
-  if (dataBase64.length === 0) {
+  if (!dataUrl.startsWith(PNG_PREFIX)) {
     throw new Error("Could not render drawing image.");
   }
-  return { dataBase64, width, height };
+  return { dataBase64: dataUrl.slice(PNG_PREFIX.length), width, height };
 }
