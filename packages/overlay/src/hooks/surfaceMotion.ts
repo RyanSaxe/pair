@@ -212,23 +212,6 @@ function nextFoldPhase(
   return prev;
 }
 
-function syncFoldState<T>(
-  state: { phase: FoldPresencePhase; exitValue: T | null },
-  value: T | null,
-): { phase: FoldPresencePhase; exitValue: T | null } {
-  const nextPhase = nextFoldPhase(
-    state.phase,
-    value !== null,
-    prefersReducedMotion(),
-  );
-  let nextExit = state.exitValue;
-  if (value !== null) nextExit = value;
-  else if (nextPhase === "hidden") nextExit = null;
-  return nextPhase !== state.phase || nextExit !== state.exitValue
-    ? { phase: nextPhase, exitValue: nextExit }
-    : state;
-}
-
 export function useFoldPresence<T>(
   value: T | null,
   exitMs = 190,
@@ -236,53 +219,59 @@ export function useFoldPresence<T>(
 ): FoldPresenceResult<T> {
   const animateOnMount = options?.animateOnMount === true;
   const notifyExited = useEffectEvent(() => options?.onExited?.());
+  const lastValueRef = useRef<T | null>(null);
 
-  const [state, setState] = useState<{
-    phase: FoldPresencePhase;
-    exitValue: T | null;
-  }>(() =>
-    value === null
-      ? { phase: "hidden", exitValue: null }
-      : {
-          phase:
-            animateOnMount && !prefersReducedMotion() ? "entering" : "open",
-          exitValue: value,
-        },
+  const [phase, setPhase] = useState<FoldPresencePhase>(() => {
+    if (value === null) return "hidden";
+    return animateOnMount && !prefersReducedMotion() ? "entering" : "open";
+  });
+  const [exitValue, setExitValue] = useState<T | null>(null);
+
+  const currentPhase = nextFoldPhase(
+    phase,
+    value !== null,
+    prefersReducedMotion(),
   );
+  if (currentPhase !== phase) setPhase(currentPhase);
 
-  const current = syncFoldState(state, value);
-  if (current !== state) setState(current);
+  useLayoutEffect(() => {
+    if (value !== null) {
+      lastValueRef.current = value;
+      return;
+    }
+    if (currentPhase === "exiting") {
+      setExitValue(lastValueRef.current);
+      return;
+    }
+    lastValueRef.current = null;
+    setExitValue(null);
+  }, [value, currentPhase]);
 
-  const prevPhaseRef = useRef<FoldPresencePhase>(current.phase);
+  const prevPhaseRef = useRef<FoldPresencePhase>(currentPhase);
   useEffect(() => {
     const prevPhase = prevPhaseRef.current;
-    prevPhaseRef.current = current.phase;
-    if (current.phase === "hidden" && prevPhase !== "hidden") {
+    prevPhaseRef.current = currentPhase;
+    if (currentPhase === "hidden" && prevPhase !== "hidden") {
       notifyExited();
       return undefined;
     }
-    if (current.phase === "entering") {
+    if (currentPhase === "entering") {
       return afterFirstPaint(() => {
-        setState((prev) =>
-          prev.phase === "entering" ? { ...prev, phase: "open" } : prev,
-        );
+        setPhase((prev) => (prev === "entering" ? "open" : prev));
       });
     }
-    if (current.phase === "exiting") {
-      const timer = window.setTimeout(
-        () => setState({ phase: "hidden", exitValue: null }),
-        exitMs,
-      );
+    if (currentPhase === "exiting") {
+      const timer = window.setTimeout(() => setPhase("hidden"), exitMs);
       return (): void => window.clearTimeout(timer);
     }
     return undefined;
-  }, [current.phase, exitMs]);
+  }, [currentPhase, exitMs]);
 
-  const activeValue = value ?? current.exitValue;
-  const mounted = current.phase !== "hidden" && activeValue !== null;
+  const activeValue = value ?? exitValue;
+  const mounted = currentPhase !== "hidden" && activeValue !== null;
   return {
     mounted,
-    open: value !== null && current.phase === "open",
+    open: value !== null && currentPhase === "open",
     value: mounted ? activeValue : null,
   };
 }

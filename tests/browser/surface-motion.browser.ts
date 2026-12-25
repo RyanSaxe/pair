@@ -114,6 +114,9 @@ async function recordMotion(
           capture();
           requestAnimationFrame(sample);
         };
+        // Capture pre-action resting frame synchronously so fast transitions on
+        // loaded CI runners always include their starting coordinate.
+        capture();
         requestAnimationFrame(sample);
         setTimeout(() => {
           done = true;
