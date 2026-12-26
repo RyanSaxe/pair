@@ -46,7 +46,10 @@ import {
   attachRouteToAnchor,
   currentNormalizedRoute,
 } from "./route.ts";
-import { countActionableActivity } from "./state/activity.ts";
+import {
+  countActionableActivity,
+  hasDeliveryFailureActivity,
+} from "./state/activity.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
 import { createOverlayCommands } from "./store/commands.ts";
@@ -191,15 +194,17 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     sendUploads,
     uploadFile,
   });
+  const unifiedThreads = summarizeUnifiedThreads({
+    remoteThreads: notifications.remoteThreads,
+    localThreads: state.feedback.threads,
+    artifactId,
+    unreadThreadIds: state.unreadThreadIds,
+  });
   const bellUnreadCount = countActionableActivity({
-    threads: summarizeUnifiedThreads({
-      remoteThreads: notifications.remoteThreads,
-      localThreads: state.feedback.threads,
-      artifactId,
-      unreadThreadIds: state.unreadThreadIds,
-    }),
+    threads: unifiedThreads,
     notifications: notifications.notifications,
   });
+  const bellHasWarning = hasDeliveryFailureActivity(unifiedThreads);
   const context: OverlayContextValue = {
     config,
     hubBase,
@@ -222,6 +227,7 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     }),
     notifications,
     bellUnreadCount,
+    bellHasWarning,
     sendUploads,
     dockActions,
     dockSlot: useActiveDockSlot(),
@@ -452,7 +458,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onCycleUnread: actions.cycleUnread,
   });
 
-  const { bellUnreadCount } = ctx;
+  const { bellUnreadCount, bellHasWarning } = ctx;
   const dockSelection = visibleSel !== null && isSheetMode;
 
   return (
@@ -524,6 +530,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               ctx.sendUploads.attachments.length,
             )}
             bellUnreadCount={bellUnreadCount}
+            bellHasWarning={bellHasWarning}
             hubsUpdateCount={model.hubsSummary.updateCount}
             pageCommentCount={countCurrentRouteComments({
               ...routeComments,

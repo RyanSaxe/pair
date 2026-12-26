@@ -83,6 +83,7 @@ export interface DockOverflowItem {
   readonly ariaExpanded?: boolean;
   readonly shortcut?: string;
   readonly badge?: string;
+  readonly badgeTone?: "warn";
   readonly icon: ReactElement;
   readonly onClick: () => void;
 }
@@ -90,6 +91,7 @@ export interface DockOverflowItem {
 export interface DockItemsSource {
   readonly dockActions?: readonly DockActionConfig[];
   readonly bellUnreadCount: number;
+  readonly bellHasWarning?: boolean;
   readonly hubsUpdateCount?: number;
   readonly pageCommentCount?: number;
   readonly showOutline?: boolean;
@@ -123,6 +125,7 @@ function makeItem(spec: {
   readonly ariaMode?: "pressed" | "expanded";
   readonly shortcut?: string;
   readonly badge?: string;
+  readonly badgeTone?: "warn";
   readonly icon: ReactElement;
   readonly onClick: () => void;
 }): DockOverflowItem {
@@ -145,6 +148,7 @@ function makeItem(spec: {
     ariaExpanded: spec.ariaMode === "expanded" ? active : undefined,
     shortcut: spec.shortcut,
     badge: spec.badge,
+    badgeTone: spec.badgeTone,
     icon: spec.icon,
     onClick: spec.onClick,
   };
@@ -177,6 +181,15 @@ function buildHostIconItem(
     ),
     onClick: () => onTrigger?.(action),
   });
+}
+
+function formatBellAriaLabel(
+  bellTitle: string,
+  count: number,
+  hasWarning?: boolean,
+): string {
+  if (count <= 0) return bellTitle;
+  return `${bellTitle} (${count}${hasWarning ? ", needs retry" : " unread"})`;
 }
 
 function buildCoreItems(
@@ -269,13 +282,15 @@ function buildCoreItems(
       priority: DOCK_ICON_PRIORITIES.bell,
       neverOverflow: true,
       label: bellTitle,
-      ariaLabel:
-        props.bellUnreadCount > 0
-          ? `${bellTitle} (${props.bellUnreadCount} unread)`
-          : bellTitle,
+      ariaLabel: formatBellAriaLabel(
+        bellTitle,
+        props.bellUnreadCount,
+        props.bellHasWarning,
+      ),
       btnClass: "bell-btn",
       shortcut: "⌘K",
       badge: formatSendBadgeCount(props.bellUnreadCount),
+      badgeTone: props.bellHasWarning ? "warn" : undefined,
       icon: <Bell size={16} />,
       onClick: props.onOpenBell,
     }),
@@ -356,6 +371,7 @@ function DockIconButton(props: {
           <span
             className="bell-cnt"
             data-wide={item.badge.length > 1 ? "true" : undefined}
+            data-tone={item.badgeTone}
           >
             {item.badge}
           </span>

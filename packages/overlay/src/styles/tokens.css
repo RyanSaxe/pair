@@ -19,6 +19,7 @@
   --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
   --warn: #df8e1d;
   --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
+  --on-warn: #1e1b18;
   --ok: #40a02b;
   --red: #d20f39;
   --ink: #fdfdfe;
@@ -59,6 +60,7 @@
   --note-fg: var(--note);
   --warn: #f9e2af;
   --warn-fg: var(--warn);
+  --on-warn: #1e1e2e;
   --ok: #a6e3a1;
   --red: #f38ba8;
   --ink: #2b2c3d;

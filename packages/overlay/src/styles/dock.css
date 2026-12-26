@@ -521,6 +521,10 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+.dock .pill .bell-cnt[data-tone="warn"] {
+  background: var(--warn);
+  color: var(--on-warn);
+}
 .dock [data-act="send"] .send-cnt {
   right: -5px;
   background: var(--fg);

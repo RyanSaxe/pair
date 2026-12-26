@@ -42,7 +42,6 @@ import {
   type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
 import {
-  cleanPagePreviewSnippet,
   formatShortAge,
   type PendingWorkbenchReply,
   type WorkbenchMessage,
@@ -51,7 +50,11 @@ import {
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
-import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
+import {
+  cleanPagePreviewSnippet,
+  UndoToast,
+  WorkbenchPaneHeader,
+} from "./WorkbenchPaneHeader.tsx";
 
 const DELIVERED_WINDOW_MS = 15_000;
 const recentSentReplies = new Map<string, PendingWorkbenchReply>();
@@ -174,13 +177,14 @@ function ThreadFooter(props: {
 }): ReactElement | null {
   const { item, live } = props;
   const { onRetryWake } = useWorkbenchContext().props;
-  const lastAuthor =
-    live.unsent.length > 0 ? "reviewer" : item.messages.at(-1)?.author;
+  const lastMsg = item.messages.at(-1);
+  const lastAuthor = live.unsent.length > 0 ? "reviewer" : lastMsg?.author;
   return (
     <WorkbenchThreadFooter
       threadId={item.threadId}
       targetId={item.targetId}
       lastAuthor={lastAuthor}
+      lastMessageId={lastMsg?.id}
       undelivered={
         live.undelivered?.delivery
           ? { id: live.undelivered.id, delivery: live.undelivered.delivery }

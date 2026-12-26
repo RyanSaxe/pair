@@ -255,6 +255,27 @@
   color: var(--accent);
   flex: none;
 }
+.msg-stage-check {
+  color: var(--accent);
+  flex: none;
+}
+.msg-stage-ping {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font: 600 10.5px/1 var(--sans);
+  color: var(--warn-fg);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent);
+  transition: var(--ov-tint-150);
+}
+.msg-stage-ping:hover {
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
+}
+.msg-stage-ping[disabled] {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .msg-stage-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -369,6 +390,10 @@
   transition:
     height 180ms var(--ease),
     opacity 160ms ease;
+}
+.reply-frame[data-revealed="false"] {
+  opacity: 0;
+  pointer-events: none;
 }
 .reply-frame[data-loading="true"] {
   position: absolute;

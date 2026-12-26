@@ -119,6 +119,19 @@ export function getAncestorPids(
   return ancestors;
 }
 
+export function isExecTimeoutError(err: unknown): boolean {
+  const cause = err instanceof Error ? err.cause : undefined;
+  if (typeof cause === "object" && cause !== null) {
+    const killed = Reflect.get(cause, "killed");
+    const signal = Reflect.get(cause, "signal");
+    const code = Reflect.get(cause, "code");
+    if (killed === true || signal === "SIGTERM" || code === "ETIMEDOUT") {
+      return true;
+    }
+  }
+  return /timed?\s*out/i.test(getErrorMessage(err));
+}
+
 export const defaultRunProcess: ProcessRunner = (
   command: string,
   args: readonly string[],

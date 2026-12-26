@@ -68,7 +68,7 @@ interface DockSummaryChip {
   readonly icon: keyof typeof COUNT_ICONS | { host: DockActionConfig["icon"] };
   readonly badge: string;
   readonly label: string;
-  readonly tone: "accent" | "send" | "muted";
+  readonly tone: "accent" | "warn" | "send" | "muted";
 }
 
 type SummaryCount = Omit<DockSummaryChip, "badge" | "label"> & {
@@ -91,6 +91,7 @@ export function buildDockSummaryChips(opts: {
   readonly dockActions?: readonly DockActionConfig[];
   readonly hubsUpdateCount: number;
   readonly unreadCount: number;
+  readonly bellHasWarning?: boolean;
   readonly reviewCount: number;
   readonly pageCommentCount: number;
 }): readonly DockSummaryChip[] {
@@ -107,7 +108,10 @@ export function buildDockSummaryChips(opts: {
       noun: "hub updates",
       tone: "accent",
     }),
-    countChip("bell", opts.unreadCount, { noun: "unread", tone: "accent" }),
+    countChip("bell", opts.unreadCount, {
+      noun: opts.bellHasWarning ? "needs retry" : "unread",
+      tone: opts.bellHasWarning ? "warn" : "accent",
+    }),
     countChip("send", opts.reviewCount, { noun: "to send", tone: "send" }),
     countChip("comments", opts.pageCommentCount, {
       noun: "comments",

@@ -176,23 +176,71 @@ export function usePopupMenu() {
   };
 }
 
+const MIRROR_STYLE_PROPS = [
+  "boxSizing",
+  "fontFamily",
+  "fontSize",
+  "fontStyle",
+  "fontWeight",
+  "letterSpacing",
+  "lineHeight",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "wordBreak",
+  "overflowWrap",
+  "whiteSpace",
+  "tabSize",
+] as const;
+
+let sharedMirror: HTMLTextAreaElement | null = null;
+
+function getTextareaMirror(): HTMLTextAreaElement | null {
+  if (typeof document === "undefined" || !document.body) return null;
+  if (sharedMirror?.isConnected) return sharedMirror;
+  const mirror = document.createElement("textarea");
+  mirror.setAttribute("aria-hidden", "true");
+  mirror.tabIndex = -1;
+  mirror.readOnly = true;
+  Object.assign(mirror.style, {
+    position: "fixed",
+    top: "-9999px",
+    left: "-9999px",
+    visibility: "hidden",
+    pointerEvents: "none",
+    overflow: "hidden",
+    resize: "none",
+    contain: "strict",
+  });
+  document.body.appendChild(mirror);
+  sharedMirror = mirror;
+  return mirror;
+}
+
+/** Measures wrapped height offscreen so the focused textarea never collapses. */
 function measureShrinkingTextarea(
   el: HTMLTextAreaElement,
-  minForLines: number,
-  cap: number,
+  cs: CSSStyleDeclaration,
+  opts: { readonly minForLines: number; readonly cap: number },
 ): number {
-  const savedScroll = el.scrollTop;
-  const parent = el.parentElement;
-  const savedParent = parent ? parent.scrollTop : 0;
-  // Probe at the line-count floor instead of "auto" to prevent WebKit collapse jitter on backspace.
-  el.style.height = `${Math.min(cap, minForLines)}px`;
-  const next = Math.min(cap, Math.max(minForLines, el.scrollHeight));
-  el.style.height = `${next}px`;
-  if (el.scrollTop !== savedScroll) el.scrollTop = savedScroll;
-  if (parent && parent.scrollTop !== savedParent) {
-    parent.scrollTop = savedParent;
+  const { minForLines, cap } = opts;
+  const mirror = getTextareaMirror();
+  const width = el.getBoundingClientRect().width;
+  if (!mirror || width <= 0) {
+    return Math.min(cap, Math.max(minForLines, el.scrollHeight));
   }
-  return next;
+  for (const prop of MIRROR_STYLE_PROPS) {
+    mirror.style[prop] = cs[prop];
+  }
+  mirror.style.width = `${width}px`;
+  mirror.style.height = `${Math.min(cap, minForLines)}px`;
+  mirror.value = el.value;
+  return Math.min(cap, Math.max(minForLines, mirror.scrollHeight));
 }
 
 function resolveTextareaCap(
@@ -206,25 +254,36 @@ function resolveTextareaCap(
     : limit;
 }
 
+function readTextareaMetrics(
+  cs: CSSStyleDeclaration,
+  maxHeight: number | undefined,
+) {
+  const lineH = Number.parseFloat(cs.lineHeight) || 20;
+  const padY =
+    (Number.parseFloat(cs.paddingTop) || 0) +
+    (Number.parseFloat(cs.paddingBottom) || 0);
+  const baseMin = maxHeight ? Math.ceil(lineH + padY) : 56;
+  const cap = resolveTextareaCap(cs, maxHeight);
+  return { lineH, padY, baseMin, cap };
+}
+
 function measureTextareaHeight(
   el: HTMLTextAreaElement,
   value: string,
   opts: { maxHeight?: number; shrinkCheck: boolean },
 ): number {
   const cs = window.getComputedStyle(el);
-  const lineH = Number.parseFloat(cs.lineHeight) || 20;
-  const padY =
-    (Number.parseFloat(cs.paddingTop) || 0) +
-    (Number.parseFloat(cs.paddingBottom) || 0);
-  const baseMin = opts.maxHeight ? Math.ceil(lineH + padY) : 56;
+  const { lineH, padY, baseMin, cap } = readTextareaMetrics(cs, opts.maxHeight);
+  if (value.length === 0) return Math.min(cap, baseMin);
   const minForLines = Math.max(
     baseMin,
     Math.ceil(value.split("\n").length * lineH + padY),
   );
-  const cap = resolveTextareaCap(cs, opts.maxHeight);
   const prevH = Number.parseFloat(el.style.height) || 0;
-  if (!opts.shrinkCheck && prevH >= cap) return cap;
-  if (opts.shrinkCheck) return measureShrinkingTextarea(el, minForLines, cap);
+  if (prevH >= cap && (!opts.shrinkCheck || el.scrollHeight > cap)) return cap;
+  if (opts.shrinkCheck) {
+    return measureShrinkingTextarea(el, cs, { minForLines, cap });
+  }
   if (prevH === 0) el.style.height = `${Math.min(cap, minForLines)}px`;
   return Math.min(cap, Math.max(prevH, minForLines, el.scrollHeight));
 }
@@ -268,20 +327,21 @@ export function useTextareaAutosize(
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return undefined;
+    if (!el) return;
     const prev = prevMeasureRef.current;
     const newlines = countNewlines(value);
     prevMeasureRef.current = { len: value.length, newlines };
-    const apply = (shrinkCheck: boolean): void => {
-      const next = fill
-        ? "auto"
-        : `${measureTextareaHeight(el, value, { maxHeight, shrinkCheck })}px`;
-      if (el.style.height !== next) el.style.height = next;
-    };
-    apply(
-      value.length < prev.len || newlines < prev.newlines || value.length === 0,
-    );
-    if (typeof ResizeObserver === "undefined") return undefined;
+    const shrinkCheck =
+      value.length < prev.len || newlines < prev.newlines || value.length === 0;
+    const next = fill
+      ? "auto"
+      : `${measureTextareaHeight(el, value, { maxHeight, shrinkCheck })}px`;
+    if (el.style.height !== next) el.style.height = next;
+  }, [ref, value, fill, maxHeight]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || fill || typeof ResizeObserver === "undefined") return undefined;
     let lastW = el.clientWidth;
     let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
@@ -290,7 +350,8 @@ export function useTextareaAutosize(
         rafId = null;
         if (el.clientWidth === lastW) return;
         lastW = el.clientWidth;
-        apply(true);
+        const next = `${measureTextareaHeight(el, el.value, { maxHeight, shrinkCheck: true })}px`;
+        if (el.style.height !== next) el.style.height = next;
       });
     });
     ro.observe(el);
@@ -298,7 +359,7 @@ export function useTextareaAutosize(
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [ref, value, fill, maxHeight]);
+  }, [ref, fill, maxHeight]);
 }
 
 type ScrollTimelineCtor = new (opts: {

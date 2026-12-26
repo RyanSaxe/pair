@@ -8,6 +8,7 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { UnifiedInboxThreadInput } from "../state/notifications.ts";
+import { isWakeDeliveryFailed } from "../store/optimisticFeedback.ts";
 
 export {
   formatFullTimestamp,
@@ -502,6 +503,7 @@ export type WorkbenchItem =
 
 export interface WorkbenchListSection {
   readonly title: string | null;
+  readonly tone?: "warn";
   readonly items: readonly WorkbenchItem[];
 }
 
@@ -571,10 +573,17 @@ export function isWaitingOnYouItem(item: WorkbenchItem): boolean {
   return last?.author === "agent" && !last.ack && !last.reactions?.length;
 }
 
+/** An unresolved thread whose latest reviewer message failed agent wake delivery. */
+export function isDeliveryFailedItem(item: WorkbenchItem): boolean {
+  if (item.kind !== "thread" || item.resolved) return false;
+  return isWakeDeliveryFailed(item.messages.at(-1));
+}
+
 export const isWaitingOnAgentItem = (item: WorkbenchItem): boolean =>
   item.kind === "thread" &&
   !item.resolved &&
-  item.messages.at(-1)?.author === "reviewer";
+  item.messages.at(-1)?.author === "reviewer" &&
+  !isWakeDeliveryFailed(item.messages.at(-1));
 
 /** An unanswered question stays pinned until the reviewer replies at least once. */
 export const isNeedsAnswerItem = (item: WorkbenchItem): boolean =>
@@ -592,10 +601,19 @@ export type JoinedThread = UnifiedInboxThreadInput &
     | { readonly remote?: undefined; readonly local: Thread }
   );
 
-/**
- * Lists every thread once. This page's own feedback is newer than the polled
- * hub copy, so it decides the resolved and unread state.
- */
+function deriveThreadFlags(
+  resolved: boolean,
+  unread: boolean,
+  last: ThreadMessage | WorkbenchMessage | undefined,
+) {
+  return {
+    resolved,
+    unread: !resolved && unread,
+    hasDeliveryFailure: !resolved && isWakeDeliveryFailed(last),
+  };
+}
+
+/** Lists every thread once; local feedback overrides polled hub state. */
 export function summarizeUnifiedThreads(options: {
   readonly remoteThreads: readonly RemoteEnrichedThread[];
   readonly localThreads: readonly Thread[];
@@ -604,28 +622,28 @@ export function summarizeUnifiedThreads(options: {
 }): JoinedThread[] {
   const { artifactId, unreadThreadIds } = options;
   const localOnly = new Map(options.localThreads.map((t) => [t.id, t]));
-  const localState = ({ id, resolved }: Thread) => ({
-    resolved,
-    unread: !resolved && unreadThreadIds.has(id),
-  });
   const joined = options.remoteThreads.map((remote): JoinedThread => {
     const { id, targetId, state } = remote;
     const local = targetId === artifactId ? localOnly.get(id) : undefined;
     if (local) localOnly.delete(id);
-    const { resolved, unread } = local
-      ? localState(local)
-      : { resolved: state === "resolved", unread: state === "unread" };
-    return { id, targetId, resolved, unread, remote, local };
+    const resolved = local ? local.resolved : state === "resolved";
+    const unread = local ? unreadThreadIds.has(id) : state === "unread";
+    const last = (local ?? remote).messages.at(-1);
+    return {
+      id,
+      targetId,
+      ...deriveThreadFlags(resolved, unread, last),
+      remote,
+      local,
+    };
   });
   for (const local of localOnly.values()) {
-    const { resolved, unread } = localState(local);
-    joined.push({
-      id: local.id,
-      targetId: artifactId,
-      resolved,
-      unread,
-      local,
-    });
+    const flags = deriveThreadFlags(
+      local.resolved,
+      unreadThreadIds.has(local.id),
+      local.messages.at(-1),
+    );
+    joined.push({ id: local.id, targetId: artifactId, ...flags, local });
   }
   return joined;
 }
@@ -674,14 +692,4 @@ export function stripLeadingTitle(candidate: string, title: string): string {
     .slice(prefix.length)
     .replace(/^[\s:·—–-]+/, "")
     .trim();
-}
-
-export function cleanPagePreviewSnippet(
-  snippet: string,
-  title: string,
-): string {
-  const cleaned = stripLeadingTitle(snippet, title)
-    .replace(/\s+\.{3}$/, "…")
-    .trim();
-  return isDuplicateText(cleaned, title) ? "" : cleaned;
 }

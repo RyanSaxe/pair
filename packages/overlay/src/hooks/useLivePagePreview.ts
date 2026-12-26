@@ -468,6 +468,7 @@ interface ReplyFrameState {
   readonly frameId: string;
   readonly phase: ReplyFramePhase;
   readonly height: number;
+  readonly painted: boolean;
   readonly animateHeight: boolean;
 }
 
@@ -478,13 +479,26 @@ function initialFrameState(frameId: string): ReplyFrameState {
       frameId,
       phase: "ready",
       height: cached.height,
-      animateHeight: true,
+      painted: false,
+      animateHeight: false,
     };
   }
   if (cached?.status === "fallback") {
-    return { frameId, phase: "fallback", height: 0, animateHeight: false };
+    return {
+      frameId,
+      phase: "fallback",
+      height: 0,
+      painted: false,
+      animateHeight: false,
+    };
   }
-  return { frameId, phase: "loading", height: 0, animateHeight: false };
+  return {
+    frameId,
+    phase: "loading",
+    height: 0,
+    painted: false,
+    animateHeight: false,
+  };
 }
 
 function nextReadyFrameState(
@@ -492,9 +506,16 @@ function nextReadyFrameState(
   frameId: string,
   height: number,
 ): ReplyFrameState {
-  const wasReady = prev.frameId === frameId && prev.phase === "ready";
-  if (wasReady && prev.height === height && prev.animateHeight) return prev;
-  return { frameId, phase: "ready", height, animateHeight: wasReady };
+  const wasPainted =
+    prev.frameId === frameId && prev.phase === "ready" && prev.painted;
+  if (wasPainted && prev.height === height && prev.animateHeight) return prev;
+  return {
+    frameId,
+    phase: "ready",
+    height,
+    painted: true,
+    animateHeight: wasPainted,
+  };
 }
 
 export function useReplyFrame(
@@ -539,7 +560,13 @@ export function useReplyFrame(
       if (frameHeightCache.get(frameId)?.status === "ready") return;
       setState((prev) =>
         prev.frameId === frameId && prev.phase === "loading"
-          ? { frameId, phase: "fallback", height: 0, animateHeight: false }
+          ? {
+              frameId,
+              phase: "fallback",
+              height: 0,
+              painted: false,
+              animateHeight: false,
+            }
           : prev,
       );
     }, REPLY_FALLBACK_TIMEOUT_MS);
@@ -568,7 +595,7 @@ export function useReplyFrame(
   return {
     height: effective.height,
     measured: effective.phase === "ready",
-    revealed: effective.phase === "ready",
+    revealed: effective.phase === "ready" && effective.painted,
     failed: effective.phase === "fallback",
     animateHeight: effective.animateHeight,
   };

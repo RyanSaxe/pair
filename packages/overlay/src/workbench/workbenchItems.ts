@@ -29,6 +29,7 @@ import {
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
   collectNamespaces,
+  isDeliveryFailedItem,
   isNeedsAnswerItem,
   isReviewAttentionItem,
   isWaitingOnAgentItem,
@@ -373,7 +374,12 @@ function belongsInView(
   if (view === "waiting") return isWaitingOnAgentItem(item);
   if (view !== "inbox") return true;
   if (item.kind === "thread" && item.resolved) return false;
-  return item.unread || stickyKeys.has(item.key) || isWaitingOnYouItem(item);
+  return (
+    isDeliveryFailedItem(item) ||
+    item.unread ||
+    stickyKeys.has(item.key) ||
+    isWaitingOnYouItem(item)
+  );
 }
 
 // ── Sort ──
@@ -381,11 +387,12 @@ function belongsInView(
 type SortMode = "default" | "inbox" | "search";
 
 function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
-  if (isNeedsAnswerItem(item)) return 0;
-  if (isReviewAttentionItem(item)) return 2;
-  if (item.unread || isSticky) return 1;
-  if (isWaitingOnYouItem(item)) return 3;
-  return 4;
+  if (isDeliveryFailedItem(item)) return 0;
+  if (isNeedsAnswerItem(item)) return 1;
+  if (isReviewAttentionItem(item)) return 3;
+  if (item.unread || isSticky) return 2;
+  if (isWaitingOnYouItem(item)) return 4;
+  return 5;
 }
 
 function rankItem(
@@ -419,6 +426,7 @@ function sortItems(
 // ── Group ──
 
 type SectionKey =
+  | "failed"
   | "unread"
   | "waiting"
   | "pinned"
@@ -441,17 +449,23 @@ function isOnCurrentPage(
   );
 }
 
+function resolveInboxSectionKey(
+  item: WorkbenchItem,
+  stickyKeys: ReadonlySet<string>,
+): SectionKey {
+  if (isDeliveryFailedItem(item)) return "failed";
+  if (isReviewAttentionItem(item)) return "waiting";
+  const keepInUnread =
+    item.unread || stickyKeys.has(item.key) || !isWaitingOnYouItem(item);
+  return keepInUnread ? "unread" : "waiting";
+}
+
 function resolveSectionKey(
   item: WorkbenchItem,
   input: DeriveWorkbenchInput,
 ): SectionKey {
   if (input.view === "inbox") {
-    if (isReviewAttentionItem(item)) return "waiting";
-    const keepInUnread =
-      item.unread ||
-      input.stickyKeys.has(item.key) ||
-      !isWaitingOnYouItem(item);
-    return keepInUnread ? "unread" : "waiting";
+    return resolveInboxSectionKey(item, input.stickyKeys);
   }
   if (input.view === "search" && item.isPinned) return "pinned";
   if (item.targetId !== input.artifactId) return "elsewhere";
@@ -463,7 +477,8 @@ function groupSections(
   input: DeriveWorkbenchInput,
 ): WorkbenchListSection[] {
   const scope = input.scopeLabel?.trim() || "page";
-  const titles: ReadonlyArray<readonly [SectionKey, string]> = [
+  const titles: ReadonlyArray<readonly [SectionKey, string, "warn"?]> = [
+    ["failed", "Needs retry", "warn"],
     ["unread", "Unread"],
     ["waiting", "Waiting on you"],
     ["pinned", "Pinned"],
@@ -476,8 +491,9 @@ function groupSections(
     key: resolveSectionKey(item, input),
   }));
   return titles
-    .map(([key, title]) => ({
+    .map(([key, title, tone]) => ({
       title,
+      tone,
       items: keyed.filter((e) => e.key === key).map((e) => e.item),
     }))
     .filter((section) => section.items.length > 0);

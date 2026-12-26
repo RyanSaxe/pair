@@ -299,7 +299,8 @@ function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
 
 function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
-  const { actions, bellUnreadCount, notifications } = useOverlayContext();
+  const { actions, bellUnreadCount, bellHasWarning, notifications } =
+    useOverlayContext();
   const isSheet = useSurfaceMode() === "sheet";
   const titleLabel =
     p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true);
@@ -333,7 +334,10 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
             <ChevronLeft size={16} aria-hidden="true" />
             <span>Inbox</span>
             {bellUnreadCount > 0 && (
-              <span className="pop-inbox-badge ov-num">
+              <span
+                className="pop-inbox-badge ov-num"
+                data-tone={bellHasWarning ? "warn" : undefined}
+              >
                 {bellUnreadCount > 99 ? "99+" : bellUnreadCount}
               </span>
             )}

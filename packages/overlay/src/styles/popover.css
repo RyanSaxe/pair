@@ -151,6 +151,9 @@
   color: var(--accent);
   margin-left: 2px;
 }
+.pop-inbox-badge[data-tone="warn"] {
+  color: var(--warn-fg);
+}
 .pop-inbox-sep {
   width: 1px;
   height: 15px;

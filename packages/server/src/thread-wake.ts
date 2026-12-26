@@ -95,7 +95,7 @@ export function resolveReplyText(options: {
   return matched?.label ?? selectedOptionId;
 }
 
-function formatThreadReplyWakeMessage(options: {
+export function formatThreadReplyWakeMessage(options: {
   readonly targetId: string;
   readonly thread: Thread;
   readonly text: string;
@@ -376,6 +376,111 @@ export function persistSubmissionDelivery(
   });
 }
 
+const FAST_WAKE_WAIT_MS = 500;
+const FAST_WAKE_PENDING = Symbol("fast-wake-pending");
+
+function wasWakeResultDelivered(result: WakeResult | null): boolean {
+  return result?.ok === true && result.mode === "delivered";
+}
+
+export interface FastWakeDispatchResult {
+  readonly immediateReceipt: DeliveryReceipt;
+  readonly woke: boolean;
+}
+
+/**
+ * Waits up to 500ms for fast transports (such as local sockets) so responses
+ * carry the final receipt immediately. Slower wakes (such as CLI subprocesses
+ * under CPU load) return `waking` promptly and settle via SSE in the background.
+ */
+export async function dispatchThreadWakeWithFastWait(
+  ctx: ThreadWakeContext,
+  options: {
+    readonly targetId: string;
+    readonly thread: Thread;
+    readonly message: string;
+    readonly messageId?: string;
+    readonly onBackgroundSettled?: (settled: {
+      readonly woke: boolean;
+      readonly receipt: DeliveryReceipt;
+    }) => void;
+  },
+): Promise<FastWakeDispatchResult> {
+  const lease = resolveTargetWakeLease(
+    ctx.store,
+    options.targetId,
+    options.thread,
+  );
+  if (!lease) {
+    return {
+      immediateReceipt: wakeResultToDeliveryReceipt(null, false),
+      woke: false,
+    };
+  }
+  const wakePromise = wakeTargetWithMessage(ctx, {
+    targetId: options.targetId,
+    thread: options.thread,
+    message: options.message,
+    lease,
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const raced = await Promise.race([
+    wakePromise,
+    new Promise<typeof FAST_WAKE_PENDING>((resolve) => {
+      timer = setTimeout(() => resolve(FAST_WAKE_PENDING), FAST_WAKE_WAIT_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (raced !== FAST_WAKE_PENDING) {
+    return {
+      immediateReceipt: wakeResultToDeliveryReceipt(
+        raced.result,
+        raced.hasLease,
+      ),
+      woke: wasWakeResultDelivered(raced.result),
+    };
+  }
+  void wakePromise.then(({ result, hasLease }) => {
+    const receipt = wakeResultToDeliveryReceipt(result, hasLease);
+    persistThreadMessageDelivery(ctx.store, options.targetId, {
+      threadId: options.thread.id,
+      thread: options.thread,
+      messageId: options.messageId,
+      receipt,
+    });
+    const latest = ctx.store.getThread(options.targetId, options.thread.id);
+    options.onBackgroundSettled?.({
+      woke: wasWakeResultDelivered(result),
+      receipt,
+    });
+    if (latest) {
+      ctx.sse?.broadcast("thread:updated", {
+        targetId: options.targetId,
+        thread: latest,
+      });
+    }
+  });
+  return {
+    immediateReceipt: {
+      state: "waking",
+      updatedAt: new Date().toISOString(),
+    },
+    woke: false,
+  };
+}
+
+export function indexAndMarkReplyRead(
+  ctx: ThreadWakeContext,
+  options: { readonly targetId: string; readonly thread: Thread },
+): void {
+  if (shouldIndexThread(options.thread)) {
+    ctx.indexDb.upsertDocument(
+      buildThreadSearchDocument(ctx.store, options.thread),
+    );
+  }
+  markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
+}
+
 export async function handleReviewerThreadReplyEffects(
   ctx: ThreadWakeContext,
   options: {
@@ -385,12 +490,7 @@ export async function handleReviewerThreadReplyEffects(
     readonly selectedOptionId?: string;
   },
 ): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
-  if (shouldIndexThread(options.thread)) {
-    ctx.indexDb.upsertDocument(
-      buildThreadSearchDocument(ctx.store, options.thread),
-    );
-  }
-  markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
+  indexAndMarkReplyRead(ctx, options);
   return wakeTargetWithMessage(ctx, {
     targetId: options.targetId,
     thread: options.thread,
@@ -408,6 +508,14 @@ export function lookupClientRequest(
   key: string | null,
 ): { readonly threadId: string; readonly messageId?: string } | undefined {
   return key ? clientRequestIds.get(key) : undefined;
+}
+
+export function findCachedThreadMessage(
+  thread: Thread,
+  reqKey: string | null,
+): Thread["messages"][number] | undefined {
+  const cachedId = lookupClientRequest(reqKey)?.messageId;
+  return cachedId ? thread.messages.find((m) => m.id === cachedId) : undefined;
 }
 
 export function rememberClientRequest(

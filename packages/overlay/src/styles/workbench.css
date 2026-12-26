@@ -270,6 +270,15 @@
 .cw-sec:first-child {
   padding-top: 8px;
 }
+.cw-sec[data-tone="warn"] {
+  color: var(--warn-fg);
+  background: color-mix(
+    in srgb,
+    var(--warn) 10%,
+    var(--cw-list-bg, var(--card))
+  );
+  border-bottom-color: color-mix(in srgb, var(--warn) 24%, transparent);
+}
 .cw-row {
   position: relative;
   z-index: 1;
@@ -324,6 +333,11 @@
   opacity: 1;
   transform: scale(1);
 }
+.cw-row-dot[data-tone="warn"] {
+  opacity: 1;
+  transform: scale(1);
+  background: var(--warn);
+}
 .cw-row-bottom {
   gap: 10px;
   padding-left: 34px;
@@ -334,6 +348,13 @@
 .cw-row-origin {
   color: var(--fg-2);
   font-weight: 500;
+}
+.cw-row-warn {
+  color: var(--warn-fg);
+  font-weight: 500;
+}
+.cw-row-retry-btn {
+  margin-right: 12px;
 }
 .cw-row[aria-selected="true"] {
   background: var(--cw-sel);

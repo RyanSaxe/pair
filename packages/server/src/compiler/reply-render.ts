@@ -373,8 +373,39 @@ function buildResizeAndThemeScript(
       }
     }
 
+    let initialReported = false;
     function measureChange() {
+      if (!initialReported) return;
       reportHeight(false);
+    }
+    function waitForImages(capMs) {
+      if (!root) return Promise.resolve();
+      const pending = [];
+      for (const img of root.querySelectorAll("img")) {
+        if (img.complete && img.naturalWidth > 0) continue;
+        if (typeof img.decode === "function") {
+          pending.push(img.decode().catch(function () {}));
+        } else {
+          pending.push(
+            new Promise(function (resolve) {
+              img.addEventListener("load", resolve, { once: true });
+              img.addEventListener("error", resolve, { once: true });
+            }),
+          );
+        }
+      }
+      if (pending.length === 0) return Promise.resolve();
+      return Promise.race([
+        Promise.all(pending),
+        new Promise(function (resolve) {
+          setTimeout(resolve, capMs);
+        }),
+      ]);
+    }
+    function revealInitial() {
+      if (initialReported) return;
+      initialReported = true;
+      reportHeight(true);
     }
 
     function applyTheme(theme, themeCss) {
@@ -484,10 +515,15 @@ function buildResizeAndThemeScript(
       const caption = (capEl && capEl.textContent ? capEl.textContent.trim() : "") || (img.getAttribute("title") || "").trim() || undefined;
       window.parent.postMessage({ type: "pair-reply-zoom", frameId, src, alt: (img.alt || "").trim() || undefined, caption }, "*");
     });
-    window.addEventListener("load", measureChange);
-    requestAnimationFrame(measureChange);
-    setTimeout(measureChange, 60);
-    setTimeout(measureChange, 250);
+    window.addEventListener("load", function () {
+      revealInitial();
+      measureChange();
+    });
+    waitForImages(220).then(function () {
+      requestAnimationFrame(revealInitial);
+    });
+    setTimeout(revealInitial, 240);
+    setTimeout(measureChange, 360);
   })();
   </script>`;
 }

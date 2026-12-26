@@ -41,6 +41,7 @@ export interface OverlayContextValue {
   };
   readonly notifications: NotificationsController;
   readonly bellUnreadCount: number;
+  readonly bellHasWarning: boolean;
   readonly sendUploads: SendUploads;
   readonly dockActions: DockActionsController;
   readonly dockSlot: DockSlot;

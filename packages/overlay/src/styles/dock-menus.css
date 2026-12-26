@@ -75,6 +75,9 @@
 :is(.dock-v-chip, .dock-sum-chip)[data-tone="accent"] {
   color: var(--accent);
 }
+:is(.dock-v-chip, .dock-sum-chip)[data-tone="warn"] {
+  color: var(--warn-fg);
+}
 :is(.dock-v-chip, .dock-sum-chip)[data-tone="send"] {
   color: var(--fg);
 }

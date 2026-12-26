@@ -10,7 +10,6 @@ import {
   FileText,
   MailOpen,
   MessageSquare,
-  Pin,
   StickyNote,
 } from "lucide-react";
 import {
@@ -43,7 +42,14 @@ import {
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
-import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
+import {
+  isAnswerOnlyItem,
+  ListRow,
+  resolveDeliveryWarning,
+  RowList,
+  RowRetryButton,
+  WorkbenchRowMarks,
+} from "./WorkbenchPaneHeader.tsx";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
 
 function FilterMenu(
@@ -486,22 +492,29 @@ function renderWorkbenchHoverActions(
   );
 }
 
+function renderSublineLead(
+  warning?: string,
+  activeStatus?: string,
+): ReactElement | null {
+  if (warning) return <span className="cw-row-warn">{warning}</span>;
+  if (activeStatus) return <span className="working">{activeStatus}</span>;
+  return null;
+}
+
 function WorkbenchRowSubline(props: {
+  readonly warning?: string;
   readonly activeStatus?: string;
   readonly origin: string;
   readonly preview: string;
   readonly searchText: string;
 }): ReactElement {
-  const { activeStatus, origin, preview, searchText } = props;
+  const { warning, activeStatus, origin, preview, searchText } = props;
   const hasDetail = origin.length > 0 || preview.length > 0;
+  const lead = renderSublineLead(warning, activeStatus);
   return (
     <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
-      {activeStatus && (
-        <>
-          <span className="working">{activeStatus}</span>
-          {hasDetail && " · "}
-        </>
-      )}
+      {lead}
+      {lead && hasDetail && " · "}
       {origin && (
         <span className="cw-row-origin">
           <HighlightedText text={origin} query={searchText} />
@@ -513,6 +526,25 @@ function WorkbenchRowSubline(props: {
   );
 }
 
+function buildRowMeta(
+  item: WorkbenchItem,
+  incoming: boolean,
+  hasWarning: boolean,
+) {
+  const isResolved = item.kind === "thread" && item.resolved;
+  return {
+    isResolved,
+    tone:
+      item.typeLabel === "Ask" && !isResolved ? ("ask" as const) : undefined,
+    dataAttrs: {
+      "data-incoming": incoming ? "true" : undefined,
+      "data-pinned": item.isPinned ? "" : undefined,
+      "data-resolved": isResolved ? "" : undefined,
+      "data-failed": hasWarning ? "true" : undefined,
+    },
+  };
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -520,44 +552,44 @@ function WorkbenchRow(props: {
 }): ReactElement {
   const { item, incoming } = props;
   const { props: sheet, model, handlers } = useWorkbenchContext();
-  const { searchText } = model.data.parsedQuery;
-  const isResolved = item.kind === "thread" && item.resolved;
-  const activeStatus = resolveRowActiveStatus(item, sheet.feedback);
+  const warning = resolveDeliveryWarning(item);
+  const meta = buildRowMeta(item, incoming, warning !== null);
   const sub = buildSubline(item, sheet.artifactId);
+  const onRetryWake = sheet.onRetryWake;
+  const retryButton =
+    warning && onRetryWake ? (
+      <RowRetryButton
+        onRetry={() => Promise.resolve(onRetryWake(warning.retryTarget))}
+      />
+    ) : undefined;
   return (
     <ListRow
       rowKey={item.key}
       title={item.title}
       selected={props.selected}
       unread={item.unread}
+      dotTone={warning ? "warn" : undefined}
       updatedAt={item.updatedAt}
       icon={ROW_ICONS[item.typeLabel]}
-      tone={item.typeLabel === "Ask" && !isResolved ? "ask" : undefined}
+      tone={meta.tone}
       marks={
-        <>
-          {isResolved && (
-            <Check size={11} className="cw-resolved-ic" aria-label="Resolved" />
-          )}
-          {item.isPinned && (
-            <Pin size={11} className="cw-pin-ic" aria-label="Pinned" />
-          )}
-        </>
+        <WorkbenchRowMarks resolved={meta.isResolved} pinned={item.isPinned} />
       }
       swipeActions={buildWorkbenchSwipeActions(item, handlers)}
       hoverActions={renderWorkbenchHoverActions(item, handlers)}
-      dataAttrs={{
-        "data-incoming": incoming ? "true" : undefined,
-        "data-pinned": item.isPinned ? "" : undefined,
-        "data-resolved": isResolved ? "" : undefined,
-      }}
+      trailingAction={retryButton}
+      dataAttrs={meta.dataAttrs}
       onSelect={() => handlers.selectRow(item)}
       onOpen={() => handlers.activateItem(item)}
     >
       <WorkbenchRowSubline
-        activeStatus={activeStatus}
+        warning={warning?.label}
+        activeStatus={
+          warning ? undefined : resolveRowActiveStatus(item, sheet.feedback)
+        }
         origin={sub.origin}
         preview={sub.preview}
-        searchText={searchText}
+        searchText={model.data.parsedQuery.searchText}
       />
       <RowStatus item={item} />
     </ListRow>
@@ -631,6 +663,7 @@ export function WorkbenchListContent(props: {
             {section.title && (
               <div
                 className="cw-sec ov-fg-3"
+                data-tone={section.tone}
                 data-flip-key={`sec:${section.title}`}
               >
                 {section.title}

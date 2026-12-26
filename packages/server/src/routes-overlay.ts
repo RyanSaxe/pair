@@ -57,16 +57,17 @@ import {
   writeOverlaySidecar,
 } from "./target-state.ts";
 import {
+  dispatchThreadWakeWithFastWait,
+  findCachedThreadMessage,
   formatNewThreadWakeMessage,
-  handleReviewerThreadReplyEffects,
+  formatThreadReplyWakeMessage,
+  indexAndMarkReplyRead,
   lookupClientRequest,
   markThreadNotificationsRead,
   persistCreatedThreadExtra,
   persistThreadMessageDelivery,
   rememberClientRequest,
   resolveReplyText,
-  wakeResultToDeliveryReceipt,
-  wakeTargetWithMessage,
 } from "./thread-wake.ts";
 
 const CreateOverlayThreadBodySchema = z.object({
@@ -99,12 +100,6 @@ const UpdateOverlayThreadBodySchema = z.object({
 
 type UpdateOverlayThreadInput = z.output<typeof UpdateOverlayThreadBodySchema>;
 
-function wasWakeDelivered(
-  result: { readonly ok: boolean; readonly mode: string } | null,
-): boolean {
-  return result?.ok === true && result.mode === "delivered";
-}
-
 async function handleCreateOverlayThread(
   ctx: ServerRouteContext,
   targetId: string,
@@ -135,21 +130,28 @@ async function handleCreateOverlayThread(
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
   });
-  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+  const firstMsgId = thread.messages.at(-1)?.id;
+  const { immediateReceipt, woke } = await dispatchThreadWakeWithFastWait(ctx, {
     targetId,
     thread,
     message: formatNewThreadWakeMessage({ targetId, thread, text }),
+    messageId: firstMsgId,
+    onBackgroundSettled: (settled) =>
+      recordWakeMilestoneIfLive(ctx, targetId, {
+        woke: settled.woke,
+        threadId: thread.id,
+      }),
   });
   persistCreatedThreadExtra(ctx.store, {
     targetId,
     threadId: thread.id,
     includeInReview: input.includeInReview,
     anchor: normalizedAnchor,
-    firstMsgId: thread.messages.at(-1)?.id,
-    delivery: wakeResultToDeliveryReceipt(wakeResult, hasLease),
+    firstMsgId,
+    delivery: immediateReceipt,
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
-    woke: wasWakeDelivered(wakeResult),
+    woke,
     threadId: thread.id,
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
@@ -191,12 +193,55 @@ function sendReplyResponse(
   });
 }
 
-function findCachedThreadMessage(
-  thread: Thread,
-  reqKey: string | null,
-): Thread["messages"][number] | undefined {
-  const cachedId = lookupClientRequest(reqKey)?.messageId;
-  return cachedId ? thread.messages.find((m) => m.id === cachedId) : undefined;
+async function finalizeReviewerThreadReply(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly updated: Thread;
+  readonly text: string;
+  readonly selectedOptionId?: string;
+  readonly reqKey: string | null;
+  readonly enriched?: boolean;
+}): Promise<void> {
+  const { ctx, targetId, threadId, updated, text, selectedOptionId } = options;
+  const latestMsg = updated.messages.at(-1);
+  const messageId = latestMsg?.id;
+  indexAndMarkReplyRead(ctx, { targetId, thread: updated });
+  const { immediateReceipt, woke } = await dispatchThreadWakeWithFastWait(ctx, {
+    targetId,
+    thread: updated,
+    message: formatThreadReplyWakeMessage({
+      targetId,
+      thread: updated,
+      text,
+      selectedOptionId,
+    }),
+    messageId,
+    onBackgroundSettled: (s) =>
+      recordWakeMilestoneIfLive(ctx, targetId, { woke: s.woke, threadId }),
+  });
+  persistThreadMessageDelivery(ctx.store, targetId, {
+    threadId,
+    thread: updated,
+    messageId,
+    receipt: immediateReceipt,
+  });
+  markThreadActiveForReview(ctx.store, targetId, updated);
+  recordWakeMilestoneIfLive(ctx, targetId, { woke, threadId });
+  ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
+  await notifyThreadReplied(ctx, {
+    targetId,
+    thread: updated,
+    message: latestMsg,
+  });
+  rememberClientRequest(options.reqKey, { threadId, messageId });
+  sendReplyResponse(ctx, {
+    targetId,
+    threadId,
+    thread: updated,
+    message: latestMsg,
+    enriched: options.enriched,
+  });
 }
 
 async function handleAddOverlayThreadMessage(options: {
@@ -246,36 +291,14 @@ async function handleAddOverlayThreadMessage(options: {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
-  const { result: wakeResult, hasLease } =
-    await handleReviewerThreadReplyEffects(ctx, {
-      targetId,
-      thread: updated,
-      text,
-      selectedOptionId: input.selectedOptionId,
-    });
-  persistThreadMessageDelivery(ctx.store, targetId, {
-    threadId,
-    thread: updated,
-    receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
-  });
-  markThreadActiveForReview(ctx.store, targetId, updated);
-  recordWakeMilestoneIfLive(ctx, targetId, {
-    woke: wasWakeDelivered(wakeResult),
-    threadId,
-  });
-  const latestMsg = updated.messages.at(-1);
-  ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
-  await notifyThreadReplied(ctx, {
-    targetId,
-    thread: updated,
-    message: latestMsg,
-  });
-  rememberClientRequest(reqKey, { threadId, messageId: latestMsg?.id });
-  sendReplyResponse(ctx, {
+  await finalizeReviewerThreadReply({
+    ctx,
     targetId,
     threadId,
-    thread: updated,
-    message: latestMsg,
+    updated,
+    text,
+    selectedOptionId: input.selectedOptionId,
+    reqKey,
     enriched,
   });
 }

@@ -35,21 +35,25 @@ function buildReplyFrameSrc(props: {
   return `${resolveReplyBase(props.apiBase)}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}?${params.toString()}`;
 }
 
-function buildReplyFrameAttrs(
-  frame: ReturnType<typeof useReplyFrame>,
-  visible: boolean,
-) {
-  const preload = !visible;
+function buildReplyFrameAttrs(opts: {
+  readonly frame: ReturnType<typeof useReplyFrame>;
+  readonly visible: boolean;
+  readonly hidden: boolean;
+  readonly theme: "light" | "dark";
+}) {
+  const { frame, visible, hidden, theme } = opts;
+  const inFlow = !hidden && frame.measured && frame.height > 0;
+  const style = inFlow
+    ? { height: `${frame.height}px`, touchAction: "pan-y", colorScheme: theme }
+    : { touchAction: "pan-y", colorScheme: theme };
   return {
-    "data-measured": frame.measured ? "true" : "false",
-    "data-revealed": visible ? "true" : "false",
-    "data-loading": preload ? "true" : undefined,
+    "data-measured": String(frame.measured),
+    "data-revealed": String(visible),
+    "data-loading": inFlow ? undefined : "true",
     "data-animate-height": frame.animateHeight && visible ? "true" : undefined,
-    "aria-hidden": preload || undefined,
-    tabIndex: preload ? -1 : undefined,
-    style: visible
-      ? { height: `${frame.height}px`, touchAction: "pan-y" }
-      : { touchAction: "pan-y" },
+    "aria-hidden": !visible || undefined,
+    tabIndex: visible ? undefined : -1,
+    style,
   };
 }
 
@@ -80,7 +84,12 @@ function ReplyFrame(props: {
         ref={iframeRef}
         className="reply-frame ov-min0"
         data-reply-kind={props.kind}
-        {...buildReplyFrameAttrs(frame, visible)}
+        {...buildReplyFrameAttrs({
+          frame,
+          visible,
+          hidden: Boolean(props.hidden),
+          theme: props.theme,
+        })}
         src={src}
         sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
         scrolling="no"

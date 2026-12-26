@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
+  isDuplicateText,
+  stripLeadingTitle,
   VIEWS,
   type PageVersionEntry,
   type WorkbenchItem,
@@ -41,8 +43,83 @@ import {
   useMenuDismiss,
   usePageVersions,
 } from "../hooks/useWorkbenchLifecycle.ts";
+import type { WakeRetryRequest } from "../transport.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { useWorkbenchContext } from "./useCommandSheet.ts";
+import { isDeliveryFailedItem } from "./workbenchModel.ts";
+
+export function cleanPagePreviewSnippet(
+  snippet: string,
+  title: string,
+): string {
+  const cleaned = stripLeadingTitle(snippet, title)
+    .replace(/\s+\.{3}$/, "…")
+    .trim();
+  return isDuplicateText(cleaned, title) ? "" : cleaned;
+}
+
+export interface RowDeliveryWarning {
+  readonly label: string;
+  readonly retryTarget: WakeRetryRequest;
+}
+
+export function resolveDeliveryWarning(
+  item: WorkbenchItem,
+): RowDeliveryWarning | null {
+  if (!isDeliveryFailedItem(item) || item.kind !== "thread") return null;
+  const last = item.messages.at(-1);
+  if (!last) return null;
+  return {
+    label:
+      last.delivery?.state === "wake_unavailable"
+        ? "Agent not connected"
+        : "Couldn't reach agent",
+    retryTarget: {
+      targetKind: "thread",
+      targetId: item.threadId,
+      messageId: last.id,
+      artifactId: item.targetId,
+    },
+  };
+}
+
+export function WorkbenchRowMarks(props: {
+  readonly resolved: boolean;
+  readonly pinned: boolean;
+}): ReactElement {
+  return (
+    <>
+      {props.resolved && (
+        <Check size={11} className="cw-resolved-ic" aria-label="Resolved" />
+      )}
+      {props.pinned && (
+        <Pin size={11} className="cw-pin-ic" aria-label="Pinned" />
+      )}
+    </>
+  );
+}
+
+export function RowRetryButton(props: {
+  readonly onRetry: () => Promise<unknown>;
+}): ReactElement {
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <button
+      type="button"
+      className="cw-row-retry-btn inline-warn-btn ov-fixed"
+      disabled={retrying}
+      onMouseDown={keepSearchFocus}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        if (retrying) return;
+        setRetrying(true);
+        void props.onRetry().finally(() => setRetrying(false));
+      }}
+    >
+      {retrying ? "Retrying…" : "Retry"}
+    </button>
+  );
+}
 
 export function ListRow(props: {
   readonly rowRef?: RefObject<HTMLButtonElement | null>;
@@ -51,6 +128,7 @@ export function ListRow(props: {
   readonly title: string;
   readonly selected: boolean;
   readonly unread: boolean;
+  readonly dotTone?: "warn";
   readonly updatedAt: string;
   readonly icon: ReactElement;
   readonly tone?: "ask";
@@ -96,6 +174,7 @@ export function ListRow(props: {
           <span
             className="cw-dot cw-row-dot ov-fixed"
             data-unread={unread ? "true" : undefined}
+            data-tone={props.dotTone}
           />
         </span>
         <span className="ic" data-tone={props.tone} aria-hidden="true">

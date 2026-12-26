@@ -310,6 +310,7 @@ export function Dock(props: DockProps): ReactElement {
     dockActions: props.dockActions,
     hubsUpdateCount: props.hubsUpdateCount ?? 0,
     unreadCount: props.bellUnreadCount,
+    bellHasWarning: props.bellHasWarning,
     reviewCount: props.readOnlyNotes ? 0 : props.reviewCount,
     pageCommentCount: props.pageCommentCount ?? 0,
   });

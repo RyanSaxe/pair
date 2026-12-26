@@ -5,6 +5,7 @@ import { wakeCodexDaemon } from "./codex-daemon.ts";
 import {
   defaultRunProcess,
   getErrorMessage,
+  isExecTimeoutError,
   isProcessAlive,
 } from "./process.ts";
 import { sendSocketLines, sendSocketRequest } from "./socket.ts";
@@ -19,7 +20,7 @@ import type {
 } from "./types.ts";
 
 const DEFAULT_HTTP_TIMEOUT_MS = 3000;
-const DEFAULT_EXEC_TIMEOUT_MS = 15_000;
+const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 type StringIdentityField =
@@ -474,19 +475,22 @@ export const antigravityAdapter = defineWakeAdapter({
     const { conversationId, address, token, agentapi } = fields;
     const opts = options ?? {};
     const run = opts.runProcess ?? defaultRunProcess;
-    try {
-      await run(
-        agentapi,
-        ["agentapi", "send-message", conversationId, message],
-        {
-          env: {
-            ...(opts.env ?? process.env),
-            ANTIGRAVITY_LS_ADDRESS: address,
-            ANTIGRAVITY_CSRF_TOKEN: token,
-          },
-          timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+    const runSend = (): Promise<unknown> =>
+      run(agentapi, ["agentapi", "send-message", conversationId, message], {
+        env: {
+          ...(opts.env ?? process.env),
+          ANTIGRAVITY_LS_ADDRESS: address,
+          ANTIGRAVITY_CSRF_TOKEN: token,
         },
-      );
+        timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+      });
+    try {
+      try {
+        await runSend();
+      } catch (firstErr) {
+        if (!isExecTimeoutError(firstErr)) throw firstErr;
+        await runSend();
+      }
       return wakeDelivered("antigravity", "send-message", true);
     } catch (err) {
       return wakeFailed(

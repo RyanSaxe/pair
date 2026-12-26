@@ -165,6 +165,7 @@ function MessageMeta(props: {
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
   readonly deliveryStage?: ThreadDeliveryStage;
+  readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement | null {
   const { author, createdAt } = props.msg;
   const showTime =
@@ -174,7 +175,10 @@ function MessageMeta(props: {
     <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
       {showTime && <MessageTimestamp createdAt={createdAt} />}
       {props.deliveryStage ? (
-        <MessageDeliveryStage stage={props.deliveryStage} />
+        <MessageDeliveryStage
+          stage={props.deliveryStage}
+          onPingAgain={props.onPingAgain}
+        />
       ) : (
         props.acknowledged && <MessageAckBadge />
       )}
@@ -191,12 +195,24 @@ function PopoverMessageFooter(props: {
   readonly onRetryWake?: RetryWake;
 }): ReactElement {
   const { id, delivery } = props.msg;
+  const { onRetryWake } = props;
+  const onPingAgain = onRetryWake
+    ? () =>
+        Promise.resolve(
+          onRetryWake({
+            targetKind: "thread",
+            targetId: props.threadId,
+            messageId: id,
+          }),
+        )
+    : undefined;
   return (
     <>
       <MessageMeta
         msg={props.msg}
         acknowledged={props.acknowledged}
         deliveryStage={props.deliveryStage}
+        onPingAgain={onPingAgain}
       />
       {props.showDeliveryWarning && delivery && id && (
         <WakeDeliveryBanner
@@ -206,7 +222,7 @@ function PopoverMessageFooter(props: {
             targetId: props.threadId,
             messageId: id,
           }}
-          onRetryWake={props.onRetryWake}
+          onRetryWake={onRetryWake}
         />
       )}
     </>

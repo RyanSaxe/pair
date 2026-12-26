@@ -134,6 +134,7 @@ export interface UnifiedInboxThreadInput {
   readonly targetId: string;
   readonly resolved: boolean;
   readonly unread: boolean;
+  readonly hasDeliveryFailure?: boolean;
 }
 
 function notifHrefMatchesThreadId(href: string, id: string): boolean {

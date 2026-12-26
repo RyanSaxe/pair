@@ -149,8 +149,19 @@ export function countActionableActivity(options: {
   return (
     threads.filter(
       ({ thread, updates }) =>
-        !thread.resolved && (thread.unread || hasActionableUpdate(updates)),
+        !thread.resolved &&
+        (thread.unread ||
+          thread.hasDeliveryFailure === true ||
+          hasActionableUpdate(updates)),
     ).length +
     standalone.filter(({ updates }) => hasActionableUpdate(updates)).length
+  );
+}
+
+export function hasDeliveryFailureActivity(
+  threads: readonly UnifiedInboxThreadInput[],
+): boolean {
+  return threads.some(
+    (thread) => !thread.resolved && thread.hasDeliveryFailure === true,
   );
 }
