@@ -341,10 +341,6 @@
     0 -1px 0 color-mix(in srgb, var(--fg) 16%, transparent),
     0 -12px 28px -6px color-mix(in srgb, var(--fg) 20%, transparent);
 }
-.ov-root[data-vv-narrow="true"] .tec[data-edge="bottom"] .tec-row {
-  height: auto;
-  padding-bottom: calc(var(--tec-pad) + var(--ov-safe-b, 0px));
-}
 .ov-root[data-vv-narrow="true"] .tec-tuck-btn.is-minimal {
   position: relative;
   height: 22px;

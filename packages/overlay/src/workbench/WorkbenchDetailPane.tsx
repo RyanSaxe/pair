@@ -15,10 +15,8 @@ import {
   ThreadMessageRow,
   ThreadNewReplyPill,
   ThreadQuickPicks,
-  ThreadRunErrorRow,
-  ThreadWorkingRow,
-  WakeDeliveryBanner,
 } from "../components/ThreadMessages.tsx";
+import { WorkbenchThreadFooter } from "../components/ThreadStatusViews.tsx";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
   useDocumentThemeState,
@@ -30,6 +28,8 @@ import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import {
   activeThreadError,
   activeThreadStatus,
+  resolveThreadDeliveryStage,
+  type ThreadDeliveryStage,
 } from "../store/optimisticFeedback.ts";
 import {
   aliasItemKey,
@@ -122,6 +122,7 @@ const isAlreadyDelivered = (
 
 interface ThreadLiveState {
   readonly statusText?: string;
+  readonly deliveryStage: ThreadDeliveryStage | null;
   readonly runError?: string;
   readonly unsent: readonly PendingWorkbenchReply[];
   readonly isAcknowledged: boolean;
@@ -142,14 +143,23 @@ function deriveThreadLiveState(
     : item.activeStatusText;
   const runError = target ? activeThreadError(target, status, env) : undefined;
   reconcileDeliveredAliases(item, pending);
-  const unsent = pending.filter(
-    (entry) => !isAlreadyDelivered(item.messages, entry),
-  );
+  const unsent = pending.filter((e) => !isAlreadyDelivered(item.messages, e));
+  const lastPending = unsent.findLast((e) => e.status === "sending");
   const last = unsent.length === 0 ? item.messages.at(-1) : undefined;
   const isAcknowledged =
     last?.author === "reviewer" && last.id === item.acknowledgedMessageId;
+  const deliveryStage = resolveThreadDeliveryStage({
+    threadId: item.threadId,
+    messages: item.messages,
+    hasPendingReply: Boolean(lastPending),
+    pendingCreatedAt: lastPending?.createdAt,
+    acknowledgedMessageId: item.acknowledgedMessageId,
+    statusText,
+    runError,
+  });
   return {
     statusText: resolveVisibleStatusText(item.messages, statusText),
+    deliveryStage,
     runError,
     unsent,
     isAcknowledged,
@@ -164,39 +174,23 @@ function ThreadFooter(props: {
 }): ReactElement | null {
   const { item, live } = props;
   const { onRetryWake } = useWorkbenchContext().props;
-  const { undelivered } = live;
-  if (undelivered?.delivery) {
-    return (
-      <WakeDeliveryBanner
-        receipt={undelivered.delivery}
-        retryTarget={{
-          targetKind: "thread",
-          targetId: item.threadId,
-          messageId: undelivered.id,
-          artifactId: item.targetId,
-        }}
-        onRetryWake={onRetryWake}
-      />
-    );
-  }
-  if (live.runError) {
-    return <ThreadRunErrorRow message={live.runError} />;
-  }
-  if (live.statusText) {
-    return (
-      <ThreadWorkingRow
-        statusText={live.statusText}
-        rowClassName="cw-msg ov-msg is-agent"
-        whoClassName="cw-msg-who ov-who"
-        iconClassName="cw-agent-ic"
-      />
-    );
-  }
-  return live.isAcknowledged ? (
-    <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
-      <MessageAckBadge label="Sent to agent" />
-    </div>
-  ) : null;
+  const lastAuthor =
+    live.unsent.length > 0 ? "reviewer" : item.messages.at(-1)?.author;
+  return (
+    <WorkbenchThreadFooter
+      threadId={item.threadId}
+      targetId={item.targetId}
+      lastAuthor={lastAuthor}
+      undelivered={
+        live.undelivered?.delivery
+          ? { id: live.undelivered.id, delivery: live.undelivered.delivery }
+          : undefined
+      }
+      runError={live.runError}
+      deliveryStage={live.deliveryStage}
+      onRetryWake={onRetryWake}
+    />
+  );
 }
 
 /** A question is its own heading, so it leads only when it says more than that. */

@@ -210,8 +210,10 @@
 .cw-msg {
   transition: opacity 160ms ease;
 }
-.cw-msg[data-pending] {
-  opacity: 0.6;
+.cw-msg-stage-row {
+  padding: 4px var(--ov-pane-px) 2px;
+  margin: 0 calc(var(--ov-pane-px) * -1);
+  min-width: 0;
 }
 .cw-msg-err {
   font: 400 12px/16px var(--sans);
@@ -360,11 +362,12 @@
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transform: translateX(0);
-  visibility: visible;
+  transform: translateX(100%);
+  pointer-events: none;
+  visibility: hidden;
   transition:
-    transform var(--ov-motion-in) var(--ov-slide-ease),
-    visibility 0s linear 0s;
+    transform var(--ov-motion-out) var(--ov-exit-ease),
+    visibility 0s linear var(--ov-motion-out);
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="entering"] .cw-pane {
   transform: translateX(100%);
@@ -372,13 +375,16 @@
   visibility: visible;
   transition: none;
 }
-.ov-root[data-vv-narrow="true"] .cw[data-view="list"] .cw-pane {
-  transform: translateX(100%);
-  pointer-events: none;
-  visibility: hidden;
+.ov-root[data-vv-narrow="true"] .cw[data-view="detail"] .cw-pane {
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
   transition:
-    transform var(--ov-motion-out) var(--ov-exit-ease),
-    visibility 0s linear var(--ov-motion-out);
+    transform var(--ov-motion-in) var(--ov-slide-ease),
+    visibility 0s linear 0s;
+}
+.ov-root[data-vv-narrow="true"] .cw:not([data-phase="open"]) .cw-pane {
+  transition: none;
 }
 .ov-root[data-vv-narrow="true"] .cw-reply {
   padding: 8px 12px calc(8px + var(--ov-safe-b));

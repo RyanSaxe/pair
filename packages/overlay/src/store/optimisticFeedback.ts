@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type {
   Attachment,
   FeedbackState,
@@ -186,10 +187,18 @@ export function applyOptimisticFeedback(
       ? { ...thread, messages }
       : thread;
   });
+  const optThreads = opt.threads.map((thread) => {
+    const pending = opt.threadMessages.get(thread.id);
+    if (!pending || pending.length === 0) return thread;
+    const messages = appendUnresolved(thread.messages, pending);
+    return messages.length > thread.messages.length
+      ? { ...thread, messages }
+      : thread;
+  });
   return {
     ...base,
     notes: appendUnresolved(patchedNotes, opt.notes),
-    threads: appendUnresolved(withReplies, opt.threads),
+    threads: appendUnresolved(withReplies, optThreads),
   };
 }
 
@@ -272,6 +281,148 @@ export function resolveVisibleStatusText(
     AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
     ? undefined
     : statusText;
+}
+
+export type ThreadDeliveryPhase = "waking" | "sent" | "working";
+
+export interface ThreadDeliveryStage {
+  readonly phase: ThreadDeliveryPhase;
+  readonly label: string;
+  readonly sinceMs: number | null;
+}
+
+const DELIVERY_FALLBACK_STATUSES = new Set([
+  "Sending…",
+  "Sent to agent",
+  "Woke agent",
+  "Waiting for agent…",
+]);
+
+function parseIsoMs(iso: string | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function formatStageElapsed(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds < 1) return null;
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+}
+
+interface DeliveryStageMessage {
+  readonly id?: string;
+  readonly author: "reviewer" | "agent";
+  readonly delivery?: DeliveryReceipt;
+  readonly createdAt?: string;
+}
+
+interface DeliveryStageInput {
+  readonly threadId: string;
+  readonly messages: readonly DeliveryStageMessage[];
+  readonly hasPendingReply?: boolean;
+  readonly pendingCreatedAt?: string;
+  readonly acknowledgedMessageId?: string;
+  readonly statusText?: string;
+  readonly runError?: string;
+}
+
+function resolveReviewerSinceMs(
+  opts: DeliveryStageInput,
+  lastMsg: DeliveryStageMessage | undefined,
+): number | null {
+  if (opts.hasPendingReply) return parseIsoMs(opts.pendingCreatedAt);
+  if (lastMsg?.author === "reviewer") {
+    return (
+      parseIsoMs(lastMsg.createdAt) ?? parseIsoMs(lastMsg.delivery?.updatedAt)
+    );
+  }
+  return null;
+}
+
+function isWakingDelivery(
+  opts: DeliveryStageInput,
+  lastMsg: DeliveryStageMessage | undefined,
+): boolean {
+  if (opts.hasPendingReply || opts.threadId.startsWith(OPTIMISTIC_ID_PREFIX)) {
+    return true;
+  }
+  if (lastMsg?.id?.startsWith(OPTIMISTIC_ID_PREFIX)) return true;
+  return lastMsg?.author === "reviewer" && lastMsg.delivery?.state === "waking";
+}
+
+function isSentDelivery(
+  opts: DeliveryStageInput,
+  lastMsg: DeliveryStageMessage | undefined,
+  visibleStatus: string | undefined,
+): boolean {
+  if (lastMsg?.author !== "reviewer") return false;
+  if (lastMsg.delivery?.state === "delivered") return true;
+  if (lastMsg.id !== undefined && lastMsg.id === opts.acknowledgedMessageId) {
+    return true;
+  }
+  return Boolean(
+    visibleStatus && AGENT_REPLIED_SUPPRESSED_STATUSES.has(visibleStatus),
+  );
+}
+
+export function resolveThreadDeliveryStage(
+  opts: DeliveryStageInput,
+): ThreadDeliveryStage | null {
+  if (opts.runError) return null;
+  const lastMsg = opts.messages.at(-1);
+  if (!opts.hasPendingReply && isWakeDeliveryFailed(lastMsg)) return null;
+  const visibleStatus = resolveVisibleStatusText(
+    opts.messages,
+    opts.statusText,
+  );
+  const sinceMs = resolveReviewerSinceMs(opts, lastMsg);
+  if (visibleStatus && !DELIVERY_FALLBACK_STATUSES.has(visibleStatus)) {
+    return { phase: "working", label: visibleStatus, sinceMs };
+  }
+  if (isWakingDelivery(opts, lastMsg)) {
+    return { phase: "waking", label: "Saved · Waking agent", sinceMs };
+  }
+  if (isSentDelivery(opts, lastMsg, visibleStatus)) {
+    return { phase: "sent", label: "Sent to agent", sinceMs };
+  }
+  return null;
+}
+
+const clockListeners = new Set<() => void>();
+let clockNowMs = Date.now();
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+function subscribeSecondClock(listener: () => void): () => void {
+  clockListeners.add(listener);
+  if (clockTimer === null) {
+    clockNowMs = Date.now();
+    clockTimer = setInterval(() => {
+      clockNowMs = Date.now();
+      for (const fn of clockListeners) fn();
+    }, 1000);
+  }
+  return () => {
+    clockListeners.delete(listener);
+    if (clockListeners.size === 0 && clockTimer !== null) {
+      clearInterval(clockTimer);
+      clockTimer = null;
+    }
+  };
+}
+
+const noopClockSubscribe = (): (() => void) => () => undefined;
+
+export function useLiveElapsedSeconds(sinceMs: number | null): number {
+  const now = useSyncExternalStore(
+    sinceMs === null ? noopClockSubscribe : subscribeSecondClock,
+    () => (sinceMs === null ? 0 : clockNowMs),
+    () => 0,
+  );
+  if (sinceMs === null) return 0;
+  return Math.max(0, Math.floor((now - sinceMs) / 1000));
 }
 
 type StatusSource = Pick<

@@ -401,7 +401,8 @@
     transform var(--ov-motion-out) var(--ov-exit-ease),
     visibility 0s linear 0s;
 }
-.ov-root[data-vv-narrow="true"] .cw[data-view="entering"] .cw-list-stage {
+.ov-root[data-vv-narrow="true"] .cw[data-view="entering"] .cw-list-stage,
+.ov-root[data-vv-narrow="true"] .cw:not([data-phase="open"]) .cw-list-stage {
   transition: none;
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="detail"] .cw-list-stage {

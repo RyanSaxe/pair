@@ -215,7 +215,7 @@ async function recordConsoleMorph(
           });
         }, ms);
       }),
-    600,
+    1200,
   );
   await act();
   return trace;

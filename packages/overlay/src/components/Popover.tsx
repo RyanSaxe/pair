@@ -15,7 +15,6 @@ import {
 } from "../popoverLayout.ts";
 import {
   IDLE_SURFACE,
-  OPTIMISTIC_ID_PREFIX,
   type PopoverEdit,
   type PopoverSurface,
 } from "../store/overlayStore.ts";
@@ -117,9 +116,7 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
     currentRoute: ctx.currentRoute,
     errorMessage: state.popoverError,
     offlineAskNotice: needsOfflineAskNotice(target, state.liveness),
-    submitting:
-      commands.isSubmitting() ||
-      Boolean(thread?.id.startsWith(OPTIMISTIC_ID_PREFIX)),
+    submitting: commands.isSubmitting(),
     statusText: activeThreadStatus(target, state.feedback.status, {
       artifactId: config.artifactId,
       runs: state.feedback.runs,
@@ -375,17 +372,6 @@ function AskNowButton(props: { p: PopoverModel }): ReactElement {
   );
 }
 
-function resolveComposerRightSlot(
-  p: PopoverModel,
-  isOptimisticThread: boolean,
-): ReactElement | undefined {
-  if (p.isEditableNote) return <AskNowButton p={p} />;
-  if (isOptimisticThread) {
-    return <span className="hm-upload-status ov-fg-3">Sending…</span>;
-  }
-  return undefined;
-}
-
 function PopoverComposer(props: {
   readonly p: PopoverModel;
   readonly fill: boolean;
@@ -393,16 +379,13 @@ function PopoverComposer(props: {
   const { p } = props;
   const { runtime } = useOverlayContext();
   const { thread, meta, draft } = p;
-  const isOptimisticThread = Boolean(
-    thread?.id.startsWith(OPTIMISTIC_ID_PREFIX),
-  );
   const canSwitchMode = p.target.kind === "new" && !p.readOnlyNotes;
   return (
     <Composer
       mode={meta.mode}
       value={draft.text}
       placeholder={meta.placeholder}
-      submitLabel={isOptimisticThread ? "Sending…" : meta.submitLabel}
+      submitLabel={meta.submitLabel}
       attachments={draft.attachments}
       apiBase={p.apiBase}
       disabled={p.submitting}
@@ -434,7 +417,7 @@ function PopoverComposer(props: {
               )
           : undefined
       }
-      rightSlot={resolveComposerRightSlot(p, isOptimisticThread)}
+      rightSlot={p.isEditableNote ? <AskNowButton p={p} /> : undefined}
     />
   );
 }
@@ -582,7 +565,8 @@ function usePopoverSurfacePlacement(props: PopoverProps, p: PopoverModel) {
     hasOfflineNotice: p.offlineAskNotice,
     draftKey: `${p.draft.text.length}:${p.draft.attachments.length}`,
     messageCount: p.thread?.messages.length ?? 0,
-    hasStatus: Boolean(p.statusText),
+    hasStatus:
+      Boolean(p.statusText) && p.thread?.messages.at(-1)?.author !== "reviewer",
     dockSlot,
     dockFolded,
     dockSafe,

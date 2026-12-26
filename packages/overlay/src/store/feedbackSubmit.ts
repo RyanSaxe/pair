@@ -267,6 +267,15 @@ export function createFeedbackSubmit({
   transport,
 }: SubmitDeps) {
   let submitting = false;
+  const queuedOptimisticReplies = new Map<
+    string,
+    Array<{
+      readonly msg: ThreadMessage;
+      readonly draft: PopoverDraft;
+      readonly optionId?: string;
+      readonly onFail?: (retryDraft: PopoverDraft) => void;
+    }>
+  >();
 
   /** Blocks a second submit in the same tick, such as Enter plus a click. */
   const acquireSubmit = (): boolean => {
@@ -379,10 +388,37 @@ export function createFeedbackSubmit({
             fromId: thread.id,
             toId: id,
           });
+          const queued = queuedOptimisticReplies.get(thread.id);
+          queuedOptimisticReplies.delete(thread.id);
+          if (queued) {
+            for (const entry of queued) {
+              store.dispatch({
+                type: "opt_resolve_thread_message",
+                threadId: thread.id,
+                tempId: entry.msg.id,
+              });
+              sendReply(id, entry.draft, {
+                optionId: entry.optionId,
+                onFail: entry.onFail,
+                existingMsg: entry.msg,
+              });
+            }
+          }
         }
         input.onCreated?.();
       })
       .catch(() => {
+        const queued = queuedOptimisticReplies.get(thread.id);
+        queuedOptimisticReplies.delete(thread.id);
+        if (queued) {
+          for (const entry of queued) {
+            store.dispatch({
+              type: "opt_resolve_thread_message",
+              threadId: thread.id,
+              tempId: entry.msg.id,
+            });
+          }
+        }
         settle();
         store.dispatch({
           type: "set_popover_draft",
@@ -399,11 +435,12 @@ export function createFeedbackSubmit({
     opts: {
       readonly optionId?: string;
       readonly onFail?: (retryDraft: PopoverDraft) => void;
+      readonly existingMsg?: ThreadMessage;
     } = {},
   ): void => {
     const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
     const retryDraft: PopoverDraft = { ...draft, clientRequestId };
-    const msg = makeReviewerMessage(draft, opts.optionId);
+    const msg = opts.existingMsg ?? makeReviewerMessage(draft, opts.optionId);
     const settle = (saved?: ThreadMessage): void =>
       store.dispatch({
         type: "opt_resolve_thread_message",
@@ -412,6 +449,17 @@ export function createFeedbackSubmit({
         saved,
       });
     store.dispatch({ type: "opt_add_thread_message", threadId, msg });
+    if (isOptimisticId(threadId)) {
+      const list = queuedOptimisticReplies.get(threadId) ?? [];
+      list.push({
+        msg,
+        draft: retryDraft,
+        optionId: opts.optionId,
+        onFail: opts.onFail,
+      });
+      queuedOptimisticReplies.set(threadId, list);
+      return;
+    }
     void transport
       .send({
         type: "add_thread_message",
@@ -478,7 +526,6 @@ export function createFeedbackSubmit({
       if (!readOnlyNotes) submitNoteEdit(target.note, popover, draft);
       return;
     }
-    if (isOptimisticId(target.thread.id)) return;
     store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
     sendReply(target.thread.id, draft, {
       onFail: (retryDraft) =>

@@ -1,5 +1,5 @@
 import { type ReactElement, useRef } from "react";
-import { Check, Sparkles, ArrowDown } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -30,10 +30,26 @@ import { useThreadSearchHighlight } from "../hooks/usePinLifecycle.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import {
   isWakeDeliveryFailed,
+  resolveThreadDeliveryStage,
   resolveVisibleStatusText,
+  type ThreadDeliveryStage,
 } from "../store/optimisticFeedback.ts";
+import {
+  MessageAckBadge,
+  MessageDeliveryStage,
+  ThreadNewReplyPill,
+  ThreadRunErrorRow,
+  ThreadWorkingRow,
+} from "./ThreadStatusViews.tsx";
 
 export { WakeDeliveryBanner } from "./OverlayControls.tsx";
+export {
+  MessageAckBadge,
+  MessageDeliveryStage,
+  ThreadNewReplyPill,
+  ThreadRunErrorRow,
+  ThreadWorkingRow,
+} from "./ThreadStatusViews.tsx";
 
 interface ThreadMessageModel {
   readonly id?: string;
@@ -62,17 +78,6 @@ function MessageTimestamp(props: {
     >
       {label}
     </time>
-  );
-}
-
-export function MessageAckBadge(props: {
-  readonly label?: string;
-}): ReactElement {
-  return (
-    <output className="msg-ack ov-inline ov-fg-3 ov-gap-4">
-      <Check size={12} aria-hidden="true" />
-      <span>{props.label ?? "Acknowledged"}</span>
-    </output>
   );
 }
 
@@ -159,15 +164,20 @@ function MessageRowHeader(props: {
 function MessageMeta(props: {
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
+  readonly deliveryStage?: ThreadDeliveryStage;
 }): ReactElement | null {
   const { author, createdAt } = props.msg;
   const showTime =
     author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
-  if (!showTime && !props.acknowledged) return null;
+  if (!showTime && !props.acknowledged && !props.deliveryStage) return null;
   return (
     <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
       {showTime && <MessageTimestamp createdAt={createdAt} />}
-      {props.acknowledged && <MessageAckBadge />}
+      {props.deliveryStage ? (
+        <MessageDeliveryStage stage={props.deliveryStage} />
+      ) : (
+        props.acknowledged && <MessageAckBadge />
+      )}
     </div>
   );
 }
@@ -176,13 +186,18 @@ function PopoverMessageFooter(props: {
   readonly threadId: string;
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
+  readonly deliveryStage?: ThreadDeliveryStage;
   readonly showDeliveryWarning: boolean;
   readonly onRetryWake?: RetryWake;
 }): ReactElement {
   const { id, delivery } = props.msg;
   return (
     <>
-      <MessageMeta msg={props.msg} acknowledged={props.acknowledged} />
+      <MessageMeta
+        msg={props.msg}
+        acknowledged={props.acknowledged}
+        deliveryStage={props.deliveryStage}
+      />
       {props.showDeliveryWarning && delivery && id && (
         <WakeDeliveryBanner
           receipt={delivery}
@@ -296,6 +311,7 @@ export function ThreadMessageRow(props: {
   readonly opening?: boolean;
   readonly pending?: boolean;
   readonly acknowledged?: boolean;
+  readonly deliveryStage?: ThreadDeliveryStage;
   readonly showDeliveryWarning?: boolean;
   readonly onReaction?: (messageId: string, emoji: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
@@ -335,6 +351,7 @@ export function ThreadMessageRow(props: {
           threadId={props.threadId}
           msg={msg}
           acknowledged={Boolean(props.acknowledged)}
+          deliveryStage={props.deliveryStage}
           showDeliveryWarning={Boolean(props.showDeliveryWarning)}
           onRetryWake={props.onRetryWake}
         />
@@ -371,69 +388,6 @@ interface ThreadMessagesProps {
   onReaction?: (messageId: string, emoji: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: RetryWake;
-}
-
-export function ThreadRunErrorRow(props: {
-  readonly message: string;
-}): ReactElement {
-  return (
-    <div className="inline-error ov-split ov-fg ov-gap-8" role="alert">
-      <span>{props.message}</span>
-    </div>
-  );
-}
-
-export function ThreadWorkingRow(props: {
-  readonly statusText: string;
-  readonly turnKey?: string;
-  readonly rowClassName?: string;
-  readonly whoClassName?: string;
-  readonly iconClassName?: string;
-}): ReactElement {
-  return (
-    <div
-      className={props.rowClassName ?? "msg ov-msg agent"}
-      data-working-row="true"
-      data-turn-key={props.turnKey}
-      data-turn-state={props.turnKey ? "working" : undefined}
-    >
-      <div className={props.whoClassName ?? "who ov-who"}>
-        <Sparkles
-          size={13}
-          className={props.iconClassName}
-          aria-hidden="true"
-        />
-        <b>Agent</b>
-      </div>
-      <div className="working">{props.statusText}</div>
-    </div>
-  );
-}
-
-export function ThreadNewReplyPill(props: {
-  readonly visible: boolean;
-  readonly sticky?: boolean;
-  readonly onClick: () => void;
-}): ReactElement {
-  return (
-    <div
-      className={
-        props.sticky ? "thread-jump-wrap is-sticky" : "thread-jump-wrap"
-      }
-      data-visible={props.visible ? "true" : undefined}
-      aria-hidden={!props.visible}
-    >
-      <button
-        type="button"
-        className="thread-jump-pill ov-inline ov-fg ov-gap-5"
-        tabIndex={props.visible ? 0 : -1}
-        onClick={props.onClick}
-      >
-        <ArrowDown size={12} aria-hidden="true" />
-        <span>New reply</span>
-      </button>
-    </div>
-  );
 }
 
 export function ThreadQuickPicks(props: {
@@ -542,21 +496,27 @@ function renderPopoverMessageItem(opts: {
   readonly msg: ThreadMessage;
   readonly idx: number;
   readonly visibleStatusText: string | undefined;
+  readonly deliveryStage: ThreadDeliveryStage | null;
 }): ReactElement {
-  const { props, msg, idx, visibleStatusText } = opts;
+  const { props, msg, idx, visibleStatusText, deliveryStage } = opts;
   const msgKey = stableItemKey(msg.id);
   if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
   const isAgent = msg.author === "agent";
+  const isLast = idx === props.messages.length - 1;
   const turnKey = isAgent
     ? agentTurnKeyAfter(props.messages[idx - 1])
     : undefined;
   const pendingFrame = isAgent && !isReplyMessageReady(props.threadId, msg);
   const delivery = resolveReviewerDeliveryFlags({
     msg,
-    isLast: idx === props.messages.length - 1,
+    isLast,
     acknowledgedMessageId: props.acknowledgedMessageId,
     visibleStatusText,
   });
+  const inlineStage =
+    isLast && msg.author === "reviewer" && deliveryStage
+      ? deliveryStage
+      : undefined;
   return (
     <ThreadMessageRow
       key={turnKey ?? msgKey}
@@ -567,6 +527,7 @@ function renderPopoverMessageItem(opts: {
       threadId={props.threadId}
       msg={msg}
       acknowledged={delivery.acknowledged}
+      deliveryStage={inlineStage}
       showDeliveryWarning={delivery.showDeliveryWarning}
       apiBase={props.apiBase}
       theme={props.theme ?? "light"}
@@ -577,12 +538,32 @@ function renderPopoverMessageItem(opts: {
   );
 }
 
+function shouldShowSeparateWorkingRow(
+  threadId: string,
+  lastMsg: ThreadMessage | undefined,
+  stage: ThreadDeliveryStage | null,
+): stage is ThreadDeliveryStage {
+  if (stage?.phase !== "working" || lastMsg?.author === "reviewer") {
+    return false;
+  }
+  return !(
+    lastMsg?.author === "agent" && !isReplyMessageReady(threadId, lastMsg)
+  );
+}
+
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const readyVersion = useReplyFrameReadinessVersion();
   const visibleStatusText = resolveVisibleStatusText(
     props.messages,
     props.statusText,
   );
+  const deliveryStage = resolveThreadDeliveryStage({
+    threadId: props.threadId,
+    messages: props.messages,
+    acknowledgedMessageId: props.acknowledgedMessageId,
+    statusText: props.statusText,
+    runError: props.runError,
+  });
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const highlightQuery = props.highlightQuery?.trim() ?? "";
@@ -599,17 +580,24 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   useThreadSearchHighlight(scrollRef, highlightQuery, props.messages.length);
 
   const lastMsg = props.messages.at(-1);
-  const lastIsPendingFrame =
-    lastMsg !== undefined &&
-    lastMsg.author === "agent" &&
-    !isReplyMessageReady(props.threadId, lastMsg);
   const workingTurnKey = agentTurnKeyAfter(lastMsg);
+  const separateWorking = shouldShowSeparateWorkingRow(
+    props.threadId,
+    lastMsg,
+    deliveryStage,
+  );
 
   return (
     <div ref={scrollRef} className="thread ov-scroll">
       <div ref={trackRef} className="thread-track">
         {props.messages.map((msg, idx) =>
-          renderPopoverMessageItem({ props, msg, idx, visibleStatusText }),
+          renderPopoverMessageItem({
+            props,
+            msg,
+            idx,
+            visibleStatusText,
+            deliveryStage,
+          }),
         )}
         <ThreadOptionsBlock
           messages={props.messages}
@@ -617,11 +605,12 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           onPickOption={props.onPickOption}
         />
         {props.runError && <ThreadRunErrorRow message={props.runError} />}
-        {visibleStatusText && !lastIsPendingFrame && (
+        {separateWorking && (
           <ThreadWorkingRow
             key={workingTurnKey}
             turnKey={workingTurnKey}
-            statusText={visibleStatusText}
+            statusText={deliveryStage.label}
+            sinceMs={deliveryStage.sinceMs}
           />
         )}
       </div>
