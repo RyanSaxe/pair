@@ -21,7 +21,13 @@ import {
   syncTailwindCss,
   tickLiveTimes,
 } from "./dom.ts";
-import { createViewHistory, currentHref } from "./view-history.ts";
+import {
+  buildViewUrl,
+  createViewHistory,
+  createViewPrefetchCache,
+  currentHref,
+  primeVideos,
+} from "./view-history.ts";
 import {
   morphHtml,
   replaceServerHtml,
@@ -134,6 +140,8 @@ export function createNavigationController(deps: NavigationDeps) {
   const { boot, seen } = deps;
   const tsxStage = createTsxStage();
   const viewHistory = createViewHistory();
+  const prefetchCache =
+    createViewPrefetchCache<PairViewFragmentPayload | null>();
   let activeSeq = 0;
   let pendingNavigation: AbortController | null = null;
   let shownRoute = boot.route || window.location.pathname;
@@ -328,6 +336,7 @@ export function createNavigationController(deps: NavigationDeps) {
     markSeen(docEl, data, options);
     syncChrome(data);
     work.initView({ fresh: !options.inPlace });
+    primeVideos(docEl);
     const isAtProposal = !options.inPlace && work.focusProposal(hash);
     if (!view.isTsx && !isAtProposal) view.restoreScroll();
     view.motion?.play();
@@ -349,13 +358,22 @@ export function createNavigationController(deps: NavigationDeps) {
     const { sessionId, route, mode, seq, signal } = request;
     const { search } = new URL(options.href, window.location.origin);
     const sessionSwitch = sessionId !== boot.sessionId;
-    const { data } = await fetchView({
-      sessionId,
-      route,
-      search,
-      sessionSwitch,
-      signal,
-    });
+    const cacheKey =
+      mode !== "refresh" && !sessionSwitch
+        ? buildViewUrl({ sessionId, route, search, sessionSwitch: false })
+        : null;
+    const cached = cacheKey ? prefetchCache.get(cacheKey) : null;
+    const data = cached
+      ? await cached
+      : (
+          await fetchView({
+            sessionId,
+            route,
+            search,
+            sessionSwitch,
+            signal,
+          })
+        ).data;
     if (!data || signal.aborted) return false;
     return applyView(data, {
       ...options,
@@ -464,6 +482,7 @@ export function createNavigationController(deps: NavigationDeps) {
   }
 
   async function refreshFromHub(): Promise<void> {
+    prefetchCache.clear();
     if (pendingNavigation) return;
     const seq = activeSeq;
     const { sessionId } = boot;
@@ -562,9 +581,40 @@ export function createNavigationController(deps: NavigationDeps) {
     return true;
   }
 
+  function prefetchUrl(url: URL): void {
+    if (url.origin !== window.location.origin) return;
+    if (
+      url.pathname === window.location.pathname &&
+      url.search === window.location.search
+    ) {
+      return;
+    }
+    const parsed = parseSameSessionRoute(url.pathname, boot.sessionId);
+    if (!parsed) return;
+    const key = buildViewUrl({
+      sessionId: boot.sessionId,
+      route: parsed,
+      search: url.search,
+      sessionSwitch: false,
+    });
+    if (prefetchCache.get(key)) return;
+    const promise = fetchView({
+      sessionId: boot.sessionId,
+      route: parsed,
+      search: url.search,
+    })
+      .then(({ data }) => {
+        if (data?.tsxModuleUrl) void loadTsxPage(data);
+        return data;
+      })
+      .catch(() => null);
+    prefetchCache.set(key, promise);
+  }
+
   return {
     navigateInPlace,
     navigateToUrl,
+    prefetchUrl,
     refreshFromHub: () => refreshFromHub().catch(() => {}),
     handleKeydown(evt: KeyboardEvent): void {
       const link = deps.getRail().hasOpenPop() ? null : findPageKeyLink(evt);
@@ -610,27 +660,6 @@ interface ApplyOptions {
   readonly popstate?: boolean;
   readonly fromHub?: boolean;
   readonly trustedGesture?: boolean;
-}
-
-function buildViewUrl(options: {
-  readonly sessionId: string;
-  readonly route: ParsedSessionRoute;
-  readonly search: string;
-  readonly sessionSwitch?: boolean;
-}): string {
-  const { sessionId, route, search, sessionSwitch } = options;
-  const current = new URLSearchParams(
-    preservePreviewSearch(search, window.location.search),
-  );
-  const params = new URLSearchParams({ view: route.view });
-  for (const key of ["rev", "pair_preview", "__pair_preview"]) {
-    const value = current.get(key);
-    if (value) params.set(key, value);
-  }
-  if (route.page) params.set("page", route.page);
-  if (route.round !== undefined) params.set("round", String(route.round));
-  if (sessionSwitch) params.set("sessionSwitch", "1");
-  return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
 }
 
 /** Fetches one view. `data` is null when the hub refused or sent nothing usable. */

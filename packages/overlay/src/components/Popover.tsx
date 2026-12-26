@@ -27,14 +27,11 @@ import {
 import {
   hasWideHtmlContent,
   type PopoverTarget,
-  findNoteOutcome,
-  OUTCOME_DOT_CLASS,
-  OUTCOME_LABEL,
 } from "../store/anchorReveal.ts";
 import { type MouseEvent, type ReactElement, useState } from "react";
 import {
   Check,
-  ChevronRight,
+  ChevronLeft,
   EyeOff,
   MessageSquare,
   RotateCcw,
@@ -53,8 +50,6 @@ import {
   resolveAnchorRoute,
 } from "../route.ts";
 import { isPlainPrimaryClick } from "../lib/dom.ts";
-import { renderBlockMarkdown, renderInlineMarkdown } from "../lib/markdown.tsx";
-import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 import { Fold, IconButton, InlineError } from "./OverlayControls.tsx";
 import {
@@ -62,11 +57,9 @@ import {
   OverlaySurface,
   useSurfacePresence,
 } from "./OverlaySurface.tsx";
+import { SubmittedNoteView } from "./SubmittedNoteView.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
-import {
-  isReplyMessageReady,
-  useReplyFrameReadinessVersion,
-} from "../hooks/useLivePagePreview.ts";
+import { useReplyFrameReadinessVersion } from "../hooks/useLivePagePreview.ts";
 import {
   captureExternalFocus,
   usePopoverLifecycle,
@@ -74,23 +67,16 @@ import {
 } from "../hooks/usePinLifecycle.ts";
 import { usePopoverPlacement } from "../hooks/usePopoverMorph.ts";
 import { toDataFlag } from "../store/presentation.ts";
-import { useSurfaceMode } from "../viewport.ts";
+import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";
 
 type PopoverModel = ReturnType<typeof usePopoverModel>;
 
-function messageNeedsWideWidth(
-  threadId: string,
-  msg: Thread["messages"][number],
-): boolean {
-  const hasRichFrame = Boolean(msg.tsx?.trim() || msg.html?.trim());
-  if (hasRichFrame && !isReplyMessageReady(threadId, msg)) return false;
+function messageNeedsWideWidth(msg: Thread["messages"][number]): boolean {
   return Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown);
 }
 
 const threadNeedsWideWidth = (thread: Thread | null): boolean =>
-  Boolean(
-    thread?.messages.some((msg) => messageNeedsWideWidth(thread.id, msg)),
-  );
+  Boolean(thread?.messages.some((msg) => messageNeedsWideWidth(msg)));
 
 function needsOfflineAskNotice(
   target: PopoverTarget,
@@ -266,90 +252,6 @@ function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
   );
 }
 
-function OriginalNoteFold(props: { readonly text: string }): ReactElement {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="orig-note-fold ov-fg-2" data-open={open ? "true" : "false"}>
-      <button
-        type="button"
-        className="orig-note-toggle ov-inline ov-gap-4"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <ChevronRight size={12} className="orig-note-chev" aria-hidden="true" />
-        <span>Original note</span>
-      </button>
-      <Fold
-        className="orig-note-body-fold"
-        innerClassName="orig-note-body-inner"
-        open={open}
-      >
-        <div className="orig-note-content ov-fg">
-          {renderBlockMarkdown(props.text)}
-        </div>
-      </Fold>
-    </div>
-  );
-}
-
-function SubmittedNoteView(props: {
-  readonly p: PopoverModel;
-  readonly note: Note;
-}): ReactElement {
-  const { p, note } = props;
-  const outcome = findNoteOutcome(note.id, p.submissions);
-  let footerLabel = "Sent in review";
-  if (outcome) footerLabel = "Addressed in latest update";
-  else if (p.readOnlyNotes) footerLabel = "Read-only snapshot";
-  return (
-    <div className="submitted-note-body ov-col ov-gap-8">
-      {outcome ? (
-        <>
-          <div
-            className="note-outcome-card ov-col ov-gap-4"
-            data-result={outcome.result}
-          >
-            <div className="note-outcome-hd ov-row ov-gap-6">
-              <span
-                className={OUTCOME_DOT_CLASS[outcome.result]}
-                aria-hidden="true"
-              />
-              <b>Agent · {OUTCOME_LABEL[outcome.result]}</b>
-            </div>
-            <div className="note-outcome-text ov-fg">
-              {renderInlineMarkdown(outcome.text)}
-            </div>
-          </div>
-          <OriginalNoteFold text={note.text} />
-        </>
-      ) : (
-        <div className="orig-note-content ov-fg">
-          {renderBlockMarkdown(note.text)}
-        </div>
-      )}
-      <AttachmentStrip
-        attachments={note.attachments}
-        apiBase={p.apiBase}
-        className="sh-atts ov-row ov-gap-6"
-        itemClassName="sh-att"
-        onPreviewAttachment={(att) => p.previewAttachment(att, false)}
-      />
-      <div className="submitted-note-ft ov-split ov-fg-3 ov-gap-8">
-        <span>{footerLabel}</span>
-        {!p.readOnlyNotes && (
-          <button
-            type="button"
-            className="btn-link ov-inline ov-fg-2 ov-gap-4 danger"
-            onClick={p.deleteNote}
-          >
-            Remove
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function HeaderActions(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
   const { runtime } = useOverlayContext();
@@ -377,8 +279,31 @@ function HeaderActions(props: { p: PopoverModel }): ReactElement {
   );
 }
 
+function shouldAutoFocusPopoverComposer(
+  autoFocusComposer: boolean | undefined,
+  hasThread: boolean,
+): boolean {
+  return autoFocusComposer !== false && !(hasThread && isCoarsePointer());
+}
+
 function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
+  const { actions, bellUnreadCount, notifications } = useOverlayContext();
+  const isSheet = useSurfaceMode() === "sheet";
+  const titleLabel =
+    p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true);
+  const openInbox = (): void => {
+    notifications.refresh();
+    actions.switchToSurface({
+      kind: "sheet",
+      initialTab: "updates",
+      returnToPopover: {
+        popover: p.popover,
+        label: titleLabel,
+        isThread: p.thread !== null,
+      },
+    });
+  };
   return (
     <SurfaceHeader
       className="pop-whisper-hd"
@@ -387,6 +312,24 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
       closeLabel="Close"
       onClose={p.close}
     >
+      {isSheet && (
+        <>
+          <button
+            type="button"
+            className="pop-inbox-btn ov-inline ov-fixed ov-nowrap"
+            onClick={openInbox}
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span>Inbox</span>
+            {bellUnreadCount > 0 && (
+              <span className="pop-inbox-badge ov-num">
+                {bellUnreadCount > 99 ? "99+" : bellUnreadCount}
+              </span>
+            )}
+          </button>
+          <span className="pop-inbox-sep ov-fixed" aria-hidden="true" />
+        </>
+      )}
       <span className="ctx ov-fg-2 pop-whisper-quote">
         {p.meta.mode === "ask" ? (
           <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
@@ -397,9 +340,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
             aria-hidden="true"
           />
         )}
-        <q>
-          {p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true)}
-        </q>
+        <q>{titleLabel}</q>
       </span>
       <Fold
         className="pop-resolved-badge-wrap ov-fixed"
@@ -434,6 +375,17 @@ function AskNowButton(props: { p: PopoverModel }): ReactElement {
   );
 }
 
+function resolveComposerRightSlot(
+  p: PopoverModel,
+  isOptimisticThread: boolean,
+): ReactElement | undefined {
+  if (p.isEditableNote) return <AskNowButton p={p} />;
+  if (isOptimisticThread) {
+    return <span className="hm-upload-status ov-fg-3">Sending…</span>;
+  }
+  return undefined;
+}
+
 function PopoverComposer(props: {
   readonly p: PopoverModel;
   readonly fill: boolean;
@@ -444,11 +396,7 @@ function PopoverComposer(props: {
   const isOptimisticThread = Boolean(
     thread?.id.startsWith(OPTIMISTIC_ID_PREFIX),
   );
-  let rightSlot: ReactElement | undefined;
-  if (p.isEditableNote) rightSlot = <AskNowButton p={p} />;
-  else if (isOptimisticThread) {
-    rightSlot = <span className="hm-upload-status ov-fg-3">Sending…</span>;
-  }
+  const canSwitchMode = p.target.kind === "new" && !p.readOnlyNotes;
   return (
     <Composer
       mode={meta.mode}
@@ -458,11 +406,14 @@ function PopoverComposer(props: {
       attachments={draft.attachments}
       apiBase={p.apiBase}
       disabled={p.submitting}
-      focusOnOpen={p.popover.autoFocusComposer !== false}
+      focusOnOpen={shouldAutoFocusPopoverComposer(
+        p.popover.autoFocusComposer,
+        thread !== null,
+      )}
       fill={props.fill}
       includeInReview={thread?.includeInReview}
       onModeChange={
-        p.target.kind === "new" && !p.readOnlyNotes
+        canSwitchMode
           ? (mode): void => p.edit({ kind: "set_mode", mode })
           : undefined
       }
@@ -483,7 +434,7 @@ function PopoverComposer(props: {
               )
           : undefined
       }
-      rightSlot={rightSlot}
+      rightSlot={resolveComposerRightSlot(p, isOptimisticThread)}
     />
   );
 }
@@ -524,7 +475,16 @@ function PopoverBody(props: {
   return (
     <div className="pop-body ov-col">
       {thread && <ThreadConversation p={p} thread={thread} />}
-      {submittedNote && <SubmittedNoteView p={p} note={submittedNote} />}
+      {submittedNote && (
+        <SubmittedNoteView
+          note={submittedNote}
+          submissions={p.submissions}
+          readOnlyNotes={p.readOnlyNotes}
+          apiBase={p.apiBase}
+          onPreviewAttachment={p.previewAttachment}
+          onDeleteNote={p.deleteNote}
+        />
+      )}
       <Fold
         className="pop-notice-fold"
         innerClassName="pop-notice-fold-inner"
@@ -645,17 +605,27 @@ export function Popover(props: PopoverProps): ReactElement {
     p.currentRoute,
     p.artifactId,
   );
+  const isDocAnchored = style.position === "absolute";
+  const hasThread = p.thread !== null;
   usePopoverLifecycle({
     dialogRef,
-    suppressComposerFocus: props.surface.autoFocusComposer === false,
+    suppressComposerFocus: !shouldAutoFocusPopoverComposer(
+      props.surface.autoFocusComposer,
+      hasThread,
+    ),
     prevExternalFocus,
     anchorHidden,
     anchor,
     onEscape: p.close,
   });
 
-  const isDocAnchored = style.position === "absolute";
-  const hasUserHeight = interaction.size?.height !== undefined;
+  const dialogAttrs = {
+    "data-mode": mode,
+    "data-has-thread": toDataFlag(hasThread),
+    "data-wide": toDataFlag(p.wide),
+    "data-anchored": isDocAnchored ? "doc" : undefined,
+    "data-side": isDocAnchored ? side : undefined,
+  };
   return (
     <>
       {!anchorHidden && <NewTargetBoxes p={p} />}
@@ -669,19 +639,16 @@ export function Popover(props: PopoverProps): ReactElement {
         stageBottomClear={bottomClear}
         floatingStyle={style}
         ariaLabel={mode === "ask" ? "Ask popover" : "Note popover"}
-        dialogAttrs={{
-          "data-mode": mode,
-          "data-has-thread": toDataFlag(p.thread !== null),
-          "data-wide": toDataFlag(p.wide),
-          "data-anchored": isDocAnchored ? "doc" : undefined,
-          "data-side": isDocAnchored ? side : undefined,
-        }}
+        dialogAttrs={dialogAttrs}
         interaction={interaction}
         modalFocus={surfaceMode === "sheet" ? SHEET_FOCUS : false}
       >
         <PopoverHeader p={p} />
         {anchorHidden && <HiddenAnchorStrip p={p} />}
-        <PopoverBody p={p} fillComposer={!p.thread && hasUserHeight} />
+        <PopoverBody
+          p={p}
+          fillComposer={!hasThread && interaction.size?.height !== undefined}
+        />
       </OverlaySurface>
     </>
   );

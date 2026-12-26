@@ -191,6 +191,15 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     sendUploads,
     uploadFile,
   });
+  const bellUnreadCount = countActionableActivity({
+    threads: summarizeUnifiedThreads({
+      remoteThreads: notifications.remoteThreads,
+      localThreads: state.feedback.threads,
+      artifactId,
+      unreadThreadIds: state.unreadThreadIds,
+    }),
+    notifications: notifications.notifications,
+  });
   const context: OverlayContextValue = {
     config,
     hubBase,
@@ -212,6 +221,7 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
       readOnlyNotes,
     }),
     notifications,
+    bellUnreadCount,
     sendUploads,
     dockActions,
     dockSlot: useActiveDockSlot(),
@@ -442,16 +452,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onCycleUnread: actions.cycleUnread,
   });
 
-  const { notifications, remoteThreads } = ctx.notifications;
-  const bellUnreadCount = countActionableActivity({
-    threads: summarizeUnifiedThreads({
-      remoteThreads,
-      localThreads: state.feedback.threads,
-      artifactId,
-      unreadThreadIds: state.unreadThreadIds,
-    }),
-    notifications,
-  });
+  const { bellUnreadCount } = ctx;
   const dockSelection = visibleSel !== null && isSheetMode;
 
   return (

@@ -337,6 +337,7 @@ export type OverlayAction =
       markdown: string;
       attachments: Attachment[];
       includeInReview: boolean;
+      clientRequestId?: string;
     }
   | {
       type: "add_thread_message";
@@ -344,6 +345,7 @@ export type OverlayAction =
       markdown: string;
       attachments: Attachment[];
       selectedOptionId?: string;
+      clientRequestId?: string;
     }
   | {
       type: "update_thread";

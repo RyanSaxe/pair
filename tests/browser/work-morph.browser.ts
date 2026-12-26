@@ -96,7 +96,7 @@ void test("live hub updates patch Work and the sidebar in place, keeping focus, 
   assert.equal(await page.locator('[data-proposal="later"]').count(), 0);
   await page.keyboard.press("Escape");
   await page.locator('[data-proposal="later"]').waitFor(WAIT);
-  assert.equal(await menu.isVisible(), false);
+  await menu.waitFor({ state: "hidden", ...WAIT });
 
   // A declined card changes in place and stays on the tab it was acted on from
   const idea = page.locator('[data-proposal="idea"]');

@@ -313,7 +313,7 @@ const REPLY_BASE_STYLE = `
     text-decoration: underline;
     text-underline-offset: 2px;
   }
-  #__pair_reply_root__ img, #__pair_reply_root__ svg {
+  #__pair_reply_root__ img, #__pair_reply_root__ svg, #__pair_reply_root__ video {
     max-width: 100%;
     height: auto;
   }
@@ -403,11 +403,45 @@ function buildResizeAndThemeScript(
       }
     });
 
+    function primeVideoFirstFrame(video) {
+      if (!(video instanceof HTMLVideoElement) || video.dataset.pairPrimed) return;
+      video.dataset.pairPrimed = "1";
+      video.playsInline = true;
+      if (!video.getAttribute("preload") || video.preload === "none") {
+        video.preload = "metadata";
+      }
+      if (!video.poster) {
+        const addFrag = (el) => {
+          const raw = el.getAttribute("src");
+          if (raw && !raw.includes("#") && !raw.startsWith("data:") && !raw.startsWith("blob:")) {
+            el.setAttribute("src", raw + "#t=0.001");
+          }
+        };
+        addFrag(video);
+        for (const srcEl of video.querySelectorAll("source[src]")) addFrag(srcEl);
+        video.addEventListener("loadedmetadata", function () {
+          if (video.paused && video.currentTime === 0 && video.duration > 0.01) {
+            try { video.currentTime = 0.001; } catch {}
+          }
+          measureChange();
+        }, { once: true });
+      }
+    }
+    function primeAllVideos() {
+      if (!root) return;
+      for (const v of root.querySelectorAll("video")) primeVideoFirstFrame(v);
+    }
+    primeAllVideos();
+    document.addEventListener("load", measureChange, true);
+    document.addEventListener("loadedmetadata", measureChange, true);
     if (typeof ResizeObserver === "function" && root) {
       new ResizeObserver(measureChange).observe(root);
     }
     if (typeof MutationObserver === "function" && root) {
-      new MutationObserver(measureChange).observe(root, {
+      new MutationObserver(function () {
+        primeAllVideos();
+        measureChange();
+      }).observe(root, {
         childList: true,
         subtree: true,
         attributes: true,

@@ -24,6 +24,7 @@ import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
   useLivePagePreview,
+  useReplyFrameReadinessVersion,
 } from "../hooks/useWorkbenchLifecycle.ts";
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import {
@@ -604,16 +605,17 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   if (item?.kind !== "thread") return base;
   const { messages } = item;
   const live = deriveThreadLiveState(item, props.feedback, active.pending);
-  const pendingEntries: MotionEntry[] = live.unsent.map((entry) => ({
-    id: entry.id,
+  const pendingEntries: MotionEntry[] = live.unsent.map((e) => ({
+    id: e.id,
     author: "reviewer",
   }));
   return {
     ...base,
     thread: item,
     live,
-    motionMessages:
-      pendingEntries.length > 0 ? [...messages, ...pendingEntries] : messages,
+    motionMessages: pendingEntries.length
+      ? [...messages, ...pendingEntries]
+      : messages,
     unsentCount: live.unsent.length,
     opensAtLatest: active.pending.length > 0 || messages.length > 1,
     apiBase: resolveTargetApiBase(props.apiBase, item.targetId),
@@ -629,16 +631,20 @@ export function WorkbenchDetailPaneContent(refs: {
   const { undoDelete } = props;
   const { searchText } = model.data.parsedQuery;
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const readyVersion = useReplyFrameReadinessVersion();
   const theme = useDocumentThemeState();
   const pane = derivePane(ctx);
   const { itemKey, isPreview, thread, live, motionMessages, apiBase } = pane;
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
+    trackRef,
     threadKey: itemKey ? `${props.openKey}:${itemKey}` : "",
     messages: motionMessages,
     pendingCount: pane.unsentCount,
     statusText: live?.statusText,
+    readyVersion,
     visible: ctx.paneVisible,
     scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
   });
@@ -652,6 +658,16 @@ export function WorkbenchDetailPaneContent(refs: {
     onMatchStateChange: handlers.reportMatches,
   });
 
+  const undoToast = undoDelete
+    ? {
+        label: `Note ${undoDelete.noteNumber} deleted`,
+        onUndo: () => {
+          undoDelete.undo();
+          handlers.focusSearchHome();
+        },
+      }
+    : null;
+
   return (
     <div
       key={`detail-pane:${model.state.view}`}
@@ -660,31 +676,17 @@ export function WorkbenchDetailPaneContent(refs: {
       {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}
-        className={
-          isPreview
-            ? "cw-scroll ov-scroll is-live-preview"
-            : "cw-scroll ov-scroll"
-        }
+        className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}`}
       >
-        <PaneContent live={live} apiBase={apiBase} theme={theme} />
+        <div ref={trackRef}>
+          <PaneContent live={live} apiBase={apiBase} theme={theme} />
+        </div>
       </div>
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}
         onClick={threadMotion.jumpToLatest}
       />
-      <UndoToast
-        toast={
-          undoDelete
-            ? {
-                label: `Note ${undoDelete.noteNumber} deleted`,
-                onUndo: () => {
-                  undoDelete.undo();
-                  handlers.focusSearchHome();
-                },
-              }
-            : null
-        }
-      />
+      <UndoToast toast={undoToast} />
       {thread && (
         <ThreadFooterRegion
           key={thread.key}

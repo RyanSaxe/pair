@@ -199,8 +199,17 @@ export function formatUpdatedAgo(updatedAt: string, nowMs: number): string {
   const mins = minutesSince(updatedAt, nowMs);
   if (mins === null) return "";
   if (mins < 1) return "Updated just now";
-  if (mins < HOUR_MIN) return `Updated ${mins} min ago`;
+  if (mins < HOUR_MIN) return `Updated ${mins}m ago`;
   const rest = mins % HOUR_MIN;
-  const hours = `${Math.floor(mins / HOUR_MIN)} h`;
-  return `Updated ${rest > 0 ? `${hours} ${rest} min` : hours} ago`;
+  const hours = `${Math.floor(mins / HOUR_MIN)}h`;
+  return `Updated ${rest > 0 ? `${hours} ${rest}m` : hours} ago`;
+}
+
+export function formatQuietDuration(updatedAt: string, nowMs: number): string {
+  const mins = minutesSince(updatedAt, nowMs);
+  if (mins === null || mins < 1) return "No recent updates";
+  if (mins < HOUR_MIN) return `Quiet for ${mins}m`;
+  const rest = mins % HOUR_MIN;
+  const hours = `${Math.floor(mins / HOUR_MIN)}h`;
+  return `Quiet for ${rest > 0 ? `${hours} ${rest}m` : hours}`;
 }

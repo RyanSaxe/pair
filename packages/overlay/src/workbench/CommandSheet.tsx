@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, ChevronUp, GripVertical, Search } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  GripVertical,
+  Search,
+} from "lucide-react";
 import {
   OverlaySurface,
   SurfaceHeader,
@@ -470,6 +476,29 @@ function resolvePaneAriaLabel(
   return hubTitle ? `Hub details for ${hubTitle}` : "Hub details";
 }
 
+function SheetReturnBar(props: {
+  readonly returnToPopover: CommandSheetProps["returnToPopover"];
+}): ReactElement | null {
+  const { returnToPopover } = props;
+  if (!returnToPopover) return null;
+  return (
+    <button
+      type="button"
+      className="cw-return-bar ov-split ov-block ov-fg-2 ov-gap-8"
+      onClick={returnToPopover.onReturn}
+    >
+      <span className="ov-truncate ov-fill">
+        {returnToPopover.isThread ? "Thread" : "Draft"} ·{" "}
+        <strong className="ov-fg">{returnToPopover.label}</strong>
+      </span>
+      <span className="cw-return-cta ov-inline ov-fixed ov-nowrap ov-gap-2">
+        <span>Return</span>
+        <ChevronRight size={13} aria-hidden="true" />
+      </span>
+    </button>
+  );
+}
+
 function CommandSheetBody(props: {
   readonly isHubsView: boolean;
   readonly listHidden: boolean;
@@ -522,6 +551,7 @@ function CommandSheetBody(props: {
             if (!isHubsView) onListScrollTop(ev.currentTarget.scrollTop);
           }}
         >
+          <SheetReturnBar returnToPopover={sheet.returnToPopover} />
           {isHubsView ? (
             <WorkbenchHubListContent navRef={navRef} />
           ) : (

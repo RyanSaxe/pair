@@ -588,22 +588,34 @@ function reduceDraftAction(
   return null;
 }
 
+function reduceSurfaceAction(
+  state: OverlayState,
+  action: SurfaceAction,
+): OverlayState {
+  const rawNext = reduceSurface(state.surface, action);
+  const synced = syncSurfacePopoverDrafts(state.popoverDrafts, action, rawNext);
+  if (
+    synced.surface === state.surface &&
+    synced.popoverDrafts === state.popoverDrafts
+  ) {
+    return state;
+  }
+  const shouldClearError =
+    (action.type === "set_surface" || action.type === "dismiss_escape") &&
+    synced.surface !== state.surface &&
+    state.popoverError !== null;
+  return deriveVisibleState(state, {
+    ...state,
+    ...synced,
+    ...(shouldClearError ? { popoverError: null } : {}),
+  });
+}
+
 function reduceOverlayState(
   state: OverlayState,
   action: OverlayStoreAction,
 ): OverlayState {
-  if (isSurfaceAction(action)) {
-    const rawNext = reduceSurface(state.surface, action);
-    const synced = syncSurfacePopoverDrafts(
-      state.popoverDrafts,
-      action,
-      rawNext,
-    );
-    return synced.surface === state.surface &&
-      synced.popoverDrafts === state.popoverDrafts
-      ? state
-      : deriveVisibleState(state, { ...state, ...synced });
-  }
+  if (isSurfaceAction(action)) return reduceSurfaceAction(state, action);
   const next =
     reduceDraftAction(state, action) ??
     reduceServerAction(state, action) ??

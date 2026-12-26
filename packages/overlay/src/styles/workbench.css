@@ -186,6 +186,23 @@
   padding: 0 0 8px;
   overflow-anchor: none;
 }
+.cw-return-bar {
+  padding: 8px var(--cw-row-px, 14px);
+  border-bottom: 1px solid var(--cw-line);
+  background: color-mix(in srgb, var(--fg) 3.5%, var(--cw-list-bg));
+  font: 400 12.5px/18px var(--sans);
+  transition: background 140ms ease;
+}
+.cw-return-bar:hover {
+  background: color-mix(in srgb, var(--fg) 6%, var(--cw-list-bg));
+}
+.cw-return-bar strong {
+  font-weight: 500;
+}
+.cw-return-cta {
+  color: var(--accent);
+  font-weight: 500;
+}
 .cw-rows {
   position: relative;
 }

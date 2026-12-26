@@ -215,8 +215,9 @@
   outline: 0;
 }
 .composer-wrap {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: 100%;
 }
 .composer-wrap[data-fill],
 .composer-wrap[data-fill] .composer {
@@ -240,6 +241,7 @@
   max-height: 100%;
 }
 .composer {
+  flex: 0 1 auto;
   margin-top: 0;
   border-radius: 14px;
   background: var(--raise);

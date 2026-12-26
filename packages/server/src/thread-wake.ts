@@ -282,6 +282,47 @@ export function findThreadDeliveryMessageId(
   return thread.messages.at(-1)?.id;
 }
 
+export function persistCreatedThreadExtra(
+  store: PairStore,
+  options: {
+    readonly targetId: string;
+    readonly threadId: string;
+    readonly includeInReview: boolean;
+    readonly anchor: NonNullable<
+      ReturnType<typeof readOverlaySidecar>["threadExtras"][string]
+    >["anchor"];
+    readonly firstMsgId?: string;
+    readonly delivery: DeliveryReceipt;
+  },
+): void {
+  const { targetId, threadId, includeInReview, anchor, firstMsgId, delivery } =
+    options;
+  const sidecar = readOverlaySidecar(store, targetId);
+  const prevExtra = sidecar.threadExtras[threadId] ?? {};
+  const seq = prevExtra.seq ?? sidecar.nextSeq;
+  const nextSeq =
+    prevExtra.seq === undefined
+      ? Math.max(sidecar.nextSeq, seq + 1)
+      : sidecar.nextSeq;
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    nextSeq,
+    threadExtras: {
+      ...sidecar.threadExtras,
+      [threadId]: {
+        ...prevExtra,
+        seq,
+        includeInReview,
+        anchor,
+        ...(firstMsgId
+          ? { messageDeliveries: { [firstMsgId]: delivery } }
+          : {}),
+      },
+    },
+  });
+}
+
 export function persistThreadMessageDelivery(
   store: PairStore,
   targetId: string,
@@ -355,4 +396,29 @@ export async function handleReviewerThreadReplyEffects(
     thread: options.thread,
     message: formatThreadReplyWakeMessage(options),
   });
+}
+
+const MAX_CLIENT_REQUEST_KEYS = 500;
+const clientRequestIds = new Map<
+  string,
+  { readonly threadId: string; readonly messageId?: string }
+>();
+
+export function lookupClientRequest(
+  key: string | null,
+): { readonly threadId: string; readonly messageId?: string } | undefined {
+  return key ? clientRequestIds.get(key) : undefined;
+}
+
+export function rememberClientRequest(
+  key: string | null,
+  entry: { readonly threadId: string; readonly messageId?: string },
+): void {
+  if (!key) return;
+  clientRequestIds.delete(key);
+  clientRequestIds.set(key, entry);
+  if (clientRequestIds.size > MAX_CLIENT_REQUEST_KEYS) {
+    const oldest = clientRequestIds.keys().next().value;
+    if (typeof oldest === "string") clientRequestIds.delete(oldest);
+  }
 }

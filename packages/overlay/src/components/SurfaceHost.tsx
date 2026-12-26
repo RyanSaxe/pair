@@ -176,6 +176,17 @@ function SheetHost(props: {
       initialThreadId={surface.initialThreadId}
       initialNotificationId={surface.initialNotificationId}
       pendingReplyDraft={surface.pendingReplyDraft}
+      returnToPopover={
+        surface.returnToPopover
+          ? {
+              label: surface.returnToPopover.label,
+              isThread: surface.returnToPopover.isThread,
+              onReturn: () =>
+                surface.returnToPopover &&
+                actions.switchToSurface(surface.returnToPopover.popover),
+            }
+          : undefined
+      }
       hasPrevious={state.hasPrevious}
       revision={state.revision}
       feedback={state.feedback}

@@ -405,6 +405,10 @@
 }
 .ov-root[data-vv-narrow="true"] .cd-list {
   padding: 6px 8px calc(10px + var(--ov-safe-b));
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
+}
+.ov-root[data-vv-narrow="true"] .send-ft {
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cd-list,
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .send-ft {

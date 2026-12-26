@@ -114,14 +114,22 @@ export function createInitialConsoleState(): ConsoleState {
 
 const HANDLERS: ActionHandlers<ConsoleState, ConsoleActions> = {
   toggle_drawer: (state, { hasDrawer }) => {
-    if (state.drawerOpen) return { ...state, ...CLOSED_DRAWER_RESET };
-    return hasDrawer ? { ...state, drawerOpen: true } : state;
+    // Keep inner run/earlier folds frozen while the outer FoldShelf exits.
+    if (state.drawerOpen) return { ...state, drawerOpen: false };
+    return hasDrawer
+      ? {
+          ...state,
+          drawerOpen: true,
+          expandedRunId: undefined,
+          showEarlier: false,
+        }
+      : state;
   },
   close_drawer: (state) =>
-    state.drawerOpen ? { ...state, ...CLOSED_DRAWER_RESET } : state,
+    state.drawerOpen ? { ...state, drawerOpen: false } : state,
   collapse: (state) =>
     state.drawerOpen || state.copyFallback
-      ? { ...state, ...CLOSED_DRAWER_RESET, copyFallback: null }
+      ? { ...state, drawerOpen: false, copyFallback: null }
       : state,
   tuck: (state, { attentionKey }) => ({
     ...state,
@@ -139,6 +147,9 @@ const HANDLERS: ActionHandlers<ConsoleState, ConsoleActions> = {
     tuckedForKey: null,
     expandedForKey: attentionKey,
     drawerOpen: hasDrawer || state.drawerOpen,
+    ...(hasDrawer && !state.drawerOpen
+      ? { expandedRunId: undefined, showEarlier: false }
+      : {}),
   }),
   toggle_run: (state, { runId, activeRunId }) => ({
     ...state,

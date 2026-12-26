@@ -3,6 +3,7 @@ import {
   OverlayAttachmentSchema,
   PinOffsetSchema,
   ReactionSchema,
+  type Thread,
   applyPinOffsetToAnchor,
   buildThreadReviewPatch,
   deriveReopenThreadState,
@@ -58,8 +59,11 @@ import {
 import {
   formatNewThreadWakeMessage,
   handleReviewerThreadReplyEffects,
+  lookupClientRequest,
   markThreadNotificationsRead,
+  persistCreatedThreadExtra,
   persistThreadMessageDelivery,
+  rememberClientRequest,
   resolveReplyText,
   wakeResultToDeliveryReceipt,
   wakeTargetWithMessage,
@@ -72,6 +76,7 @@ const CreateOverlayThreadBodySchema = z.object({
   revision: z.number().int().positive().optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
   includeInReview: z.boolean().default(true),
+  clientRequestId: z.string().min(1).max(128).optional(),
 });
 
 const AddOverlayThreadMessageBodySchema = z.object({
@@ -79,6 +84,7 @@ const AddOverlayThreadMessageBodySchema = z.object({
   text: z.string().optional(),
   selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
+  clientRequestId: z.string().min(1).max(128).optional(),
 });
 
 const UpdateOverlayThreadBodySchema = z.object({
@@ -93,50 +99,6 @@ const UpdateOverlayThreadBodySchema = z.object({
 
 type UpdateOverlayThreadInput = z.output<typeof UpdateOverlayThreadBodySchema>;
 
-function persistCreatedThreadExtra(options: {
-  readonly ctx: ServerRouteContext;
-  readonly targetId: string;
-  readonly threadId: string;
-  readonly includeInReview: boolean;
-  readonly anchor: ReturnType<typeof normalizeOverlayAnchor>;
-  readonly firstMsgId?: string;
-  readonly delivery: ReturnType<typeof wakeResultToDeliveryReceipt>;
-}): void {
-  const {
-    ctx,
-    targetId,
-    threadId,
-    includeInReview,
-    anchor,
-    firstMsgId,
-    delivery,
-  } = options;
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const prevExtra = sidecar.threadExtras[threadId] ?? {};
-  const seq = prevExtra.seq ?? sidecar.nextSeq;
-  const nextSeq =
-    prevExtra.seq === undefined
-      ? Math.max(sidecar.nextSeq, seq + 1)
-      : sidecar.nextSeq;
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    nextSeq,
-    threadExtras: {
-      ...sidecar.threadExtras,
-      [threadId]: {
-        ...prevExtra,
-        seq,
-        includeInReview,
-        anchor,
-        ...(firstMsgId
-          ? { messageDeliveries: { [firstMsgId]: delivery } }
-          : {}),
-      },
-    },
-  });
-}
-
 function wasWakeDelivered(
   result: { readonly ok: boolean; readonly mode: string } | null,
 ): boolean {
@@ -150,6 +112,16 @@ async function handleCreateOverlayThread(
   const input = CreateOverlayThreadBodySchema.parse(
     await readJsonBody(ctx.req),
   );
+  const reqKey = input.clientRequestId
+    ? `${targetId}:create:${input.clientRequestId}`
+    : null;
+  const cached = lookupClientRequest(reqKey);
+  if (cached && ctx.store.getThread(targetId, cached.threadId)) {
+    const feedback = buildFeedbackState(ctx.store, targetId);
+    const thread = feedback.threads.find((t) => t.id === cached.threadId);
+    sendJson(ctx.res, 200, { thread, feedback });
+    return;
+  }
   const text = input.markdown || input.text || "";
   const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
@@ -168,8 +140,7 @@ async function handleCreateOverlayThread(
     thread,
     message: formatNewThreadWakeMessage({ targetId, thread, text }),
   });
-  persistCreatedThreadExtra({
-    ctx,
+  persistCreatedThreadExtra(ctx.store, {
     targetId,
     threadId: thread.id,
     includeInReview: input.includeInReview,
@@ -189,7 +160,43 @@ async function handleCreateOverlayThread(
     thread,
     message: thread.messages[0],
   });
+  rememberClientRequest(reqKey, { threadId: thread.id });
   sendJson(ctx.res, 201, { thread: overlayThread, feedback });
+}
+
+function sendReplyResponse(
+  ctx: ServerRouteContext,
+  opts: {
+    readonly targetId: string;
+    readonly threadId: string;
+    readonly thread: Thread;
+    readonly message: Thread["messages"][number] | undefined;
+    readonly enriched?: boolean;
+  },
+): void {
+  const feedback = buildFeedbackState(ctx.store, opts.targetId);
+  if (opts.enriched) {
+    sendJson(ctx.res, 200, {
+      thread: enrichOverlayThread(ctx.store, opts.thread),
+      message: opts.message,
+      feedback,
+    });
+    return;
+  }
+  const overlayThread = feedback.threads.find((t) => t.id === opts.threadId);
+  sendJson(ctx.res, 200, {
+    thread: overlayThread,
+    message: overlayThread?.messages.at(-1),
+    feedback,
+  });
+}
+
+function findCachedThreadMessage(
+  thread: Thread,
+  reqKey: string | null,
+): Thread["messages"][number] | undefined {
+  const cachedId = lookupClientRequest(reqKey)?.messageId;
+  return cachedId ? thread.messages.find((m) => m.id === cachedId) : undefined;
 }
 
 async function handleAddOverlayThreadMessage(options: {
@@ -207,6 +214,20 @@ async function handleAddOverlayThreadMessage(options: {
   const input = AddOverlayThreadMessageBodySchema.parse(
     await readJsonBody(ctx.req),
   );
+  const reqKey = input.clientRequestId
+    ? `${targetId}:reply:${threadId}:${input.clientRequestId}`
+    : null;
+  const cachedMsg = findCachedThreadMessage(existing, reqKey);
+  if (cachedMsg) {
+    sendReplyResponse(ctx, {
+      targetId,
+      threadId,
+      thread: existing,
+      message: cachedMsg,
+      enriched,
+    });
+    return;
+  }
   const text = resolveReplyText({
     thread: existing,
     rawText: input.markdown || input.text || "",
@@ -242,26 +263,20 @@ async function handleAddOverlayThreadMessage(options: {
     woke: wasWakeDelivered(wakeResult),
     threadId,
   });
-  const feedback = buildFeedbackState(ctx.store, targetId);
+  const latestMsg = updated.messages.at(-1);
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
   await notifyThreadReplied(ctx, {
     targetId,
     thread: updated,
-    message: updated.messages.at(-1),
+    message: latestMsg,
   });
-  if (enriched) {
-    sendJson(ctx.res, 200, {
-      thread: enrichOverlayThread(ctx.store, updated),
-      message: updated.messages.at(-1),
-      feedback,
-    });
-    return;
-  }
-  const overlayThread = feedback.threads.find((t) => t.id === threadId);
-  sendJson(ctx.res, 200, {
-    thread: overlayThread,
-    message: overlayThread?.messages.at(-1),
-    feedback,
+  rememberClientRequest(reqKey, { threadId, messageId: latestMsg?.id });
+  sendReplyResponse(ctx, {
+    targetId,
+    threadId,
+    thread: updated,
+    message: latestMsg,
+    enriched,
   });
 }
 

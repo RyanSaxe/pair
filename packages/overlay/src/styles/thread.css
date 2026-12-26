@@ -201,12 +201,20 @@
 }
 .inline-error {
   margin-top: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--red) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 34%, transparent);
-  font: 400 12px/1.35 var(--sans);
+  padding: 8px 8px 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--red) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 32%, transparent);
+  font: 400 12.5px/1.35 var(--sans);
   flex-shrink: 0;
+  gap: 10px;
+}
+.inline-error .inline-warn-btn {
+  padding: 0 10px;
+  background: color-mix(in srgb, var(--red) 20%, transparent);
+}
+.inline-error .inline-warn-btn:hover {
+  background: color-mix(in srgb, var(--red) 30%, transparent);
 }
 .msg-ack {
   flex-wrap: wrap;
@@ -326,9 +334,8 @@
   top: 0;
   left: 0;
   width: 100%;
-  height: 1px;
+  height: 24px;
   opacity: 0;
-  visibility: hidden;
   pointer-events: none;
 }
 .reply-frame-fallback {

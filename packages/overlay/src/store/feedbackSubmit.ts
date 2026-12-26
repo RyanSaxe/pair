@@ -255,6 +255,12 @@ function makeReviewerMessage(
   };
 }
 
+let clientRequestSeq = 0;
+function nextClientRequestId(): string {
+  clientRequestSeq += 1;
+  return `req-${Date.now().toString(36)}-${clientRequestSeq}`;
+}
+
 export function createFeedbackSubmit({
   store,
   runtime,
@@ -274,12 +280,14 @@ export function createFeedbackSubmit({
   };
 
   const restorePopover = (targetId: string, popover: PopoverSurface): void => {
-    store.patch({ popoverError: SAVE_ERROR_TEXT });
     store.dispatch({
       type: "set_surface",
       onlyIfIdleOrThreadId: targetId,
       next: popover,
     });
+    if (store.getState().surface === popover) {
+      store.patch({ popoverError: SAVE_ERROR_TEXT });
+    }
   };
 
   const submitNewNote = (
@@ -321,6 +329,8 @@ export function createFeedbackSubmit({
     readonly onCreated?: () => void;
   }): void => {
     const { anchor, popover, draft } = input;
+    const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
+    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
     const mountKey = popover.mountKey ?? popoverTargetIdentity(input.target);
     const msg = makeReviewerMessage(draft);
     const thread: Thread = {
@@ -357,6 +367,7 @@ export function createFeedbackSubmit({
         markdown: draft.text,
         attachments: draft.attachments,
         includeInReview: true,
+        clientRequestId,
       })
       .then((res) => {
         const id = extractCreatedId(res, "thread");
@@ -373,16 +384,25 @@ export function createFeedbackSubmit({
       })
       .catch(() => {
         settle();
-        store.dispatch({ type: "set_popover_draft", key: askDraftKey, draft });
-        restorePopover(thread.id, { ...popover, draft, mountKey });
+        store.dispatch({
+          type: "set_popover_draft",
+          key: askDraftKey,
+          draft: retryDraft,
+        });
+        restorePopover(thread.id, { ...popover, draft: retryDraft, mountKey });
       });
   };
 
   const sendReply = (
     threadId: string,
     draft: PopoverDraft,
-    opts: { readonly optionId?: string; readonly onFail?: () => void } = {},
+    opts: {
+      readonly optionId?: string;
+      readonly onFail?: (retryDraft: PopoverDraft) => void;
+    } = {},
   ): void => {
+    const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
+    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
     const msg = makeReviewerMessage(draft, opts.optionId);
     const settle = (saved?: ThreadMessage): void =>
       store.dispatch({
@@ -399,6 +419,7 @@ export function createFeedbackSubmit({
         markdown: draft.text,
         ...(opts.optionId ? { selectedOptionId: opts.optionId } : {}),
         attachments: draft.attachments,
+        clientRequestId,
       })
       .then((res) => {
         const id = extractCreatedId(res, "message");
@@ -407,8 +428,15 @@ export function createFeedbackSubmit({
       })
       .catch(() => {
         settle();
-        store.patch({ popoverError: SAVE_ERROR_TEXT });
-        opts.onFail?.();
+        const active = store.getState().surface;
+        if (
+          active.kind === "popover" &&
+          active.selection.kind === "thread" &&
+          active.selection.threadId === threadId
+        ) {
+          store.patch({ popoverError: SAVE_ERROR_TEXT });
+        }
+        opts.onFail?.(retryDraft);
       });
   };
 
@@ -453,10 +481,10 @@ export function createFeedbackSubmit({
     if (isOptimisticId(target.thread.id)) return;
     store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
     sendReply(target.thread.id, draft, {
-      onFail: () =>
+      onFail: (retryDraft) =>
         store.dispatch({
           type: "popover_edit",
-          edit: { kind: "restore_draft", draft },
+          edit: { kind: "restore_draft", draft: retryDraft },
         }),
     });
   };

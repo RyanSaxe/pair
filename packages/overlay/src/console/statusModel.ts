@@ -147,8 +147,8 @@ function resolveRunningLabels(running: readonly CalmRunSummary[]): {
 } {
   if (running.length > 1) {
     return {
-      label: `${running.length} agents working`,
-      mobile: `${running.length} working`,
+      label: `${running.length} active runs`,
+      mobile: `${running.length} active`,
     };
   }
   const solo = running[0];
@@ -461,7 +461,7 @@ export function buildIdleStatusPill(
     .slice(0, 6);
   return {
     tone: "neutral",
-    text: "No agents working",
+    text: "No active runs",
     idle: true,
     ...(recentDone.length > 0 ? { runs: recentDone, drawerEnabled: true } : {}),
   };

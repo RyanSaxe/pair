@@ -19,7 +19,7 @@ import { isEditableNode } from "../overlayShortcuts.ts";
 import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
 import type { HostModalSurface } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
-import { MOTION_EASE, prefersReducedMotion } from "./surfaceMotion.ts";
+import { prefersReducedMotion } from "./surfaceMotion.ts";
 import {
   readEventDetail,
   createSingleTimer,
@@ -350,7 +350,7 @@ export function useNavProgressState(
       } else {
         showTimer.start(begin, NAV_SHOW_DELAY_MS);
       }
-      safetyTimer.start(stop, 10_000);
+      safetyTimer.start(stop, 30_000);
     };
     window.addEventListener("pair-overlay:nav-pending", onPending);
     window.addEventListener("pair-overlay:route-changed", stop);
@@ -375,13 +375,24 @@ export function useNavProgressState(
     if (!el || typeof el.animate !== "function") {
       return (): void => window.clearTimeout(timer);
     }
+    const parseScaleX = (raw: string): number => {
+      const m = /matrix\(\s*([0-9.eE+-]+)/.exec(raw);
+      if (m?.[1]) return Number.parseFloat(m[1]) || 0.15;
+      const s = /scaleX\(\s*([0-9.eE+-]+)/.exec(raw);
+      if (s?.[1]) return Number.parseFloat(s[1]) || 0.15;
+      return 0.15;
+    };
+    const startScale = Math.max(
+      0.08,
+      Math.min(1, parseScaleX(fromTransformRef.current)),
+    );
+    const endScale = Math.min(1, startScale + 0.14);
     const anim = el.animate(
       [
-        { transform: fromTransformRef.current, opacity: 1 },
-        { transform: "scaleX(1)", opacity: 0.9, offset: 0.56 },
-        { transform: "scaleX(1)", opacity: 0 },
+        { transform: `scaleX(${startScale})`, opacity: 1 },
+        { transform: `scaleX(${endScale})`, opacity: 0 },
       ],
-      { duration: NAV_COMPLETE_MS, easing: MOTION_EASE, fill: "forwards" },
+      { duration: NAV_COMPLETE_MS, easing: "ease-out", fill: "forwards" },
     );
     anim.addEventListener("finish", finish, { once: true });
     return (): void => {

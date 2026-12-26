@@ -364,7 +364,7 @@ export function usePageVersions(opts: {
   return proxy ? [] : versions;
 }
 
-const REPLY_FALLBACK_TIMEOUT_MS = 4000;
+const REPLY_FALLBACK_TIMEOUT_MS = 12_000;
 
 interface CachedFrameEntry {
   readonly status: "ready" | "fallback";
@@ -537,7 +537,6 @@ export function useReplyFrame(
     if (effective.phase !== "loading") return undefined;
     const timer = window.setTimeout(() => {
       if (frameHeightCache.get(frameId)?.status === "ready") return;
-      writeCachedFrame(frameId, { status: "fallback", height: 0, width: 0 });
       setState((prev) =>
         prev.frameId === frameId && prev.phase === "loading"
           ? { frameId, phase: "fallback", height: 0, animateHeight: false }

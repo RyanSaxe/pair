@@ -87,6 +87,38 @@ interface ScrollMachineState {
   openRafId: number;
   prevTrackH: number;
   prevClientH: number;
+  anchorEl: HTMLElement | null;
+  anchorTop: number;
+}
+
+function captureReadingAnchor(
+  el: HTMLElement,
+  state: ScrollMachineState,
+): void {
+  const boxTop = el.getBoundingClientRect().top;
+  const rows = el.querySelectorAll<HTMLElement>("[data-msg-id], .ov-msg");
+  for (const row of rows) {
+    const r = row.getBoundingClientRect();
+    if (r.height > 0 && r.bottom > boxTop + 4) {
+      state.anchorEl = row;
+      state.anchorTop = r.top;
+      return;
+    }
+  }
+  state.anchorEl = null;
+}
+
+function compensateReadingAnchor(
+  el: HTMLElement,
+  state: ScrollMachineState,
+): void {
+  const anchor = state.anchorEl;
+  if (!anchor || !anchor.isConnected || !el.contains(anchor)) return;
+  const shift = anchor.getBoundingClientRect().top - state.anchorTop;
+  if (Math.abs(shift) > 1.5 && el.scrollTop + shift >= 0) {
+    el.scrollTop += shift;
+    state.anchorTop = anchor.getBoundingClientRect().top;
+  }
 }
 
 function attachUserInputListeners(opts: {
@@ -103,8 +135,10 @@ function attachUserInputListeners(opts: {
   };
   const enterReadingIfScrollable = (): void => {
     if (el.scrollHeight <= el.clientHeight + 2) return;
+    const wasFollowing = state.mode === "following";
     state.mode = "reading";
     state.smoothUntil = 0;
+    if (wasFollowing) captureReadingAnchor(el, state);
   };
   el.addEventListener(
     "wheel",
@@ -128,12 +162,19 @@ function attachUserInputListeners(opts: {
     (ev) => {
       markInput(TOUCH_MOMENTUM_MS);
       const y = ev.touches[0]?.clientY;
-      if (
-        state.touchStartY !== null &&
-        y !== undefined &&
-        y - state.touchStartY > 4
-      ) {
-        enterReadingIfScrollable();
+      if (state.touchStartY === null || y === undefined) return;
+      const dy = y - state.touchStartY;
+      if (dy > 4) enterReadingIfScrollable();
+      // Downward swipe over messages dismisses an open software keyboard cleanly.
+      if (dy > 24) {
+        const root = el.getRootNode();
+        const active =
+          root instanceof ShadowRoot
+            ? root.activeElement
+            : document.activeElement;
+        if (isEditableTarget(active) && active instanceof HTMLElement) {
+          active.blur();
+        }
       }
     },
     { passive: true, signal },
@@ -191,9 +232,8 @@ function handleTrackResize(opts: {
   readonly trackEl: Element | null;
   readonly state: ScrollMachineState;
   readonly writeBottom: () => void;
-  readonly setHasNew: (next: boolean) => void;
 }): void {
-  const { el, trackEl, state, writeBottom, setHasNew } = opts;
+  const { el, trackEl, state, writeBottom } = opts;
   const nextTrackH = measureTrackHeight(el, trackEl);
   const nextClientH = el.clientHeight;
   const grew = nextTrackH > state.prevTrackH + 0.5;
@@ -210,7 +250,9 @@ function handleTrackResize(opts: {
     if ((grew || viewportShrank) && now >= state.smoothUntil) writeBottom();
     return;
   }
-  if (grew && !isNearBottom(el)) setHasNew(true);
+  if (grew) {
+    compensateReadingAnchor(el, state);
+  }
 }
 
 function createThreadScrollController(opts: {
@@ -232,6 +274,8 @@ function createThreadScrollController(opts: {
     openRafId: 0,
     prevTrackH: measureTrackHeight(el, trackEl),
     prevClientH: el.clientHeight,
+    anchorEl: null,
+    anchorTop: 0,
   };
   const setHasNew = (next: boolean): void => {
     if (state.hasNewBelow === next) return;
@@ -274,6 +318,7 @@ function createThreadScrollController(opts: {
         state.mode = "reading";
         state.smoothUntil = 0;
       }
+      if (state.mode === "reading") captureReadingAnchor(el, state);
     },
     { passive: true, signal },
   );
@@ -286,8 +331,8 @@ function createThreadScrollController(opts: {
       if (now < state.readerHoldUntil) return;
       if (state.mode === "following" && now >= state.smoothUntil) {
         writeBottom();
-      } else if (state.mode === "reading" && !isNearBottom(el)) {
-        setHasNew(true);
+      } else if (state.mode === "reading") {
+        compensateReadingAnchor(el, state);
       }
     },
     { capture: true, signal },
@@ -302,7 +347,6 @@ function createThreadScrollController(opts: {
             trackEl: trackEl ?? el.firstElementChild,
             state,
             writeBottom,
-            setHasNew,
           }),
         );
   ro?.observe(el);
@@ -367,6 +411,8 @@ function createThreadScrollController(opts: {
           trackEl ?? el.firstElementChild,
         );
         state.prevClientH = el.clientHeight;
+        if (state.mode === "reading") captureReadingAnchor(el, state);
+        else state.anchorEl = null;
       };
       apply();
       state.openRafId = window.requestAnimationFrame(() => {

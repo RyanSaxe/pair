@@ -13,6 +13,7 @@ import {
 import { rememberServerMarkup } from "./morph.ts";
 import { createNavigationController } from "./navigation.ts";
 import { createRailController, createSeenPages } from "./rail.ts";
+import { primeVideos } from "./view-history.ts";
 import type { SeenPages } from "./types.ts";
 import { isRecord, parseSeenPagesPayload, parseShellBoot } from "./types.ts";
 import { createWorkController } from "./work.ts";
@@ -115,6 +116,19 @@ function bootPairShell(): void {
   }
   seen.syncLocalToHub();
   work.initView({ fresh: true });
+  primeVideos(document.querySelector(".pair-doc"));
+  if (navEl) {
+    const warmNavLink = (evt: Event): void => {
+      const target = evt.target;
+      const link = target instanceof Element ? target.closest("a[href]") : null;
+      if (link instanceof HTMLAnchorElement) {
+        nav.prefetchUrl(new URL(link.href, window.location.origin));
+      }
+    };
+    navEl.addEventListener("pointerover", warmNavLink, { passive: true });
+    navEl.addEventListener("touchstart", warmNavLink, { passive: true });
+    navEl.addEventListener("focusin", warmNavLink, { passive: true });
+  }
   work.focusProposal(window.location.hash);
   tickLiveTimes();
   window.setInterval(tickLiveTimes, 15_000);

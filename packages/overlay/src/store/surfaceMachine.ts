@@ -13,6 +13,7 @@ export type ActiveSelection =
 export interface PopoverDraft {
   text: string;
   attachments: Attachment[];
+  clientRequestId?: string;
 }
 
 export interface PopoverSurface {
@@ -102,6 +103,11 @@ export type OverlaySurface =
       initialThreadId?: string;
       initialNotificationId?: string;
       pendingReplyDraft?: SheetPendingReplyDraft;
+      returnToPopover?: {
+        readonly popover: PopoverSurface;
+        readonly label: string;
+        readonly isThread: boolean;
+      };
     }
   | { kind: "send" }
   | { kind: "outline" }
@@ -283,12 +289,15 @@ function reducePopoverDraft(
 ): PopoverDraft {
   switch (edit.kind) {
     case "set_text":
-      return { ...draft, text: edit.text };
+      return { text: edit.text, attachments: draft.attachments };
     case "add_attachment":
-      return { ...draft, attachments: [...draft.attachments, edit.attachment] };
+      return {
+        text: draft.text,
+        attachments: [...draft.attachments, edit.attachment],
+      };
     case "remove_attachment":
       return {
-        ...draft,
+        text: draft.text,
         attachments: removeAttachment(draft.attachments, edit.id),
       };
     case "clear_draft":
@@ -558,12 +567,10 @@ function askDraftKeyForAnchor(anchor: Anchor): string {
   return `new-ask:${anchor.route ?? ""}|${anchor.kind}|${sel}${extra}`;
 }
 
-export const draftKeyForSelection = (
-  selection: ActiveSelection,
-): string | null => {
-  if (selection.kind === "thread") return selection.threadId;
-  return selection.kind === "new" && selection.mode === "ask"
-    ? askDraftKeyForAnchor(selection.anchor)
+export const draftKeyForSelection = (sel: ActiveSelection): string | null => {
+  if (sel.kind === "thread") return sel.threadId;
+  return sel.kind === "new" && sel.mode === "ask"
+    ? askDraftKeyForAnchor(sel.anchor)
     : null;
 };
 
@@ -578,11 +585,8 @@ export function updatePopoverDraftMap(
     next.delete(key);
     return next;
   }
-  const existing = prev.get(key);
-  if (
-    existing?.text === draft.text &&
-    existing.attachments === draft.attachments
-  ) {
+  const cur = prev.get(key);
+  if (cur?.text === draft.text && cur.attachments === draft.attachments) {
     return prev;
   }
   return new Map(prev).set(key, draft);
@@ -624,14 +628,16 @@ function remapDraftMapKey(
   return next;
 }
 
+type SyncedDrafts = {
+  readonly surface: OverlaySurface;
+  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
+};
+
 function syncPopoverEditDraft(
   drafts: ReadonlyMap<string, PopoverDraft>,
   surface: PopoverSurface,
   edit: PopoverEdit,
-): {
-  readonly surface: OverlaySurface;
-  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
-} {
+): SyncedDrafts {
   const key = draftKeyForSelection(surface.selection);
   if (!key) return { surface, popoverDrafts: drafts };
   if (edit.kind === "set_mode") {
@@ -640,13 +646,10 @@ function syncPopoverEditDraft(
       popoverDrafts: drafts,
     };
   }
+  const nextDraft = edit.kind === "clear_draft" ? null : surface.draft;
   return {
     surface,
-    popoverDrafts: updatePopoverDraftMap(
-      drafts,
-      key,
-      edit.kind === "clear_draft" ? null : surface.draft,
-    ),
+    popoverDrafts: updatePopoverDraftMap(drafts, key, nextDraft),
   };
 }
 
@@ -654,10 +657,7 @@ export function syncSurfacePopoverDrafts(
   drafts: ReadonlyMap<string, PopoverDraft>,
   action: SurfaceAction,
   rawNext: OverlaySurface,
-): {
-  readonly surface: OverlaySurface;
-  readonly popoverDrafts: ReadonlyMap<string, PopoverDraft>;
-} {
+): SyncedDrafts {
   if (action.type === "remap_thread_id") {
     return {
       surface: rawNext,
@@ -675,12 +675,10 @@ export function syncSurfacePopoverDrafts(
   }
   if (action.type === "stage_attached" && rawNext.kind === "popover") {
     const key = draftKeyForSelection(rawNext.selection);
-    return {
-      surface: rawNext,
-      popoverDrafts: key
-        ? updatePopoverDraftMap(drafts, key, rawNext.draft)
-        : drafts,
-    };
+    const popoverDrafts = key
+      ? updatePopoverDraftMap(drafts, key, rawNext.draft)
+      : drafts;
+    return { surface: rawNext, popoverDrafts };
   }
   return { surface: rawNext, popoverDrafts: drafts };
 }

@@ -132,49 +132,47 @@
   height: var(--ov-close-size, 28px);
   border-radius: 7px;
 }
-.mode-inline {
-  --mode-pill-x: 0px;
-  --mode-pill-w: 0px;
-  position: relative;
+.pop-inbox-btn {
   gap: 3px;
+  min-height: var(--ov-close-size, 28px);
+  padding: 0 6px 0 0;
+  border-radius: 6px;
+  font: 500 14px/20px var(--sans);
+  color: var(--fg-2);
+  background: transparent;
+  transition: color 140ms ease;
 }
-.mode-inline::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: var(--mode-pill-w, 0px);
-  transform: translateX(var(--mode-pill-x, 0px));
-  border-radius: 8px;
-  background: color-mix(
-    in srgb,
-    var(--pop-cue, var(--accent)) 14%,
-    transparent
-  );
-  pointer-events: none;
-  opacity: 0;
+.pop-inbox-btn:hover,
+.pop-inbox-btn:active {
+  color: var(--fg);
 }
-.mode-inline[data-indicator-ready="true"]::before {
-  opacity: 1;
-  transition:
-    transform 190ms var(--ease),
-    width 190ms var(--ease),
-    background-color 160ms var(--ease);
+.pop-inbox-badge {
+  font: 600 13px/20px var(--sans);
+  color: var(--accent);
+  margin-left: 2px;
+}
+.pop-inbox-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--line-2);
+  margin: 0 2px;
+}
+.mode-inline {
+  position: relative;
+  gap: 6px;
 }
 .mode-pill {
   position: relative;
   z-index: 1;
   transition: color 140ms ease;
   height: 26px;
-  padding: var(--mode-pill-pad, 0 9px);
-  border-radius: 8px;
-  font: 500 12px/1 var(--sans);
+  padding: var(--mode-pill-pad, 0 6px);
+  border-radius: 6px;
+  font: 500 12.5px/1 var(--sans);
   min-height: var(--mode-pill-min-h, auto);
 }
 .mode-pill:not(.on):hover {
-  color: var(--fg);
-  background: var(--wash);
+  color: var(--fg-2);
 }
 .mode-pill[data-tip]::after {
   transition: none;
@@ -197,6 +195,7 @@
 }
 .mode-pill.on {
   background: transparent;
+  font-weight: 600;
   color: var(--fg);
 }
 .mode-pill.on.note,

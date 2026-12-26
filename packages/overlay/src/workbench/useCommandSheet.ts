@@ -71,6 +71,11 @@ export interface CommandSheetProps {
   readonly initialThreadId?: string;
   readonly initialNotificationId?: string;
   readonly pendingReplyDraft?: SheetPendingReplyDraft;
+  readonly returnToPopover?: {
+    readonly label: string;
+    readonly isThread: boolean;
+    readonly onReturn: () => void;
+  };
   readonly hasPrevious: boolean;
   readonly revision: number;
   readonly feedback: FeedbackState;

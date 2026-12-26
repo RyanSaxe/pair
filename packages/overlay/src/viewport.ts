@@ -67,7 +67,7 @@ export const COMPACT_HEIGHT_MAX_PX = 620;
 
 const KEYBOARD_OPEN_DELTA_PX = 100;
 const KEYBOARD_SINGLE_JUMP_PX = 80;
-export const KEYBOARD_INSET_ANIM_MS = 210;
+export const KEYBOARD_INSET_ANIM_MS = 280;
 
 export type SurfaceMode = "floating" | "sheet";
 export type KeyboardPhase = "closed" | "opening" | "open" | "closing";
@@ -359,6 +359,7 @@ function measureVisualViewport(
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const TAP_GEOMETRY_LOCK_MS = 280;
+const TAP_POST_UP_LOCK_MS = 160;
 
 type ViewportListener = (snapshot: VisualViewportSnapshot) => void;
 
@@ -554,6 +555,11 @@ function handleTapPointerDown(event: PointerEvent): void {
 
 function handleTapPointerEnd(event: PointerEvent): void {
   focusTappedOverlayInput(event);
+  if (lockedTapGeometry === null) return;
+  tapLockTimer.start(releaseTapGeometryLock, TAP_POST_UP_LOCK_MS);
+}
+
+function handleTapClick(): void {
   if (lockedTapGeometry !== null) tapUnlockFrame.schedule();
 }
 
@@ -573,6 +579,7 @@ function attachGlobalListeners(): () => void {
   window.addEventListener("pointerdown", handleTapPointerDown, capture);
   window.addEventListener("pointerup", handleTapPointerEnd, capture);
   window.addEventListener("pointercancel", handleTapPointerEnd, capture);
+  window.addEventListener("click", handleTapClick, capture);
   vv?.addEventListener("resize", commitViewportChange, passive);
   vv?.addEventListener("scroll", commitViewportChange, passive);
   window
