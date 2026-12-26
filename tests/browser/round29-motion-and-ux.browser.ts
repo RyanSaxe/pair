@@ -264,8 +264,7 @@ void test("390x844 WebKit touch: mobile rail dock slide + heading stability (Aud
             const ys: number[] = [];
             const dock: { top: number; opacity: number }[] = [];
             let done = false;
-            const tick = (): void => {
-              if (done) return;
+            const sample = (): void => {
               const h = document.getElementById("scrolled-heading");
               if (h) ys.push(h.getBoundingClientRect().top);
               const d = document
@@ -277,17 +276,31 @@ void test("390x844 WebKit touch: mobile rail dock slide + heading stability (Aud
                   opacity: Number(getComputedStyle(d).opacity),
                 });
               }
+            };
+            const tick = (): void => {
+              if (done) return;
+              sample();
               requestAnimationFrame(tick);
             };
+            window.addEventListener(
+              "pair-test:stop-rail-track",
+              () => {
+                done = true;
+                sample();
+                resolve({ ys, dock });
+              },
+              { once: true },
+            );
             requestAnimationFrame(tick);
-            setTimeout(() => {
-              done = true;
-              resolve({ ys, dock });
-            }, 360);
           },
         ),
     );
     await act();
+    await settleFiniteOverlay(page);
+    await waitForFrames(page, 3);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pair-test:stop-rail-track"));
+    });
     return rec;
   };
 
