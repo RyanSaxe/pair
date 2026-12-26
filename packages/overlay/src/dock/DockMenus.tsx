@@ -46,7 +46,10 @@ import {
   HostActionIcon,
   type DockOverflowItem,
 } from "./dockItems.tsx";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useOverflowMenuLifecycle } from "../hooks/useDockLifecycle.ts";
 import { useVisualViewport, type SafeInsets } from "../viewport.ts";
 import type { DockDragSession } from "./dockMachine.ts";
@@ -426,7 +429,9 @@ export function DockDragPreviewGhost(props: {
         };
       })()
     : null;
-  const presence = useFoldPresence(ghostSpec, 140, { animateOnMount: true });
+  const presence = useFoldPresence(ghostSpec, MOTION_MENU_EXIT_MS, {
+    animateOnMount: true,
+  });
   if (!presence.mounted || !presence.value) return null;
   const { value } = presence;
   return (

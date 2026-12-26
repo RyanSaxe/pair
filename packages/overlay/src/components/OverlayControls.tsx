@@ -8,7 +8,11 @@ import {
   useState,
 } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_FOLD_EXIT_MS,
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useMenuDismiss } from "../hooks/useDomPrimitives.ts";
 import {
   useDropdownKeyboardFocus,
@@ -115,9 +119,11 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
   useMenuDismiss(props.open, anchorRef, props.onDismiss);
   useDropdownKeyboardFocus(props.open, menuRef, keyboardOpenRef);
 
-  const presence = useFoldPresence(props.open ? props.items : null, 150, {
-    animateOnMount: true,
-  });
+  const presence = useFoldPresence(
+    props.open ? props.items : null,
+    MOTION_MENU_EXIT_MS,
+    { animateOnMount: true },
+  );
 
   const onMouseDown = props.preventMouseSteal
     ? preventStealOnDesktop
@@ -369,7 +375,7 @@ export function Fold(props: {
     props.open && hasRenderableChild(props.children) ? props.children : null;
   const presence = useFoldPresence<ReactNode>(
     activeValue,
-    props.exitMs ?? 200,
+    props.exitMs ?? MOTION_FOLD_EXIT_MS,
     {
       animateOnMount: props.animateOnMount ?? false,
     },

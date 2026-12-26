@@ -34,7 +34,11 @@ import type {
   ResolveToast,
   WorkbenchStore,
 } from "../workbench/workbenchStore.ts";
-import { MOTION_EASE, prefersReducedMotion } from "./surfaceMotion.ts";
+import {
+  afterFirstPaint,
+  MOTION_EASE,
+  prefersReducedMotion,
+} from "./surfaceMotion.ts";
 import { useHandlerRef } from "./useSurfaceLifecycle.ts";
 
 export * from "./useLivePagePreview.ts";
@@ -351,6 +355,34 @@ export function useSearchTokenAnchorSync(opts: {
     );
     wrapEl.style.setProperty("--tok-x", `${next}px`);
   }, [wrapRef, tokRef, tokenStart, scrollLeft]);
+}
+
+/** Stages detail content offscreen for one paint without an extra React render. */
+export function useDetailSlideView(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  mobileView: "list" | "detail",
+  isNarrow: boolean,
+): void {
+  const prevRef = useRef<"list" | "detail">(mobileView);
+  useLayoutEffect(() => {
+    const el = dialogRef.current;
+    const prev = prevRef.current;
+    prevRef.current = mobileView;
+    if (!el) return undefined;
+    if (
+      mobileView === "detail" &&
+      prev === "list" &&
+      isNarrow &&
+      !prefersReducedMotion()
+    ) {
+      el.dataset.view = "entering";
+      return afterFirstPaint(() => {
+        if (dialogRef.current === el) el.dataset.view = "detail";
+      });
+    }
+    el.dataset.view = mobileView;
+    return undefined;
+  }, [dialogRef, mobileView, isNarrow]);
 }
 
 export function useListSelectionSync(opts: {

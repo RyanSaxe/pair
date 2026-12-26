@@ -54,8 +54,8 @@
   translate: 0 0;
   transition:
     opacity var(--ov-float-in) ease,
-    scale 240ms var(--ease),
-    translate 240ms var(--ease),
+    scale var(--ov-float-in) var(--ov-motion-ease),
+    translate var(--ov-float-in) var(--ov-motion-ease),
     border-color 0.16s var(--ease),
     box-shadow 0.16s var(--ease);
 }
@@ -64,7 +64,10 @@
   opacity: 0;
   scale: 0.96;
   translate: 0 -6px;
-  transition-duration: var(--ov-float-out), 180ms, 180ms, 0.16s, 0.16s;
+  transition-duration:
+    var(--ov-float-out), var(--ov-float-out), var(--ov-float-out), 0.16s, 0.16s;
+  transition-timing-function:
+    ease, var(--ov-exit-ease), var(--ov-exit-ease), var(--ease), var(--ease);
 }
 .ov-root[data-surface-mode="floating"]
   .popover[data-anchored="doc"][data-side="above"]:not([data-phase="open"]) {
@@ -81,14 +84,17 @@
     padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     border-color 0.16s var(--ease),
-    box-shadow 0.16s var(--ease);
+    box-shadow var(--ov-motion-out) ease;
 }
 .ov-root[data-surface-mode="sheet"]
   .ov-stage
   > .popover:not([data-phase="open"]) {
   transition-duration:
     var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
-    var(--vv-kb-ms, 0ms), 0.16s, 0.16s;
+    var(--vv-kb-ms, 0ms), 0.16s, var(--ov-motion-out);
+  transition-timing-function:
+    var(--ov-exit-ease), var(--ov-exit-ease), var(--ov-slide-ease),
+    var(--ov-slide-ease), var(--ease), ease;
 }
 .popover[data-morphing="true"] {
   overflow: hidden;

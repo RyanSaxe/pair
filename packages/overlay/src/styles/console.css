@@ -52,32 +52,32 @@
   overflow: hidden;
   will-change: transform;
   transition:
-    transform 220ms var(--ov-slide-ease),
+    transform var(--ov-dock-in, 320ms) var(--ov-slide-ease),
     visibility 0s linear 0s,
-    border-radius 200ms var(--ease),
-    box-shadow 220ms ease,
-    background 220ms ease;
+    border-radius 240ms var(--ov-motion-ease, var(--ease)),
+    box-shadow var(--ov-dock-in, 320ms) ease,
+    background 240ms ease;
 }
 .tec:not([data-phase="open"]) {
   transform: translateY(calc(-100% - 12px));
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
-    visibility 0s linear 220ms,
-    border-radius 200ms var(--ease),
-    box-shadow 220ms ease,
-    background 220ms ease;
+    transform var(--ov-dock-out, 300ms) var(--ov-exit-ease, ease),
+    visibility 0s linear var(--ov-dock-out, 300ms),
+    border-radius 240ms var(--ov-motion-ease, var(--ease)),
+    box-shadow var(--ov-dock-out, 300ms) ease,
+    background 240ms ease;
 }
 .tec[data-edge="bottom"]:not([data-phase="open"]) {
   transform: translateY(calc(100% + 12px));
 }
 .tec[data-morphing="true"] {
   transition:
-    transform 220ms var(--ov-slide-ease),
+    transform var(--ov-dock-in, 320ms) var(--ov-slide-ease),
     visibility 0s linear 0s,
-    box-shadow 220ms ease,
-    background 220ms ease;
+    box-shadow var(--ov-dock-in, 320ms) ease,
+    background 240ms ease;
 }
 .tec-morph-body {
   display: flex;

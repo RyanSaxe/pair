@@ -2,7 +2,10 @@ import { type ReactElement, useState } from "react";
 import { X, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_FOLD_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import type {
   StatusPillAction,
@@ -14,7 +17,7 @@ import { useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { shelfItemKey, type ReplyShelfData } from "./consoleMachine.ts";
 
-const SHELF_FOLD_MS = 190;
+const SHELF_FOLD_MS = MOTION_FOLD_EXIT_MS;
 const CHIP_CLASS = "tec-chip ov-center ov-fixed ov-nowrap ov-fg ov-gap-5";
 const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
   accent: `${CHIP_CLASS} is-accent`,

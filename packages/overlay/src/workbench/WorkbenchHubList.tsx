@@ -15,7 +15,10 @@ import {
   type SwipeActionItem,
 } from "../components/SwipeRow.tsx";
 import { useListMotion } from "../hooks/listMotion.ts";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import {
   COLLAPSIBLE_HUB_SECTIONS,
@@ -213,7 +216,7 @@ function HubSectionHeader(props: {
   });
   const bulkPresence = useFoldPresence(
     archivable.length > 0 ? archivable : null,
-    150,
+    MOTION_MENU_EXIT_MS,
     { animateOnMount: true },
   );
   const label = (

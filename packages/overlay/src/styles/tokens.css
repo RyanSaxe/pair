@@ -143,17 +143,19 @@
   --ov-tint-120: background 120ms ease, color 120ms ease;
   --ov-tint-140: background 0.14s, color 0.14s;
   --ov-tint-150: background 0.15s, color 0.15s;
-  --ov-menu-ms: 160ms;
-  --ov-menu-ease: cubic-bezier(0.25, 1, 0.5, 1);
-  --ov-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ov-slide-ease: cubic-bezier(0.25, 1, 0.5, 1);
-  --ov-float-in: 240ms;
-  --ov-float-out: 200ms;
-  --ov-dock-in: 240ms;
-  --ov-dock-out: 240ms;
-  --ov-dock-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ov-motion-in: 280ms;
-  --ov-motion-out: 240ms;
+  --ov-menu-ms: 220ms;
+  --ov-fold-ms: 260ms;
+  --ov-menu-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ov-motion-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ov-slide-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ov-exit-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ov-float-in: 300ms;
+  --ov-float-out: 300ms;
+  --ov-dock-in: 320ms;
+  --ov-dock-out: 320ms;
+  --ov-dock-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ov-motion-in: 340ms;
+  --ov-motion-out: 340ms;
   --ov-safe-b: 0px;
   --ov-input-fs: 0px;
   --ov-ctl-h: 28px;
@@ -197,6 +199,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ov-root {
     --ov-menu-ms: 0ms;
+    --ov-fold-ms: 0ms;
     --ov-float-in: 0ms;
     --ov-float-out: 0ms;
     --ov-dock-in: 0ms;

@@ -357,21 +357,28 @@
   border: 0;
   border-left: 1px solid var(--line);
   background: var(--ink);
+  will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translateX(0);
   visibility: visible;
   transition:
-    transform 200ms var(--ease),
+    transform var(--ov-motion-in) var(--ov-slide-ease),
     visibility 0s linear 0s;
+}
+.ov-root[data-vv-narrow="true"] .cw[data-view="entering"] .cw-pane {
+  transform: translateX(100%);
+  pointer-events: none;
+  visibility: visible;
+  transition: none;
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="list"] .cw-pane {
   transform: translateX(100%);
   pointer-events: none;
   visibility: hidden;
   transition:
-    transform 200ms var(--ease),
-    visibility 0s linear 200ms;
+    transform var(--ov-motion-out) var(--ov-exit-ease),
+    visibility 0s linear var(--ov-motion-out);
 }
 .ov-root[data-vv-narrow="true"] .cw-reply {
   padding: 8px 12px calc(8px + var(--ov-safe-b));

@@ -151,9 +151,9 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform var(--ov-dock-out, 240ms) cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 220ms ease,
-    visibility 0s linear var(--ov-dock-out, 240ms);
+    transform var(--ov-dock-out, 300ms) var(--ov-exit-ease, ease),
+    opacity var(--ov-dock-out, 300ms) ease,
+    visibility 0s linear var(--ov-dock-out, 300ms);
 }
 .dock[data-edge="top"][data-dock-hidden="true"] {
   transform: translateY(calc(-100% - 48px));
@@ -206,7 +206,7 @@
     transform 210ms var(--ease);
 }
 .dock.folding:not(.min) .dock-items-inner {
-  animation: dock-items-in 170ms var(--ease);
+  animation: dock-items-in 220ms var(--ov-motion-ease, var(--ease));
 }
 .dock.min .dock-items-inner {
   opacity: 0;

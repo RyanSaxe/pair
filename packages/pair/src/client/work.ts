@@ -388,7 +388,7 @@ export function createWorkController(deps: WorkControllerDeps) {
 
 const MENU_TOGGLE = "[data-proposal-menu-toggle]";
 const OPEN_MENU = '.pair-prop-menu:not([hidden]):not([data-closing="true"])';
-const MENU_CLOSE_MS = 160;
+const MENU_CLOSE_MS = 230;
 const MENU_EDGE_PX = 12;
 
 type RowFocus = "first" | "last";

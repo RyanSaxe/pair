@@ -379,7 +379,7 @@
     border-radius: 12px;
     box-shadow: var(--shadow-pop);
     padding: 6px;
-    animation: pair-pop-in 0.16s var(--ease);
+    animation: pair-pop-in 220ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
   }
   @keyframes pair-pop-in {
     from {
@@ -389,7 +389,7 @@
   }
   .pair-pop[data-closing="true"] {
     pointer-events: none;
-    animation: pair-pop-out 150ms var(--ease) forwards;
+    animation: pair-pop-out 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
   }
   @keyframes pair-pop-out {
     to {

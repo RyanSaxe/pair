@@ -198,9 +198,9 @@ mark.pair-hit[data-active="true"] {
   min-width: 0;
   opacity: 0;
   transition:
-    grid-template-rows 190ms var(--ease),
-    opacity 150ms ease,
-    visibility 0ms linear 190ms;
+    grid-template-rows var(--ov-fold-ms, 250ms) var(--ov-exit-ease, ease),
+    opacity 200ms ease,
+    visibility 0ms linear var(--ov-fold-ms, 250ms);
 }
 :is(
   .tec-fold-shelf,
@@ -228,8 +228,9 @@ mark.pair-hit[data-active="true"] {
   visibility: visible;
   pointer-events: auto;
   transition:
-    grid-template-rows 190ms var(--ease),
-    opacity 150ms ease,
+    grid-template-rows var(--ov-fold-ms, 250ms)
+      var(--ov-motion-ease, var(--ease)),
+    opacity 200ms ease,
     visibility 0ms linear 0ms;
 }
 :is(

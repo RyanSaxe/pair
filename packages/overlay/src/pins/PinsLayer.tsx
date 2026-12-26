@@ -11,7 +11,10 @@ import {
   type ReactElement,
 } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_FOLD_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import {
   useHostDrawerOpen,
   usePinClusterPresence,
@@ -368,7 +371,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   const visible = !props.hidden && !hostDrawerOpen;
   const presence = useFoldPresence(
     visible && items.length > 0 ? true : null,
-    200,
+    MOTION_FOLD_EXIT_MS,
   );
   if (!visible || !presence.mounted) return null;
   return <ActivePinsLayer layerProps={props} items={items} />;

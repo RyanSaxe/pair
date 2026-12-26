@@ -37,11 +37,12 @@
   contain: strict;
   transform: translateZ(0);
   will-change: opacity;
-  transition: opacity var(--ov-motion-out) ease;
+  transition: opacity var(--ov-motion-out) var(--ov-exit-ease, ease);
 }
 .ov-stage[data-scrim="true"][data-phase="open"]::before {
   opacity: 1;
   transition-duration: var(--ov-motion-in);
+  transition-timing-function: ease;
 }
 .ov-root[data-surface-mode="floating"] .ov-stage[data-scrim="true"]::before {
   transition-duration: var(--ov-float-out);
@@ -121,6 +122,9 @@
   transition-duration:
     var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out),
     var(--vv-kb-ms, 0ms), var(--vv-kb-ms, 0ms);
+  transition-timing-function:
+    var(--ov-exit-ease), var(--ov-exit-ease), ease, var(--ov-slide-ease),
+    var(--ov-slide-ease);
   will-change: transform;
 }
 .ov-root[data-surface-mode="sheet"]
@@ -154,6 +158,7 @@
   .ov-surface:not([data-phase="open"]) {
   opacity: 0;
   transition-duration: var(--ov-float-out);
+  transition-timing-function: ease, var(--ov-exit-ease);
 }
 :where(.ov-root[data-surface-mode="floating"])
   .ov-surface:not([data-phase="open"]):not([data-anchored="doc"]):not(

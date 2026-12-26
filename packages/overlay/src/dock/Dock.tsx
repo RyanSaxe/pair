@@ -10,7 +10,10 @@ import {
   type ReactElement,
   type RefObject,
 } from "react";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useDockLifecycle } from "../hooks/useDockLifecycle.ts";
 import { flagAttr } from "../lib/dom.ts";
 import {
@@ -230,14 +233,14 @@ function DockTransientMenus(props: {
     props.chooseSelection
       ? { slot, folded, coord, size, onChoose: props.chooseSelection }
       : null,
-    160,
+    MOTION_MENU_EXIT_MS,
     { animateOnMount: true },
   );
   const overflowPresence = useFoldPresence(
     props.showOverflowMenu
       ? { items: props.overflowItems, slot, coord, size }
       : null,
-    160,
+    MOTION_MENU_EXIT_MS,
     { animateOnMount: true },
   );
   return (

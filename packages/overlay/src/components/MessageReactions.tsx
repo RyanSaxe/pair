@@ -7,7 +7,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Search, SmilePlus } from "lucide-react";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_FOLD_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useEmojiPickerPosition } from "../hooks/usePinLifecycle.ts";
 import { usePopupMenu } from "../hooks/useDomPrimitives.ts";
 import {
@@ -165,9 +168,11 @@ export function MessageReactions(props: ReactionProps): ReactElement {
     close,
     toggle: toggleMenu,
   } = usePopupMenu();
-  const pickerPresence = useFoldPresence(open ? true : null, 200, {
-    animateOnMount: true,
-  });
+  const pickerPresence = useFoldPresence(
+    open ? true : null,
+    MOTION_FOLD_EXIT_MS,
+    { animateOnMount: true },
+  );
   const toggle = (emoji: string): void => {
     close(open);
     props.onReaction(props.message.id, emoji);

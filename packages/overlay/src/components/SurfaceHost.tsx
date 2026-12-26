@@ -4,7 +4,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type CSSProperties,
 } from "react";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import { useNavProgressState } from "../hooks/useSurfaceLifecycle.ts";
 import { MessageSquare, Sparkles } from "lucide-react";
 import {
@@ -73,7 +76,9 @@ interface SelectionBarProps {
 }
 
 export function SelectionBar(props: SelectionBarProps): ReactElement | null {
-  const presence = useFoldPresence(props.rect, 160, { animateOnMount: true });
+  const presence = useFoldPresence(props.rect, MOTION_MENU_EXIT_MS, {
+    animateOnMount: true,
+  });
   if (!presence.mounted || !presence.value) return null;
   const vp = readVisualViewport();
   const docWidth = Math.max(vp.width, document.documentElement.scrollWidth);

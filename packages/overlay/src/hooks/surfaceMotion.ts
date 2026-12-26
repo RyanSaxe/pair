@@ -10,9 +10,11 @@ import {
 
 /** Shared motion timing, reduced-motion check, and one-shot WAAPI animations. */
 
-export const MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-export const MOTION_ENTER_MS = 200;
-export const MOTION_EXIT_MS = 180;
+export const MOTION_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+export const MOTION_ENTER_MS = 260;
+export const MOTION_EXIT_MS = 260;
+export const MOTION_MENU_EXIT_MS = 230;
+export const MOTION_FOLD_EXIT_MS = 270;
 
 export function prefersReducedMotion(): boolean {
   return (
@@ -113,7 +115,7 @@ function waitPresenceExit(lead: HTMLElement, onDone: () => void): () => void {
     if (ev.target === lead && EXIT_PROPERTIES.has(ev.propertyName)) onDone();
   };
   lead.addEventListener("transitionend", onEnd);
-  const timer = window.setTimeout(onDone, 600);
+  const timer = window.setTimeout(onDone, 750);
   return (): void => {
     lead.removeEventListener("transitionend", onEnd);
     window.clearTimeout(timer);
@@ -231,7 +233,7 @@ function createFoldValueBox<T>(initial: T | null): FoldValueBox<T> {
 
 export function useFoldPresence<T>(
   value: T | null,
-  exitMs = 190,
+  exitMs = MOTION_FOLD_EXIT_MS,
   options?: FoldPresenceOptions,
 ): FoldPresenceResult<T> {
   const animateOnMount = options?.animateOnMount === true;
@@ -296,9 +298,9 @@ export function useBlurOnClose(
   }, [closing, dialogRef]);
 }
 
-const DOCK_MORPH_EASE = "cubic-bezier(0.2, 0.9, 0.3, 1)";
-const DOCK_MORPH_MS = 180;
-const BOX_MORPH_MS = 200;
+const DOCK_MORPH_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+const DOCK_MORPH_MS = 240;
+const BOX_MORPH_MS = 260;
 
 type BorderRadii = readonly [string, string, string, string];
 type MorphAxis = "both" | "width";

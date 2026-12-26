@@ -190,7 +190,7 @@
   position: relative;
 }
 .cw-view-fade {
-  animation: ov-fade-in 140ms ease;
+  animation: ov-fade-in 200ms ease;
 }
 .cw-incoming-anchor {
   position: sticky;
@@ -375,21 +375,25 @@
   min-height: 0;
   overflow: hidden;
   background: var(--ink);
+  will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transform: translateX(0);
   visibility: visible;
   transition:
-    transform 200ms var(--ease),
+    transform var(--ov-motion-out) var(--ov-exit-ease),
     visibility 0s linear 0s;
+}
+.ov-root[data-vv-narrow="true"] .cw[data-view="entering"] .cw-list-stage {
+  transition: none;
 }
 .ov-root[data-vv-narrow="true"] .cw[data-view="detail"] .cw-list-stage {
   transform: translateX(-28%);
   pointer-events: none;
   visibility: hidden;
   transition:
-    transform 200ms var(--ease),
-    visibility 0s linear 200ms;
+    transform var(--ov-motion-in) var(--ov-slide-ease),
+    visibility 0s linear var(--ov-motion-in);
 }
 .ov-root[data-vv-narrow="true"] .cw-list {
   grid-area: 3 / 1;

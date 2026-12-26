@@ -33,7 +33,10 @@ import {
 } from "./workbenchModel.ts";
 
 import { SwipeRow, type SwipeActionItem } from "../components/SwipeRow.tsx";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import {
   useMenuDismiss,
   usePageVersions,
@@ -146,7 +149,9 @@ export function UndoToast(props: {
   readonly className?: string;
   readonly toast: UndoToastSpec | null;
 }): ReactElement | null {
-  const presence = useFoldPresence(props.toast, 160, { animateOnMount: true });
+  const presence = useFoldPresence(props.toast, MOTION_MENU_EXIT_MS, {
+    animateOnMount: true,
+  });
   if (!presence.mounted || !presence.value) return null;
   const active = presence.value;
   return (
@@ -261,9 +266,11 @@ function PageVersionPicker(props: {
     [onReturnFocus],
   );
   useMenuDismiss(open, wrapRef, dismiss);
-  const presence = useFoldPresence(open ? versions : null, 150, {
-    animateOnMount: true,
-  });
+  const presence = useFoldPresence(
+    open ? versions : null,
+    MOTION_MENU_EXIT_MS,
+    { animateOnMount: true },
+  );
 
   const total = Math.max(versions.length, versions[0]?.revision ?? 1);
   return (

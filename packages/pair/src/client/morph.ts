@@ -250,7 +250,7 @@ function runLayout(
       { boxSizing: "border-box", ...to },
     ],
     {
-      duration: options.duration ?? 200,
+      duration: options.duration ?? 260,
       easing: EASE,
       ...(options.fill ? { fill: options.fill } : {}),
     },
@@ -481,7 +481,7 @@ export function trackMotion(root: Element, items: string): MorphMotion {
       animateItems(live, before, { scrollOffset: afterScroll, kept });
       nestedExiting.forEach((el, index) => {
         el.style.display = savedDisplays[index] ?? "";
-        leave(el, before.get(el)?.height ?? 0, 160);
+        leave(el, before.get(el)?.height ?? 0, 220);
       });
       for (const el of changed) if (el.isConnected) animateChange(el);
     },
@@ -503,8 +503,8 @@ export function swapView(update: () => void): Promise<void> {
   const docEl = document.querySelector(".pair-doc");
   if (docEl instanceof HTMLElement && typeof docEl.animate === "function") {
     const anim = docEl.animate([{ opacity: 0.35 }, { opacity: 1 }], {
-      duration: 150,
-      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      duration: 200,
+      easing: "cubic-bezier(0.25, 0.46, 0.45, 0.94)",
     });
     activeSwapAnim = anim;
     const clear = (): void => {
@@ -533,7 +533,7 @@ export function animateSwap(el: HTMLElement, fromHeight: number): void {
     return;
   }
   el.animate([{ opacity: startOpacity }, { opacity: 1 }], {
-    duration: 160,
+    duration: 220,
     easing: EASE,
   });
 }

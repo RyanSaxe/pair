@@ -57,7 +57,7 @@ function storeClosed(closed: boolean): void {
   } catch {}
 }
 
-const POP_CLOSE_MS = 160;
+const POP_CLOSE_MS = 230;
 const popCloseTimers = new WeakMap<HTMLElement, number>();
 const SCROLL_LOCK_LISTENER_OPTS = { capture: true, passive: false } as const;
 

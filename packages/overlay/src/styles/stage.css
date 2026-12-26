@@ -76,24 +76,26 @@
   transform: scale(0.97);
   transition:
     opacity var(--ov-motion-out) ease,
-    transform var(--ov-motion-out) var(--ov-motion-ease);
+    transform var(--ov-motion-out) var(--ov-exit-ease);
 }
 .stage-wrap[data-phase="open"] {
   opacity: 1;
   transform: scale(1);
   transition-duration: var(--ov-motion-in);
+  transition-timing-function: ease, var(--ov-motion-ease);
 }
 .ov-stage.lightbox-scrim > .ov-surface.lightbox-box {
   opacity: 0;
   transform: scale(0.97);
   transition:
     opacity var(--ov-motion-out) ease,
-    transform var(--ov-motion-out) var(--ov-motion-ease);
+    transform var(--ov-motion-out) var(--ov-exit-ease);
 }
 .ov-stage.lightbox-scrim > .ov-surface.lightbox-box[data-phase="open"] {
   opacity: 1;
   transform: scale(1);
   transition-duration: var(--ov-motion-in);
+  transition-timing-function: ease, var(--ov-motion-ease);
 }
 .stage-error {
   justify-content: center;

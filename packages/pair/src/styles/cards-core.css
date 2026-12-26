@@ -441,7 +441,7 @@
     max-width: calc(100vw - 24px);
     padding: 4px;
     transform-origin: top right;
-    animation: pair-prop-menu-in 0.14s var(--ease);
+    animation: pair-prop-menu-in 220ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
   }
   .pair-pop.pair-prop-menu[data-flip="up"] {
     top: auto;
@@ -464,7 +464,7 @@
   }
   .pair-pop.pair-prop-menu[data-closing="true"] {
     pointer-events: none;
-    animation: pair-prop-menu-out 150ms var(--ease) forwards;
+    animation: pair-prop-menu-out 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
   }
   @keyframes pair-prop-menu-out {
     to {

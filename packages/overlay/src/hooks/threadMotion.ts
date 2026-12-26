@@ -88,7 +88,7 @@ function animateSendNoteDiff(
     const id = el.getAttribute("data-send-note-id");
     if (id && !prev.ids.has(id)) {
       animateOpenHeight(el, {
-        durationMs: 200,
+        durationMs: 260,
         translateY: -3,
         collapseBox: true,
       });
@@ -176,7 +176,7 @@ function animateMessageReveal(targetEl: HTMLElement): void {
       { opacity: 0, transform: "translateY(6px)" },
       { opacity: 1, transform: "translateY(0)" },
     ],
-    { duration: 190, easing: MOTION_EASE },
+    { duration: 240, easing: MOTION_EASE },
   );
 }
 

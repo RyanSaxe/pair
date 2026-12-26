@@ -15,8 +15,12 @@ import {
 import { useTabIndicator } from "../hooks/listMotion.ts";
 import { useMobileEdgeSwipeBack } from "../hooks/useMobileEdgeSwipeBack.ts";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
-import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
+import {
+  useDetailSlideView,
   usePaneReturnKey,
   useSearchTokenAnchorSync,
   useWorkbenchLifecycle,
@@ -291,7 +295,7 @@ function WorkbenchMatchNav(): ReactElement | null {
   const visible = matchTotal > 0 && Boolean(onStepMatch);
   const presence = useFoldPresence(
     visible ? { matchTotal, matchIndex } : null,
-    140,
+    MOTION_MENU_EXIT_MS,
     { animateOnMount: true },
   );
   if (!presence.mounted || !presence.value || !onStepMatch) return null;
@@ -359,7 +363,7 @@ function SearchInput(props: {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const { activeIdx, activeMatch, setActiveIdx } =
     useCompletionHighlight(completion);
-  const menuPresence = useFoldPresence(completion, 160, {
+  const menuPresence = useFoldPresence(completion, MOTION_MENU_EXIT_MS, {
     animateOnMount: true,
   });
   const readCaret = (el: HTMLInputElement): number => {
@@ -559,6 +563,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const model = useCommandSheetModel(props);
   const { state, data, selected, isHubsView } = model;
+  useDetailSlideView(dialogRef, state.mobileView, isNarrow);
   const paneVisible =
     (!isNarrow || state.mobileView === "detail") && !isHubsView;
   const autoFocusSearch = !isCoarsePointer() && !props.initialThreadId;
@@ -616,7 +621,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         ariaLabel="Inbox, hubs and search"
         ariaModal
         dialogAttrs={{
-          "data-view": state.mobileView,
           "data-tray-tall": "true",
           "data-hubs": isHubsView ? "true" : undefined,
         }}

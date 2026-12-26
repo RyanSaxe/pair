@@ -306,3 +306,112 @@ void test("NavProgressBar stays hidden under 150ms and completes calmly after sl
   );
   assert.deepEqual(errors, []);
 });
+
+void test("Mobile 390x844 Inbox detail slides smoothly open and back on an unread multi-message thread", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-mobile-inbox-slide-",
+    withPairPlugin: true,
+    t,
+  });
+  const tools = await seedPairSession(hub, {
+    id: "mobile-slide",
+    title: "Mobile Slide Session",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<main><h1>Overview</h1><p>Mobile slide test page.</p></main>",
+      },
+    ],
+  });
+  const thread = hub.store.createThread("mobile-slide", {
+    author: "reviewer",
+    anchor: { type: "page", route: "/s/mobile-slide/p/overview" },
+    text: "Long unread thread checking mobile slide staging",
+  });
+  for (let i = 1; i <= 5; i++) {
+    await tools.reply_thread({
+      targetId: "mobile-slide",
+      threadId: thread.id,
+      text: `Detailed reply ${i} with markdown **formatting**, \`inline code\`, and enough lines to make the thread scrollable on a phone viewport.\n\n- Point A for message ${i}\n- Point B for message ${i}`,
+    });
+  }
+  hub.indexDb.rebuild();
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/mobile-slide/p/overview`,
+    contextOptions: MOBILE_WEBKIT_OPTS,
+  });
+  if (!opened) return;
+  const { page, errors } = opened;
+
+  await overlay(page, '[data-act="bell"]').click();
+  await show(overlay(page, ".sheet.cw"));
+  await settleFiniteOverlay(page);
+  await show(overlay(page, ".cw-row[data-unread]"));
+
+  const result = await page.evaluate(async () => {
+    const host = Array.from(document.querySelectorAll("*")).find((el) =>
+      el.shadowRoot?.querySelector(".ov-root"),
+    );
+    const sr = host?.shadowRoot;
+    const sheet = sr?.querySelector<HTMLElement>(".sheet.cw");
+    const pane = sr?.querySelector<HTMLElement>(".cw-pane");
+    const row = sr?.querySelector<HTMLElement>(".cw-row[data-unread]");
+    if (!sheet || !pane || !row) throw new Error("Missing mobile Inbox DOM");
+
+    const sampleUntil = (
+      doneCheck: (left: number, view: string | undefined) => boolean,
+    ): Promise<readonly number[]> =>
+      new Promise((resolve) => {
+        const lefts: number[] = [];
+        const start = performance.now();
+        const tick = (): void => {
+          const left = Math.round(pane.getBoundingClientRect().left);
+          lefts.push(left);
+          if (
+            doneCheck(left, sheet.dataset.view) ||
+            performance.now() - start > 1_500
+          ) {
+            resolve(lefts);
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+
+    row.click();
+    const openLefts = await sampleUntil(
+      (left, view) => view === "detail" && left <= 1,
+    );
+    const openView = sheet.dataset.view;
+
+    sr?.querySelector<HTMLElement>(".cw-back")?.click();
+    const closeLefts = await sampleUntil(
+      (left, view) => view === "list" && left >= 389,
+    );
+    const closeView = sheet.dataset.view;
+
+    return {
+      openView,
+      closeView,
+      openMid: openLefts.filter((x) => x > 15 && x < 375),
+      closeMid: closeLefts.filter((x) => x > 15 && x < 375),
+    };
+  });
+
+  assert.equal(result.openView, "detail");
+  assert.equal(result.closeView, "list");
+  assert.ok(
+    result.openMid.length >= 3,
+    `Expected smooth open slide across >=3 mid-flight frames, got [${result.openMid.join(", ")}]`,
+  );
+  assert.ok(
+    result.closeMid.length >= 3,
+    `Expected smooth close slide across >=3 mid-flight frames, got [${result.closeMid.join(", ")}]`,
+  );
+  assert.deepEqual(errors, []);
+});
