@@ -121,6 +121,7 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
       artifactId: config.artifactId,
       runs: state.feedback.runs,
     }),
+    runs: state.feedback.runs,
     runError: activeThreadError(target, state.feedback.status, {
       artifactId: config.artifactId,
       runs: state.feedback.runs,
@@ -453,6 +454,7 @@ function ThreadConversation(props: {
       options={thread.resolved ? undefined : thread.options}
       acknowledgedMessageId={thread.acknowledgedMessageId}
       statusText={p.statusText}
+      runs={p.runs}
       runError={p.runError}
       highlightQuery={p.popover.highlightQuery}
       apiBase={p.apiBase}

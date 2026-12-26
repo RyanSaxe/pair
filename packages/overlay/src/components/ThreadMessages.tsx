@@ -1,8 +1,9 @@
-import { type ReactElement, useRef } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
+  FeedbackState,
   SourceRef,
   StepRef,
   ThreadMessage,
@@ -37,6 +38,7 @@ import {
 import {
   MessageAckBadge,
   MessageDeliveryStage,
+  StageStepsDrawer,
   ThreadNewReplyPill,
   ThreadRunErrorRow,
   ThreadWorkingRow,
@@ -72,7 +74,7 @@ function MessageTimestamp(props: {
   if (!label) return null;
   return (
     <time
-      className="msg-time ov-fg-3 ov-num"
+      className="msg-time ov-fg-3 ov-num ov-fixed ov-nowrap"
       dateTime={props.createdAt}
       title={formatFullTimestamp(props.createdAt) || undefined}
     >
@@ -161,28 +163,56 @@ function MessageRowHeader(props: {
   );
 }
 
+function MessageFootTrailing(props: {
+  readonly acknowledged: boolean;
+  readonly deliveryStage?: ThreadDeliveryStage;
+  readonly stepsOpen: boolean;
+  readonly onToggleSteps?: () => void;
+  readonly onPingAgain?: () => Promise<unknown>;
+}): ReactElement | null {
+  if (props.deliveryStage) {
+    return (
+      <MessageDeliveryStage
+        stage={props.deliveryStage}
+        onPingAgain={props.onPingAgain}
+        expanded={props.stepsOpen}
+        onToggleExpanded={props.onToggleSteps}
+      />
+    );
+  }
+  return props.acknowledged ? <MessageAckBadge /> : null;
+}
+
 function MessageMeta(props: {
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
   readonly deliveryStage?: ThreadDeliveryStage;
   readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement | null {
+  const [stepsOpen, setStepsOpen] = useState(false);
   const { author, createdAt } = props.msg;
+  const { deliveryStage } = props;
   const showTime =
     author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
-  if (!showTime && !props.acknowledged && !props.deliveryStage) return null;
+  if (!showTime && !props.acknowledged && !deliveryStage) return null;
+  const steps = deliveryStage?.steps;
+  const onToggleSteps = steps?.length
+    ? () => setStepsOpen((prev) => !prev)
+    : undefined;
   return (
-    <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
-      {showTime && <MessageTimestamp createdAt={createdAt} />}
-      {props.deliveryStage ? (
-        <MessageDeliveryStage
-          stage={props.deliveryStage}
+    <>
+      <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
+        {showTime && <MessageTimestamp createdAt={createdAt} />}
+        <MessageFootTrailing
+          acknowledged={props.acknowledged}
+          deliveryStage={deliveryStage}
+          stepsOpen={stepsOpen}
+          onToggleSteps={onToggleSteps}
           onPingAgain={props.onPingAgain}
         />
-      ) : (
-        props.acknowledged && <MessageAckBadge />
-      )}
-    </div>
+      </div>
+      <StageStepsDrawer open={stepsOpen} steps={steps} />
+    </>
   );
 }
 
@@ -392,6 +422,7 @@ interface ThreadMessagesProps {
   options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
   statusText?: string;
+  runs?: FeedbackState["runs"];
   runError?: string;
   highlightQuery?: string;
   apiBase: string;
@@ -577,6 +608,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     acknowledgedMessageId: props.acknowledgedMessageId,
     statusText: props.statusText,
     runError: props.runError,
+    runs: props.runs,
   });
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);

@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type {
   Attachment,
+  DeliveryReceipt,
   FeedbackState,
+  LiveRun,
   Note,
   Thread,
   ThreadMessage,
-  DeliveryReceipt,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   isDeliveredReviewerFallback,
@@ -289,6 +290,7 @@ export interface ThreadDeliveryStage {
   readonly phase: ThreadDeliveryPhase;
   readonly label: string;
   readonly sinceMs: number | null;
+  readonly steps?: LiveRun["steps"];
 }
 
 const DELIVERY_FALLBACK_STATUSES = new Set([
@@ -327,6 +329,7 @@ interface DeliveryStageInput {
   readonly acknowledgedMessageId?: string;
   readonly statusText?: string;
   readonly runError?: string;
+  readonly runs?: FeedbackState["runs"];
 }
 
 function resolveReviewerSinceMs(
@@ -368,6 +371,16 @@ function isSentDelivery(
   );
 }
 
+function resolveRunningRunSteps(
+  runs: FeedbackState["runs"],
+  threadId: string,
+): LiveRun["steps"] | undefined {
+  const run = findThreadRun(runs, threadId);
+  return run?.state === "running" && run.steps.length > 0
+    ? run.steps
+    : undefined;
+}
+
 export function resolveThreadDeliveryStage(
   opts: DeliveryStageInput,
 ): ThreadDeliveryStage | null {
@@ -378,15 +391,16 @@ export function resolveThreadDeliveryStage(
     opts.messages,
     opts.statusText,
   );
+  const steps = resolveRunningRunSteps(opts.runs, opts.threadId);
   const sinceMs = resolveReviewerSinceMs(opts, lastMsg);
   if (visibleStatus && !DELIVERY_FALLBACK_STATUSES.has(visibleStatus)) {
-    return { phase: "working", label: visibleStatus, sinceMs };
+    return { phase: "working", label: visibleStatus, sinceMs, steps };
   }
   if (isWakingDelivery(opts, lastMsg)) {
     return { phase: "waking", label: "Saved · Waking agent", sinceMs };
   }
   if (isSentDelivery(opts, lastMsg, visibleStatus)) {
-    return { phase: "sent", label: "Sent to agent", sinceMs };
+    return { phase: "sent", label: "Sent to agent", sinceMs, steps };
   }
   return null;
 }

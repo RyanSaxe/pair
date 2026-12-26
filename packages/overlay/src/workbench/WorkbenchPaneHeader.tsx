@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
+  isDeliveryFailedItem,
   isDuplicateText,
   stripLeadingTitle,
   VIEWS,
@@ -504,15 +505,29 @@ export function PaneBackButton(): ReactElement {
   const { props: sheet, model } = useWorkbenchContext();
   const { state, data, isHubsView } = model;
   const showsResults = data.isSearching && !isHubsView;
+  const showInboxBadge =
+    !showsResults && state.view === "inbox" && data.inboxCount > 0;
+  const hasWarn = showInboxBadge && data.allItems.some(isDeliveryFailedItem);
   return (
-    <button
-      type="button"
-      className="cw-back"
-      onClick={() => sheet.workbenchStore.patch({ mobileView: "list" })}
-    >
-      <ChevronLeft size={16} aria-hidden="true" />
-      <span>{showsResults ? "Results" : VIEWS[state.view].back}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className="cw-back ov-nowrap"
+        onClick={() => sheet.workbenchStore.patch({ mobileView: "list" })}
+      >
+        <ChevronLeft size={16} aria-hidden="true" />
+        <span>{showsResults ? "Results" : VIEWS[state.view].back}</span>
+        {showInboxBadge && (
+          <span
+            className="cw-back-badge ov-num"
+            data-tone={hasWarn ? "warn" : undefined}
+          >
+            {data.inboxCount > 99 ? "99+" : data.inboxCount}
+          </span>
+        )}
+      </button>
+      <span className="cw-back-sep ov-fixed" aria-hidden="true" />
+    </>
   );
 }
 

@@ -159,6 +159,7 @@ function deriveThreadLiveState(
     acknowledgedMessageId: item.acknowledgedMessageId,
     statusText,
     runError,
+    runs,
   });
   return {
     statusText: resolveVisibleStatusText(item.messages, statusText),

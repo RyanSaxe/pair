@@ -102,13 +102,19 @@
   font-weight: 600;
 }
 .msg-time {
-  font: 400 11px/15px var(--sans);
+  font: 400 11.5px/18px var(--sans);
 }
 .msg-foot {
-  font: 400 11px/15px var(--sans);
+  font: 400 11.5px/18px var(--sans);
+  align-items: center;
   justify-content: flex-end;
+  min-height: 18px;
   min-width: 0;
+  width: 100%;
   max-width: 100%;
+}
+.msg-foot:has(.msg-stage) {
+  justify-content: space-between;
 }
 .working-line {
   font-size: 12.5px;
