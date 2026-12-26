@@ -1,0 +1,221 @@
+/**
+ * Theme-inheriting CSS tokens and document defaults for the optional @/ui kit.
+ * Inherits pair theme tokens (--page, --raise, --wash, --line, --line-2, --fg,
+ * --fg-2, --accent, --on-accent, --ok, --note, --red) with Catppuccin Latte and
+ * Mocha defaults via color-scheme + light-dark(), and exposes shadcn-compatible
+ * aliases (--background, --foreground, --card, --popover, --primary, --muted,
+ * --border, --ring, --destructive) as a strict DAG (no custom-property cycles)
+ * so every pair preset renders natively in light and dark mode.
+ */
+@layer theme {
+  :where(:root) {
+    color-scheme: light dark;
+    --pk-bg: var(--page, light-dark(#eff1f5, #1a1a27));
+    --pk-fg: var(--fg, light-dark(#4c4f69, #cdd6f4));
+    --pk-surface: var(--raise, light-dark(#fdfdfe, #262637));
+    --pk-surface-2: var(
+      --wash,
+      color-mix(in srgb, var(--pk-fg) 5%, var(--pk-bg))
+    );
+    --pk-border: var(--line, color-mix(in srgb, var(--pk-fg) 13%, transparent));
+    --pk-border-strong: var(
+      --line-2,
+      color-mix(in srgb, var(--pk-fg) 22%, transparent)
+    );
+    --line-subtle: color-mix(in srgb, var(--pk-fg) 8%, transparent);
+    --pk-muted: var(--fg-2, light-dark(#5c5f77, #a6adc8));
+    --pk-accent: var(--accent, light-dark(#1e66f5, #89b4fa));
+    --pk-accent-fg: var(--on-accent, light-dark(#ffffff, #1e1e2e));
+    --pk-accent-soft: var(
+      --accent-soft,
+      color-mix(in srgb, var(--pk-accent) 12%, transparent)
+    );
+    --pk-note: var(--note, light-dark(#8839ef, #cba6f7));
+    --pk-ok: var(--ok, light-dark(#40a02b, #a6e3a1));
+    --pk-ok-soft: color-mix(in srgb, var(--pk-ok) 12%, transparent);
+    --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
+    --pk-warn-soft: color-mix(in srgb, var(--pk-warn) 12%, transparent);
+    --pk-danger: var(--red, light-dark(#d20f39, #f38ba8));
+    --pk-danger-soft: color-mix(in srgb, var(--pk-danger) 12%, transparent);
+
+    --pk-code-bg: light-dark(
+      color-mix(in srgb, var(--pk-bg) 97%, var(--pk-fg)),
+      color-mix(in srgb, var(--pk-bg) 96%, var(--pk-fg))
+    );
+    --pk-code-header: light-dark(
+      color-mix(in srgb, var(--pk-bg) 92%, var(--pk-fg)),
+      color-mix(in srgb, var(--pk-bg) 90%, var(--pk-fg))
+    );
+    --pk-code-fg: var(--pk-fg);
+    --pk-code-gutter: var(--pk-muted);
+    --pk-diff-add-bg: light-dark(
+      rgba(46, 160, 67, 0.11),
+      rgba(166, 227, 161, 0.11)
+    );
+    --pk-diff-add-word: light-dark(#b9dfc4, rgba(166, 227, 161, 0.26));
+    --pk-diff-add-sign: light-dark(#1a7f37, #a6e3a1);
+    --pk-diff-del-bg: light-dark(
+      rgba(207, 34, 46, 0.1),
+      rgba(243, 139, 168, 0.12)
+    );
+    --pk-diff-del-word: light-dark(#f4c3cb, rgba(243, 139, 168, 0.26));
+    --pk-diff-del-sign: light-dark(#cf222e, #f38ba8);
+
+    --pk-font-sans:
+      -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --pk-font-mono:
+      ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --focus-ring: 0 0 0 2px
+      color-mix(in srgb, var(--pk-accent) 28%, transparent);
+    --pk-radius: var(--radius-lg);
+    --pk-radius-sm: var(--radius-md);
+
+    /* shadcn-compatible CSS token aliases */
+    --background: var(--page, var(--pk-bg));
+    --foreground: var(--fg, var(--pk-fg));
+    --card: var(--pk-surface);
+    --card-foreground: var(--fg, var(--pk-fg));
+    --popover: var(--raise, var(--pk-surface));
+    --popover-foreground: var(--fg, var(--pk-fg));
+    --primary: var(--accent, var(--pk-accent));
+    --primary-foreground: var(--on-accent, var(--pk-accent-fg));
+    --secondary: var(--wash, var(--pk-surface-2));
+    --secondary-foreground: var(--fg, var(--pk-fg));
+    --muted: var(--wash, var(--pk-surface-2));
+    --muted-foreground: var(--fg-2, var(--pk-muted));
+    --border: var(--line, var(--pk-border));
+    --input: var(--line-2, var(--pk-border-strong));
+    --ring: var(--accent, var(--pk-accent));
+    --destructive: var(--red, var(--pk-danger));
+    --destructive-foreground: var(--on-accent, var(--pk-accent-fg));
+    --radius: var(--pk-radius-sm);
+  }
+
+  :root[data-theme="light"],
+  :root.light {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"],
+  :root.dark {
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  img,
+  video {
+    max-width: 100%;
+    height: auto;
+  }
+
+  canvas {
+    max-width: 100%;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    :where(*, *::before, *::after) {
+    border-color: var(--border);
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    :where(
+      button,
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      input,
+      select,
+      textarea,
+      optgroup
+    ) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    margin: 0;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    :where(button, [type="button"], [type="submit"], [type="reset"]) {
+    background-color: transparent;
+    border: 0 solid var(--border);
+    padding: 0;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    textarea {
+    resize: none;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    :where(input, textarea)::placeholder {
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    :where(input[type="checkbox"], input[type="radio"], input[type="range"]) {
+    accent-color: var(--primary);
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    [hidden]:where(:not([hidden="until-found"])) {
+    display: none !important;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    hr {
+    height: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+
+  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
+    legend {
+    padding: 0;
+  }
+
+  .pk-page img:not(a img):not(button img):not([data-no-zoom]) {
+    cursor: zoom-in;
+  }
+
+  body {
+    margin: 0;
+    background: var(--pk-bg);
+    color: var(--pk-fg);
+    font-family: var(--pk-font-sans);
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  @media (pointer: coarse), (max-width: 768px) {
+    .pk-page input,
+    .pk-page textarea,
+    .pk-page select,
+    .pk-page [contenteditable],
+    input,
+    textarea,
+    select,
+    [contenteditable] {
+      font-size: 16px;
+    }
+  }
+}

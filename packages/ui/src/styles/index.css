@@ -1,0 +1,16 @@
+/**
+ * Entry stylesheet for the optional @/ui kit, bundled into dist/vendor/kit.css.
+ * Declares Tailwind v4-compatible cascade layers so server-side `@layer utilities`
+ * cleanly overrides `@layer components` without `!important`.
+ */
+@layer theme, base, components, utilities;
+
+@import "./tokens.css";
+@import "./primitives.css";
+@import "./form-and-data.css";
+@import "./radix.css";
+@import "./blocks.css";
+@import "./code.css";
+@import "./visuals.css";
+@import "./formula.css";
+@import "./shared.css";

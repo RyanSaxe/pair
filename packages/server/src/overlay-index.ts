@@ -1,0 +1,373 @@
+import {
+  deriveLiveness,
+  resolveAckMessageId,
+  type Artifact,
+  type Collection,
+  type DeliveryReceipt,
+  type OverlaySidecar,
+  type Thread,
+} from "@ryansaxe/pair-protocol";
+import { resolveThreadActiveStatus } from "@ryansaxe/pair-protocol/format";
+import type {
+  ArtifactIndexDraftSummary,
+  ArtifactIndexEntry,
+  ArtifactIndexPageSummary,
+  ArtifactIndexThreadSummary,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  readOverlaySidecar,
+  toWireHtmlMarker,
+  toWireTsxMarker,
+} from "./target-state.ts";
+import type { PairStore } from "./storage.ts";
+import {
+  createThreadTargetCache,
+  enrichThread,
+  type EnrichedThread,
+  type ThreadTargetCache,
+} from "./thread-meta.ts";
+
+const MAX_RECENT_THREADS = 3;
+const MAX_EXCERPT_LEN = 120;
+
+function formatProviderKindLabel(
+  providerId: string,
+  resolveKindLabel?: (providerId: string) => string | undefined,
+): string {
+  const custom = resolveKindLabel?.(providerId)?.trim();
+  if (custom) return custom;
+  const trimmed = providerId.trim();
+  if (!trimmed || trimmed.toLowerCase() === "collection") return "Collection";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function formatArtifactKindLabel(kind: "html" | "tsx" | "url"): string {
+  if (kind === "tsx") return "TSX";
+  if (kind === "url") return "URL";
+  return "HTML";
+}
+
+function collapseExcerpt(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MAX_EXCERPT_LEN
+    ? `${cleaned.slice(0, MAX_EXCERPT_LEN - 1).trimEnd()}…`
+    : cleaned;
+}
+
+function resolveThreadTitle(thread: Thread): string {
+  const titled = thread.title?.trim();
+  if (titled) return titled;
+  const quote = collapseExcerpt(thread.anchor.quote);
+  if (quote) return quote;
+  return collapseExcerpt(thread.messages[0]?.text) ?? "Thread";
+}
+
+function summarizeThread(thread: Thread): ArtifactIndexThreadSummary {
+  const latest = thread.messages.at(-1);
+  const title = resolveThreadTitle(thread);
+  const excerpt = collapseExcerpt(latest?.text);
+  const summary: ArtifactIndexThreadSummary = {
+    id: thread.id,
+    title,
+    state: thread.state,
+    updatedAt: thread.updatedAt,
+  };
+  if (latest?.author) summary.author = latest.author;
+  if (excerpt && excerpt !== title) summary.excerpt = excerpt;
+  return summary;
+}
+
+function summarizeRecentThreads(
+  threads: readonly Thread[],
+): ArtifactIndexThreadSummary[] {
+  return [...threads]
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_RECENT_THREADS)
+    .map(summarizeThread);
+}
+
+function extractLiveRunActivity(
+  sidecar: OverlaySidecar,
+  liveness: "live" | "offline" | "archived",
+): { readonly activeRunCount: number; readonly statusText?: string } {
+  if (liveness !== "live") return { activeRunCount: 0 };
+  const running = Object.values(sidecar.runs ?? {}).filter(
+    (run) => run.state === "running",
+  );
+  const statusRunning = sidecar.status?.state === "running";
+  const count = Math.max(running.length, statusRunning ? 1 : 0);
+  if (count === 0) return { activeRunCount: 0 };
+  const statusText =
+    collapseExcerpt(sidecar.status?.text) ??
+    collapseExcerpt(running.at(-1)?.label);
+  return statusText
+    ? { activeRunCount: count, statusText }
+    : { activeRunCount: count };
+}
+
+function summarizeDrafts(
+  notes: OverlaySidecar["notes"],
+): ArtifactIndexDraftSummary[] {
+  return notes
+    .filter((note) => !note.submittedIn)
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_RECENT_THREADS)
+    .map((note) => ({
+      id: note.id,
+      text: collapseExcerpt(note.text) ?? "Attachment draft",
+      updatedAt: note.updatedAt,
+    }));
+}
+
+function countTargetActivity(
+  store: PairStore,
+  target: Pick<Artifact | Collection, "id" | "archived" | "scratch" | "lease">,
+): {
+  readonly liveness: "live" | "offline" | "archived";
+  readonly unreadCount: number;
+  readonly openThreadCount: number;
+  readonly draftCount: number;
+  readonly activeRunCount: number;
+  readonly statusText?: string;
+  readonly recentThreads: ArtifactIndexThreadSummary[];
+  readonly drafts: ArtifactIndexDraftSummary[];
+} {
+  const sidecar = readOverlaySidecar(store, target.id);
+  const threads = store.listThreads(target.id);
+  const unsent = sidecar.notes.filter((n) => !n.submittedIn);
+  const hasActiveReviewerState =
+    unsent.length > 0 ||
+    threads.some((t) => t.state === "unread" || t.state === "replying");
+  const liveness = deriveLiveness({
+    archived: target.archived,
+    scratch: target.scratch,
+    hasActiveReviewerState,
+    lease: target.lease,
+  });
+  const activity = extractLiveRunActivity(sidecar, liveness);
+  return {
+    liveness,
+    unreadCount: threads.filter((t) => t.state === "unread").length,
+    openThreadCount: threads.filter((t) => t.state !== "resolved").length,
+    draftCount: unsent.length,
+    activeRunCount: activity.activeRunCount,
+    statusText: activity.statusText,
+    recentThreads: summarizeRecentThreads(threads),
+    drafts: summarizeDrafts(unsent),
+  };
+}
+
+function attachActivityExtras(
+  entry: ArtifactIndexEntry,
+  meta: ReturnType<typeof countTargetActivity>,
+): ArtifactIndexEntry {
+  if (meta.activeRunCount > 0) entry.activeRunCount = meta.activeRunCount;
+  if (meta.statusText) entry.statusText = meta.statusText;
+  if (meta.recentThreads.length > 0) entry.recentThreads = meta.recentThreads;
+  if (meta.drafts.length > 0) entry.drafts = meta.drafts;
+  return entry;
+}
+
+function buildCollectionIndexEntry(
+  store: PairStore,
+  collection: Collection,
+  resolveKindLabel?: (providerId: string) => string | undefined,
+): ArtifactIndexEntry {
+  const meta = countTargetActivity(store, collection);
+  const publishedPages = collection.pages.filter(
+    (page) => page.status === "published",
+  );
+  const pages: ArtifactIndexPageSummary[] = publishedPages.map((page) => {
+    const backing = store.getArtifact(page.artifactId);
+    const summary: ArtifactIndexPageSummary = {
+      id: page.id,
+      title: page.title,
+      href: page.href,
+    };
+    if (backing) {
+      summary.latestRevision = backing.currentRevision;
+      if (backing.updatedAt) summary.updatedAt = backing.updatedAt;
+    }
+    if (page.unseen !== undefined) summary.unseen = page.unseen;
+    return summary;
+  });
+  const entry: ArtifactIndexEntry = {
+    artifactId: collection.id,
+    title: collection.title,
+    format: "html",
+    url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
+    updatedAt: collection.updatedAt,
+    revision: collection.round,
+    round: collection.round,
+    pageCount: publishedPages.length,
+    unreadCount: meta.unreadCount,
+    draftCount: meta.draftCount,
+    openThreadCount: meta.openThreadCount,
+    archived: collection.archived,
+    ...(collection.scratch ? { scratch: true } : {}),
+    ...(collection.parentTargetId
+      ? { parentTargetId: collection.parentTargetId }
+      : {}),
+    liveness: meta.liveness,
+    kindLabel: formatProviderKindLabel(collection.providerId, resolveKindLabel),
+    targetKind: "collection",
+  };
+  if (pages.length > 0) entry.pages = pages;
+  return attachActivityExtras(entry, meta);
+}
+
+function buildArtifactIndexEntry(
+  store: PairStore,
+  artifact: Artifact,
+): ArtifactIndexEntry {
+  const meta = countTargetActivity(store, artifact);
+  const latestSummary = collapseExcerpt(artifact.revisions.at(-1)?.summary);
+  const entry: ArtifactIndexEntry = {
+    artifactId: artifact.id,
+    title: artifact.title,
+    format: artifact.kind === "url" ? "proxy" : artifact.kind,
+    url: `/a/${encodeURIComponent(artifact.id)}`,
+    updatedAt: artifact.updatedAt,
+    revision: artifact.currentRevision,
+    unreadCount: meta.unreadCount,
+    draftCount: meta.draftCount,
+    openThreadCount: meta.openThreadCount,
+    archived: artifact.archived,
+    ...(artifact.scratch ? { scratch: true } : {}),
+    ...(artifact.parentTargetId
+      ? { parentTargetId: artifact.parentTargetId }
+      : {}),
+    liveness: meta.liveness,
+    kindLabel: formatArtifactKindLabel(artifact.kind),
+    targetKind: "artifact",
+  };
+  if (artifact.upstreamUrl) entry.proxyTarget = artifact.upstreamUrl;
+  if (latestSummary) entry.revisionSummary = latestSummary;
+  return attachActivityExtras(entry, meta);
+}
+
+export function buildArtifactIndexEntries(
+  store: PairStore,
+  options?: {
+    readonly resolveKindLabel?: (providerId: string) => string | undefined;
+  },
+): ArtifactIndexEntry[] {
+  const collections = store.listCollections();
+  const backingPageIds = new Set<string>();
+  const collectionPrefixes: string[] = [];
+  const entries: ArtifactIndexEntry[] = [];
+
+  for (const collection of collections) {
+    collectionPrefixes.push(`${collection.id}--`);
+    for (const page of collection.pages) {
+      backingPageIds.add(page.artifactId);
+      backingPageIds.add(`${collection.id}--${page.id}`);
+    }
+    entries.push(
+      buildCollectionIndexEntry(store, collection, options?.resolveKindLabel),
+    );
+  }
+
+  for (const artifact of store.listArtifacts()) {
+    const isBacking =
+      backingPageIds.has(artifact.id) ||
+      collectionPrefixes.some((prefix) => artifact.id.startsWith(prefix));
+    if (!isBacking) {
+      entries.push(buildArtifactIndexEntry(store, artifact));
+    }
+  }
+
+  return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export type OverlayEnrichedThread = EnrichedThread & {
+  readonly activeStatusText?: string;
+  readonly acknowledgedMessageId?: string;
+};
+
+function resolveOverlayThreadActiveStatus(
+  thread: Thread,
+  sidecar: OverlaySidecar,
+): string | undefined {
+  const last = thread.messages.at(-1);
+  const lastDeliveryState = last
+    ? sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state
+    : undefined;
+  return resolveThreadActiveStatus({
+    threadId: thread.id,
+    artifactId: thread.targetId,
+    lastAuthor: last?.author,
+    lastMessageAt: last?.createdAt,
+    lastDeliveryState,
+    status: sidecar.status,
+    runs: sidecar.runs,
+  });
+}
+
+function readCachedSidecar(
+  store: PairStore,
+  targetId: string,
+  cache?: Map<string, OverlaySidecar>,
+): OverlaySidecar {
+  const hit = cache?.get(targetId);
+  if (hit) return hit;
+  const loaded = readOverlaySidecar(store, targetId);
+  cache?.set(targetId, loaded);
+  return loaded;
+}
+
+export interface OverlayThreadEnrichCaches {
+  readonly sidecars: Map<string, OverlaySidecar>;
+  readonly targets: ThreadTargetCache;
+}
+
+function stripWireMessageBody(
+  msg: Thread["messages"][number],
+  delivery?: DeliveryReceipt,
+): Thread["messages"][number] & { readonly delivery?: DeliveryReceipt } {
+  const htmlMarker = toWireHtmlMarker(msg.html);
+  const tsxMarker = toWireTsxMarker(msg.tsx);
+  const { html: _h, tsx: _t, ...rest } = msg;
+  return {
+    ...rest,
+    ...(htmlMarker ? { html: htmlMarker } : {}),
+    ...(tsxMarker ? { tsx: tsxMarker } : {}),
+    ...(delivery ? { delivery } : {}),
+  };
+}
+
+export function enrichOverlayThread(
+  store: PairStore,
+  thread: Thread,
+  caches?: OverlayThreadEnrichCaches,
+): OverlayEnrichedThread {
+  const base = enrichThread(store, thread, caches?.targets);
+  const sidecar = readCachedSidecar(store, thread.targetId, caches?.sidecars);
+  const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
+  const extra = sidecar.threadExtras[thread.id];
+  const acknowledgedMessageId = resolveAckMessageId(thread, extra);
+  const deliveries = extra?.messageDeliveries;
+  const messages = base.messages.map((msg) =>
+    stripWireMessageBody(msg, deliveries?.[msg.id]),
+  );
+  return {
+    ...base,
+    messages,
+    ...(activeStatusText ? { activeStatusText } : {}),
+    ...(acknowledgedMessageId ? { acknowledgedMessageId } : {}),
+  };
+}
+
+export function listEnrichedOverlayThreads(
+  store: PairStore,
+): OverlayEnrichedThread[] {
+  const caches: OverlayThreadEnrichCaches = {
+    sidecars: new Map<string, OverlaySidecar>(),
+    targets: createThreadTargetCache(),
+  };
+  return store
+    .listAllThreads()
+    .map((thread) => enrichOverlayThread(store, thread, caches));
+}

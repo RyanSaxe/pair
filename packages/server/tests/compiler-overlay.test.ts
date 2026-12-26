@@ -1,0 +1,783 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import esbuild from "esbuild";
+import { z } from "zod";
+import {
+  CreateFeedbackInputSchema,
+  TsxCompiler,
+  UI_VALUE_EXPORTS,
+  createPairServer,
+  extractIndexableText,
+  updateTargetStatus,
+} from "../src/index.ts";
+import {
+  createTempDir,
+  makeLiveLease,
+  openSseProbe,
+  startHub,
+} from "../../../tests/helpers/hub.ts";
+
+void test("auto-serves /__pair/overlay/* and /__pair/vendor/* with CORS out of the box", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-v1-" });
+
+  const overlayRes = await fetch(`${env.url}/__pair/overlay/overlay.js`);
+  assert.equal(overlayRes.status, 200);
+  assert.match(
+    overlayRes.headers.get("content-type") ?? "",
+    /application\/javascript/,
+  );
+  assert.equal(overlayRes.headers.get("access-control-allow-origin"), "*");
+  assert.ok((await overlayRes.text()).length > 1000);
+
+  const vendorKitJs = await fetch(`${env.url}/__pair/vendor/kit.js`);
+  assert.equal(vendorKitJs.status, 200);
+  assert.match(
+    vendorKitJs.headers.get("content-type") ?? "",
+    /application\/javascript/,
+  );
+  assert.equal(vendorKitJs.headers.get("access-control-allow-origin"), "*");
+
+  const vendorKitCss = await fetch(`${env.url}/__pair/vendor/kit.css`);
+  assert.equal(vendorKitCss.status, 200);
+  assert.match(vendorKitCss.headers.get("content-type") ?? "", /text\/css/);
+
+  const vendorReact = await fetch(`${env.url}/__pair/vendor/react.js`);
+  assert.equal(vendorReact.status, 200);
+});
+
+void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-tsx-" });
+  const tsxSource = `
+    import { useState } from "react";
+    import { Page, Section } from "@/ui";
+    export default function Demo({ data }: { data: { label?: string } }) {
+      const [count, setCount] = useState(0);
+      return (
+        <Page title="Demo">
+          <Section title={data.label ?? "Counter"}>
+            <button onClick={() => setCount((c) => c + 1)}>{count}</button>
+          </Section>
+        </Page>
+      );
+    }
+  `;
+
+  env.server.store.createArtifact({
+    id: "tsx-demo",
+    title: "TSX Demo v1",
+    kind: "tsx",
+    content: tsxSource,
+    data: { label: "Live Metrics" },
+  });
+
+  const htmlRes = await fetch(`${env.url}/a/tsx-demo`);
+  assert.equal(htmlRes.status, 200);
+  const html = await htmlRes.text();
+  assert.match(html, /type="importmap"/);
+  assert.match(html, /\/__pair\/vendor\/kit\.js/);
+  assert.match(html, /id="__pair_user_theme__"/);
+  assert.match(html, /data-theme-preset="catppuccin"/);
+  assert.match(html, /id="pair-revision-data"/);
+  assert.match(html, /id="__pair_config__"/);
+  assert.match(html, /window\.__PAIR_OVERLAY_CONFIG__/);
+  assert.match(html, /src="\/__pair\/overlay\/overlay\.js(?:\?v=[a-f0-9]+)?"/);
+
+  const modRes = await fetch(`${env.url}/a/tsx-demo/module.js`);
+  assert.equal(modRes.status, 200);
+  assert.match(
+    modRes.headers.get("content-type") ?? "",
+    /application\/javascript/,
+  );
+  const modCode = await modRes.text();
+  assert.match(modCode, /from "react"/);
+  assert.match(modCode, /from "@\/ui"/);
+});
+
+void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with CORS", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-shiki-" });
+
+  const batchRes = await fetch(`${env.url}/__pair/api/highlight-batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      items: [
+        { code: "const answer: number = 42;", language: "ts", theme: "dark" },
+        { code: "let x = 1;", language: "js", theme: "light" },
+      ],
+    }),
+  });
+  assert.equal(batchRes.status, 200);
+  assert.equal(batchRes.headers.get("access-control-allow-origin"), "*");
+  const batchJson = z
+    .object({
+      results: z.array(
+        z.object({
+          lines: z.array(z.array(z.object({ content: z.string() }))),
+          themeName: z.string(),
+        }),
+      ),
+    })
+    .parse(await batchRes.json());
+  assert.equal(batchJson.results[0]?.lines.length, 1);
+  assert.equal(batchJson.results[0]?.themeName, "catppuccin-mocha");
+  assert.equal(batchJson.results[1]?.themeName, "catppuccin-latte");
+
+  const thread = env.server.store.createThread("reply-target", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Show a table and a chart",
+  });
+  const afterHtml = env.server.store.addThreadMessage(
+    "reply-target",
+    thread.id,
+    {
+      author: "agent",
+      html: "<table><tr><th>Metric</th><td>99%</td></tr></table>",
+    },
+  );
+  const htmlMsg = afterHtml?.messages.at(-1);
+  assert.ok(htmlMsg);
+  const htmlFrameRes = await fetch(
+    `${env.url}/__pair/reply/reply-target/${thread.id}/${htmlMsg.id}?kind=html&theme=dark&frameId=f1`,
+  );
+  assert.equal(htmlFrameRes.status, 200);
+  assert.equal(htmlFrameRes.headers.get("access-control-allow-origin"), "*");
+  const htmlFrameBody = await htmlFrameRes.text();
+  assert.match(htmlFrameBody, /data-theme="dark"/);
+  assert.match(htmlFrameBody, /99%/);
+  assert.doesNotMatch(htmlFrameBody, /var\(--pk-/);
+  assert.match(htmlFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
+
+  const afterTsx = env.server.store.addThreadMessage(
+    "reply-target",
+    thread.id,
+    {
+      author: "agent",
+      tsx: `import { Badge } from "@/ui"; export default function R() { return <Badge>Ready</Badge>; }`,
+    },
+  );
+  const tsxMsg = afterTsx?.messages.at(-1);
+  assert.ok(tsxMsg);
+  const tsxFrameRes = await fetch(
+    `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}?kind=tsx&theme=light&frameId=f2`,
+  );
+  assert.equal(tsxFrameRes.status, 200);
+  const tsxFrameBody = await tsxFrameRes.text();
+  assert.match(tsxFrameBody, /type="importmap"/);
+  assert.match(tsxFrameBody, /\/module\.js/);
+  assert.doesNotMatch(tsxFrameBody, /var\(--pk-/);
+  assert.match(tsxFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
+
+  const tsxModRes = await fetch(
+    `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}/module.js`,
+  );
+  assert.equal(tsxModRes.status, 200);
+  assert.match(await tsxModRes.text(), /from "@\/ui"/);
+});
+
+void test("overlay bridge API routes sync notes, threads, inputs, assets, submissions, and SSE with PairStore", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-ov-" });
+  env.server.store.createArtifact({
+    id: "ov-art",
+    title: "Overlay Artifact",
+    kind: "html",
+    content: "<p>Hello</p>",
+  });
+
+  const sse = await openSseProbe(
+    `${env.url}/__pair/api/artifacts/ov-art/events`,
+    t,
+  );
+  await sse.waitForEvent("snapshot");
+  const feedbackWait = sse.waitForEvent("feedback");
+
+  const noteRes = await fetch(`${env.url}/__pair/api/artifacts/ov-art/notes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      anchor: { kind: "page" },
+      text: "Refine intro",
+      draft: true,
+      attachments: [],
+    }),
+  });
+  assert.equal(noteRes.status, 201);
+  const createdNote = z
+    .object({ note: z.object({ id: z.string() }) })
+    .parse(await noteRes.json());
+
+  const patchNote = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/notes/${createdNote.note.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Refine intro paragraph", draft: false }),
+    },
+  );
+  assert.equal(patchNote.status, 200);
+
+  const inputsRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/inputs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        inputs: { choice_a: "option-1" },
+        inputMeta: { choice_a: { label: "Choice A" } },
+      }),
+    },
+  );
+  assert.equal(inputsRes.status, 200);
+
+  const assetRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/assets`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "drawing",
+        mimeType: "image/png",
+        dataBase64: Buffer.from("fake-png").toString("base64"),
+        width: 200,
+        height: 100,
+      }),
+    },
+  );
+  assert.equal(assetRes.status, 201);
+  const uploaded = z
+    .object({ id: z.string(), fileName: z.string() })
+    .parse(await assetRes.json());
+
+  const fetchedAsset = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/assets/${uploaded.id}`,
+  );
+  assert.equal(fetchedAsset.status, 200);
+  assert.equal(await fetchedAsset.text(), "fake-png");
+
+  const threadRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        markdown: "Question from overlay",
+        attachments: [],
+        includeInReview: true,
+      }),
+    },
+  );
+  assert.equal(threadRes.status, 201);
+  const createdThread = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await threadRes.json());
+  assert.equal(
+    env.server.store.getThread("ov-art", createdThread.thread.id)?.state,
+    "waiting",
+  );
+
+  const submitRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: "Ready for round 2",
+        intent: "keep-iterating",
+      }),
+    },
+  );
+  assert.equal(submitRes.status, 201);
+  assert.equal(env.server.store.listFeedback("ov-art").length, 1);
+
+  const stateRes = await fetch(`${env.url}/__pair/api/artifacts/ov-art/state`);
+  assert.equal(stateRes.status, 200);
+  const stateJson = z
+    .object({
+      meta: z.object({ artifactId: z.string() }),
+      feedback: z.object({
+        notes: z.array(z.unknown()),
+        threads: z.array(z.unknown()),
+        submissions: z.array(z.unknown()),
+      }),
+    })
+    .parse(await stateRes.json());
+  assert.equal(stateJson.meta.artifactId, "ov-art");
+  assert.equal(stateJson.feedback.notes.length, 1);
+  assert.equal(stateJson.feedback.threads.length, 1);
+  assert.equal(stateJson.feedback.submissions.length, 1);
+
+  const artifactsRes = await fetch(`${env.url}/__pair/api/artifacts`);
+  assert.equal(artifactsRes.status, 200);
+  const listJson = z
+    .object({ artifacts: z.array(z.object({ artifactId: z.string() })) })
+    .parse(await artifactsRes.json());
+  assert.equal(listJson.artifacts[0]?.artifactId, "ov-art");
+
+  await feedbackWait;
+  sse.close();
+});
+
+void test("server contracts: revision-data order, viewport meta, system dark mode, historical title, FTS snippets, strict feedback, no self-notifs, eager validation", async (t) => {
+  assert.throws(() => createPairServer({ port: -1 }), /Invalid port/);
+  assert.throws(() => createPairServer({ host: "   " }), /must not be empty/);
+  const rootDir = createTempDir(t, "pair-srv-pre-");
+  const preServer = createPairServer({
+    port: 0,
+    stateDir: path.join(rootDir, "s"),
+    configDir: path.join(rootDir, "c"),
+    heartbeatMs: 0,
+  });
+  assert.equal(preServer.listening, false);
+  assert.equal(preServer.port, 0);
+  assert.equal(preServer.url, "");
+  await preServer.close();
+
+  const env = await startHub(t, { prefix: "pair-srv-contracts-" });
+
+  const indexHtml = await (await fetch(`${env.url}/`)).text();
+  assert.match(indexHtml, /@media \(prefers-color-scheme: dark\)/);
+
+  env.server.store.createArtifact({
+    id: "raw-doc",
+    title: "Title Rev 1",
+    kind: "html",
+    content:
+      "<!doctype html><html><head><title>Raw</title></head><body><script>window.readData = document.getElementById('pair-revision-data');</script></body></html>",
+    data: { k: "v1" },
+  });
+  const rawHtml = await (await fetch(`${env.url}/a/raw-doc`)).text();
+  assert.match(rawHtml, /name="viewport"/);
+  const dataIdx = rawHtml.indexOf('id="pair-revision-data"');
+  const scriptIdx = rawHtml.indexOf("window.readData");
+  assert.ok(dataIdx > 0 && scriptIdx > dataIdx);
+
+  env.server.store.createArtifact({
+    id: "hist-doc",
+    title: "Original Title",
+    kind: "html",
+    content: "<p>Nebula quantum search body text</p>",
+  });
+  const histV2 = env.server.store.addRevision("hist-doc", {
+    title: "Renamed Title v2",
+    content: "<p>Updated nebula quantum body</p>",
+  });
+  assert.ok(histV2);
+  env.server.indexDb.upsertDocument(
+    env.server.store.buildArtifactSearchDocument(histV2),
+  );
+  const rev1Html = await (await fetch(`${env.url}/a/hist-doc/rev/1`)).text();
+  const rev2Html = await (await fetch(`${env.url}/a/hist-doc`)).text();
+  assert.match(rev1Html, /<title>Original Title<\/title>/);
+  assert.match(rev2Html, /<title>Renamed Title v2<\/title>/);
+
+  const searchRes = await fetch(`${env.url}/api/search?q=Nebula`);
+  const searchJson = z
+    .object({ hits: z.array(z.object({ snippet: z.string() })) })
+    .parse(await searchRes.json());
+  assert.ok(searchJson.hits.length >= 1);
+  assert.match(searchJson.hits[0]?.snippet ?? "", /\[nebula\]/i);
+
+  assert.throws(() =>
+    CreateFeedbackInputSchema.parse({ comment: "wrong key name" }),
+  );
+
+  await fetch(`${env.url}/__pair/api/artifacts/hist-doc/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({
+      revision: 1,
+      anchor: { kind: "page" },
+      text: "Reviewer question",
+    }),
+  });
+  await fetch(`${env.url}/__pair/api/artifacts/hist-doc/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({
+      summary: "Reviewer feedback",
+    }),
+  });
+  const notifsRes = await fetch(
+    `${env.url}/api/notifications?targetId=hist-doc`,
+  );
+  const notifsJson = z
+    .object({ here: z.array(z.unknown()), unreadCount: z.number() })
+    .parse(await notifsRes.json());
+  assert.equal(notifsJson.here.length, 0);
+  assert.equal(notifsJson.unreadCount, 0);
+});
+
+void test("TSX eager compile validation and FTS5 readable text extraction", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-fts-" });
+
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        "export default function Broken() { return <div><span>; }",
+      ),
+    /TSX compile error/i,
+  );
+
+  const tsxThemePage = `
+    import { useState } from "react";
+    import { Button, Decision, Page, Section } from "@/ui";
+    export default function ThemeReview() {
+      const [count, setCount] = useState<number>(0);
+      return (
+        <Page badge="Round 1" title="Theme Selection" subtitle="Pick the default palette">
+          <Section title="Palettes" description="Compare light and dark contrast">
+            <Decision
+              id="theme"
+              label="Color Theme"
+              options={[
+                {
+                  value: "catppuccin",
+                  label: "Catppuccin Latte and Mocha",
+                  description: "Soothing pastel Catppuccin palette with clean hierarchy",
+                },
+                {
+                  value: "tokyo-night",
+                  label: "Tokyo Night",
+                  description: "Cool indigo surfaces for late-night sessions",
+                },
+              ]}
+            />
+            <Button onClick={() => setCount((c) => c + 1)}>Increment {count}</Button>
+            <p>All views inherit {"active"} tokens.</p>
+          </Section>
+        </Page>
+      );
+    }
+  `;
+  const extracted = extractIndexableText(tsxThemePage, "tsx");
+  assert.match(extracted, /Theme Selection/);
+  assert.match(extracted, /Soothing pastel Catppuccin palette/);
+  assert.match(extracted, /All views inherit active tokens/);
+  assert.doesNotMatch(extracted, /\bimport\b/);
+  assert.doesNotMatch(extracted, /export default function/);
+  assert.doesNotMatch(extracted, /<Decision/);
+
+  const themeArt = env.server.store.createArtifact({
+    id: "theme-tsx",
+    title: "Theme Review",
+    kind: "tsx",
+    content: tsxThemePage,
+  });
+  env.server.indexDb.upsertDocument(
+    env.server.store.buildArtifactSearchDocument(themeArt),
+  );
+
+  const tsxSearch = await fetch(`${env.url}/api/search?q=Catppuccin`);
+  assert.equal(tsxSearch.status, 200);
+  const tsxSearchJson = z
+    .object({
+      hits: z.array(
+        z.object({
+          document: z.object({ targetId: z.string(), body: z.string() }),
+          snippet: z.string(),
+        }),
+      ),
+    })
+    .parse(await tsxSearch.json());
+  assert.equal(tsxSearchJson.hits.length, 1);
+  assert.equal(tsxSearchJson.hits[0]?.document.targetId, "theme-tsx");
+  assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
+  assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
+
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        "export default function Oops() { return <Page>; }",
+      ),
+    /TSX compile error/i,
+  );
+  assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 1);
+
+  const v2Src = `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`;
+  await env.server.tsxCompiler.compile(v2Src);
+  env.server.store.addRevision("theme-tsx", { content: v2Src });
+  assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 2);
+});
+
+void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-to-1", async () => {
+  const uiIndexPath = fileURLToPath(
+    new URL("../../ui/src/index.ts", import.meta.url),
+  );
+  const res = await esbuild.build({
+    entryPoints: [uiIndexPath],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    write: false,
+    metafile: true,
+    packages: "external",
+  });
+  const outputMeta = Object.values(res.metafile.outputs)[0];
+  assert.ok(outputMeta);
+  assert.deepEqual(
+    [...UI_VALUE_EXPORTS].toSorted(),
+    outputMeta.exports.toSorted(),
+  );
+});
+
+void test("TSX publish-time validation rejects invalid @/ui imports and missing entry exports", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-validate-" });
+  const compiler = env.server.tsxCompiler;
+  const cdnCompiler = new TsxCompiler({ cdn: "esm.sh", cdnExplicit: true });
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `import { Page, Stack } from "@/ui"; export default function A() { return <Page title="T"><Stack>hi</Stack></Page>; }`,
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Invalid @\/ui import.*"Stack"/);
+      assert.match(error.message, /Valid @\/ui exports:.*Badge.*Page.*Tabs/);
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `import { Metrics } from "@/ui"; export default function A() { return <Metrics label="x" value={1} />; }`,
+      ),
+    /did you mean "Metric"\?/,
+  );
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `import UI from "@/ui"; export default function A() { return <UI />; }`,
+      ),
+    /no default export/,
+  );
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `import { Bogus } from "@pair-mcp/sdk"; export default function A() { return <Bogus />; }`,
+      ),
+    /Invalid @\/ui import.*"Bogus"/,
+  );
+  await compiler.compile(
+    `import { Badge } from "@pair-mcp/sdk"; export default function A() { return <Badge>ok</Badge>; }`,
+  );
+
+  await compiler.compile(`
+    import { CodeView, Page, TabSpec } from "@/ui";
+    const tab: TabSpec = { id: "a", label: "A", content: null };
+    const snippet = \`import { Fake } from "@/ui";\`;
+    export default function Ok() {
+      return <Page title={tab.label}><CodeView code={snippet} language="tsx" /></Page>;
+    }
+  `);
+
+  await assert.rejects(
+    () => compiler.compile(`export const helper = 42;`),
+    /must export a renderable React component \(default, Artifact, or App\)/,
+  );
+  for (const name of ["Artifact", "App"]) {
+    await compiler.compile(
+      `export function ${name}() { return <div>ok</div>; }`,
+    );
+  }
+  await assert.rejects(
+    () => compiler.compile(`export function Reply() { return <div>ok</div>; }`),
+    /must export a renderable React component \(default, Artifact, or App\)/,
+  );
+  await compiler.compile(
+    `export function Reply() { return <div>ok</div>; }`,
+    undefined,
+    { kind: "reply" },
+  );
+
+  await assert.rejects(
+    () =>
+      cdnCompiler.compile(
+        `import { Callout, Decision } from "pair"; export default function A() { return <Callout><Decision id="d" label="D" options={[]} /></Callout>; }`,
+      ),
+    /Invalid import "pair": import built-in UI components from "@\/ui"/,
+  );
+  await assert.rejects(
+    () =>
+      cdnCompiler.compile(
+        `import { createPairServer } from "@ryansaxe/pair-server"; export default function A() { return <div>{String(createPairServer)}</div>; }`,
+      ),
+    /Invalid import "@ryansaxe\/pair-server": import built-in UI components from "@\/ui"/,
+  );
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `export default function A() { return <Decision id="d" label="Pick" options={[]} />; }`,
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        'Unbound UI component <Decision>: add import { Decision } from "@/ui".',
+      );
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      compiler.compile(
+        `import { Page } from "@/ui"; export default function A() { return <Page title="T"><Callout>hi</Callout><Decision id="d" label="D" options={[]} /></Page>; }`,
+      ),
+    /Unbound UI components <Callout>, <Decision>: add import \{ Callout, Decision \} from "@\/ui"\./,
+  );
+
+  await compiler.compile(`
+    import { useState } from "react";
+    import * as UI from "@/ui";
+    function Card({ children }: { children: string }) { return <div>{children}</div>; }
+    const components = { Callout: ({ children }: { children: string }) => <p>{children}</p> };
+    const { Callout } = components;
+    const rawSnippet = "<Decision id='x' />";
+    export default function LocalOk() {
+      const [picked] = useState<string | null>(null);
+      return (
+        <UI.Page title="Local">
+          <Card>{rawSnippet}</Card>
+          <Callout>{picked ?? "ok"}</Callout>
+        </UI.Page>
+      );
+    }
+  `);
+});
+
+void test("overlay SSE forwards collection:updated as updated event with revision and hasPrevious", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-col-sse-" });
+  env.server.store.createCollection({
+    id: "sess-live",
+    title: "Live Session",
+    round: 1,
+    pages: [],
+  });
+
+  const sse = await openSseProbe(
+    `${env.url}/__pair/api/artifacts/sess-live/events`,
+    t,
+  );
+  const donePromise = sse.waitForEvent("feedback:created");
+
+  env.server.sse.broadcast("collection:updated", {
+    collectionId: "other-sess",
+    round: 9,
+  });
+  env.server.sse.broadcast("progress:updated", {
+    targetId: "other-sess",
+    runs: {},
+  });
+  env.server.sse.broadcast("collection:updated", {
+    collectionId: "sess-live",
+    round: 2,
+    kind: "pages:seen",
+    seenPages: ["overview"],
+  });
+  env.server.sse.broadcast("collection:updated", {
+    collection: { id: "sess-live", round: 3 },
+  });
+  env.server.sse.broadcast("progress:updated", {
+    targetId: "sess-live",
+    runs: {},
+  });
+  env.server.sse.broadcast("feedback:created", {
+    targetId: "sess-live",
+  });
+
+  await donePromise;
+  const rawStream = sse.raw();
+  sse.close();
+
+  assert.doesNotMatch(rawStream, /"revision":9/);
+  assert.doesNotMatch(
+    rawStream,
+    /event: (?:collection|progress):updated\ndata: [^\n]*"other-sess"/,
+  );
+  assert.match(rawStream, /"type":"hubs_changed","targetId":"other-sess"/);
+  assert.match(rawStream, /"type":"inbox_changed","targetId":"other-sess"/);
+  assert.doesNotMatch(
+    rawStream,
+    /"type":"updated","revision":2,"hasPrevious":true/,
+  );
+  assert.match(rawStream, /"type":"hubs_changed","targetId":"sess-live"/);
+  assert.match(rawStream, /"type":"updated","revision":3,"hasPrevious":true/);
+  assert.match(rawStream, /event: collection:updated\ndata: .*"pages:seen"/);
+  assert.match(rawStream, /event: progress:updated\ndata: .*"sess-live"/);
+  assert.match(rawStream, /event: feedback:created\ndata: .*"sess-live"/);
+});
+
+async function fetchEnrichedThreadStatus(
+  baseUrl: string,
+  threadId: string,
+): Promise<unknown> {
+  const payload: unknown = await (
+    await fetch(`${baseUrl}/__pair/api/threads`)
+  ).json();
+  const list =
+    typeof payload === "object" &&
+    payload !== null &&
+    "threads" in payload &&
+    Array.isArray(payload.threads)
+      ? payload.threads
+      : [];
+  const found = list.find(
+    (entry: unknown) =>
+      typeof entry === "object" &&
+      entry !== null &&
+      "id" in entry &&
+      entry.id === threadId,
+  );
+  return typeof found === "object" &&
+    found !== null &&
+    "activeStatusText" in found
+    ? found.activeStatusText
+    : undefined;
+}
+
+void test("GET /__pair/api/threads enriches cross-hub threads with live activeStatusText", async (t) => {
+  const env = await startHub(t, { prefix: "pair-srv-threads-" });
+  const art = env.server.store.createArtifact({
+    title: "Cross-Hub Target",
+    kind: "html",
+    content: "<p>Hi</p>",
+    lease: makeLiveLease("Claude Code", {
+      holderId: "agent-live",
+      ttlMs: 3600_000,
+    }),
+  });
+  const thread = env.server.store.createThread(art.id, {
+    anchor: { type: "page" },
+    text: "Check cross-hub working status",
+  });
+
+  updateTargetStatus(env.server, art.id, {
+    threadId: thread.id,
+    state: "running",
+    text: "Auditing Inbox parity",
+  });
+  assert.equal(
+    await fetchEnrichedThreadStatus(env.url, thread.id),
+    "Auditing Inbox parity",
+  );
+
+  env.server.store.addThreadMessage(art.id, thread.id, {
+    author: "agent",
+    text: "All verified.",
+  });
+  updateTargetStatus(env.server, art.id, {
+    threadId: thread.id,
+    state: "done",
+    text: "Finished",
+  });
+  assert.equal(await fetchEnrichedThreadStatus(env.url, thread.id), undefined);
+});

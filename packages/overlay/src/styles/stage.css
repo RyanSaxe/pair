@@ -1,0 +1,447 @@
+/* Drawing stage and lightbox. */
+
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"]) {
+  --stage-bar-pad: 6px 8px;
+  --stage-bar-r: 16px;
+  --stage-row-display: flex;
+  --stage-swatches-display: inline-flex;
+}
+.ov-root:is([data-vv-compact-w="true"], [data-vv-coarse="true"]) {
+  --stage-frame-max-h: calc(var(--vv-h, 100dvh) - 190px);
+}
+.ov-root[data-vv-narrow="true"] {
+  --stage-bar-max-w: calc(var(--vv-w, 100vw) - 16px);
+  --stage-bar-pad: 6px;
+  --stage-row-min-w: 0;
+}
+.ov-root[data-vv-xs="true"] {
+  --stage-bar-pad: 5px;
+  --stage-row-max-w: 100%;
+}
+.stage-bar::-webkit-scrollbar {
+  display: none;
+}
+.stage-scrim {
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  height: var(--vv-h, 100dvh);
+  pointer-events: auto;
+  background: var(--scrim);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  z-index: var(--z-stage, 2147483040);
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity var(--ov-motion-out) ease;
+}
+.stage-scrim[data-phase="open"] {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
+}
+.stage-scrim[data-closing="true"] {
+  pointer-events: none;
+}
+.lightbox-scrim {
+  z-index: var(--z-lightbox, 2147483050);
+  padding: 20px;
+  pointer-events: auto;
+  background: var(--scrim);
+  touch-action: none;
+  opacity: 0;
+  transition: opacity var(--ov-motion-out) ease;
+}
+.lightbox-scrim[data-phase="open"] {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
+}
+.stage-wrap,
+.lightbox-box {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  flex-direction: column;
+}
+.stage-wrap {
+  gap: 12px;
+  max-width: calc(var(--vv-w, 100vw) - 16px);
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+  opacity: 0;
+  transform: scale(0.97);
+  transition:
+    opacity var(--ov-motion-out) ease,
+    transform var(--ov-motion-out) var(--ov-motion-ease);
+}
+.stage-wrap[data-phase="open"] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--ov-motion-in);
+}
+.ov-stage.lightbox-scrim > .ov-surface.lightbox-box {
+  opacity: 0;
+  transform: scale(0.97);
+  transition:
+    opacity var(--ov-motion-out) ease,
+    transform var(--ov-motion-out) var(--ov-motion-ease);
+}
+.ov-stage.lightbox-scrim > .ov-surface.lightbox-box[data-phase="open"] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--ov-motion-in);
+}
+.stage-error {
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--red) 18%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  font: 500 12px/1.35 var(--sans);
+  text-align: center;
+}
+.stage-frame {
+  position: relative;
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  max-height: var(--stage-frame-max-h, calc(var(--vv-h, 100dvh) - 120px));
+  border-radius: 10px;
+  background: var(--page) radial-gradient(var(--line-2) 1px, transparent 1px)
+    8px 8px / 16px 16px;
+  box-shadow:
+    0 0 0 1.5px var(--accent),
+    var(--shadow-pop);
+  touch-action: none;
+}
+.stage-bg {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: inherit;
+}
+.stage-svg {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  border-radius: inherit;
+  user-select: none;
+}
+.stage-svg.move {
+  cursor: default;
+}
+.stage-bar {
+  scrollbar-width: none;
+  justify-content: center;
+  max-width: var(--stage-bar-max-w, calc(100vw - 16px));
+  padding: var(--stage-bar-pad, 4px 6px);
+  border-radius: var(--stage-bar-r, 18px);
+  overflow-x: auto;
+}
+.stage-row {
+  display: var(--stage-row-display, contents);
+  min-width: var(--stage-row-min-w, auto);
+  max-width: var(--stage-row-max-w, none);
+}
+.stage-swatches,
+.stage-commit {
+  display: var(--stage-swatches-display, contents);
+}
+.tool-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  transition: var(--ov-tint-150);
+}
+.tool-btn:hover {
+  background: var(--wash);
+  color: var(--fg);
+}
+.tool-btn[aria-pressed="true"],
+.stage-bar .pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+.tool-btn[disabled] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.swatch i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+}
+.swatch[aria-pressed="true"] {
+  background: none;
+}
+.swatch[aria-pressed="true"] i {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 0 3.5px var(--fg);
+}
+.stage-bar :is(.sep, .stage-sep) {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 5px;
+}
+.stage-handle {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.stage-handle[data-h="e"] {
+  inset-block: 14px;
+  right: -6px;
+  width: 12px;
+  cursor: ew-resize;
+}
+.stage-handle[data-h="s"] {
+  inset-inline: 14px;
+  bottom: -6px;
+  height: 12px;
+  cursor: ns-resize;
+}
+.stage-handle:is([data-h="nw"], [data-h="ne"], [data-h="sw"], [data-h="se"]) {
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--accent);
+}
+.stage-handle[data-h="nw"] {
+  left: -7px;
+  top: -7px;
+  border-width: 2.5px 0 0 2.5px;
+  border-radius: 13px 0 0;
+  cursor: nwse-resize;
+}
+.stage-handle[data-h="ne"] {
+  right: -7px;
+  top: -7px;
+  border-width: 2.5px 2.5px 0 0;
+  border-radius: 0 13px 0 0;
+  cursor: nesw-resize;
+}
+.stage-handle[data-h="sw"] {
+  left: -7px;
+  bottom: -7px;
+  border-width: 0 0 2.5px 2.5px;
+  border-radius: 0 0 0 13px;
+  cursor: nesw-resize;
+}
+.stage-handle[data-h="se"] {
+  right: -7px;
+  bottom: -7px;
+  border-width: 0 2.5px 2.5px 0;
+  border-radius: 0 0 13px;
+  cursor: nwse-resize;
+}
+.stage-text-input {
+  position: absolute;
+  min-width: 96px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1.5px solid var(--accent);
+  background: var(--raise);
+  font: 500 max(12.5px, var(--ov-input-fs))/var(--ov-input-lh, 24px) var(--sans);
+  outline: 0;
+}
+.ov-stage > .ov-surface.lightbox-box,
+.lightbox-box {
+  max-width: calc(var(--vv-w, 100vw) - 40px);
+  max-height: calc(var(--vv-h, 100dvh) - 40px);
+  gap: 10px;
+}
+.lightbox-box .stage-bar {
+  flex-shrink: 0;
+}
+.lightbox-viewport {
+  display: grid;
+  place-items: center;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: calc(var(--vv-w, 100vw) - 40px);
+  max-height: calc(var(--vv-h, 100dvh) - 124px);
+  overflow: auto;
+  border-radius: 12px;
+  touch-action: pan-x pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
+}
+.lightbox-box.is-zoomed .lightbox-viewport {
+  place-items: start;
+}
+.lightbox-img-btn {
+  display: block;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+.lightbox-img-btn.is-zoomed {
+  cursor: zoom-out;
+}
+.lightbox-img-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lightbox-box img {
+  display: block;
+  max-width: calc(var(--vv-w, 100vw) - 44px);
+  max-height: calc(var(--vv-h, 100dvh) - 128px);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+}
+.lightbox-box img.is-zoomed {
+  max-width: none;
+  max-height: none;
+  height: auto;
+}
+.lightbox-caption {
+  max-width: min(640px, calc(var(--vv-w, 100vw) - 48px));
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
+  border: 1px solid var(--line);
+  font: 500 12px/1.4 var(--sans);
+  text-align: center;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"]) .stage-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"]) .stage-row {
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"])
+  .stage-row.stage-actions {
+  justify-content: space-between;
+  gap: 8px;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"])
+  :is(.stage-swatches, .stage-commit) {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  flex: none;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"]) .stage-commit {
+  gap: 4px;
+}
+.ov-root:is([data-vv-medium-w="true"], [data-vv-coarse="true"])
+  .stage-bar
+  :is(.sep, .stage-sep) {
+  display: none;
+}
+.ov-root:is([data-vv-compact-w="true"], [data-vv-coarse="true"])
+  .stage-bar
+  .tool-btn {
+  flex: 0 1 44px;
+  min-width: 36px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.ov-root:is([data-vv-compact-w="true"], [data-vv-coarse="true"])
+  .stage-swatches
+  .tool-btn {
+  flex: none;
+  width: 40px;
+  min-width: 36px;
+  height: 44px;
+}
+.ov-root:is([data-vv-compact-w="true"], [data-vv-coarse="true"])
+  .stage-commit
+  .tool-btn {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
+.ov-root:is([data-vv-compact-w="true"], [data-vv-coarse="true"])
+  .stage-bar
+  .pill {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  --py: 10px;
+  --px: 14px;
+}
+.ov-root[data-vv-narrow="true"] .stage-bar {
+  width: auto;
+  gap: 5px;
+}
+.ov-root[data-vv-narrow="true"] .stage-row {
+  gap: 2px;
+}
+.ov-root[data-vv-narrow="true"] .stage-row.stage-actions {
+  gap: 6px;
+}
+.ov-root[data-vv-narrow="true"] .stage-bar .tool-btn {
+  flex: 0 1 38px;
+  min-width: 0;
+  width: 38px;
+  height: 40px;
+  border-radius: 11px;
+}
+.ov-root[data-vv-narrow="true"] .stage-swatches .tool-btn {
+  flex: none;
+  width: 36px;
+  min-width: 0;
+  height: 40px;
+}
+.ov-root[data-vv-narrow="true"] .stage-commit .tool-btn {
+  flex: none;
+  width: 40px;
+  min-width: 0;
+  height: 40px;
+}
+.ov-root[data-vv-narrow="true"] .stage-bar .pill {
+  min-width: 40px;
+  min-height: 40px;
+  --py: 8px;
+  --px: 12px;
+}
+.ov-root[data-vv-xs="true"] .stage-bar {
+  width: calc(var(--vv-w, 100vw) - 16px);
+  gap: 4px;
+}
+.ov-root[data-vv-xs="true"] .stage-row {
+  width: 100%;
+}
+.ov-root[data-vv-xs="true"] .stage-tools .tool-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 28px;
+  max-width: 36px;
+  height: 36px;
+}
+.ov-root[data-vv-xs="true"] .stage-swatches .tool-btn {
+  width: 30px;
+  height: 36px;
+}
+.ov-root[data-vv-xs="true"] .stage-commit .tool-btn {
+  width: 36px;
+  height: 36px;
+}
+.ov-root[data-vv-xs="true"] .stage-commit .pill {
+  min-width: 36px;
+  min-height: 36px;
+  --py: 6px;
+  --px: 10px;
+  font-size: 12px;
+}

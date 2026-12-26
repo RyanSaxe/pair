@@ -1,0 +1,222 @@
+/* Mobile swipe-left action trays, desktop hover quick-action capsules, and mobile detail swipe-back. */
+
+.ov-swipe-row {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+}
+.ov-swipe-row[data-swipe-enabled="true"] {
+  overflow: hidden;
+  background: var(--page);
+}
+.ov-swipe-fg {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  transition: transform 200ms var(--ease);
+}
+.ov-swipe-row[data-swipe-enabled="true"] > .ov-swipe-fg {
+  touch-action: pan-y;
+  will-change: transform;
+}
+.ov-swipe-row[data-swiping="true"] > .ov-swipe-fg {
+  transition: none;
+}
+.ov-swipe-tray {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--page);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.ov-swipe-row[data-tray-visible="true"] > .ov-swipe-tray,
+.ov-swipe-row[data-swipe-open="true"] > .ov-swipe-tray {
+  opacity: 1;
+}
+.ov-swipe-row[data-swipe-open="true"] > .ov-swipe-tray {
+  pointer-events: auto;
+}
+.ov-swipe-act {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 78px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font: 600 11.5px/1.15 var(--sans);
+  white-space: nowrap;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  color: var(--fg);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    transform 120ms var(--ease);
+}
+.ov-swipe-act:active {
+  transform: scale(0.96);
+}
+.ov-swipe-act[disabled] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.ov-swipe-row[data-layout="inline"] .ov-swipe-tray {
+  padding: 5px 8px;
+}
+.ov-swipe-row[data-layout="inline"] .ov-swipe-act {
+  flex-direction: row;
+  gap: 6px;
+  min-width: 92px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.ov-swipe-act-ic {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.ov-swipe-act-lb {
+  line-height: 1.15;
+}
+.ov-swipe-act[data-tone="accent"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--page));
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+}
+.ov-swipe-act[data-tone="ok"] {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, var(--page));
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+}
+.ov-swipe-act[data-tone="neutral"] {
+  color: var(--fg);
+  background: var(--raise);
+  border-color: var(--line-2);
+}
+.ov-swipe-act[data-tone="danger"] {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 15%, var(--page));
+  border-color: color-mix(in srgb, var(--red) 42%, transparent);
+}
+.ov-swipe-row[data-full-swipe="true"] .ov-swipe-act[data-tone="danger"] {
+  background: color-mix(in srgb, var(--red) 24%, var(--page));
+  border-color: color-mix(in srgb, var(--red) 64%, transparent);
+}
+.ov-swipe-row[data-full-swipe="true"] .ov-swipe-act[data-tone="neutral"] {
+  background: color-mix(in srgb, var(--fg) 12%, var(--raise));
+  border-color: var(--fg-3);
+}
+.ov-swipe-row[data-full-swipe="true"] .ov-swipe-act[data-tone="accent"] {
+  background: color-mix(in srgb, var(--accent) 24%, var(--page));
+  border-color: color-mix(in srgb, var(--accent) 64%, transparent);
+}
+
+/* Send Queue row divider preservation inside SwipeRow. */
+.send-list .ov-swipe-row {
+  border-bottom: 1px solid var(--line);
+}
+.send-list .ov-swipe-row:last-child {
+  border-bottom: 0;
+}
+.send-list .ov-swipe-row .send-row {
+  background: var(--card);
+  border-bottom: 0;
+}
+
+/* Desktop hover quick-action capsule (strictly hover + fine pointer). */
+.ov-hover-actions {
+  display: none;
+}
+.ov-hover-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--fg-2);
+  position: relative;
+  flex: none;
+  transition: var(--ov-tint-120);
+}
+.ov-hover-btn[disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.ov-hover-btn.is-danger {
+  color: var(--fg-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ov-swipe-row:hover,
+  .ov-swipe-row:focus-within {
+    z-index: 4;
+  }
+  .ov-hover-actions {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    translate: 0 -50%;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--raise);
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      0 4px 12px -2px rgba(0, 0, 0, 0.24);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 130ms var(--ease);
+  }
+  .ov-swipe-row:not([data-swipe-enabled="true"]):is(:hover, :focus-within)
+    > .ov-hover-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ov-swipe-row:not([data-swipe-enabled="true"]):is(:hover, :focus-within)
+    :is(.cw-row-age, .cw-hub-trail, .cw-row-status) {
+    opacity: 0;
+    transition: opacity 110ms ease;
+  }
+  .ov-hover-btn:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
+  .ov-hover-btn.is-danger:hover {
+    color: var(--red);
+    background: color-mix(in srgb, var(--red) 14%, transparent);
+  }
+  .ov-hover-actions [data-tip]:hover::after {
+    translate: -50% 0;
+  }
+}
+
+/* Inbox resolve undo toast (matches HubArchiveToastView positioning). */
+.cw-resolve-toast {
+  bottom: calc(var(--cw-hub-toast-b, 16px) + var(--ov-safe-b));
+}
+
+/* Narrow mobile swipe-back tracking & parallax peek. */
+.ov-root[data-vv-narrow="true"] .cw-pane-bar {
+  touch-action: pan-y;
+}
+.ov-root[data-vv-narrow="true"] .cw-pane[data-back-swiping="true"] {
+  box-shadow: -8px 0 24px -4px rgba(0, 0, 0, 0.36);
+  will-change: transform;
+}
+.ov-root[data-vv-narrow="true"]
+  .cw[data-view="detail"]
+  .cw-list-stage[data-back-swiping="true"] {
+  visibility: visible;
+  will-change: transform, opacity;
+}

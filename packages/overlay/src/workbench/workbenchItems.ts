@@ -1,0 +1,585 @@
+import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
+import type {
+  ArtifactIndexEntry,
+  Note,
+  Thread,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { formatAnchorLabel } from "../anchors.ts";
+import { isSafeLinkHref } from "../lib/markdown.tsx";
+import {
+  anchorMatchesRoute,
+  buildArtifactRouteUrl,
+  resolveAnchorRoute,
+  normalizeRoutePath,
+} from "../route.ts";
+import {
+  coalesceActivity,
+  countActionableActivity,
+  hasActionableUpdate,
+  type UpdateActivity,
+} from "../state/activity.ts";
+import { findNoteOutcome } from "../store/anchorReveal.ts";
+import { type SearchSnapshot, safeHref } from "./hubDataClient.ts";
+import type { CommandSheetProps } from "./useCommandSheet.ts";
+import {
+  summarizeLine,
+  type JoinedThread,
+  type RemoteEnrichedThread,
+  type WorkbenchItem,
+  type WorkbenchPageItem,
+  type WorkbenchThreadItem,
+  collectNamespaces,
+  isNeedsAnswerItem,
+  isReviewAttentionItem,
+  isWaitingOnAgentItem,
+  isWaitingOnYouItem,
+  parseWorkbenchQuery,
+  summarizeUnifiedThreads,
+  type ParsedWorkbenchQuery,
+  type WorkbenchListSection,
+} from "./workbenchModel.ts";
+import { type WorkbenchState, includeInitialThread } from "./workbenchStore.ts";
+
+type SheetInput = Pick<
+  CommandSheetProps,
+  | "artifactId"
+  | "artifactTitle"
+  | "scopeLabel"
+  | "currentRoute"
+  | "feedback"
+  | "unreadThreadIds"
+  | "notifications"
+  | "remoteThreads"
+  | "initialThreadId"
+  | "initialNotificationId"
+>;
+type StateInput = Pick<
+  WorkbenchState,
+  "view" | "query" | "caret" | "localOnly" | "selectedKinds" | "stickyKeys"
+>;
+
+interface DeriveWorkbenchInput extends SheetInput, StateInput {
+  readonly namespace: string;
+  readonly hubs: readonly ArtifactIndexEntry[];
+  readonly search: SearchSnapshot;
+}
+
+const plainAnchorLabel = (anchor: Note["anchor"]): string =>
+  formatAnchorLabel(anchor).replaceAll(/^[“”]+|[“”]+$/g, "");
+
+const summarizeThread = (
+  { title, messages }: Pick<RemoteEnrichedThread, "title" | "messages">,
+  fallback: string,
+): string => summarizeLine(title || messages[0]?.markdown || "", fallback);
+
+const NO_SOURCE = { sourceLabel: null, sourceHref: null, contextHref: null };
+
+function resolveRemoteSource(remote: RemoteEnrichedThread) {
+  const { targetTitle, anchorLabel, anchorHref, href } = remote;
+  const contextHref =
+    anchorHref && isSafeLinkHref(anchorHref) ? anchorHref : null;
+  if (href.startsWith("/?inbox=1")) {
+    return {
+      sourceLabel: anchorLabel || (contextHref ? targetTitle : null),
+      sourceHref: null,
+      contextHref,
+    };
+  }
+  return {
+    sourceLabel: anchorLabel || targetTitle,
+    sourceHref: href,
+    contextHref,
+  };
+}
+
+function describeRemoteThread(remote: RemoteEnrichedThread) {
+  const { targetTitle, anchorLabel, anchorQuote } = remote;
+  return {
+    targetTitle,
+    namespace: remote.namespace,
+    options: remote.options,
+    messages: remote.messages,
+    activeStatusText: remote.activeStatusText,
+    acknowledgedMessageId: remote.acknowledgedMessageId,
+    updatedAt: remote.updatedAt,
+    title: summarizeThread(remote, anchorQuote || anchorLabel || targetTitle),
+    anchorRoute: remote.anchorRoute || null,
+    anchorQuote: anchorQuote || null,
+    ...resolveRemoteSource(remote),
+  };
+}
+
+/** This page can hold newer messages than the last hub poll. */
+function mergeLocalThread(
+  details: ReturnType<typeof describeRemoteThread>,
+  local: Thread,
+) {
+  const { anchor, messages, acknowledgedMessageId } = local;
+  return {
+    ...details,
+    anchorRoute: anchor.route ?? details.anchorRoute,
+    messages:
+      messages.length >= details.messages.length ? messages : details.messages,
+    acknowledgedMessageId:
+      acknowledgedMessageId ?? details.acknowledgedMessageId,
+  };
+}
+
+function describeLocalThread(local: Thread, input: DeriveWorkbenchInput) {
+  const { artifactId, namespace } = input;
+  const { anchor } = local;
+  const targetTitle = input.artifactTitle || "Current page";
+  const anchorRoute = resolveAnchorRoute(anchor, artifactId) ?? null;
+  return {
+    targetTitle,
+    namespace,
+    anchorRoute,
+    options: local.options ?? [],
+    messages: local.messages,
+    acknowledgedMessageId: local.acknowledgedMessageId,
+    updatedAt: local.updatedAt,
+    title: summarizeThread(local, plainAnchorLabel(anchor)),
+    anchorQuote: anchor.kind === "text" ? anchor.quote : null,
+    ...(anchorRoute
+      ? {
+          sourceLabel: targetTitle,
+          sourceHref: `${buildArtifactRouteUrl(artifactId, anchorRoute)}#thread=${encodeURIComponent(local.id)}`,
+          contextHref: null,
+        }
+      : NO_SOURCE),
+  };
+}
+
+function describeThread(
+  { remote, local }: JoinedThread,
+  input: DeriveWorkbenchInput,
+) {
+  if (!remote) return describeLocalThread(local, input);
+  const details = describeRemoteThread(remote);
+  return local ? mergeLocalThread(details, local) : details;
+}
+
+function isAskThread(
+  details: ReturnType<typeof describeThread>,
+  isExternal: boolean,
+  resolved: boolean,
+): boolean {
+  if (details.options.length > 0) return true;
+  return details.messages[0]?.author === "agent" && (isExternal || !resolved);
+}
+
+function toThreadItem(
+  thread: JoinedThread,
+  updates: readonly NotificationItem[],
+  input: DeriveWorkbenchInput,
+): WorkbenchThreadItem {
+  const { id, targetId, resolved, local, remote } = thread;
+  const details = describeThread(thread, input);
+  const latestUpdate = updates[0]?.createdAt ?? "";
+  const key = `thread:${targetId}:${id}`;
+  const isExternal = remote?.anchorType === "external";
+  return {
+    kind: "thread",
+    typeLabel: isAskThread(details, isExternal, resolved) ? "Ask" : "Thread",
+    key,
+    threadId: id,
+    targetId,
+    resolved,
+    unread: thread.unread || hasActionableUpdate(updates),
+    isExternal,
+    isLocal: targetId === input.artifactId,
+    isOnCurrentRoute:
+      local !== undefined &&
+      anchorMatchesRoute(local.anchor, input.currentRoute, input.artifactId),
+    isPinned: input.search.pinnedDocIds.has(key),
+    updates,
+    ...details,
+    updatedAt:
+      latestUpdate > details.updatedAt ? latestUpdate : details.updatedAt,
+  };
+}
+
+/** Keeps a row's selection and place when more linked updates join its group. */
+function activityKey(
+  updates: readonly NotificationItem[],
+  { targetId, groupKey, attention }: NotificationItem,
+): string {
+  if (!groupKey) return `notif:${updates.at(-1)?.id ?? ""}`;
+  return attention === "review"
+    ? `activity:${targetId}:${groupKey}:review`
+    : `activity:${targetId}:${groupKey}`;
+}
+
+function buildNotificationItems(
+  input: DeriveWorkbenchInput,
+  activities: readonly UpdateActivity[],
+): WorkbenchItem[] {
+  return activities.map(({ latest, updates }) => {
+    const key = activityKey(updates, latest);
+    const named = updates.find((update) => update.statusLabel) ?? latest;
+    return {
+      kind: "notification",
+      typeLabel: "Update",
+      key,
+      targetId: latest.targetId,
+      notification: latest,
+      updates,
+      title: named.title,
+      namespace: latest.namespace,
+      unread: hasActionableUpdate(updates),
+      isPinned: input.search.pinnedDocIds.has(key),
+      updatedAt: latest.createdAt,
+    };
+  });
+}
+
+function toNoteItem(note: Note, input: DeriveWorkbenchInput): WorkbenchItem {
+  const { anchor } = note;
+  const key = `note:${note.id}`;
+  const quote =
+    anchor.kind === "text" ? anchor.quote : formatAnchorLabel(anchor);
+  return {
+    kind: "note",
+    typeLabel: "Note",
+    key,
+    targetId: input.artifactId,
+    note,
+    outcome: note.submittedIn
+      ? findNoteOutcome(note.id, input.feedback.submissions)
+      : null,
+    title: summarizeLine(note.text, plainAnchorLabel(anchor)),
+    anchorQuote: anchor.kind === "page" ? null : quote,
+    namespace: input.namespace,
+    unread: false,
+    isPinned: input.search.pinnedDocIds.has(key),
+    updatedAt: note.updatedAt,
+  };
+}
+
+function toHubPageItem(
+  hub: ArtifactIndexEntry,
+  input: DeriveWorkbenchInput,
+): WorkbenchPageItem {
+  const { artifactId: docId, title, url: href, revision, updatedAt } = hub;
+  return {
+    kind: "page",
+    typeLabel: "Page",
+    key: `page:${docId}`,
+    docId,
+    targetId: docId,
+    title,
+    subtitle: "",
+    snippet: "",
+    namespace: input.namespace,
+    href,
+    isCurrent: docId === input.artifactId,
+    isPinned: input.search.pinnedDocIds.has(docId),
+    revision,
+    hubHit: null,
+    unread: false,
+    updatedAt,
+  };
+}
+
+function toSearchPageItem(
+  hubHit: SearchHit,
+  input: DeriveWorkbenchInput,
+): WorkbenchPageItem {
+  const { id: docId, targetId, subtitle = "", ...doc } = hubHit.document;
+  const hub = input.hubs.find((entry) => entry.artifactId === targetId);
+  return {
+    kind: "page",
+    typeLabel: "Page",
+    key: `page:${docId}`,
+    docId,
+    targetId,
+    title: doc.title,
+    subtitle,
+    snippet: hubHit.snippet || subtitle,
+    namespace: doc.namespace,
+    href: safeHref(doc.href),
+    isCurrent: targetId === input.artifactId,
+    isPinned: input.search.pinnedDocIds.has(docId),
+    revision: hub?.revision ?? 1,
+    hubHit,
+    unread: false,
+    updatedAt: doc.updatedAt,
+  };
+}
+
+function buildWorkbenchItems(
+  input: DeriveWorkbenchInput,
+  threads: readonly WorkbenchThreadItem[],
+  standalone: readonly UpdateActivity[],
+): WorkbenchItem[] {
+  const { search, hubs, feedback } = input;
+  const threadKeys = new Set(threads.map((t) => t.key));
+  return [
+    ...threads,
+    ...buildNotificationItems(input, standalone),
+    ...feedback.notes.map((note) => toNoteItem(note, input)),
+    ...(search.available
+      ? search.hits
+          .filter((hit) => !threadKeys.has(hit.document.id))
+          .map((hit) => toSearchPageItem(hit, input))
+      : hubs.map((hub) => toHubPageItem(hub, input))),
+  ];
+}
+
+// ── Filter ──
+
+function searchFields(item: WorkbenchItem): readonly (string | null)[] {
+  switch (item.kind) {
+    case "thread":
+      return [
+        item.anchorQuote,
+        item.targetTitle,
+        ...item.messages.map((msg) => msg.markdown),
+        ...item.options.map((opt) => opt.label),
+        ...item.updates.flatMap((update) => [update.title, update.summary]),
+      ];
+    case "notification":
+      return item.updates.flatMap((update) => [update.title, update.summary]);
+    case "note":
+      return [item.note.text, item.anchorQuote];
+    case "page":
+      return [item.snippet, item.targetId];
+    default:
+      return [];
+  }
+}
+
+function matchesQuery(item: WorkbenchItem, query: ParsedWorkbenchQuery) {
+  if (query.unknownNamespace !== null) return false;
+  const { activeNamespace } = query;
+  if (
+    activeNamespace &&
+    item.namespace.toLowerCase() !== activeNamespace.toLowerCase()
+  ) {
+    return false;
+  }
+  const needle = query.searchText.toLowerCase();
+  // The hub already matched its own hits, possibly on text it did not return.
+  if (!needle || (item.kind === "page" && item.hubHit)) return true;
+  return [item.title, ...searchFields(item)].some((field) =>
+    field?.toLowerCase().includes(needle),
+  );
+}
+
+function belongsInView(
+  item: WorkbenchItem,
+  { view, stickyKeys }: DeriveWorkbenchInput,
+): boolean {
+  if (view === "waiting") return isWaitingOnAgentItem(item);
+  if (view !== "inbox") return true;
+  if (item.kind === "thread" && item.resolved) return false;
+  return item.unread || stickyKeys.has(item.key) || isWaitingOnYouItem(item);
+}
+
+// ── Sort ──
+
+type SortMode = "default" | "inbox" | "search";
+
+function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
+  if (isNeedsAnswerItem(item)) return 0;
+  if (isReviewAttentionItem(item)) return 2;
+  if (item.unread || isSticky) return 1;
+  if (isWaitingOnYouItem(item)) return 3;
+  return 4;
+}
+
+function rankItem(
+  item: WorkbenchItem,
+  mode: SortMode,
+  stickyKeys: ReadonlySet<string>,
+): number {
+  const isSticky = stickyKeys.has(item.key);
+  if (mode === "inbox") return rankForInbox(item, isSticky);
+  if (item.isPinned) return 0;
+  if (mode === "default" && isNeedsAnswerItem(item)) return 1;
+  return item.unread || isSticky ? 2 : 3;
+}
+
+function sortItems(
+  items: readonly WorkbenchItem[],
+  mode: SortMode,
+  stickyKeys: ReadonlySet<string>,
+): WorkbenchItem[] {
+  return items
+    .map((item) => ({ item, rank: rankItem(item, mode, stickyKeys) }))
+    .toSorted((a, b) => {
+      // Search keeps the hub's relevance order inside each rank.
+      if (a.rank !== b.rank || mode === "search") return a.rank - b.rank;
+      const pinned = Number(b.item.isPinned) - Number(a.item.isPinned);
+      return pinned || b.item.updatedAt.localeCompare(a.item.updatedAt);
+    })
+    .map(({ item }) => item);
+}
+
+// ── Group ──
+
+type SectionKey =
+  | "unread"
+  | "waiting"
+  | "pinned"
+  | "here"
+  | "scope"
+  | "elsewhere";
+
+function isOnCurrentPage(
+  item: WorkbenchItem,
+  { artifactId, currentRoute }: DeriveWorkbenchInput,
+): boolean {
+  if (item.kind === "thread") return item.isOnCurrentRoute && !item.isExternal;
+  if (item.kind === "note") {
+    return anchorMatchesRoute(item.note.anchor, currentRoute, artifactId);
+  }
+  const href = item.kind === "page" ? item.href : item.notification.href;
+  return (
+    normalizeRoutePath(href, artifactId) ===
+    normalizeRoutePath(currentRoute, artifactId)
+  );
+}
+
+function resolveSectionKey(
+  item: WorkbenchItem,
+  input: DeriveWorkbenchInput,
+): SectionKey {
+  if (input.view === "inbox") {
+    if (isReviewAttentionItem(item)) return "waiting";
+    const keepInUnread =
+      item.unread ||
+      input.stickyKeys.has(item.key) ||
+      !isWaitingOnYouItem(item);
+    return keepInUnread ? "unread" : "waiting";
+  }
+  if (input.view === "search" && item.isPinned) return "pinned";
+  if (item.targetId !== input.artifactId) return "elsewhere";
+  return isOnCurrentPage(item, input) ? "here" : "scope";
+}
+
+function groupSections(
+  items: readonly WorkbenchItem[],
+  input: DeriveWorkbenchInput,
+): WorkbenchListSection[] {
+  const scope = input.scopeLabel?.trim() || "page";
+  const titles: ReadonlyArray<readonly [SectionKey, string]> = [
+    ["unread", "Unread"],
+    ["waiting", "Waiting on you"],
+    ["pinned", "Pinned"],
+    ["here", "This page"],
+    ["scope", `This ${scope.toLowerCase() === "page" ? "target" : scope}`],
+    ["elsewhere", "Elsewhere"],
+  ];
+  const keyed = items.map((item) => ({
+    item,
+    key: resolveSectionKey(item, input),
+  }));
+  return titles
+    .map(([key, title]) => ({
+      title,
+      items: keyed.filter((e) => e.key === key).map((e) => e.item),
+    }))
+    .filter((section) => section.items.length > 0);
+}
+
+const KIND_ORDER = ["Thread", "Ask", "Note", "Page", "Update"] as const;
+
+export const pluralizeKind = (label: string): string =>
+  label === "Ask" ? "Questions" : `${label}s`;
+
+function countKinds(items: readonly WorkbenchItem[]) {
+  return KIND_ORDER.map((label) => ({
+    label,
+    count: items.filter((item) => item.typeLabel === label).length,
+  })).filter((kind) => kind.count > 0);
+}
+
+/** The rows for this view before the scope and kind filters. */
+function selectVisibleItems(
+  allItems: readonly WorkbenchItem[],
+  query: ParsedWorkbenchQuery,
+  opts: { readonly input: DeriveWorkbenchInput; readonly isSearching: boolean },
+): readonly WorkbenchItem[] {
+  const { input, isSearching } = opts;
+  let mode: SortMode = input.view === "inbox" ? "inbox" : "default";
+  if (isSearching) mode = "search";
+  const matching = allItems.filter(
+    (item) => belongsInView(item, input) && matchesQuery(item, query),
+  );
+  return includeInitialThread({
+    ...input,
+    effectiveView: input.view,
+    isSearching,
+    allItems,
+    visibleItems: sortItems(matching, mode, input.stickyKeys),
+  });
+}
+
+export function deriveWorkbench(input: DeriveWorkbenchInput) {
+  const { notifications, localOnly, selectedKinds } = input;
+  const joined = summarizeUnifiedThreads({
+    ...input,
+    localThreads: input.feedback.threads,
+  });
+  const activity = coalesceActivity({ threads: joined, notifications });
+  const threads = activity.threads.map(({ thread, updates }) =>
+    toThreadItem(thread, updates, input),
+  );
+  const allItems = buildWorkbenchItems(input, threads, activity.standalone);
+
+  const knownNamespaces = collectNamespaces({
+    hits: [],
+    activeNamespace: input.namespace,
+    knownNamespaces: [
+      ...input.search.namespaces,
+      ...[...threads, ...notifications].map((entry) => entry.namespace),
+    ],
+  });
+  const parsedQuery = parseWorkbenchQuery({
+    raw: input.query,
+    knownNamespaces,
+    caret: input.caret,
+  });
+  const { searchText, activeNamespace, unknownNamespace } = parsedQuery;
+  const isSearching = Boolean(
+    searchText || activeNamespace || unknownNamespace,
+  );
+  const hasActiveFilters = localOnly || selectedKinds.length > 0;
+  const isFiltered = isSearching || hasActiveFilters;
+
+  const scoped = selectVisibleItems(allItems, parsedQuery, {
+    input,
+    isSearching,
+  }).filter((item) => !localOnly || item.targetId === input.artifactId);
+  const items = scoped.filter(
+    ({ typeLabel }) =>
+      selectedKinds.length === 0 || selectedKinds.includes(typeLabel),
+  );
+
+  return {
+    parsedQuery,
+    knownNamespaces,
+    allItems,
+    isSearching,
+    hasActiveFilters,
+    isFiltered,
+    inboxCount: countActionableActivity({ threads: joined, notifications }),
+    waitingCount: threads.filter(isWaitingOnAgentItem).length,
+    scopedCount: scoped.length,
+    kindCounts: countKinds(scoped),
+    sections:
+      isFiltered && items.length > 0
+        ? [{ title: null, items }]
+        : groupSections(items, input),
+    /** Rows keep their order until one of these changes. */
+    orderEpochKey: [
+      input.view,
+      searchText,
+      activeNamespace,
+      unknownNamespace,
+      localOnly,
+      ...selectedKinds,
+    ].join("|"),
+  };
+}

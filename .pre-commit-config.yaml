@@ -22,30 +22,36 @@ repos:
     hooks:
       - id: max-file-lines
         name: max-file-lines
-        # Hard 1,000-line cap on source files; skips lockfiles, generated,
-        # minified, SVG, JSON, data and Markdown files.
+        # Hard 700-line cap on package sources (ts, tsx, css) and 1,000 lines on
+        # everything else; skips lockfiles, generated, minified, SVG, JSON, data
+        # and Markdown files.
         entry: >-
           python3 -c 'import pathlib, re, sys;
           skip_ext = {".lock", ".svg", ".json", ".jsonc", ".csv", ".tsv", ".jsonl", ".ndjson", ".sql", ".xml", ".md", ".mdx", ".markdown", ".map", ".snap", ".po", ".pot"};
           skip_re = re.compile(r"(^|/)([^/]+-lock\.[^/]+|[^/]+\.(min|generated|gen)\.[^/]+|[^/]+_pb2\.py|[^/]+\.pb\.go)$");
+          src_re = re.compile(r"^packages/[^/]+/src/.*\.(tsx?|css)$");
           bad = [];
-          [bad.append((p, n)) for p in sys.argv[1:]
+          [bad.append((p, n, cap)) for p in sys.argv[1:]
            if pathlib.Path(p).suffix.lower() not in skip_ext and not skip_re.search(p)
-           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > 1000];
-          [print(f"{p}: {n} lines (limit 1000) - split this file along a domain boundary.", file=sys.stderr) for p, n in bad];
+           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > (cap := 700 if src_re.match(p) else 1000)];
+          [print(f"{p}: {n} lines (limit {cap}) - split this file along a domain boundary.", file=sys.stderr) for p, n, cap in bad];
           sys.exit(1 if bad else 0)'
         language: python
         types: [text]
 
-      # Web: oxfmt and oxlint run from node_modules, at the versions in
-      # package-lock.json.
+      # Web: invoke node_modules/.bin directly (skips npx wrapper overhead).
       - id: oxfmt
         name: oxfmt
-        entry: npx --no-install oxfmt --no-error-on-unmatched-pattern
+        entry: ./node_modules/.bin/oxfmt --no-error-on-unmatched-pattern
         language: system
         files: \.([cm]?[jt]sx?|css|html|json|ya?ml|toml)$
       - id: oxlint
         name: oxlint
-        entry: npx --no-install oxlint --deny-warnings
+        entry: ./node_modules/.bin/oxlint --deny-warnings
         language: system
         files: \.[cm]?[jt]sx?$
+      - id: pair-checks
+        name: pair-checks (all 12 UI & architecture guards)
+        entry: node .byor/scripts/run-pair-checks.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.(css|html|[cm]?[jt]sx?)$
