@@ -193,18 +193,12 @@ function PopoverMessageFooter(props: {
   readonly deliveryStage?: ThreadDeliveryStage;
   readonly showDeliveryWarning: boolean;
   readonly onRetryWake?: RetryWake;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
 }): ReactElement {
   const { id, delivery } = props.msg;
-  const { onRetryWake } = props;
-  const onPingAgain = onRetryWake
-    ? () =>
-        Promise.resolve(
-          onRetryWake({
-            targetKind: "thread",
-            targetId: props.threadId,
-            messageId: id,
-          }),
-        )
+  const { onRetryWake, onPingRun } = props;
+  const onPingAgain = onPingRun
+    ? () => Promise.resolve(onPingRun(`thread:${props.threadId}`))
     : undefined;
   return (
     <>
@@ -332,6 +326,7 @@ export function ThreadMessageRow(props: {
   readonly onReaction?: (messageId: string, emoji: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
   readonly onRetryWake?: RetryWake;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
   readonly onRetrySend?: () => void;
 }): ReactElement {
   const { msg, variant, pendingFrame } = props;
@@ -370,6 +365,7 @@ export function ThreadMessageRow(props: {
           deliveryStage={props.deliveryStage}
           showDeliveryWarning={Boolean(props.showDeliveryWarning)}
           onRetryWake={props.onRetryWake}
+          onPingRun={props.onPingRun}
         />
       )}
       {props.onRetrySend && (
@@ -404,6 +400,7 @@ interface ThreadMessagesProps {
   onReaction?: (messageId: string, emoji: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: RetryWake;
+  onPingRun?: (runId: string) => Promise<void> | void;
 }
 
 export function ThreadQuickPicks(props: {
@@ -550,6 +547,7 @@ function renderPopoverMessageItem(opts: {
       onReaction={props.onReaction}
       onPreviewAttachment={props.onPreviewAttachment}
       onRetryWake={props.onRetryWake}
+      onPingRun={props.onPingRun}
     />
   );
 }

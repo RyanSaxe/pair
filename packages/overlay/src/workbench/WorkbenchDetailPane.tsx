@@ -176,7 +176,7 @@ function ThreadFooter(props: {
   readonly live: ThreadLiveState;
 }): ReactElement | null {
   const { item, live } = props;
-  const { onRetryWake } = useWorkbenchContext().props;
+  const { onRetryWake, onPingRun } = useWorkbenchContext().props;
   const lastMsg = item.messages.at(-1);
   const lastAuthor = live.unsent.length > 0 ? "reviewer" : lastMsg?.author;
   return (
@@ -184,7 +184,6 @@ function ThreadFooter(props: {
       threadId={item.threadId}
       targetId={item.targetId}
       lastAuthor={lastAuthor}
-      lastMessageId={lastMsg?.id}
       undelivered={
         live.undelivered?.delivery
           ? { id: live.undelivered.id, delivery: live.undelivered.delivery }
@@ -193,6 +192,7 @@ function ThreadFooter(props: {
       runError={live.runError}
       deliveryStage={live.deliveryStage}
       onRetryWake={onRetryWake}
+      onPingRun={onPingRun}
     />
   );
 }
@@ -480,11 +480,7 @@ function PaneContent(props: {
   } else if (item.kind === "notification") {
     body = <NotificationReadingDoc item={item} />;
   }
-  return body ? (
-    <div key={item.key} className="cw-view-fade">
-      {body}
-    </div>
-  ) : null;
+  return body ? <div key={item.key}>{body}</div> : null;
 }
 
 function PaneReplyBox(props: {
@@ -667,10 +663,7 @@ export function WorkbenchDetailPaneContent(refs: {
     : null;
 
   return (
-    <div
-      key={`detail-pane:${model.state.view}`}
-      className="cw-pane-body ov-col ov-min0 cw-view-fade"
-    >
+    <div className="cw-pane-body ov-col ov-min0">
       {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}

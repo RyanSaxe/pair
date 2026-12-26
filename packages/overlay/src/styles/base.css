@@ -189,8 +189,17 @@ mark.pair-hit[data-active="true"] {
     background-position: -200% 0;
   }
 }
+.tec-fold-shelf {
+  overflow: hidden;
+  min-width: 0;
+}
+.tec-fold-shelf[data-open="false"] {
+  pointer-events: none;
+}
+.tec-fold-shelf-inner {
+  min-width: 0;
+}
 :is(
-  .tec-fold-shelf,
   .tec-timeline-fold,
   .outline-revs-fold,
   .pop-notice-fold,
@@ -208,14 +217,13 @@ mark.pair-hit[data-active="true"] {
     opacity 200ms ease,
     visibility 0ms linear var(--ov-fold-ms, 250ms);
 }
-:is(.tec-fold-shelf, .tec-timeline-fold, .outline-revs-fold) {
+:is(.tec-timeline-fold, .outline-revs-fold) {
   visibility: hidden;
 }
 :is(.pop-notice-fold, .pop-composer-fold, .send-banner-fold) {
   pointer-events: none;
 }
 :is(
-  .tec-fold-shelf[data-open="true"],
   .tec-timeline-fold[data-open="true"],
   .outline-revs-fold[data-open="true"],
   .pop-notice-fold[data-open="true"],
@@ -234,7 +242,6 @@ mark.pair-hit[data-active="true"] {
     visibility 0ms linear 0ms;
 }
 :is(
-  .tec-fold-shelf-inner,
   .tec-timeline-fold-inner,
   .outline-revs-fold-inner,
   .pop-notice-fold-inner,

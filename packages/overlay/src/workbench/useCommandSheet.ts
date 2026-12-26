@@ -11,6 +11,7 @@ import type {
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
+import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import { useInboxIncomingSections } from "../hooks/useInboxIncoming.ts";
 import {
   useHubSearchSync,
@@ -121,6 +122,10 @@ export interface CommandSheetProps {
   readonly onRetryWake?: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly onPingRun?: (
+    runId: string,
+    targetId?: string,
+  ) => Promise<void> | void;
 }
 
 const NO_ATTACHMENTS: readonly Attachment[] = [];
@@ -149,6 +154,7 @@ function selectActiveDraft(
 function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
   const { hubs } = useHubsSnapshot(props.hubBase ?? "");
   const search = useSearchSnapshot(props.hubBase ?? "");
+  const { staleRunMinutes } = useOverlayPrefsLive();
   const {
     artifactId,
     artifactTitle,
@@ -179,6 +185,7 @@ function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
         initialNotificationId,
         hubs,
         search,
+        staleRunMinutes,
         view,
         query,
         caret,
@@ -200,6 +207,7 @@ function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
       initialNotificationId,
       hubs,
       search,
+      staleRunMinutes,
       view,
       query,
       caret,

@@ -8,6 +8,7 @@ import type { ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
 import {
   formatNewThreadWakeMessage,
+  formatPingRunMessage,
   formatSubmissionWakeMessage,
   persistSubmissionDelivery,
   persistThreadMessageDelivery,
@@ -243,17 +244,6 @@ export async function handleWakeRetry(
     threadId: retry.thread?.id,
   });
   sendJson(ctx.res, 200, { receipt });
-}
-
-function formatPingRunMessage(
-  targetId: string,
-  runId: string,
-  threadId: string | undefined,
-): string {
-  const statusCall = threadId
-    ? `set_status({ targetId: ${JSON.stringify(targetId)}, threadId: ${JSON.stringify(threadId)}, text: "<current phase>" })`
-    : `set_status({ targetId: ${JSON.stringify(targetId)}, runId: ${JSON.stringify(runId)}, text: "<current phase>" })`;
-  return `Reviewer requested a brief progress update on run ${runId} for target ${targetId}. Do not post in any review thread; call ${statusCall}.`;
 }
 
 function resolvePingRunContext(

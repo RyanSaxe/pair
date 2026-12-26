@@ -226,6 +226,7 @@ function SheetHost(props: {
       onReaction={runtime.toggleReaction}
       onMarkThreadRead={runtime.markThreadSeen}
       onRetryWake={runtime.retryWake}
+      onPingRun={(runId, targetId) => ctx.transport.pingRun?.(runId, targetId)}
       onActiveThreadChange={(activeWorkbenchThreadId) =>
         store.patch({ activeWorkbenchThreadId })
       }

@@ -185,7 +185,7 @@
     box-sizing: border-box;
     background: var(--raise);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--pk-radius, 12px);
     padding: 0;
   }
   .pair-round-summary-head {

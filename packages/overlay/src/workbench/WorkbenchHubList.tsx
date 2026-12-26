@@ -328,9 +328,8 @@ export function WorkbenchHubListContent(props: {
   if (!loaded) emptyLabel = "Loading hubs…";
   else if (isFiltered) emptyLabel = "No matching hubs.";
 
-  const hubFilterKey = `${state.hubStatusFilter}:${state.hubSelectedKind ?? ""}`;
   return (
-    <div key={`hubs:${hubFilterKey}`} className="cw-view-fade">
+    <div>
       <RowList
         listRef={listRef}
         label="Hubs"

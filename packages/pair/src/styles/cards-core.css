@@ -64,7 +64,7 @@
   .pair-card {
     background: var(--raise);
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--pk-radius, 12px);
     padding: 18px 20px;
     min-width: 0;
   }
@@ -275,7 +275,8 @@
     padding: 8px 8px 8px 20px;
     border-top: 1px solid var(--line);
     background: none;
-    border-radius: 0 0 15px 15px;
+    border-radius: 0 0 calc(var(--pk-radius, 12px) - 1px)
+      calc(var(--pk-radius, 12px) - 1px);
   }
   .pair-prop-actions {
     display: flex;

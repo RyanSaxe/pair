@@ -95,6 +95,24 @@ export function resolveReplyText(options: {
   return matched?.label ?? selectedOptionId;
 }
 
+function formatStatusReminder(targetId: string, threadId?: string): string {
+  const args = threadId
+    ? `targetId: ${JSON.stringify(targetId)}, threadId: ${JSON.stringify(threadId)}, text: "<phase>"`
+    : `targetId: ${JSON.stringify(targetId)}, text: "<phase>"`;
+  return ` If work takes more than a few seconds, report progress with set_status({ ${args} }).`;
+}
+
+export function formatPingRunMessage(
+  targetId: string,
+  runId: string,
+  threadId: string | undefined,
+): string {
+  const statusCall = threadId
+    ? `set_status({ targetId: ${JSON.stringify(targetId)}, threadId: ${JSON.stringify(threadId)}, text: "<current phase>" })`
+    : `set_status({ targetId: ${JSON.stringify(targetId)}, runId: ${JSON.stringify(runId)}, text: "<current phase>" })`;
+  return `Reviewer requested a brief progress update on run ${runId} for target ${targetId}. Do not post in any review thread; call ${statusCall}.`;
+}
+
 export function formatThreadReplyWakeMessage(options: {
   readonly targetId: string;
   readonly thread: Thread;
@@ -106,7 +124,7 @@ export function formatThreadReplyWakeMessage(options: {
   const optionPart = selectedOptionId ? ` [selected: ${selectedOptionId}]` : "";
   const preview = text.trim().slice(0, 160);
   const bodyPart = preview ? ` "${preview}"` : "";
-  return `Reviewer replied to thread ${thread.id} on target ${targetId} (${label})${optionPart}:${bodyPart} Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
+  return `Reviewer replied to thread ${thread.id} on target ${targetId} (${label})${optionPart}:${bodyPart} Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.${formatStatusReminder(targetId, thread.id)}`;
 }
 
 export function formatNewThreadWakeMessage(options: {
@@ -117,7 +135,7 @@ export function formatNewThreadWakeMessage(options: {
   const { targetId, thread, text } = options;
   const preview = text.trim().slice(0, 160);
   const bodyPart = preview ? `: "${preview}"` : "";
-  return `Reviewer started thread ${thread.id} on target ${targetId}${bodyPart}. Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
+  return `Reviewer started thread ${thread.id} on target ${targetId}${bodyPart}. Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.${formatStatusReminder(targetId, thread.id)}`;
 }
 
 export function formatSubmissionWakeMessage(options: {
@@ -128,7 +146,7 @@ export function formatSubmissionWakeMessage(options: {
   const intentPart = batch.intent ? ` [${batch.intent}]` : "";
   const preview = batch.summary?.trim().slice(0, 160) ?? "";
   const summaryPart = preview ? `: "${preview}"` : "";
-  return `Reviewer sent feedback batch ${batch.id} on target ${targetId} (${batch.items.length} item(s))${intentPart}${summaryPart}. Read with read_feedback({ targetId: "${targetId}" }) and respond with reply_feedback.`;
+  return `Reviewer sent feedback batch ${batch.id} on target ${targetId} (${batch.items.length} item(s))${intentPart}${summaryPart}. Read with read_feedback({ targetId: "${targetId}" }) and respond with reply_feedback.${formatStatusReminder(targetId)}`;
 }
 
 function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
@@ -503,6 +521,75 @@ const clientRequestIds = new Map<
   string,
   { readonly threadId: string; readonly messageId?: string }
 >();
+
+const QUIET_NUDGE_INTERVAL_MS = 60_000;
+const QUIET_NUDGE_THRESHOLD_MS = 4 * 60_000;
+
+function listLiveTargetIds(store: PairStore): string[] {
+  const ids = new Set<string>();
+  for (const col of store.listCollections()) {
+    if (store.getTargetLiveness(col.id) === "live") ids.add(col.id);
+  }
+  for (const art of store.listArtifacts()) {
+    if (store.getTargetLiveness(art.id) === "live") ids.add(art.id);
+  }
+  return [...ids];
+}
+
+function sendQuietRunNudge(
+  ctx: TargetWakeContext,
+  targetId: string,
+  runId: string,
+): void {
+  const threadId = runId.startsWith("thread:")
+    ? runId.slice("thread:".length).trim() || undefined
+    : undefined;
+  const thread = threadId
+    ? (ctx.store.getThread(targetId, threadId) ?? undefined)
+    : undefined;
+  void wakeTargetWithMessage(ctx, {
+    targetId,
+    thread,
+    message: formatPingRunMessage(targetId, runId, threadId),
+  });
+}
+
+function nudgeQuietRunsForTarget(
+  ctx: TargetWakeContext,
+  targetId: string,
+  nudgedAtByRun: Map<string, string>,
+): void {
+  const runs = readOverlaySidecar(ctx.store, targetId).runs;
+  if (!runs) return;
+  const now = Date.now();
+  for (const [runId, run] of Object.entries(runs)) {
+    if (run.state !== "running") continue;
+    const key = `${targetId}\0${runId}`;
+    if (nudgedAtByRun.get(key) === run.updatedAt) continue;
+    const updatedMs = Date.parse(run.updatedAt);
+    if (
+      !Number.isFinite(updatedMs) ||
+      now - updatedMs < QUIET_NUDGE_THRESHOLD_MS
+    ) {
+      continue;
+    }
+    nudgedAtByRun.set(key, run.updatedAt);
+    sendQuietRunNudge(ctx, targetId, runId);
+  }
+}
+
+/** Sends at most one silent progress-update nudge per quiet live run. */
+export function startQuietRunNudgeLoop(ctx: TargetWakeContext): () => void {
+  if (isWakeOff(ctx.env)) return () => undefined;
+  const nudgedAtByRun = new Map<string, string>();
+  const timer = setInterval(() => {
+    for (const targetId of listLiveTargetIds(ctx.store)) {
+      nudgeQuietRunsForTarget(ctx, targetId, nudgedAtByRun);
+    }
+  }, QUIET_NUDGE_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 export function lookupClientRequest(
   key: string | null,

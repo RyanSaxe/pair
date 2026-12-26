@@ -9,6 +9,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useRef,
   useState,
   type RefObject,
 } from "react";
@@ -21,7 +22,14 @@ import type { StatusPillModel } from "../console/statusModel.ts";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { HttpTransportError } from "../transport.ts";
-import { useBoxMorph, usePresencePhase } from "./surfaceMotion.ts";
+import {
+  cancelElementAnimations,
+  MOTION_EASE,
+  MOTION_FOLD_EXIT_MS,
+  prefersReducedMotion,
+  useBoxMorph,
+  usePresencePhase,
+} from "./surfaceMotion.ts";
 import {
   useSingleTimer,
   useDismissOnOutsideOrEscape,
@@ -29,6 +37,103 @@ import {
 
 const PING_CONFIRM_MS = 2500;
 const PING_ERROR_MS = 4500;
+const FOLD_EXIT_EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
+
+function clearFoldInlineStyle(el: HTMLElement): void {
+  el.style.height = "";
+  el.style.opacity = "";
+}
+
+function runHeightFoldAnimation(
+  el: HTMLElement,
+  opts: {
+    readonly open: boolean;
+    readonly wasOpened: boolean;
+    readonly ms: number;
+  },
+): (() => void) | undefined {
+  const { open, wasOpened, ms } = opts;
+  if (prefersReducedMotion() || typeof el.animate !== "function") {
+    el.style.height = open ? "" : "0px";
+    el.style.opacity = open ? "" : "0";
+    return undefined;
+  }
+  const fromH = el.getBoundingClientRect().height;
+  const fromOp =
+    Number.parseFloat(window.getComputedStyle(el).opacity) || (open ? 0 : 1);
+  cancelElementAnimations(el);
+  if (!open) {
+    if (!wasOpened) {
+      el.style.height = "0px";
+      el.style.opacity = "0";
+      return undefined;
+    }
+    const anim = el.animate(
+      [
+        { height: `${fromH}px`, opacity: fromOp },
+        { height: "0px", opacity: 0 },
+      ],
+      { duration: ms, easing: FOLD_EXIT_EASE, fill: "forwards" },
+    );
+    return () => anim.cancel();
+  }
+  el.style.height = "auto";
+  el.style.opacity = "1";
+  const targetH = el.getBoundingClientRect().height;
+  if (Math.abs(targetH - fromH) <= 1) {
+    clearFoldInlineStyle(el);
+    return undefined;
+  }
+  const anim = el.animate(
+    [
+      { height: `${fromH}px`, opacity: fromOp },
+      { height: `${targetH}px`, opacity: 1 },
+    ],
+    { duration: ms, easing: MOTION_EASE },
+  );
+  anim.addEventListener("finish", () => clearFoldInlineStyle(el), {
+    once: true,
+  });
+  return () => anim.cancel();
+}
+
+/** Smooth WAAPI height fold that avoids WebKit's 0fr->1fr quadratic gap bug. */
+export function useHeightFold(
+  ref: RefObject<HTMLElement | null>,
+  opts: {
+    readonly mounted: boolean;
+    readonly open: boolean;
+    readonly ms?: number;
+  },
+): void {
+  const { mounted, open, ms = MOTION_FOLD_EXIT_MS } = opts;
+  const wasOpenedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!mounted) {
+      wasOpenedRef.current = false;
+      return undefined;
+    }
+    const el = ref.current;
+    if (!el) return undefined;
+    const wasOpened = wasOpenedRef.current;
+    if (open) wasOpenedRef.current = true;
+    return runHeightFoldAnimation(el, { open, wasOpened, ms });
+  }, [mounted, open, ms, ref]);
+}
+
+/** Delays a warning reveal briefly on mount/switch so pre-refresh snapshots never flash. */
+export function useRevealAfterDelay(
+  key: string | number | null,
+  delayMs: number,
+): boolean {
+  const [readyKey, setReadyKey] = useState<string | number | null>(null);
+  useEffect(() => {
+    if (key === null) return undefined;
+    const timer = window.setTimeout(() => setReadyKey(key), delayMs);
+    return (): void => window.clearTimeout(timer);
+  }, [key, delayMs]);
+  return key !== null && readyKey === key;
+}
 
 interface ShownConsoleSnapshot {
   readonly status: StatusPillModel | null;

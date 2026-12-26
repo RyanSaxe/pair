@@ -132,11 +132,29 @@
   width: 100%;
   background: var(--cw-list-bg, var(--card));
   border-bottom: 1px solid color-mix(in srgb, var(--fg) 6%, transparent);
+  transition: background 0.1s var(--ease);
+}
+.cw-row-shell:has(> .cw-row[aria-selected="true"]) {
+  background: var(--cw-sel);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .cw-row-shell > .cw-row {
   flex: 1 1 auto;
   min-width: 0;
+  background: transparent;
   border-bottom: 0;
+}
+.cw-row-shell > .cw-row[aria-selected="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .cw-row-shell:not(:has(> .cw-row[aria-selected="true"])):hover {
+    background: color-mix(in srgb, var(--fg) 4.5%, var(--cw-list-bg));
+  }
+  .cw-row-shell > .cw-row:not([aria-selected="true"]):hover {
+    background: transparent;
+  }
 }
 .cw-hub-jump-btn {
   display: none;

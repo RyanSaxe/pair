@@ -394,7 +394,7 @@ export interface OverlayTransport {
   ): () => void;
   fetchFeedback(): Promise<FeedbackState>;
   retryWake(body: WakeRetryRequest): Promise<DeliveryReceipt>;
-  pingRun?(runId: string): Promise<void>;
+  pingRun?(runId: string, artifactId?: string): Promise<void>;
 }
 
 const VALID_DELIVERY_STATES = new Set([
@@ -578,10 +578,12 @@ export function createHttpTransport(config: OverlayConfig): OverlayTransport {
       }
       return rec.receipt;
     },
-    async pingRun(runId) {
-      const url = `${config.apiBase}/ping-run`;
+    async pingRun(runId, artifactId) {
+      const base = artifactId
+        ? resolveTargetApiBase(config.apiBase, artifactId)
+        : config.apiBase;
       await fetchOrThrow(
-        url,
+        `${base}/ping-run`,
         jsonRequest("POST", { runId }),
         "Ping run failed",
       );

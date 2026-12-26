@@ -63,6 +63,8 @@ interface DeriveWorkbenchInput extends SheetInput, StateInput {
   readonly namespace: string;
   readonly hubs: readonly ArtifactIndexEntry[];
   readonly search: SearchSnapshot;
+  readonly staleRunMinutes?: number;
+  readonly nowMs?: number;
 }
 
 const plainAnchorLabel = (anchor: Note["anchor"]): string =>
@@ -382,9 +384,40 @@ function belongsInView(
   );
 }
 
+const DEFAULT_STALE_WAIT_MINUTES = 5;
+
+export function resolveWaitingLastActivityMs(
+  item: WorkbenchThreadItem,
+  feedback: DeriveWorkbenchInput["feedback"],
+): number {
+  const run = feedback.runs?.[`thread:${item.threadId}`];
+  const iso =
+    run && run.state === "running" && item.targetId === feedback.artifactId
+      ? run.updatedAt
+      : item.updatedAt;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function isStalledWaitingItem(
+  item: WorkbenchItem,
+  opts: {
+    readonly feedback: DeriveWorkbenchInput["feedback"];
+    readonly staleRunMinutes?: number;
+    readonly nowMs?: number;
+  },
+): boolean {
+  if (!isWaitingOnAgentItem(item) || item.kind !== "thread") return false;
+  const mins = opts.staleRunMinutes ?? DEFAULT_STALE_WAIT_MINUTES;
+  if (mins <= 0) return false;
+  const lastMs = resolveWaitingLastActivityMs(item, opts.feedback);
+  if (lastMs <= 0) return false;
+  return (opts.nowMs ?? Date.now()) - lastMs >= mins * 60_000;
+}
+
 // ── Sort ──
 
-type SortMode = "default" | "inbox" | "search";
+type SortMode = "default" | "inbox" | "waiting" | "search";
 
 function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
   if (isDeliveryFailedItem(item)) return 0;
@@ -398,10 +431,11 @@ function rankForInbox(item: WorkbenchItem, isSticky: boolean): number {
 function rankItem(
   item: WorkbenchItem,
   mode: SortMode,
-  stickyKeys: ReadonlySet<string>,
+  input: DeriveWorkbenchInput,
 ): number {
-  const isSticky = stickyKeys.has(item.key);
+  const isSticky = input.stickyKeys.has(item.key);
   if (mode === "inbox") return rankForInbox(item, isSticky);
+  if (mode === "waiting") return isStalledWaitingItem(item, input) ? 0 : 1;
   if (item.isPinned) return 0;
   if (mode === "default" && isNeedsAnswerItem(item)) return 1;
   return item.unread || isSticky ? 2 : 3;
@@ -410,10 +444,10 @@ function rankItem(
 function sortItems(
   items: readonly WorkbenchItem[],
   mode: SortMode,
-  stickyKeys: ReadonlySet<string>,
+  input: DeriveWorkbenchInput,
 ): WorkbenchItem[] {
   return items
-    .map((item) => ({ item, rank: rankItem(item, mode, stickyKeys) }))
+    .map((item) => ({ item, rank: rankItem(item, mode, input) }))
     .toSorted((a, b) => {
       // Search keeps the hub's relevance order inside each rank.
       if (a.rank !== b.rank || mode === "search") return a.rank - b.rank;
@@ -427,6 +461,8 @@ function sortItems(
 
 type SectionKey =
   | "failed"
+  | "stalled"
+  | "in_progress"
   | "unread"
   | "waiting"
   | "pinned"
@@ -467,6 +503,9 @@ function resolveSectionKey(
   if (input.view === "inbox") {
     return resolveInboxSectionKey(item, input.stickyKeys);
   }
+  if (input.view === "waiting") {
+    return isStalledWaitingItem(item, input) ? "stalled" : "in_progress";
+  }
   if (input.view === "search" && item.isPinned) return "pinned";
   if (item.targetId !== input.artifactId) return "elsewhere";
   return isOnCurrentPage(item, input) ? "here" : "scope";
@@ -479,6 +518,8 @@ function groupSections(
   const scope = input.scopeLabel?.trim() || "page";
   const titles: ReadonlyArray<readonly [SectionKey, string, "warn"?]> = [
     ["failed", "Needs retry", "warn"],
+    ["stalled", "May be stalled", "warn"],
+    ["in_progress", "In progress"],
     ["unread", "Unread"],
     ["waiting", "Waiting on you"],
     ["pinned", "Pinned"],
@@ -511,6 +552,16 @@ function countKinds(items: readonly WorkbenchItem[]) {
   })).filter((kind) => kind.count > 0);
 }
 
+function resolveSortMode(
+  view: DeriveWorkbenchInput["view"],
+  isSearching: boolean,
+): SortMode {
+  if (isSearching) return "search";
+  if (view === "inbox") return "inbox";
+  if (view === "waiting") return "waiting";
+  return "default";
+}
+
 /** The rows for this view before the scope and kind filters. */
 function selectVisibleItems(
   allItems: readonly WorkbenchItem[],
@@ -518,8 +569,7 @@ function selectVisibleItems(
   opts: { readonly input: DeriveWorkbenchInput; readonly isSearching: boolean },
 ): readonly WorkbenchItem[] {
   const { input, isSearching } = opts;
-  let mode: SortMode = input.view === "inbox" ? "inbox" : "default";
-  if (isSearching) mode = "search";
+  const mode = resolveSortMode(input.view, isSearching);
   const matching = allItems.filter(
     (item) => belongsInView(item, input) && matchesQuery(item, query),
   );
@@ -528,7 +578,7 @@ function selectVisibleItems(
     effectiveView: input.view,
     isSearching,
     allItems,
-    visibleItems: sortItems(matching, mode, input.stickyKeys),
+    visibleItems: sortItems(matching, mode, input),
   });
 }
 

@@ -206,9 +206,6 @@
 .cw-rows {
   position: relative;
 }
-.cw-view-fade {
-  animation: ov-fade-in 200ms ease;
-}
 .cw-incoming-anchor {
   position: sticky;
   top: 8px;

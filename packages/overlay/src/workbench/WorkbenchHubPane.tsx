@@ -470,7 +470,7 @@ export function WorkbenchHubPaneContent(): ReactElement {
   const { props, model } = useWorkbenchContext();
   const item = model.hubs.selectedHub;
   return (
-    <div key="hub-pane" className="cw-pane-body ov-col ov-min0 cw-view-fade">
+    <div className="cw-pane-body ov-col ov-min0">
       {item && <HubBar item={item} />}
       {item && (
         <HubStatusStrip
@@ -484,7 +484,7 @@ export function WorkbenchHubPaneContent(): ReactElement {
         }
       >
         {item && (
-          <div key={item.artifactId} className="cw-view-fade">
+          <div key={item.artifactId}>
             <HubArticle item={item} />
           </div>
         )}

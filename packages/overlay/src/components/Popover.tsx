@@ -445,7 +445,7 @@ function ThreadConversation(props: {
   readonly thread: Thread;
 }): ReactElement {
   const { p, thread } = props;
-  const { commands, runtime } = useOverlayContext();
+  const { commands, runtime, transport } = useOverlayContext();
   return (
     <ThreadMessages
       threadId={thread.id}
@@ -463,6 +463,9 @@ function ThreadConversation(props: {
       }
       onPreviewAttachment={(att) => p.previewAttachment(att, false)}
       onRetryWake={runtime.retryWake}
+      onPingRun={
+        transport.pingRun ? (runId) => transport.pingRun?.(runId) : undefined
+      }
     />
   );
 }

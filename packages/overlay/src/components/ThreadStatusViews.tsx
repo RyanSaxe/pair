@@ -1,6 +1,7 @@
 import { type ReactElement, useState } from "react";
 import { ArrowDown, Check, Sparkles } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
+import { useRevealAfterDelay } from "../hooks/useConsoleLifecycle.ts";
 import {
   formatStageElapsed,
   type ThreadDeliveryStage,
@@ -10,6 +11,14 @@ import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
 
 /** Empirical pickup threshold: normal mid-turn waits are 40-55s; offer Ping at 60s. */
 const SENT_PING_THRESHOLD_SEC = 60;
+const SENT_DELAYED_REVEAL_MS = 450;
+
+const STAGE_PING_LABELS: Readonly<Record<"idle" | "sending" | "sent", string>> =
+  {
+    idle: "Ping",
+    sending: "Pinging…",
+    sent: "Pinged",
+  };
 
 export function MessageAckBadge(props: {
   readonly label?: string;
@@ -37,30 +46,35 @@ function StageGlyph(props: {
 function StagePingButton(props: {
   readonly onPing: () => Promise<unknown>;
 }): ReactElement {
-  const [pinging, setPinging] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "sending" | "sent">("idle");
   return (
     <button
       type="button"
       className="msg-stage-ping ov-fixed"
-      disabled={pinging}
+      disabled={phase !== "idle"}
       onClick={() => {
-        if (pinging) return;
-        setPinging(true);
-        void props.onPing().finally(() => setPinging(false));
+        if (phase !== "idle") return;
+        setPhase("sending");
+        void props.onPing().then(
+          () => setPhase("sent"),
+          () => setPhase("idle"),
+        );
       }}
     >
-      {pinging ? "Pinging…" : "Ping again"}
+      {STAGE_PING_LABELS[phase]}
     </button>
   );
 }
 
 function SentDeliveryStage(props: {
+  readonly sinceMs: number | null;
   readonly elapsedSec: number;
   readonly elapsedLabel: string | null;
   readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement {
-  const { elapsedSec, elapsedLabel, onPingAgain } = props;
-  const delayed = elapsedSec >= SENT_PING_THRESHOLD_SEC;
+  const { sinceMs, elapsedSec, elapsedLabel, onPingAgain } = props;
+  const settled = useRevealAfterDelay(sinceMs, SENT_DELAYED_REVEAL_MS);
+  const delayed = settled && elapsedSec >= SENT_PING_THRESHOLD_SEC;
   return (
     <output
       className="msg-ack msg-stage ov-inline ov-fg-3 ov-gap-5 ov-min0"
@@ -100,6 +114,7 @@ export function MessageDeliveryStage(props: {
   if (stage.phase === "sent") {
     return (
       <SentDeliveryStage
+        sinceMs={stage.sinceMs}
         elapsedSec={elapsedSec}
         elapsedLabel={elapsedLabel}
         onPingAgain={onPingAgain}
@@ -201,7 +216,6 @@ export function WorkbenchThreadFooter(props: {
   readonly threadId: string;
   readonly targetId: string;
   readonly lastAuthor?: "reviewer" | "agent";
-  readonly lastMessageId?: string;
   readonly undelivered?: {
     readonly id: string;
     readonly delivery: DeliveryReceipt;
@@ -209,8 +223,12 @@ export function WorkbenchThreadFooter(props: {
   readonly runError?: string;
   readonly deliveryStage: ThreadDeliveryStage | null;
   readonly onRetryWake?: RetryWake;
+  readonly onPingRun?: (
+    runId: string,
+    targetId?: string,
+  ) => Promise<void> | void;
 }): ReactElement | null {
-  const { undelivered, deliveryStage, onRetryWake } = props;
+  const { undelivered, deliveryStage, onRetryWake, onPingRun } = props;
   if (undelivered) {
     return (
       <WakeDeliveryBanner
@@ -238,16 +256,9 @@ export function WorkbenchThreadFooter(props: {
     );
   }
   if (!deliveryStage) return null;
-  const onPingAgain = onRetryWake
+  const onPingAgain = onPingRun
     ? () =>
-        Promise.resolve(
-          onRetryWake({
-            targetKind: "thread",
-            targetId: props.threadId,
-            messageId: props.lastMessageId,
-            artifactId: props.targetId,
-          }),
-        )
+        Promise.resolve(onPingRun(`thread:${props.threadId}`, props.targetId))
     : undefined;
   return (
     <div className="cw-msg-stage-row ov-row">

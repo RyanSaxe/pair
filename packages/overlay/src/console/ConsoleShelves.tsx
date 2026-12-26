@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { X, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
@@ -13,7 +13,10 @@ import type {
   StatusPillTone,
   StatusShelfItem,
 } from "./statusTypes.ts";
-import { useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
+import {
+  useHeightFold,
+  useTrackedSlots,
+} from "../hooks/useConsoleLifecycle.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { shelfItemKey, type ReplyShelfData } from "./consoleMachine.ts";
 
@@ -106,12 +109,16 @@ export function FoldShelf<T>(props: {
     animateOnMount: props.animateOnMount,
     onExited: props.onExited,
   });
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  useHeightFold(shellRef, { mounted, open, ms: SHELF_FOLD_MS });
+
   if (!mounted || value === null) return null;
   const shelfClass = props.className
     ? `tec-fold-shelf ${props.className}`
     : "tec-fold-shelf";
   return (
     <div
+      ref={shellRef}
       className={shelfClass}
       data-open={open ? "true" : "false"}
       aria-hidden={!open || undefined}

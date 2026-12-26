@@ -22,6 +22,7 @@ import {
   HoverActionButton,
   type SwipeActionItem,
 } from "../components/SwipeRow.tsx";
+import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import { useListMotion } from "../hooks/listMotion.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import {
@@ -42,14 +43,12 @@ import {
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
+import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
 import {
-  isAnswerOnlyItem,
-  ListRow,
-  resolveDeliveryWarning,
-  RowList,
-  RowRetryButton,
+  resolveRowWarningAction,
+  RowActionButton,
   WorkbenchRowMarks,
-} from "./WorkbenchPaneHeader.tsx";
+} from "./workbenchRowActions.tsx";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
 
 function FilterMenu(
@@ -552,16 +551,21 @@ function WorkbenchRow(props: {
 }): ReactElement {
   const { item, incoming } = props;
   const { props: sheet, model, handlers } = useWorkbenchContext();
-  const warning = resolveDeliveryWarning(item);
+  const { staleRunMinutes } = useOverlayPrefsLive();
+  const warning = resolveRowWarningAction({
+    item,
+    view: model.state.view,
+    feedback: sheet.feedback,
+    staleRunMinutes,
+    onRetryWake: sheet.onRetryWake,
+    onPingRun: sheet.onPingRun,
+  });
   const meta = buildRowMeta(item, incoming, warning !== null);
   const sub = buildSubline(item, sheet.artifactId);
-  const onRetryWake = sheet.onRetryWake;
-  const retryButton =
-    warning && onRetryWake ? (
-      <RowRetryButton
-        onRetry={() => Promise.resolve(onRetryWake(warning.retryTarget))}
-      />
-    ) : undefined;
+  const hasAction = Boolean(
+    warning &&
+    (warning.buttonIdle === "Ping" ? sheet.onPingRun : sheet.onRetryWake),
+  );
   return (
     <ListRow
       rowKey={item.key}
@@ -577,7 +581,9 @@ function WorkbenchRow(props: {
       }
       swipeActions={buildWorkbenchSwipeActions(item, handlers)}
       hoverActions={renderWorkbenchHoverActions(item, handlers)}
-      trailingAction={retryButton}
+      trailingAction={
+        hasAction && warning ? <RowActionButton action={warning} /> : undefined
+      }
       dataAttrs={meta.dataAttrs}
       onSelect={() => handlers.selectRow(item)}
       onOpen={() => handlers.activateItem(item)}
@@ -611,10 +617,11 @@ export function WorkbenchListContent(props: {
     .map((sec) => [sec.title ?? "", ...sec.items.map((i) => i.key)].join("\0"))
     .join("\x1e");
 
+  const filterKey = `${state.localOnly ? 1 : 0}:${activeNamespace ?? ""}:${state.selectedKinds.join(",")}`;
   useListMotion({
     containerRef: listRef,
     scrollContainerRef: props.navRef,
-    epochKey: `${sheet.openKey}:${listKey}:${searchText}:${activeNamespace ?? ""}`,
+    epochKey: `${sheet.openKey}:${listKey}:${filterKey}:${searchText}`,
     orderSignature,
     suppressFlipSeq: inboxOrder.revealSeq,
     anchorScrollWhenScrolledDown: true,
@@ -634,9 +641,8 @@ export function WorkbenchListContent(props: {
   if (unknownNamespace) emptyLabel = `No namespace “${unknownNamespace}”.`;
   else if (isFiltered) emptyLabel = "No matching results.";
 
-  const filterKey = `${state.localOnly ? 1 : 0}:${activeNamespace ?? ""}:${state.selectedKinds.join(",")}`;
   return (
-    <div key={`${state.view}:${filterKey}`} className="cw-view-fade">
+    <div>
       <div className="cw-incoming-anchor" aria-live="polite">
         <button
           ref={pillRef}

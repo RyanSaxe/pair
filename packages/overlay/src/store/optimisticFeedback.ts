@@ -415,10 +415,15 @@ function subscribeSecondClock(listener: () => void): () => void {
 
 const noopClockSubscribe = (): (() => void) => () => undefined;
 
+function readSecondClockNow(sinceMs: number | null): number {
+  if (sinceMs === null) return 0;
+  return clockListeners.size > 0 ? clockNowMs : Date.now();
+}
+
 export function useLiveElapsedSeconds(sinceMs: number | null): number {
   const now = useSyncExternalStore(
     sinceMs === null ? noopClockSubscribe : subscribeSecondClock,
-    () => (sinceMs === null ? 0 : clockNowMs),
+    () => readSecondClockNow(sinceMs),
     () => 0,
   );
   if (sinceMs === null) return 0;

@@ -27,6 +27,7 @@ import {
 import { PairIndexDb } from "./index-db.ts";
 import { PluginHost, loadConfiguredPlugins } from "./plugins.ts";
 import { handleArtifactViewRoutes } from "./routes-artifact-views.ts";
+import { startQuietRunNudgeLoop } from "./thread-wake.ts";
 import { handleGenericCollectionFallback } from "./routes-collection-views.ts";
 import { handleAssetAndComputeRoutes } from "./routes-assets.ts";
 import {
@@ -495,6 +496,8 @@ export function createPairServer(
     pluginsPrepared = true;
   };
 
+  let stopQuietNudge: (() => void) | null = null;
+
   const listen = async (): Promise<{ url: string; port: number }> => {
     await prepare();
     await new Promise<void>((resolve, reject) => {
@@ -509,11 +512,15 @@ export function createPairServer(
       boundPort = addr.port;
     }
     isListening = true;
+    stopQuietNudge?.();
+    stopQuietNudge = startQuietRunNudgeLoop({ store, configDir, env });
     const url = `http://${formatHostForUrl(bindHost)}:${boundPort}`;
     return { url, port: boundPort };
   };
 
   const close = async (): Promise<void> => {
+    stopQuietNudge?.();
+    stopQuietNudge = null;
     sse.close();
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
