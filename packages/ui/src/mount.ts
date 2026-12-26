@@ -176,13 +176,20 @@ export async function mountTsxModule(
     const clearLoading = (): void => {
       rootEl.removeAttribute("data-tsx-loading");
     };
-    root.render(
-      createElement(
-        TsxErrorBoundary,
-        { wrapInMain: options.wrapInMain, title: options.title },
-        createElement(View, viewProps),
-      ),
-    );
+    const committed = new Promise<void>((resolve) => {
+      root.render(
+        createElement(
+          TsxErrorBoundary,
+          {
+            wrapInMain: options.wrapInMain,
+            title: options.title,
+            onCommitted: resolve,
+          },
+          createElement(View, viewProps),
+        ),
+      );
+    });
+    await committed;
     await whenSettled(options.settleMs ?? 0);
     clearLoading();
     options.onCommitted?.(root);

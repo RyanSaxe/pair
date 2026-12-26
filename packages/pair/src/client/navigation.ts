@@ -180,6 +180,11 @@ export function createNavigationController(deps: NavigationDeps) {
   }): Promise<MorphMotion | null> {
     const { docEl, data, page, apply } = options;
     const reopenDetails = apply.inPlace ? keepOpenDetails(docEl) : () => {};
+    const closeRailForSwap = (): void => {
+      if (!apply.inPlace && !apply.fromHub) {
+        collapseMobileRailIfOpen(deps.getRail());
+      }
+    };
     if (page) {
       await tsxStage.mount({
         docEl,
@@ -188,6 +193,7 @@ export function createNavigationController(deps: NavigationDeps) {
         isCurrent: () => apply.seq === activeSeq,
         swap: apply.inPlace ? async (update) => update() : swapView,
         onCommitted: () => {
+          closeRailForSwap();
           syncTailwindCss(data.tailwindCss ?? "");
           reopenDetails();
           options.restoreScroll();
@@ -204,6 +210,7 @@ export function createNavigationController(deps: NavigationDeps) {
       return motion;
     }
     const replace = (): void => {
+      closeRailForSwap();
       tsxStage.unmount();
       syncTailwindCss(data.tailwindCss ?? "");
       replaceServerHtml(docEl, data.html);
@@ -242,9 +249,6 @@ export function createNavigationController(deps: NavigationDeps) {
     const restoreScroll = viewHistory.trackScroll(options);
     syncPageData(docEl, data, isReadOnly);
     recordShownView(data, page);
-    if (!options.inPlace && !options.fromHub) {
-      collapseMobileRailIfOpen(deps.getRail());
-    }
     const motion = await showContent({
       docEl,
       data,

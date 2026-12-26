@@ -626,3 +626,163 @@ void test("Test 2: Sticky attention:review removal clears unread on Inbox click 
     `Expected 0 horizontal shift on .msg .body, got ${report.maxHorizontalShift}px`,
   );
 });
+
+interface MobileNavSyncTrace {
+  readonly dockRevealedBeforeCommit: boolean;
+  readonly sawViewTransitionPseudo: boolean;
+  readonly sawEmptyDocAfterCommit: boolean;
+  readonly committed: boolean;
+  readonly dockVisibleAtEnd: boolean;
+}
+
+function recordMobileNavSync(
+  page: Page,
+  expectedHeading: string,
+): Promise<MobileNavSyncTrace> {
+  return page.evaluate(
+    (heading) =>
+      new Promise<MobileNavSyncTrace>((resolve) => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        const dock = sr?.querySelector<HTMLElement>(".dock") ?? null;
+        const doc = document.querySelector(".pair-doc");
+        const state = {
+          dockRevealedBeforeCommit: false,
+          sawViewTransitionPseudo: false,
+          sawEmptyDocAfterCommit: false,
+          committed: false,
+          postCommitFrames: 0,
+        };
+        const finish = (): void => {
+          resolve({
+            dockRevealedBeforeCommit: state.dockRevealedBeforeCommit,
+            sawViewTransitionPseudo: state.sawViewTransitionPseudo,
+            sawEmptyDocAfterCommit: state.sawEmptyDocAfterCommit,
+            committed: state.committed,
+            dockVisibleAtEnd:
+              dock !== null && dock.getAttribute("data-dock-hidden") !== "true",
+          });
+        };
+        const checkViewTransition = (): void => {
+          for (const anim of document.getAnimations()) {
+            const eff = anim.effect;
+            if (
+              eff instanceof KeyframeEffect &&
+              eff.pseudoElement &&
+              eff.pseudoElement.startsWith("::view-transition")
+            ) {
+              state.sawViewTransitionPseudo = true;
+            }
+          }
+        };
+        const checkDock = (): void => {
+          if (!dock || state.committed) return;
+          const hidden = dock.getAttribute("data-dock-hidden") === "true";
+          const opacity = Number.parseFloat(getComputedStyle(dock).opacity);
+          if (!hidden || opacity > 0.05) {
+            state.dockRevealedBeforeCommit = true;
+          }
+        };
+        const checkDoc = (): void => {
+          if (!doc) return;
+          const h1 = doc.querySelector("h1");
+          if (h1 && h1.textContent.trim() === heading) state.committed = true;
+          if (state.committed && !doc.textContent.trim()) {
+            state.sawEmptyDocAfterCommit = true;
+          }
+        };
+        const tick = (): void => {
+          checkDoc();
+          checkDock();
+          checkViewTransition();
+          if (state.committed && ++state.postCommitFrames >= 25) finish();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        setTimeout(finish, 4_000);
+      }),
+    expectedHeading,
+  );
+}
+
+void test("Test 3: Mobile 390x844 WebKit keeps dock hidden until TSX page commits and never uses Top-Layer view transitions", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-r30-nav-sync-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "r30-nav-sync",
+    title: "Mobile Nav Sync",
+    pages: [
+      {
+        id: "first",
+        title: "First Page",
+        kind: "tsx",
+        content: `import { Page, Section } from "@/ui";
+export default function FirstPage() {
+  return <Page title="First Page Heading"><Section title="Alpha"><p>First page body</p></Section></Page>;
+}`,
+      },
+      {
+        id: "second",
+        title: "Second Page",
+        kind: "tsx",
+        content: `import { Page, Section } from "@/ui";
+export default function SecondPage() {
+  return <Page title="Second Page Heading"><Section title="Beta"><p>Second page body</p></Section></Page>;
+}`,
+      },
+    ],
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: `${hub.url}/s/r30-nav-sync/p/first`,
+    contextOptions: MOBILE_WEBKIT_OPTS,
+  });
+  if (!opened) return;
+  const { page } = opened;
+  await page.locator("h1", { hasText: "First Page Heading" }).waitFor();
+  await settleFiniteOverlay(page);
+
+  // Delay the incoming TSX module so any premature rail/dock reveal before
+  // TSX commit is deterministically captured across multiple rAF frames.
+  await page.route("**/p/second/module.js*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    await route.continue();
+  });
+
+  await overlay(page, '[data-act="action:pair-sidebar"]').tap();
+  await page.waitForFunction(
+    () => document.documentElement.hasAttribute("data-pair-sidebar-open"),
+    undefined,
+    { timeout: 5_000 },
+  );
+  await settleFiniteOverlay(page);
+
+  const tracePromise = recordMobileNavSync(page, "Second Page Heading");
+  await page.locator('.pair-nav-item[data-page-id="second"]').tap();
+  const trace = await tracePromise;
+
+  assert.equal(trace.committed, true, "Incoming TSX page must commit to DOM");
+  assert.equal(
+    trace.dockRevealedBeforeCommit,
+    false,
+    "Mobile dock must stay hidden until the incoming TSX page commits",
+  );
+  assert.equal(
+    trace.sawViewTransitionPseudo,
+    false,
+    "Page swap must not trigger Top-Layer ::view-transition animations",
+  );
+  assert.equal(
+    trace.sawEmptyDocAfterCommit,
+    false,
+    "TSX page swap must not flash an empty .pair-doc frame",
+  );
+  assert.equal(
+    trace.dockVisibleAtEnd,
+    true,
+    "Mobile dock must reveal after the incoming TSX page commits",
+  );
+});

@@ -488,30 +488,32 @@ export function trackMotion(root: Element, items: string): MorphMotion {
   };
 }
 
-let activeViewTransition: ViewTransition | null = null;
+let activeSwapAnim: Animation | null = null;
 
-/** Replaces what is on screen, crossfading from the old pixels to the new. */
-export async function swapView(update: () => void): Promise<void> {
-  const prior = activeViewTransition;
-  activeViewTransition = null;
-  try {
-    prior?.skipTransition();
-  } catch {}
-  if (
-    prefersReducedMotion() ||
-    typeof document.startViewTransition !== "function"
-  ) {
-    update();
-    return;
+/**
+ * Replaces the active document view in place and runs a lightweight
+ * compositor-only opacity fade on `.pair-doc` without entering the browser
+ * Top Layer (avoiding `::view-transition` clashes with the overlay dock).
+ */
+export function swapView(update: () => void): Promise<void> {
+  activeSwapAnim?.cancel();
+  activeSwapAnim = null;
+  update();
+  if (prefersReducedMotion()) return Promise.resolve();
+  const docEl = document.querySelector(".pair-doc");
+  if (docEl instanceof HTMLElement && typeof docEl.animate === "function") {
+    const anim = docEl.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 150,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+    activeSwapAnim = anim;
+    const clear = (): void => {
+      if (activeSwapAnim === anim) activeSwapAnim = null;
+    };
+    anim.addEventListener("finish", clear, { once: true });
+    anim.addEventListener("cancel", clear, { once: true });
   }
-  const transition = document.startViewTransition(update);
-  activeViewTransition = transition;
-  const clear = (): void => {
-    if (activeViewTransition === transition) activeViewTransition = null;
-  };
-  transition.ready.catch(() => {});
-  transition.finished.then(clear, clear);
-  await transition.updateCallbackDone.catch(() => {});
+  return Promise.resolve();
 }
 
 /** Animates a region's height and fades newly swapped content in smoothly. */
