@@ -30,21 +30,22 @@
 .send-body > :not(.send-sec-wrap-fold) + :not(.send-sec-wrap-fold) {
   margin-top: var(--send-body-gap, 10px);
 }
-.send-compose-fold {
-  flex-shrink: 0;
-}
-.send-compose-fold-inner {
-  display: flow-root;
-}
 .send-compose {
   flex-shrink: 0;
   padding: var(--send-compose-pad, 8px 12px 10px);
   border-top: 1px solid var(--line);
 }
+.send-compose[data-banners-only="true"] {
+  padding: 0;
+  border-top: 0;
+}
+.send-compose[data-banners-only="true"] .send-banner-fold-inner {
+  padding: var(--send-compose-pad, 8px 12px 10px);
+}
 .send-compose > :not(.send-banner-fold) + :not(.send-banner-fold) {
   margin-top: 8px;
 }
-.send-compose-fold:first-child .send-compose {
+.send-compose:first-child {
   border-top: 0;
 }
 :is(.send-sec-wrap-fold, .send-msg-fold) {

@@ -190,8 +190,7 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold,
   .pop-composer-fold,
   .send-sec-fold,
-  .send-banner-fold,
-  .send-compose-fold
+  .send-banner-fold
 ) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -211,12 +210,7 @@ mark.pair-hit[data-active="true"] {
 ) {
   visibility: hidden;
 }
-:is(
-  .pop-notice-fold,
-  .pop-composer-fold,
-  .send-banner-fold,
-  .send-compose-fold
-) {
+:is(.pop-notice-fold, .pop-composer-fold, .send-banner-fold) {
   pointer-events: none;
 }
 :is(
@@ -227,8 +221,7 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold[data-open="true"],
   .pop-composer-fold[data-open="true"],
   .send-sec[data-open="true"] > .send-sec-fold,
-  .send-banner-fold[data-open="true"],
-  .send-compose-fold[data-open="true"]
+  .send-banner-fold[data-open="true"]
 ) {
   grid-template-rows: 1fr;
   opacity: 1;
@@ -247,8 +240,7 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold-inner,
   .pop-composer-fold-inner,
   .send-sec-fold-inner,
-  .send-banner-fold-inner,
-  .send-compose-fold-inner
+  .send-banner-fold-inner
 ) {
   overflow: hidden;
   min-height: 0;
