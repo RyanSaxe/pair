@@ -100,19 +100,29 @@ function resolveHubRowFlags(item: ArtifactIndexEntry, currentId: string) {
   };
 }
 
+interface HubRowActions {
+  readonly swipeActions?: readonly SwipeActionItem[];
+  readonly onFullSwipe?: () => void;
+  readonly hoverActions?: ReactElement;
+  readonly trailingAction?: ReactElement;
+}
+
+const EMPTY_HUB_ROW_ACTIONS: HubRowActions = {};
+
 function buildHubRowActions(opts: {
   readonly item: ArtifactIndexEntry;
+  readonly isCurrent: boolean;
   readonly isArchived: boolean;
   readonly busy: boolean;
+  readonly deltaCount: number;
   readonly onToggleArchive: () => void;
   readonly onOpen: () => void;
-}): {
-  readonly swipeActions: readonly SwipeActionItem[];
-  readonly hoverActions: ReactElement;
-} {
-  const { item, isArchived, busy, onToggleArchive, onOpen } = opts;
+}): HubRowActions {
+  if (opts.isCurrent) return EMPTY_HUB_ROW_ACTIONS;
+  const { item, isArchived, busy, deltaCount, onToggleArchive, onOpen } = opts;
   const label = isArchived ? "Restore" : "Archive";
   const ActionIcon = isArchived ? RotateCcw : Archive;
+  const jumpActive = isHubWorking(item) || deltaCount > 0;
   return {
     swipeActions: [
       {
@@ -125,6 +135,7 @@ function buildHubRowActions(opts: {
         onAction: onToggleArchive,
       },
     ],
+    onFullSwipe: busy ? undefined : onToggleArchive,
     hoverActions: (
       <>
         <HoverActionButton
@@ -144,6 +155,18 @@ function buildHubRowActions(opts: {
         />
       </>
     ),
+    trailingAction: (
+      <button
+        type="button"
+        className="cw-hub-jump-btn ov-center ov-fixed"
+        data-active={jumpActive ? "true" : undefined}
+        aria-label={`Jump to ${item.title}`}
+        onMouseDown={keepSearchFocus}
+        onClick={onOpen}
+      >
+        <ArrowUpRight size={15} aria-hidden="true" />
+      </button>
+    ),
   };
 }
 
@@ -154,18 +177,16 @@ function HubRow({ item }: HubEntryProps): ReactElement {
   const delta = computeHubUnseenDelta(item, hubs.seenMap, sheet.artifactId);
   const trail = formatHubTrail(item);
   const flags = resolveHubRowFlags(item, sheet.artifactId);
-  const busy = hubs.busyIds.has(artifactId);
-  const toggleArchive = (): void =>
-    handlers.archiveHubs([item], !flags.isArchived);
-  const rowActions = flags.isCurrent
-    ? null
-    : buildHubRowActions({
-        item,
-        isArchived: flags.isArchived,
-        busy,
-        onToggleArchive: toggleArchive,
-        onOpen: () => handlers.openHub(item),
-      });
+  const openHub = (): void => handlers.openHub(item);
+  const rowActions = buildHubRowActions({
+    item,
+    isCurrent: flags.isCurrent,
+    isArchived: flags.isArchived,
+    busy: hubs.busyIds.has(artifactId),
+    deltaCount: delta.deltaCount,
+    onToggleArchive: () => handlers.archiveHubs([item], !flags.isArchived),
+    onOpen: openHub,
+  });
   return (
     <ListRow
       className="cw-row ov-col ov-block ov-fg-2 ov-gap-2 cw-hub-row"
@@ -180,15 +201,16 @@ function HubRow({ item }: HubEntryProps): ReactElement {
           <Check size={11} className="cw-hub-cur-ic" aria-label="Current hub" />
         )
       }
-      swipeActions={rowActions?.swipeActions}
-      onFullSwipe={flags.isCurrent || busy ? undefined : toggleArchive}
-      hoverActions={rowActions?.hoverActions}
+      swipeActions={rowActions.swipeActions}
+      onFullSwipe={rowActions.onFullSwipe}
+      hoverActions={rowActions.hoverActions}
+      trailingAction={rowActions.trailingAction}
       dataAttrs={{
         "data-muted": flags.isMuted ? "" : undefined,
         "data-hub-id": artifactId,
       }}
       onSelect={() => handlers.selectHub(item)}
-      onOpen={() => handlers.openHub(item)}
+      onOpen={openHub}
     >
       <HubRowSubline item={item} deltaLabel={delta.deltaLabel} />
       {trail && (

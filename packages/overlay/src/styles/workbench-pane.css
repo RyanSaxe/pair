@@ -62,20 +62,13 @@
 .ov-root:not([data-vv-narrow="true"]) .cw-pane-bar {
   height: var(--cw-pane-bar-min-h, 42px);
 }
-.cw-resolved,
-.cw-pane-status {
+.cw-resolved {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: none;
   font: 500 12px/16px var(--sans);
   color: var(--ok);
-}
-.cw-pane-status.is-muted {
-  color: var(--fg-3);
-}
-.cw-pane-status.is-working {
-  color: var(--accent);
 }
 .cw-pane-open {
   display: inline-flex;

@@ -283,6 +283,20 @@ function shouldAutoFocusPopoverComposer(
   return autoFocusComposer !== false && !(hasThread && isCoarsePointer());
 }
 
+function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
+  const candidates = [
+    p.thread?.title,
+    p.thread?.messages[0]?.markdown,
+    p.draft.text,
+    p.note?.text,
+  ];
+  for (const raw of candidates) {
+    const cleaned = raw?.replaceAll(/\s+/g, " ").trim();
+    if (cleaned) return cleaned;
+  }
+  return fallback;
+}
+
 function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
   const { actions, bellUnreadCount, notifications } = useOverlayContext();
@@ -296,7 +310,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
       initialTab: "updates",
       returnToPopover: {
         popover: p.popover,
-        label: titleLabel,
+        label: summarizeReturnLabel(p, titleLabel),
         isThread: p.thread !== null,
       },
     });

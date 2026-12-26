@@ -7,7 +7,6 @@ import {
   Globe,
   MessageSquare,
   RotateCcw,
-  Sparkles,
   StickyNote,
 } from "lucide-react";
 import type {
@@ -292,34 +291,76 @@ function HubLivePreview({ item }: HubProps): ReactElement {
   );
 }
 
-function HubStatus(
-  props: HubProps & { readonly isCurrent: boolean },
-): ReactElement | null {
-  const { item, isCurrent } = props;
-  const count = item.activeRunCount ?? 0;
+interface HubStatusBarSpec {
+  readonly className: string;
+  readonly icon: ReactElement | null;
+  readonly label: string;
+  readonly detail?: string;
+}
+
+const MUTED_STATUS_BARS: Readonly<
+  Partial<Record<"archived" | "offline", HubStatusBarSpec>>
+> = {
+  archived: {
+    className: "cw-hub-status-strip is-muted ov-split ov-gap-8",
+    icon: <Archive size={12} aria-hidden="true" />,
+    label: "Archived",
+  },
+  offline: {
+    className: "cw-hub-status-strip is-muted ov-split ov-gap-8",
+    icon: null,
+    label: "Offline",
+  },
+};
+
+function resolveHubStatusBar(
+  item: ArtifactIndexEntry,
+  isCurrent: boolean,
+): HubStatusBarSpec | null {
   if (isHubWorking(item)) {
-    return (
-      <span className="cw-pane-status is-working">
-        <Sparkles size={12} aria-hidden="true" />
-        {count > 1 ? `Working (${count})` : "Working"}
-      </span>
-    );
-  }
-  if (isCurrent) {
-    return (
-      <span className="cw-pane-status">
-        <Check size={13} aria-hidden="true" />
-        Current
-      </span>
-    );
+    const count = item.activeRunCount ?? 0;
+    return {
+      className: "cw-hub-status-strip is-working ov-split ov-gap-8",
+      icon: (
+        <span className="status-dot is-accent is-pulse" aria-hidden="true" />
+      ),
+      label: count > 1 ? `Working (${count})` : "Working",
+      detail: item.statusText?.trim() || undefined,
+    };
   }
   const liveness = resolveHubLiveness(item);
-  if (liveness === "live") return null;
+  if (liveness !== "live") return MUTED_STATUS_BARS[liveness] ?? null;
+  if (!isCurrent) return null;
+  const meta = [formatHubKind(item), formatHubContext(item)]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    className: "cw-hub-status-strip ov-split ov-gap-8",
+    icon: (
+      <Check size={12} className="cw-hub-cur-ok ov-fixed" aria-hidden="true" />
+    ),
+    label: "Current",
+    detail: meta || undefined,
+  };
+}
+
+function HubStatusStrip(
+  props: HubProps & { readonly isCurrent: boolean },
+): ReactElement | null {
+  const bar = resolveHubStatusBar(props.item, props.isCurrent);
+  if (!bar) return null;
+  const age = formatRelativeAge(props.item.updatedAt);
   return (
-    <span className="cw-pane-status is-muted">
-      {liveness === "archived" && <Archive size={12} aria-hidden="true" />}
-      {liveness === "archived" ? "Archived" : "Offline"}
-    </span>
+    <div className={bar.className}>
+      <span className="ov-inline ov-min0 ov-gap-6">
+        {bar.icon}
+        <strong className="cw-hub-status-lbl ov-fixed">{bar.label}</strong>
+        {bar.detail && (
+          <span className="ov-truncate ov-fg-2">· {bar.detail}</span>
+        )}
+      </span>
+      {age && <span className="cw-row-age ov-num ov-fg-3 ov-fixed">{age}</span>}
+    </div>
   );
 }
 
@@ -333,17 +374,8 @@ function HubBar({ item }: HubProps): ReactElement {
   return (
     <div className="cw-pane-bar ov-row ov-fixed ov-min0">
       <PaneBackButton />
-      <HubStatus item={item} isCurrent={isCurrent} />
       {isCurrent ? (
-        <p className="cw-meta ov-truncate ov-fill ov-fg-3">
-          {[
-            formatHubKind(item),
-            formatHubContext(item),
-            formatRelativeAge(item.updatedAt),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+        <p className="cw-meta ov-truncate ov-fill ov-fg-2">{item.title}</p>
       ) : (
         <PaneOpenTitle
           title={item.title}
@@ -384,12 +416,6 @@ function HubHeading(
           <span className="cw-hub-last-note ov-fg-3">Last visited</span>
         )}
       </div>
-      {isHubWorking(item) && (
-        <p className="cw-hub-working ov-row ov-gap-6">
-          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
-          <span className="working">{item.statusText ?? "Agent working…"}</span>
-        </p>
-      )}
       {item.format === "proxy" && item.proxyTarget && (
         <p className="cw-hub-origin ov-inline ov-truncate ov-fg-3 ov-gap-6">
           <Globe size={12} aria-hidden="true" />
@@ -441,11 +467,17 @@ export function HubArchiveToastView(props: {
 }
 
 export function WorkbenchHubPaneContent(): ReactElement {
-  const { model } = useWorkbenchContext();
+  const { props, model } = useWorkbenchContext();
   const item = model.hubs.selectedHub;
   return (
     <div key="hub-pane" className="cw-pane-body ov-col ov-min0 cw-view-fade">
       {item && <HubBar item={item} />}
+      {item && (
+        <HubStatusStrip
+          item={item}
+          isCurrent={item.artifactId === props.artifactId}
+        />
+      )}
       <div
         className={
           item ? "cw-scroll ov-scroll cw-hub-scroll" : "cw-scroll ov-scroll"

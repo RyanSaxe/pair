@@ -488,7 +488,7 @@ function SheetReturnBar(props: {
       onClick={returnToPopover.onReturn}
     >
       <span className="ov-truncate ov-fill">
-        {returnToPopover.isThread ? "Thread" : "Draft"} ·{" "}
+        {!returnToPopover.isThread && "Draft · "}
         <strong className="ov-fg">{returnToPopover.label}</strong>
       </span>
       <span className="cw-return-cta ov-inline ov-fixed ov-nowrap ov-gap-2">

@@ -61,9 +61,17 @@ export function ListRow(props: {
   readonly swipeActions?: readonly SwipeActionItem[];
   readonly onFullSwipe?: () => void;
   readonly hoverActions?: ReactNode;
+  readonly trailingAction?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
-  const { title, unread, swipeActions, onFullSwipe, hoverActions } = props;
+  const {
+    title,
+    unread,
+    swipeActions,
+    onFullSwipe,
+    hoverActions,
+    trailingAction,
+  } = props;
   const age = formatCompactAge(props.updatedAt);
   const row = (
     <button
@@ -102,7 +110,15 @@ export function ListRow(props: {
       <span className="cw-row-bottom ov-split ov-min0">{props.children}</span>
     </button>
   );
-  if (!swipeActions?.length && !hoverActions) return row;
+  const content = trailingAction ? (
+    <div className="cw-row-shell ov-row ov-min0">
+      {row}
+      {trailingAction}
+    </div>
+  ) : (
+    row
+  );
+  if (!swipeActions?.length && !hoverActions) return content;
   return (
     <SwipeRow
       rowId={props.rowKey}
@@ -111,7 +127,7 @@ export function ListRow(props: {
       hoverActions={hoverActions}
       dataAttrs={{ "data-flip-key": props.rowKey }}
     >
-      {row}
+      {content}
     </SwipeRow>
   );
 }

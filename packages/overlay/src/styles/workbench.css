@@ -331,6 +331,10 @@
 .cw-row-sub {
   font: 400 var(--cw-row-sub-fs, 12px)/var(--cw-row-sub-lh, 16px) var(--sans);
 }
+.cw-row-origin {
+  color: var(--fg-2);
+  font-weight: 500;
+}
 .cw-row[aria-selected="true"] {
   background: var(--cw-sel);
   box-shadow: inset 2px 0 0 var(--accent);

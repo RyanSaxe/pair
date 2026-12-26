@@ -276,30 +276,56 @@ function previewCandidates(item: WorkbenchItem): readonly (string | null)[] {
   }
 }
 
-/** Kind, namespace, and the first preview that adds to the title. */
+function formatRouteOrigin(route: string | null | undefined): string {
+  if (!route) return "";
+  const trimmed = route.replace(/\/+$/, "");
+  const pageMatch = /\/p\/([^/?#]+)$/.exec(trimmed);
+  const seg = pageMatch?.[1] ?? trimmed.split("/").at(-1) ?? "";
+  if (!seg || seg === "index") return "";
+  try {
+    return decodeURIComponent(seg)
+      .replace(/^r\d+-/, "")
+      .replaceAll(/[-_]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  } catch {
+    return seg;
+  }
+}
+
+function resolveRowOrigin(
+  item: WorkbenchItem,
+  currentArtifactId: string,
+): string {
+  if (item.kind === "thread") {
+    if (item.sourceLabel?.trim()) return item.sourceLabel.trim();
+    const targetTitle = item.targetTitle.trim();
+    if (!item.isLocal && targetTitle) return targetTitle;
+    return formatRouteOrigin(item.anchorRoute) || targetTitle;
+  }
+  if (item.kind === "note") return formatRouteOrigin(item.note.anchor.route);
+  if (item.kind === "notification" && item.targetId !== currentArtifactId) {
+    return formatRouteOrigin(item.notification.href);
+  }
+  return "";
+}
+
+/** Source (artifact or page) and the first preview that adds to the title. */
 function buildSubline(
   item: WorkbenchItem,
-  scopedNamespace: string | null,
-): string {
-  const { typeLabel, namespace, title } = item;
-  const parts: string[] = [typeLabel];
-  const isImpliedNamespace =
-    namespace === "default" ||
-    namespace.toLowerCase() === scopedNamespace?.toLowerCase();
-  if (!isImpliedNamespace && !isDuplicateText(namespace, typeLabel)) {
-    parts.push(namespace);
-  }
-  const preview = previewCandidates(item)
-    .map((raw) => summarizeLine(stripLeadingTitle(raw ?? "", title), ""))
-    .find((line) => !isDuplicateText(line, title));
-  if (
-    preview &&
-    !isDuplicateText(preview, namespace) &&
-    !isDuplicateText(preview, typeLabel)
-  ) {
-    parts.push(preview);
-  }
-  return parts.join(" · ");
+  currentArtifactId: string,
+): { readonly origin: string; readonly preview: string } {
+  const { title } = item;
+  const rawOrigin = resolveRowOrigin(item, currentArtifactId);
+  const origin =
+    rawOrigin && !isDuplicateText(rawOrigin, title) ? rawOrigin : "";
+  const preview =
+    previewCandidates(item)
+      .map((raw) => summarizeLine(stripLeadingTitle(raw ?? "", title), ""))
+      .find(
+        (line) =>
+          !isDuplicateText(line, title) && !isDuplicateText(line, origin),
+      ) ?? "";
+  return { origin, preview };
 }
 
 const ROW_ICONS = {
@@ -460,6 +486,33 @@ function renderWorkbenchHoverActions(
   );
 }
 
+function WorkbenchRowSubline(props: {
+  readonly activeStatus?: string;
+  readonly origin: string;
+  readonly preview: string;
+  readonly searchText: string;
+}): ReactElement {
+  const { activeStatus, origin, preview, searchText } = props;
+  const hasDetail = origin.length > 0 || preview.length > 0;
+  return (
+    <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
+      {activeStatus && (
+        <>
+          <span className="working">{activeStatus}</span>
+          {hasDetail && " · "}
+        </>
+      )}
+      {origin && (
+        <span className="cw-row-origin">
+          <HighlightedText text={origin} query={searchText} />
+        </span>
+      )}
+      {origin && preview && " · "}
+      {preview && <HighlightedText text={preview} query={searchText} />}
+    </span>
+  );
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -467,11 +520,10 @@ function WorkbenchRow(props: {
 }): ReactElement {
   const { item, incoming } = props;
   const { props: sheet, model, handlers } = useWorkbenchContext();
-  const { searchText, activeNamespace } = model.data.parsedQuery;
+  const { searchText } = model.data.parsedQuery;
   const isResolved = item.kind === "thread" && item.resolved;
   const activeStatus = resolveRowActiveStatus(item, sheet.feedback);
-  const swipeActions = buildWorkbenchSwipeActions(item, handlers);
-  const hoverActions = renderWorkbenchHoverActions(item, handlers);
+  const sub = buildSubline(item, sheet.artifactId);
   return (
     <ListRow
       rowKey={item.key}
@@ -491,8 +543,8 @@ function WorkbenchRow(props: {
           )}
         </>
       }
-      swipeActions={swipeActions}
-      hoverActions={hoverActions}
+      swipeActions={buildWorkbenchSwipeActions(item, handlers)}
+      hoverActions={renderWorkbenchHoverActions(item, handlers)}
       dataAttrs={{
         "data-incoming": incoming ? "true" : undefined,
         "data-pinned": item.isPinned ? "" : undefined,
@@ -501,18 +553,12 @@ function WorkbenchRow(props: {
       onSelect={() => handlers.selectRow(item)}
       onOpen={() => handlers.activateItem(item)}
     >
-      <span className="cw-row-sub ov-truncate ov-fill ov-fg-3">
-        {activeStatus && (
-          <>
-            <span className="working">{activeStatus}</span>
-            {" · "}
-          </>
-        )}
-        <HighlightedText
-          text={buildSubline(item, activeNamespace)}
-          query={searchText}
-        />
-      </span>
+      <WorkbenchRowSubline
+        activeStatus={activeStatus}
+        origin={sub.origin}
+        preview={sub.preview}
+        searchText={searchText}
+      />
       <RowStatus item={item} />
     </ListRow>
   );
