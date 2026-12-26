@@ -242,16 +242,16 @@ async function postNewWorkItem(
 }
 
 export function createNewWorkModalController(deps: {
-  readonly sessionId: string;
+  readonly getSessionId: () => string;
   readonly onSaved: (nextTab: WorkTabId) => void;
   readonly onStateChange: () => void;
 }): NewWorkModalController {
   let open = false;
-  const storageKey = `pair:new-work-draft:${deps.sessionId}`;
+  const storageKey = (): string => `pair:new-work-draft:${deps.getSessionId()}`;
 
   function readDraft(): NewWorkDraft {
     try {
-      const raw = window.localStorage.getItem(storageKey);
+      const raw = window.localStorage.getItem(storageKey());
       if (!raw) return defaultNewWorkDraft();
       const parsed: unknown = JSON.parse(raw);
       if (!isRecord(parsed)) return defaultNewWorkDraft();
@@ -275,8 +275,8 @@ export function createNewWorkModalController(deps: {
         draft.place === "here" &&
         !draft.planItFirst &&
         draft.images.length === 0;
-      if (empty) window.localStorage.removeItem(storageKey);
-      else window.localStorage.setItem(storageKey, JSON.stringify(draft));
+      if (empty) window.localStorage.removeItem(storageKey());
+      else window.localStorage.setItem(storageKey(), JSON.stringify(draft));
     } catch {}
   }
 
@@ -299,10 +299,10 @@ export function createNewWorkModalController(deps: {
   ): Promise<OverlayModalSubmitResult> {
     const mode = actionId === "start" ? "start" : "save";
     const draft = modalStateToDraft(state);
-    const result = await postNewWorkItem(deps.sessionId, draft, mode);
+    const result = await postNewWorkItem(deps.getSessionId(), draft, mode);
     if (!result.close) return result;
     try {
-      window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(storageKey());
     } catch {}
     open = false;
     syncToggleExpanded();

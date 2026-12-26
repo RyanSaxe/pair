@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import {
@@ -91,9 +91,15 @@ function resolveRequestedView(
   return { session, round, view: { kind, page } };
 }
 
+function isSpeculativeRequest(req: IncomingMessage): boolean {
+  const purpose = req.headers["sec-purpose"];
+  const raw = Array.isArray(purpose) ? purpose.join(",") : (purpose ?? "");
+  return /prefetch|prerender/i.test(raw);
+}
+
 async function handleView(
   state: PluginState,
-  { res, url }: PluginRouteContext,
+  { req, res, url }: PluginRouteContext,
   [sessionId = ""]: readonly string[],
 ): Promise<void> {
   res.setHeader("Cache-Control", "no-store");
@@ -112,7 +118,28 @@ async function handleView(
     ...target,
     requestedRevision: parsePositiveRevisionParam(url.searchParams.get("rev")),
   });
-  sendJson(res, 200, renderPairViewFragment(context));
+  const isSwitch = url.searchParams.get("sessionSwitch") === "1";
+  if (isSwitch && !isSpeculativeRequest(req)) {
+    res.setHeader(
+      "Set-Cookie",
+      `pair-last=${encodeURIComponent(target.session.id)}; Path=/; HttpOnly; SameSite=Lax`,
+    );
+  }
+  sendJson(
+    res,
+    200,
+    renderPairViewFragment({
+      ...context,
+      ...(isSwitch
+        ? {
+            sessionSwitch: {
+              allSessions: state.sessions.listSessionSummaries(),
+              overlayPrefs: state.getOverlayPrefs(),
+            },
+          }
+        : {}),
+    }),
+  );
 }
 
 function readExportInputs(
@@ -324,17 +351,21 @@ function handleShellAsset(
 }
 
 function sendSessionHtml(
-  res: ServerResponse,
+  ctx: Pick<PluginRouteContext, "req" | "res">,
   sessionId: string,
   html: string,
 ): void {
-  res.writeHead(200, {
+  const headers: Record<string, string | number> = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": Buffer.byteLength(html),
     "Cache-Control": "no-store",
-    "Set-Cookie": `pair-last=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`,
-  });
-  res.end(html);
+  };
+  if (!isSpeculativeRequest(ctx.req)) {
+    headers["Set-Cookie"] =
+      `pair-last=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`;
+  }
+  ctx.res.writeHead(200, headers);
+  ctx.res.end(html);
 }
 
 function readOptionalCss(filePath: string): string {
@@ -367,7 +398,7 @@ function readUserThemeCss(
 
 async function sendShell(
   state: PluginState,
-  { res, url }: PluginRouteContext,
+  { req, res, url }: PluginRouteContext,
   target: ViewTarget,
 ): Promise<void> {
   const theme = state.getTheme();
@@ -383,7 +414,7 @@ async function sendShell(
     overlayScriptUrl: state.overlayScriptUrl,
     overlayPrefs: state.getOverlayPrefs(),
   });
-  sendSessionHtml(res, target.session.id, html);
+  sendSessionHtml({ req, res }, target.session.id, html);
 }
 
 async function handleAgreedOrWork(
@@ -516,7 +547,7 @@ async function handlePlan(
     theme: state.getTheme(),
     tailwindCss: sources ? await compileTailwindCss(sources) : "",
   });
-  sendSessionHtml(res, session.id, html);
+  sendSessionHtml({ req, res }, session.id, html);
   return true;
 }
 

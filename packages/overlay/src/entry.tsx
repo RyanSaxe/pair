@@ -34,7 +34,7 @@ import {
   writeStoredOverlayTheme,
 } from "./store/overlayTheme.ts";
 import { resolveHubBase } from "./state/notifications.ts";
-import { navigateHostOrAssign } from "./route.ts";
+import { consumeCrossDocNavTransition, navigateHostOrAssign } from "./route.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
 import { initOverlayPrefs } from "./state/overlayPrefs.ts";
 import baseCss from "./styles/base.css";
@@ -252,14 +252,72 @@ function mountOverlay(): void {
     initial: config.overlayPrefs,
     hubBase: resolveHubBase(config),
   });
-  createRoot(container).render(
-    <OverlayApp
-      config={config}
-      transport={createHttpTransport(config)}
-      hostElement={host}
-      dockActionRegistry={dockActionRegistry}
-    />,
-  );
+  mountOverlayApp({ config, host, container, dockActionRegistry });
+}
+
+function parseRetargetConfig(event: Event): OverlayConfig | null {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+  if (typeof detail !== "object" || detail === null) return null;
+  const rawConfig: unknown = Reflect.get(detail, "config");
+  if (typeof rawConfig !== "object" || rawConfig === null) return null;
+  try {
+    return parseOverlayConfig(JSON.stringify(rawConfig));
+  } catch {
+    return null;
+  }
+}
+
+function createNavSettledMarker(host: HTMLElement): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (): void => {
+    host.dataset.navSettled = "true";
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      delete host.dataset.navSettled;
+    }, 200);
+  };
+}
+
+function mountOverlayApp(options: {
+  readonly config: OverlayConfig;
+  readonly host: HTMLElement;
+  readonly container: HTMLElement;
+  readonly dockActionRegistry: ReturnType<typeof createDockActionRegistry>;
+}): void {
+  const { config, host, container, dockActionRegistry } = options;
+  const markNavSettled = createNavSettledMarker(host);
+  if (consumeCrossDocNavTransition()) markNavSettled();
+
+  const root = createRoot(container);
+  let activeArtifactId = config.artifactId;
+  const renderOverlay = (nextConfig: OverlayConfig): void => {
+    activeArtifactId = nextConfig.artifactId;
+    root.render(
+      <OverlayApp
+        key={nextConfig.artifactId}
+        config={nextConfig}
+        transport={createHttpTransport(nextConfig)}
+        hostElement={host}
+        dockActionRegistry={dockActionRegistry}
+      />,
+    );
+  };
+  renderOverlay(config);
+
+  window.addEventListener("pair-overlay:retarget", (event) => {
+    const nextConfig = parseRetargetConfig(event);
+    if (!nextConfig || nextConfig.artifactId === activeArtifactId) return;
+    const cfgEl = document.getElementById("__pair_config__");
+    if (cfgEl) cfgEl.textContent = JSON.stringify(nextConfig);
+    Reflect.set(window, "__PAIR_OVERLAY_CONFIG__", nextConfig);
+    dockActionRegistry.replaceDefaults(
+      nextConfig.dockActions ?? [],
+      nextConfig.settingsSections ?? [],
+    );
+    markNavSettled();
+    renderOverlay(nextConfig);
+    window.dispatchEvent(new CustomEvent("pair-overlay:ready"));
+  });
 }
 
 if (document.readyState === "loading") {

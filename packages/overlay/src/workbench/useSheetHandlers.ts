@@ -16,6 +16,7 @@ import {
 } from "./workbenchModel.ts";
 import type { RefObject } from "react";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
+import { prewarmHubHref } from "../lib/speculate.ts";
 import {
   appendInboxThreadQuery,
   buildArtifactRouteUrl,
@@ -416,6 +417,7 @@ export function useSheetHandlers(
       }
       const next = stepThrough(hubs.ordered, hubs.selectedHub, delta);
       if (next) {
+        if (next.artifactId !== artifactId) prewarmHubHref(next.url);
         store.dispatch({
           type: "select_hub",
           hubId: next.artifactId,
@@ -423,7 +425,8 @@ export function useSheetHandlers(
         });
       }
     },
-    selectHub: ({ artifactId: hubId }: ArtifactIndexEntry): void => {
+    selectHub: ({ artifactId: hubId, url }: ArtifactIndexEntry): void => {
+      if (hubId !== artifactId) prewarmHubHref(url);
       store.dispatch({
         type: "select_hub",
         hubId,

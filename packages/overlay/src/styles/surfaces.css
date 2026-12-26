@@ -109,16 +109,18 @@
   transition:
     transform var(--ov-motion-in) var(--ov-slide-ease),
     translate var(--ov-motion-out) var(--ov-slide-ease),
+    box-shadow var(--ov-motion-out) ease,
     padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     var(--ov-surface-transitions, visibility 0s);
 }
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage)
   > .ov-surface:not([data-phase="open"]) {
-  transform: translateY(calc(-100% - 24px));
+  transform: translateY(calc(-100% - 72px));
+  box-shadow: none;
   transition-duration:
-    var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
-    var(--vv-kb-ms, 0ms);
+    var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out),
+    var(--vv-kb-ms, 0ms), var(--vv-kb-ms, 0ms);
   will-change: transform;
 }
 .ov-root[data-surface-mode="sheet"]

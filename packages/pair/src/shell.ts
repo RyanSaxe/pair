@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatInlineStyleTag } from "@ryansaxe/pair-protocol";
+import { deriveLiveness, formatInlineStyleTag } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type {
+  OverlayConfig,
   OverlayOutlineConfig,
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -52,6 +53,7 @@ import {
   renderNavList,
   renderRail,
   renderRoundPopover,
+  renderSessionPopover,
   wrapInPageStrips,
 } from "./shell-nav.ts";
 import type { NavContext, OverlayContext, ShellView } from "./shell-nav.ts";
@@ -65,6 +67,11 @@ import type { ShellLiveContext } from "./shell-work.ts";
 
 export type { ShellView };
 
+export interface SessionSwitchFragmentContext {
+  readonly allSessions: readonly PairSessionSummary[];
+  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
+}
+
 export interface RenderPairViewFragmentOptions extends Omit<
   OverlayContext,
   "overlayThemeCss"
@@ -74,6 +81,7 @@ export interface RenderPairViewFragmentOptions extends Omit<
   readonly tailwindCss?: string;
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
+  readonly sessionSwitch?: SessionSwitchFragmentContext;
 }
 
 export interface RenderPairShellOptions extends RenderPairViewFragmentOptions {
@@ -111,6 +119,11 @@ export interface PairViewFragment {
   readonly sendIntents: readonly SendIntentOption[];
   readonly sendDisabledReason?: string | null;
   readonly outline?: OverlayOutlineConfig;
+  readonly sessionId?: string;
+  readonly sessionTitle?: string;
+  readonly sessionLive?: boolean;
+  readonly sessionPopHtml?: string;
+  readonly overlayConfig?: OverlayConfig;
 }
 
 const PRE_PAINT_SCRIPT = `<script>
@@ -275,6 +288,26 @@ function pageModuleFields(
   };
 }
 
+function sessionSwitchFields(
+  options: RenderPairViewFragmentOptions,
+): Partial<PairViewFragment> {
+  if (!options.sessionSwitch) return {};
+  const { session } = options;
+  return {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    sessionLive: deriveLiveness(session) === "live",
+    sessionPopHtml: renderSessionPopover(
+      options.sessionSwitch.allSessions,
+      session.id,
+    ),
+    overlayConfig: buildOverlayConfig({
+      ...options,
+      overlayPrefs: options.sessionSwitch.overlayPrefs,
+    }),
+  };
+}
+
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
@@ -306,6 +339,7 @@ export function renderPairViewFragment(
     sendIntents: buildSendIntents(session),
     sendDisabledReason: resolvePairSendDisabledReason(session),
     ...(outline ? { outline } : {}),
+    ...sessionSwitchFields(options),
   };
 }
 

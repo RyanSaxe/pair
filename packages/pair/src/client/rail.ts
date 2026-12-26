@@ -173,6 +173,22 @@ function fadeOutNewBadge(badge: Element): void {
   window.setTimeout(remove, 260);
 }
 
+function syncSessionOfflineDot(live: boolean | undefined): void {
+  if (live === undefined) return;
+  const btn = document.querySelector(".pair-ses-btn");
+  const dot = btn?.querySelector(".pair-dot");
+  if (live) {
+    dot?.remove();
+    return;
+  }
+  if (btn && !dot) {
+    const span = document.createElement("span");
+    span.className = "pair-dot";
+    span.title = "Offline";
+    btn.prepend(span);
+  }
+}
+
 export function createRailController(deps: RailControllerDeps) {
   const { boot, app, navEl, popMap } = deps;
   const root = document.documentElement;
@@ -398,6 +414,20 @@ export function createRailController(deps: RailControllerDeps) {
       motion.play();
       positionNavIndicator(navEl, true);
     },
+    patchSessionHeader(update: {
+      readonly title?: string;
+      readonly live?: boolean;
+      readonly sessionPopHtml?: string;
+    }): void {
+      if (update.title !== undefined) {
+        const nameEl = document.querySelector(".pair-ses-name");
+        if (nameEl) nameEl.textContent = update.title;
+      }
+      syncSessionOfflineDot(update.live);
+      if (update.sessionPopHtml !== undefined && popMap.session) {
+        popMap.session.innerHTML = update.sessionPopHtml;
+      }
+    },
     toggleVersions(button: HTMLButtonElement): void {
       const list = document.getElementById(
         button.getAttribute("aria-controls") ?? "",
@@ -609,6 +639,11 @@ export function createSeenPages(
     applyFromHub(_round: number, pages: SeenPages): void {
       hubSeen = mergeNewest(hubSeen, pages);
       writeLocal(mergeNewest(readLocal(), hubSeen));
+    },
+    resetForSession(pages: SeenPages): void {
+      cancelPending();
+      hubSeen = { ...pages };
+      syncBadges();
     },
     markSeen(
       pageId: string,

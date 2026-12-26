@@ -1,4 +1,6 @@
 import {
+  isSameParsedSessionRoute,
+  parseAnySessionRoute,
   parseSameSessionRoute,
   preservePreviewHref,
   preservePreviewSearch,
@@ -8,7 +10,6 @@ import {
   canMorph,
   dispatchOverlayEvent,
   findPageKeyLink,
-  getInnerScrollPane,
   isEditableElement,
   isMobileViewport,
   keepOpenDetails,
@@ -20,6 +21,7 @@ import {
   syncTailwindCss,
   tickLiveTimes,
 } from "./dom.ts";
+import { createViewHistory, currentHref } from "./view-history.ts";
 import {
   morphHtml,
   replaceServerHtml,
@@ -99,6 +101,33 @@ function collapseMobileRailIfOpen(rail: RailController): void {
   if (isMobileViewport() && !rail.isCollapsed()) {
     rail.setCollapsed(true, false);
   }
+}
+
+function finishOverlaySync(
+  isSessionSwitch: boolean,
+  data: PairViewFragmentPayload,
+  isReadOnly: boolean,
+): void {
+  if (isSessionSwitch && data.overlayConfig) {
+    dispatchOverlayEvent("pair-overlay:retarget", {
+      config: data.overlayConfig,
+    });
+  } else {
+    syncOverlayRoute(data, isReadOnly);
+  }
+}
+
+function needsFullReload(
+  data: PairViewFragmentPayload,
+  shellVersion: string,
+  options: { readonly isSessionSwitch: boolean; readonly apply: ApplyOptions },
+): boolean {
+  const { isSessionSwitch, apply } = options;
+  if (apply.history !== "push" && !apply.popstate) return false;
+  return (
+    data.shellVersion !== shellVersion ||
+    (isSessionSwitch && !data.overlayConfig)
+  );
 }
 
 export function createNavigationController(deps: NavigationDeps) {
@@ -234,12 +263,32 @@ export function createNavigationController(deps: NavigationDeps) {
     shownHtml = data.html;
   }
 
+  function commitSessionSwitch(
+    targetSessionId: string,
+    data: PairViewFragmentPayload,
+  ): void {
+    boot.sessionId = targetSessionId;
+    seen.resetForSession(data.seenPages ?? {});
+    deps.getRail().patchSessionHeader({
+      title: data.sessionTitle,
+      live: data.sessionLive,
+      sessionPopHtml: data.sessionPopHtml,
+    });
+  }
+
   async function applyView(
     data: PairViewFragmentPayload,
     options: ApplyOptions,
   ): Promise<boolean> {
-    if (options.history === "push" && data.shellVersion !== boot.shellVersion) {
-      window.location.assign(options.href);
+    const targetSessionId = options.sessionId ?? boot.sessionId;
+    const isSessionSwitch = targetSessionId !== boot.sessionId;
+    if (
+      needsFullReload(data, boot.shellVersion, {
+        isSessionSwitch,
+        apply: options,
+      })
+    ) {
+      reloadDocument(options.popstate ? "popstate" : "push", options.href);
       return true;
     }
     const page = await loadTsxPage(data);
@@ -257,8 +306,9 @@ export function createNavigationController(deps: NavigationDeps) {
       restoreScroll,
     });
     if (options.seq !== activeSeq) return false;
+    if (isSessionSwitch) commitSessionSwitch(targetSessionId, data);
     settleView({ docEl, data, options, motion, restoreScroll, isTsx: !!page });
-    syncOverlayRoute(data, isReadOnly);
+    finishOverlaySync(isSessionSwitch, data, isReadOnly);
     return true;
   }
 
@@ -289,19 +339,27 @@ export function createNavigationController(deps: NavigationDeps) {
   async function fetchAndApply(
     options: Omit<ApplyOptions, "seq" | "history">,
     request: {
+      readonly sessionId: string;
       readonly route: ParsedSessionRoute;
       readonly mode: NavMode;
       readonly seq: number;
       readonly signal: AbortSignal;
     },
   ): Promise<boolean> {
-    const { route, mode, seq, signal } = request;
+    const { sessionId, route, mode, seq, signal } = request;
     const { search } = new URL(options.href, window.location.origin);
-    const { sessionId } = boot;
-    const { data } = await fetchView({ sessionId, route, search, signal });
+    const sessionSwitch = sessionId !== boot.sessionId;
+    const { data } = await fetchView({
+      sessionId,
+      route,
+      search,
+      sessionSwitch,
+      signal,
+    });
     if (!data || signal.aborted) return false;
     return applyView(data, {
       ...options,
+      sessionId,
       seq,
       history: mode === "push" ? "push" : "keep",
       inPlace: mode === "refresh",
@@ -330,12 +388,16 @@ export function createNavigationController(deps: NavigationDeps) {
     modeOrOptions: NavigateModeOrOptions = "push",
   ): Promise<boolean> {
     const target = preservePreviewHref(href, window.location.search);
-    const { mode = "push", trustedGesture } = resolveMode(modeOrOptions);
+    const {
+      mode = "push",
+      trustedGesture,
+      sessionId = boot.sessionId,
+    } = resolveMode(modeOrOptions);
     const { seq, controller } = beginNavigation(mode);
     try {
       const applied = await fetchAndApply(
         { href: target, trustedGesture },
-        { route, mode, seq, signal: controller.signal },
+        { sessionId, route, mode, seq, signal: controller.signal },
       );
       if (applied) return true;
     } catch {
@@ -455,13 +517,48 @@ export function createNavigationController(deps: NavigationDeps) {
 
   function navigateToUrl(url: URL, trustedGesture: boolean): boolean {
     if (url.origin !== window.location.origin) return false;
-    const route = parseSameSessionRoute(url.pathname, boot.sessionId);
-    if (!route) return false;
+    const parsed = parseAnySessionRoute(url.pathname);
+    if (!parsed) return false;
     const rail = deps.getRail();
     rail.closeAllPops();
-    void navigateInPlace(`${url.pathname}${url.search}${url.hash}`, route, {
-      trustedGesture,
-    });
+    void navigateInPlace(
+      `${url.pathname}${url.search}${url.hash}`,
+      parsed.route,
+      { trustedGesture, sessionId: parsed.sessionId },
+    );
+    return true;
+  }
+
+  function handleSameViewOverlayHash(url: URL): boolean {
+    const { pathname, search } = window.location;
+    if (url.origin !== window.location.origin || url.search !== search) {
+      return false;
+    }
+    const target = parseAnySessionRoute(url.pathname);
+    const current = parseSameSessionRoute(pathname, boot.sessionId);
+    if (
+      !target ||
+      target.sessionId !== boot.sessionId ||
+      !isSameParsedSessionRoute(target.route, current)
+    ) {
+      return false;
+    }
+    deps.getRail().closeAllPops();
+    if (url.hash && deps.getWork().focusProposal(url.hash)) {
+      window.history.replaceState(window.history.state, "", url);
+    } else if (url.hash) {
+      if (window.location.hash === url.hash) {
+        dispatchOverlayEvent("pair-overlay:route-changed", { route: pathname });
+      } else {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${pathname}${search}${url.hash}`,
+        );
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }
+    }
+    dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
     return true;
   }
 
@@ -481,27 +578,18 @@ export function createNavigationController(deps: NavigationDeps) {
       if (!href) return;
       const url = new URL(href, window.location.origin);
       url.search = preservePreviewSearch(url.search, window.location.search);
-      const { pathname, search } = window.location;
-      const isSamePage =
-        url.origin === window.location.origin &&
-        url.pathname === pathname &&
-        url.search === search;
-      if (isSamePage && url.hash && deps.getWork().focusProposal(url.hash)) {
+      if (handleSameViewOverlayHash(url) || navigateToUrl(url, true)) {
         evt.preventDefault();
-        deps.getRail().closeAllPops();
-        window.history.replaceState(window.history.state, "", url);
-        dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
-        return;
       }
-      if (navigateToUrl(url, true)) evt.preventDefault();
     },
     handlePopstate(): void {
-      const route = parseSameSessionRoute(
-        window.location.pathname,
-        boot.sessionId,
-      );
-      if (route) void navigateInPlace(currentHref(), route, "popstate");
-      else window.location.reload();
+      const parsed = parseAnySessionRoute(window.location.pathname);
+      if (parsed) {
+        void navigateInPlace(currentHref(), parsed.route, {
+          mode: "popstate",
+          sessionId: parsed.sessionId,
+        });
+      } else window.location.reload();
     },
     handleFeedbackSent(): void {
       const workPath = `/s/${encodeURIComponent(boot.sessionId)}/work`;
@@ -516,6 +604,7 @@ interface ApplyOptions {
   readonly seq: number;
   readonly href: string;
   readonly history: "push" | "replace" | "keep";
+  readonly sessionId?: string;
   /** The same view again, so everything the reader set up stays in place. */
   readonly inPlace?: boolean;
   readonly popstate?: boolean;
@@ -523,75 +612,24 @@ interface ApplyOptions {
   readonly trustedGesture?: boolean;
 }
 
-function readHistoryEntry(): number {
-  const state: unknown = window.history.state;
-  return isRecord(state) && typeof state.pairEntry === "number"
-    ? state.pairEntry
-    : 0;
-}
-
-function currentHref(): string {
-  const { pathname, search, hash } = window.location;
-  return `${pathname}${search}${hash}`;
-}
-
-/** Owns the address bar and the scroll position kept for each history entry. */
-function createViewHistory() {
-  const scrollPositions = new Map<number, number>();
-  let displayedEntry = readHistoryEntry();
-  window.history.scrollRestoration = "manual";
-
-  return {
-    /** Moves the address to the view now shown, and returns its hash. */
-    update(route: string, options: ApplyOptions): string {
-      const dest = new URL(options.href, window.location.origin);
-      const search = preservePreviewSearch(dest.search, window.location.search);
-      const target = `${route}${search}${dest.hash}`;
-      if (target === currentHref() || options.history === "keep") {
-        return dest.hash;
-      }
-      const isPush = options.history === "push";
-      if (isPush) displayedEntry = readHistoryEntry() + 1;
-      const state = { route, pairEntry: displayedEntry };
-      if (isPush) window.history.pushState(state, "", target);
-      else window.history.replaceState(state, "", target);
-      return dest.hash;
-    },
-    /** Remembers where the reader was, and returns how to settle the new view. */
-    trackScroll(options: ApplyOptions): () => void {
-      const previous = getInnerScrollPane()?.scrollTop ?? window.scrollY;
-      scrollPositions.set(displayedEntry, previous);
-      if (options.popstate) displayedEntry = readHistoryEntry();
-      return (): void => {
-        if (options.href.includes("#") && !options.inPlace) return;
-        let top = 0;
-        if (options.inPlace) top = previous;
-        else if (options.popstate) {
-          top = scrollPositions.get(displayedEntry) ?? 0;
-        }
-        const pane = getInnerScrollPane();
-        if (pane) pane.scrollTop = top;
-        else window.scrollTo(0, top);
-      };
-    },
-  };
-}
-
-function buildViewUrl(
-  sessionId: string,
-  { view, page, round }: ParsedSessionRoute,
-  search: string,
-): string {
+function buildViewUrl(options: {
+  readonly sessionId: string;
+  readonly route: ParsedSessionRoute;
+  readonly search: string;
+  readonly sessionSwitch?: boolean;
+}): string {
+  const { sessionId, route, search, sessionSwitch } = options;
   const current = new URLSearchParams(
     preservePreviewSearch(search, window.location.search),
   );
-  const params = new URLSearchParams({ view });
+  const params = new URLSearchParams({ view: route.view });
   for (const key of ["rev", "pair_preview", "__pair_preview"]) {
     const value = current.get(key);
     if (value) params.set(key, value);
   }
-  if (page) params.set("page", page);
-  if (round !== undefined) params.set("round", String(round));
+  if (route.page) params.set("page", route.page);
+  if (route.round !== undefined) params.set("round", String(route.round));
+  if (sessionSwitch) params.set("sessionSwitch", "1");
   return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
 }
 
@@ -600,19 +638,17 @@ async function fetchView(options: {
   readonly sessionId: string;
   readonly route: ParsedSessionRoute;
   readonly search: string;
+  readonly sessionSwitch?: boolean;
   readonly signal?: AbortSignal;
 }): Promise<{
   readonly status: number;
   readonly data: PairViewFragmentPayload | null;
 }> {
-  const res = await fetch(
-    buildViewUrl(options.sessionId, options.route, options.search),
-    {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: options.signal,
-    },
-  );
+  const res = await fetch(buildViewUrl(options), {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal: options.signal,
+  });
   return {
     status: res.status,
     data: res.ok ? parseViewFragment(await res.json()) : null,

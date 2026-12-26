@@ -63,8 +63,8 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform 200ms var(--ov-slide-ease),
-    visibility 0s linear 200ms,
+    transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 220ms,
     border-radius 200ms var(--ease),
     box-shadow 220ms ease,
     background 220ms ease;

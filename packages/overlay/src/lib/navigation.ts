@@ -113,6 +113,26 @@ export function useRoutePath(artifactId: string): string {
 
 // ── Hash deep-link helpers ──
 
+let lastAnchoredRedirectKey: string | null = null;
+
+interface AnchoredRedirectTarget {
+  readonly artifactId: string;
+  readonly kind: "note" | "thread";
+  readonly id: string;
+  readonly targetRoute: string;
+}
+
+function formatAnchoredRedirectKey(target: AnchoredRedirectTarget): string {
+  const { artifactId, kind, id, targetRoute } = target;
+  return `${artifactId}|${kind}|${id}|${normalizeRoutePath(targetRoute, artifactId)}`;
+}
+
+export function recordAnchoredRedirectAttempt(
+  target: AnchoredRedirectTarget,
+): void {
+  lastAnchoredRedirectKey = formatAnchoredRedirectKey(target);
+}
+
 export function clearOverlayHash(): void {
   if (typeof window === "undefined" || !window.location.hash) return;
   window.history.replaceState(
@@ -136,11 +156,21 @@ export function openOrRedirectAnchoredItem(options: {
 }): void {
   const { kind, id, anchor, artifactId, currentRoute, onOpenItem } = options;
   const targetRoute = resolveAnchorRoute(anchor, artifactId);
-  if (targetRoute && !anchorMatchesRoute(anchor, currentRoute, artifactId)) {
+  const redirectKey = targetRoute
+    ? formatAnchoredRedirectKey({ artifactId, kind, id, targetRoute })
+    : null;
+  if (
+    targetRoute &&
+    redirectKey &&
+    !anchorMatchesRoute(anchor, currentRoute, artifactId) &&
+    lastAnchoredRedirectKey !== redirectKey
+  ) {
+    lastAnchoredRedirectKey = redirectKey;
     const dest = buildArtifactRouteUrl(artifactId, targetRoute);
     navigateHostOrAssign(`${dest}#${kind}=${encodeURIComponent(id)}`);
     return;
   }
+  lastAnchoredRedirectKey = null;
   clearOverlayHash();
   onOpenItem(kind, id, anchor);
 }
@@ -254,6 +284,13 @@ function readStoredHubVisit(): {
 
 export function recordHubVisit(artifactId: string): void {
   if (!artifactId) return;
+  if (
+    typeof document !== "undefined" &&
+    "prerendering" in document &&
+    document.prerendering === true
+  ) {
+    return;
+  }
   const prev = readStoredHubVisit();
   if (prev?.currentId === artifactId) return;
   writeStorageJson("local", HUB_VISIT_STORAGE_KEY, {

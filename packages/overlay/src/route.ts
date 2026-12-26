@@ -16,6 +16,7 @@ import {
 } from "./state/storeUtils.ts";
 
 const NAV_PENDING_STORAGE_KEY = "pair:nav-pending-ts";
+const NAV_TRANSITION_WINDOW_MS = 4000;
 
 function notifyOverlayNavPending(pending: boolean, immediate = false): void {
   if (typeof window === "undefined") return;
@@ -26,13 +27,26 @@ function notifyOverlayNavPending(pending: boolean, immediate = false): void {
   );
 }
 
-function markCrossDocNavPending(): void {
+export function markCrossDocNavPending(): void {
   try {
     window.sessionStorage.setItem(NAV_PENDING_STORAGE_KEY, String(Date.now()));
   } catch {
     // Ignore restricted sessionStorage
   }
-  notifyOverlayNavPending(true, true);
+  notifyOverlayNavPending(true);
+}
+
+export function consumeCrossDocNavTransition(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.sessionStorage.getItem(NAV_PENDING_STORAGE_KEY);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(NAV_PENDING_STORAGE_KEY);
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts <= NAV_TRANSITION_WINDOW_MS;
+  } catch {
+    return false;
+  }
 }
 
 function assignWithNavPending(href: string): void {

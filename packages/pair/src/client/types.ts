@@ -11,6 +11,7 @@ export type NavigateModeOrOptions =
   | {
       readonly mode?: NavMode;
       readonly trustedGesture?: boolean;
+      readonly sessionId?: string;
     };
 
 export type NavigateFn = (
@@ -20,7 +21,7 @@ export type NavigateFn = (
 ) => Promise<boolean>;
 
 export interface MutableShellBoot {
-  readonly sessionId: string;
+  sessionId: string;
   readonly route: string;
   round: number;
   latestRound: number;
@@ -63,6 +64,11 @@ export interface PairViewFragmentPayload {
   readonly sendIntents?: readonly unknown[];
   readonly sendDisabledReason?: string | null;
   readonly outline?: OverlayOutlinePayload | null;
+  readonly sessionId?: string;
+  readonly sessionTitle?: string;
+  readonly sessionLive?: boolean;
+  readonly sessionPopHtml?: string;
+  readonly overlayConfig?: Record<string, unknown> | null;
 }
 
 export interface OverlayStatusPayload {
@@ -196,6 +202,26 @@ export function parseShellBoot(raw: unknown): MutableShellBoot {
   };
 }
 
+function parseSessionSwitchPayload(
+  raw: Record<string, unknown>,
+): Pick<
+  PairViewFragmentPayload,
+  | "sessionId"
+  | "sessionTitle"
+  | "sessionLive"
+  | "sessionPopHtml"
+  | "overlayConfig"
+> {
+  return {
+    sessionId: optStr(raw, "sessionId"),
+    sessionTitle: optStr(raw, "sessionTitle"),
+    sessionLive:
+      typeof raw.sessionLive === "boolean" ? raw.sessionLive : undefined,
+    sessionPopHtml: optStr(raw, "sessionPopHtml"),
+    overlayConfig: isRecord(raw.overlayConfig) ? raw.overlayConfig : null,
+  };
+}
+
 export function parseViewFragment(
   raw: unknown,
 ): PairViewFragmentPayload | null {
@@ -232,6 +258,7 @@ export function parseViewFragment(
     sendIntents: Array.isArray(raw.sendIntents) ? raw.sendIntents : undefined,
     sendDisabledReason: nullStr(raw, "sendDisabledReason"),
     outline: parseOutlinePayload(raw.outline),
+    ...parseSessionSwitchPayload(raw),
   };
 }
 

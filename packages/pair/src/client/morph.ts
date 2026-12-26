@@ -502,7 +502,7 @@ export function swapView(update: () => void): Promise<void> {
   if (prefersReducedMotion()) return Promise.resolve();
   const docEl = document.querySelector(".pair-doc");
   if (docEl instanceof HTMLElement && typeof docEl.animate === "function") {
-    const anim = docEl.animate([{ opacity: 0 }, { opacity: 1 }], {
+    const anim = docEl.animate([{ opacity: 0.35 }, { opacity: 1 }], {
       duration: 150,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
     });

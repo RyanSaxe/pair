@@ -94,7 +94,7 @@ export function createWorkController(deps: WorkControllerDeps) {
   });
 
   const newWorkModal = createNewWorkModalController({
-    sessionId: boot.sessionId,
+    getSessionId: () => boot.sessionId,
     onSaved(nextTab) {
       staying.clear();
       selectedTab = nextTab;

@@ -265,6 +265,13 @@ export function createDockActionRegistry(
     setDockHidden: (dockHidden: boolean): void => {
       if (dockHidden !== snapshot.dockHidden) update({ dockHidden });
     },
+    replaceDefaults: (
+      actions: readonly DockActionConfig[],
+      settingsSections: readonly SettingsSectionConfig[],
+    ): void => {
+      clearTimeout(statusTimer);
+      update({ actions, settingsSections, hostStatus: null });
+    },
     /** Shows a message, or clears the one with a matching (or any) key. */
     pushStatus: (msg: HostStatusMessage | null): void => {
       const text = msg?.text.trim();

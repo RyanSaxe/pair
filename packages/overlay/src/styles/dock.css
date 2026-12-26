@@ -33,6 +33,11 @@
   transition-property:
     transform, opacity, visibility, background-color, border-color, box-shadow;
 }
+:host([data-nav-settled="true"]) .dock,
+:host([data-nav-settled="true"]) .dock-items-inner {
+  transition: none !important;
+  animation: none !important;
+}
 .dock[data-edge-flush="right"] {
   border-radius: var(--dock-r) 0 0 var(--dock-r);
   padding: var(--dock-pad) 6px var(--dock-pad) var(--dock-pad);
@@ -141,17 +146,29 @@
   transform: translateX(calc(100% + 16px));
 }
 .dock[data-dock-hidden="true"] {
-  transform: translateY(calc(100% + 16px));
+  transform: translateY(calc(100% + 48px));
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform var(--ov-dock-out, 200ms) var(--ov-dock-ease, var(--ease)),
-    opacity 120ms ease,
-    visibility 0s linear var(--ov-dock-out, 200ms);
+    transform var(--ov-dock-out, 240ms) cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms ease,
+    visibility 0s linear var(--ov-dock-out, 240ms);
 }
 .dock[data-edge="top"][data-dock-hidden="true"] {
-  transform: translateY(calc(-100% - 16px));
+  transform: translateY(calc(-100% - 48px));
+}
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min):not(
+    .dragging
+  )[data-edge="top"][data-dock-hidden="true"] {
+  transform: translateY(-100%);
+}
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min):not(
+    .dragging
+  )[data-edge="bottom"][data-dock-hidden="true"] {
+  transform: translateY(100%);
 }
 .dock[data-edge="left"][data-dock-hidden="true"] {
   transform: translateX(calc(-100% - 16px));

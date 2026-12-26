@@ -160,7 +160,11 @@ body {
 const FRAGMENT_BASE_CSS = `
 @layer base {
   *, *::before, *::after { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
+  html {
+    -webkit-text-size-adjust: 100%;
+    background: var(--page);
+    color: var(--fg);
+  }
   body {
     margin: 0;
     padding: 24px 20px;

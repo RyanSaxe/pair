@@ -306,7 +306,8 @@ interface NavProgressState {
   readonly seq: number;
 }
 
-const NAV_COMPLETE_MS = 180;
+const NAV_SHOW_DELAY_MS = 150;
+const NAV_COMPLETE_MS = 320;
 const INITIAL_NAV_PROGRESS: NavProgressState = { phase: "idle", seq: 0 };
 
 function readBarTransform(el: HTMLElement | null): string {
@@ -347,7 +348,7 @@ export function useNavProgressState(
         showTimer.clear();
         begin();
       } else {
-        showTimer.start(begin, 80);
+        showTimer.start(begin, NAV_SHOW_DELAY_MS);
       }
       safetyTimer.start(stop, 10_000);
     };
@@ -377,7 +378,7 @@ export function useNavProgressState(
     const anim = el.animate(
       [
         { transform: fromTransformRef.current, opacity: 1 },
-        { transform: "scaleX(1)", opacity: 1, offset: 0.55 },
+        { transform: "scaleX(1)", opacity: 0.9, offset: 0.56 },
         { transform: "scaleX(1)", opacity: 0 },
       ],
       { duration: NAV_COMPLETE_MS, easing: MOTION_EASE, fill: "forwards" },

@@ -1,0 +1,308 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium, webkit } from "playwright-core";
+import { openOverlayPage, overlay, startTestHub } from "./test-hub.ts";
+import {
+  DESKTOP_CHROMIUM_OPTS,
+  MOBILE_WEBKIT_OPTS,
+  seedPairSession,
+  settleFiniteOverlay,
+  show,
+} from "./round30-motion-helpers.ts";
+
+void test("Pressing u on Agreed opens a root-anchored thread without redirect loop or doc flicker", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-u-root-loop-",
+    withPairPlugin: true,
+    t,
+  });
+  const tools = await seedPairSession(hub, {
+    id: "u-loop",
+    title: "Loop Guard Session",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<main><h1>Overview</h1><p>Content</p></main>",
+      },
+    ],
+  });
+  // Anchor thread on session root `/s/u-loop` (without `/agreed` suffix)
+  const thread = hub.store.createThread("u-loop", {
+    author: "reviewer",
+    anchor: { type: "page", route: "/s/u-loop" },
+    text: "Root-anchored thread message",
+  });
+  await tools.reply_thread({
+    targetId: "u-loop",
+    threadId: thread.id,
+    text: "Agent reply making this thread unread for u-key jump",
+  });
+  hub.indexDb.rebuild();
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/u-loop/agreed`,
+    contextOptions: DESKTOP_CHROMIUM_OPTS,
+  });
+  if (!opened) return;
+  const { page, errors } = opened;
+  await page.locator("h1", { hasText: "Agreed" }).waitFor();
+  await settleFiniteOverlay(page);
+
+  let navEvents = 0;
+  await page.evaluate(() => {
+    const counts = { docAnims: 0, navEvents: 0 };
+    Reflect.set(window, "__uLoopCounts", counts);
+    window.addEventListener("pair-overlay:navigate", () => {
+      counts.navEvents += 1;
+    });
+    const doc = document.querySelector(".pair-doc");
+    if (doc instanceof HTMLElement) {
+      const orig = doc.animate.bind(doc);
+      doc.animate = (kf, opts) => {
+        counts.docAnims += 1;
+        return orig(kf, opts);
+      };
+    }
+  });
+
+  await page.keyboard.press("u");
+  await show(overlay(page, ".popover"), 8_000);
+  await page.waitForTimeout(450);
+
+  const counts = await page.evaluate(() => {
+    const raw: unknown = Reflect.get(window, "__uLoopCounts");
+    return typeof raw === "object" && raw !== null ? raw : {};
+  });
+  navEvents = Number(Reflect.get(counts, "navEvents") ?? 0);
+  assert.ok(
+    navEvents <= 1,
+    `u-key jump must not redirect in a loop (saw ${navEvents} navigate events)`,
+  );
+  assert.equal(
+    Reflect.get(counts, "docAnims"),
+    0,
+    "u-key jump on same view must not re-animate .pair-doc",
+  );
+  const popText = await overlay(page, ".popover").textContent();
+  assert.ok(
+    popText?.includes("Agent reply making this thread unread"),
+    "Popover must show the root-anchored thread",
+  );
+  assert.deepEqual(errors, []);
+});
+
+void test("Pair-to-Pair session switch runs in place via sidebar and Back/Forward with 0px dock jump", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-cross-session-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "alpha-session",
+    title: "Alpha Plan",
+    pages: [
+      {
+        id: "alpha-p1",
+        title: "Alpha One",
+        kind: "html",
+        content: "<main><h1>Alpha Page One</h1></main>",
+      },
+    ],
+  });
+  await seedPairSession(hub, {
+    id: "beta-session",
+    title: "Beta Plan",
+    pages: [
+      {
+        id: "beta-p1",
+        title: "Beta One",
+        kind: "tsx",
+        content: `import { Page } from "@/ui";
+export default function BetaOne() {
+  return <Page title="Beta TSX Heading"><p>Switched cleanly</p></Page>;
+}`,
+      },
+    ],
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/alpha-session/p/alpha-p1`,
+    contextOptions: DESKTOP_CHROMIUM_OPTS,
+  });
+  if (!opened) return;
+  const { page, errors } = opened;
+  await page.locator("h1", { hasText: "Alpha Page One" }).waitFor();
+  await settleFiniteOverlay(page);
+
+  await page.evaluate(() => {
+    Reflect.set(window, "__sameDocToken", "alive-123");
+  });
+  const dockBefore = await overlay(page, ".dock").boundingBox();
+  assert.ok(dockBefore, "Dock must be visible before session switch");
+
+  // Switch via sidebar session dropdown
+  await page.locator(".pair-ses-btn").click();
+  await page.locator('#pairSessionPop a[href="/s/beta-session"]').click();
+  await page.locator(".pair-ses-name", { hasText: "Beta Plan" }).waitFor();
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById("__pair_config__")
+        ?.textContent?.includes('"artifactId":"beta-session"') === true,
+    undefined,
+    { timeout: 8_000 },
+  );
+  await settleFiniteOverlay(page);
+
+  const tokenAfter = await page.evaluate(() =>
+    Reflect.get(window, "__sameDocToken"),
+  );
+  assert.equal(
+    tokenAfter,
+    "alive-123",
+    "Pair-to-Pair session switch must happen in place without full document reload",
+  );
+  const dockAfter = await overlay(page, ".dock").boundingBox();
+  assert.ok(dockAfter, "Dock must remain mounted after session switch");
+  assert.ok(
+    Math.abs(dockAfter.x - dockBefore.x) <= 1 &&
+      Math.abs(dockAfter.y - dockBefore.y) <= 1,
+    `Dock jumped across session switch: (${dockBefore.x},${dockBefore.y}) -> (${dockAfter.x},${dockAfter.y})`,
+  );
+
+  // Navigate to Beta's TSX page, then Back to Beta Agreed, then Back to Alpha in place
+  await page.locator('.pair-nav-item[data-page-id="beta-p1"]').click();
+  await page.locator("h1", { hasText: "Beta TSX Heading" }).waitFor();
+  await page.goBack();
+  await page.locator("h1", { hasText: "Agreed" }).waitFor();
+  await page.goBack();
+  await page.locator("h1", { hasText: "Alpha Page One" }).waitFor();
+  await page.locator(".pair-ses-name", { hasText: "Alpha Plan" }).waitFor();
+  assert.equal(
+    await page.evaluate(() => Reflect.get(window, "__sameDocToken")),
+    "alive-123",
+    "Browser Back across Pair sessions must stay in place",
+  );
+  assert.deepEqual(errors, []);
+});
+
+void test("NavProgressBar stays hidden under 150ms and completes calmly after slow navigation on 390px WebKit", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-nav-bar-150-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "nav-bar-test",
+    title: "Progress Timing",
+    pages: [
+      {
+        id: "fast",
+        title: "Fast Page",
+        kind: "html",
+        content: "<main><h1>Fast Page Heading</h1></main>",
+      },
+      {
+        id: "slow",
+        title: "Slow Page",
+        kind: "html",
+        content: "<main><h1>Slow Page Heading</h1></main>",
+      },
+    ],
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: `${hub.url}/s/nav-bar-test/p/fast`,
+    contextOptions: MOBILE_WEBKIT_OPTS,
+  });
+  if (!opened) return;
+  const { page, errors } = opened;
+  await page.locator("h1", { hasText: "Fast Page Heading" }).waitFor();
+  await settleFiniteOverlay(page);
+
+  await page.route("**/view?*page=slow*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await route.continue();
+  });
+
+  await overlay(page, '[data-act="action:pair-sidebar"]').tap();
+  await page.waitForFunction(() =>
+    document.documentElement.hasAttribute("data-pair-sidebar-open"),
+  );
+  await settleFiniteOverlay(page);
+
+  const tracePromise = page.evaluate(
+    () =>
+      new Promise<{
+        readonly shownBefore120ms: boolean;
+        readonly sawLoadingBar: boolean;
+      }>((resolve) => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        let navStartAt: number | null = null;
+        let shownBefore120ms = false;
+        let sawLoadingBar = false;
+        let done = false;
+        const onPending = (ev: Event): void => {
+          const detail: unknown = ev instanceof CustomEvent ? ev.detail : null;
+          if (
+            navStartAt === null &&
+            typeof detail === "object" &&
+            detail !== null &&
+            Reflect.get(detail, "pending") === true
+          ) {
+            navStartAt = performance.now();
+          }
+        };
+        window.addEventListener("pair-overlay:nav-pending", onPending);
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          window.removeEventListener("pair-overlay:nav-pending", onPending);
+          resolve({ shownBefore120ms, sawLoadingBar });
+        };
+        const tick = (): void => {
+          if (done) return;
+          const bar = sr?.querySelector(".ov-nav-progress");
+          if (bar) {
+            sawLoadingBar = true;
+            if (navStartAt !== null && performance.now() - navStartAt < 120) {
+              shownBefore120ms = true;
+            }
+          } else if (sawLoadingBar) {
+            finish();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        setTimeout(finish, 4_000);
+      }),
+  );
+
+  await page.locator('.pair-nav-item[data-page-id="slow"]').tap();
+  await page.locator("h1", { hasText: "Slow Page Heading" }).waitFor();
+  const trace = await tracePromise;
+  const barRemaining = await overlay(page, ".ov-nav-progress").count();
+
+  assert.equal(
+    trace.shownBefore120ms,
+    false,
+    "NavProgressBar must not appear before the 150ms threshold",
+  );
+  assert.equal(
+    trace.sawLoadingBar,
+    true,
+    "NavProgressBar must appear during a 260ms navigation",
+  );
+  assert.equal(
+    barRemaining,
+    0,
+    "NavProgressBar must finish and unmount cleanly",
+  );
+  assert.deepEqual(errors, []);
+});

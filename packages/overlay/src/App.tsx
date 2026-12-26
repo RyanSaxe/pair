@@ -232,6 +232,10 @@ function useDeepLinks(ctx: OverlayContextValue): void {
     actions.resetModes();
     commands.openFeedbackItem(kind, id);
   };
+  const openResolvedHashItem = (kind: "note" | "thread", id: string): void => {
+    actions.resetModes();
+    commands.openFeedbackItem(kind, id, { skipRouteRedirect: true });
+  };
   usePendingOpen({
     artifactId,
     feedback: state.feedback,
@@ -251,7 +255,7 @@ function useDeepLinks(ctx: OverlayContextValue): void {
     currentRoute,
     feedback: state.feedback,
     hydrated: state.hydrated,
-    onOpenItem: openItem,
+    onOpenItem: openResolvedHashItem,
     onOpenWorkbenchThread: (initialThreadId) => {
       actions.resetModes();
       actions.openUpdatesSheet({ initialThreadId });

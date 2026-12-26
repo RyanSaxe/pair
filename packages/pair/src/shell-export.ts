@@ -25,11 +25,12 @@ export interface RenderPairRoundExportOptions {
 }
 
 export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
-  return formatFullThemeCss(theme, {
+  const base = formatFullThemeCss(theme, {
     zeroSpecificity: true,
     surfaceToken: "raise",
     includeLayerOrder: true,
   });
+  return `${base}\n@layer base { html { background: var(--page); color: var(--fg); } }`;
 }
 
 export function buildHtmlThemeAttrs(theme?: Partial<ThemeConfig>): string {

@@ -3,7 +3,6 @@ import {
   parseSameSessionRoute,
 } from "../shared/routes.ts";
 import {
-  dispatchOverlayEvent,
   getInnerScrollPane,
   getOverlayApi,
   hasOpenDialog,
@@ -80,7 +79,7 @@ function bootPairShell(): void {
     navigate: nav.navigateInPlace,
   });
   const hub = installHubEvents({
-    sessionId: boot.sessionId,
+    getSessionId: () => boot.sessionId,
     refresh: () => void nav.refreshFromHub(),
     onSeenPages(round, pages) {
       seen.applyFromHub(round, pages);
@@ -209,22 +208,9 @@ function bootPairShell(): void {
     nav.handleKeydown(evt);
   });
 
-  function startCrossSessionNavigation(
-    evt: MouseEvent,
-    target: Element,
-  ): boolean {
-    const link = target.closest<HTMLAnchorElement>("#pairSessionPop a");
-    if (!link || hasModifier(evt) || link.hasAttribute("download")) {
-      return false;
-    }
-    rail.closeAllPops();
-    dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
-    return true;
-  }
-
   function followShellLink(evt: MouseEvent, target: Element): boolean {
     const link = target.closest<HTMLAnchorElement>(
-      ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, a.pair-prog-link, a.pg-foot-link",
+      ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, #pairSessionPop a, a.pair-prog-link, a.pg-foot-link",
     );
     if (
       !link ||
@@ -255,11 +241,7 @@ function bootPairShell(): void {
     const { target } = evt;
     if (!(target instanceof Element)) return;
     if (!hasModifier(evt)) work.handleDetailsClick(evt, target);
-    if (
-      startCrossSessionNavigation(evt, target) ||
-      followShellLink(evt, target) ||
-      handleRailClick(target)
-    ) {
+    if (followShellLink(evt, target) || handleRailClick(target)) {
       return;
     }
     if (work.handleClick(target)) return;
@@ -295,11 +277,10 @@ function isDataOnlyCollectionUpdate(payload: Record<string, unknown>): boolean {
 
 /** Refreshes the view when the hub reports a change it shows. */
 function installHubEvents(options: {
-  readonly sessionId: string;
+  readonly getSessionId: () => string;
   readonly refresh: () => void;
   readonly onSeenPages: (round: number, pages: SeenPages) => void;
 }): { readonly scheduleRefresh: () => void } {
-  const { sessionId } = options;
   let timer: number | undefined;
   const schedule = (delay: number): void => {
     window.clearTimeout(timer);
@@ -311,7 +292,7 @@ function installHubEvents(options: {
   }
 
   function handleCollectionUpdate(payload: Record<string, unknown>): void {
-    if (payload.collectionId !== sessionId) return;
+    if (payload.collectionId !== options.getSessionId()) return;
     if (isDataOnlyCollectionUpdate(payload)) return;
     const pages =
       payload.kind === "pages:seen"
@@ -327,6 +308,7 @@ function installHubEvents(options: {
     if (!isRecord(detail) || detail.type === "artifact:data-updated") return;
     if (!isRecord(detail.payload)) return;
     const { type, payload } = detail;
+    const sessionId = options.getSessionId();
     if (type === "collection:updated") handleCollectionUpdate(payload);
     else if (
       payload.targetId === sessionId &&

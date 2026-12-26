@@ -133,9 +133,9 @@ mark.pair-hit[data-active="true"] {
 .ov-nav-progress {
   position: fixed;
   inset: 0 0 auto;
-  height: 2.5px;
+  height: 2px;
   background: var(--accent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 24%, transparent);
   pointer-events: none;
   z-index: var(--z-nav-progress, 2147483645);
   transform-origin: left;

@@ -64,6 +64,30 @@ export function parseSameSessionRoute(
   return parseSessionSubroute(parts);
 }
 
+export interface ParsedAnySessionRoute {
+  readonly sessionId: string;
+  readonly route: ParsedSessionRoute;
+}
+
+export function parseAnySessionRoute(
+  pathname: string,
+): ParsedAnySessionRoute | null {
+  const parts = pathname.split("/");
+  if (parts[0] !== "" || parts[1] !== "s") return null;
+  const sessionId = decodePathPart(parts[2]);
+  if (!sessionId) return null;
+  const route = parseSessionSubroute(parts);
+  return route ? { sessionId, route } : null;
+}
+
+export function isSameParsedSessionRoute(
+  a: ParsedSessionRoute | null,
+  b: ParsedSessionRoute | null,
+): boolean {
+  if (!a || !b) return false;
+  return a.view === b.view && a.page === b.page && a.round === b.round;
+}
+
 export function buildSessionRoute(
   sessionId: string,
   route: ParsedSessionRoute,

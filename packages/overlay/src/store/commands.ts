@@ -29,6 +29,7 @@ import {
 import {
   isDifferentNotificationRoute,
   navigateToNotification,
+  recordAnchoredRedirectAttempt,
 } from "../lib/navigation.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
@@ -61,6 +62,7 @@ interface OpenItemOptions {
   readonly autoFocusComposer?: boolean;
   readonly highlightQuery?: string;
   readonly skipScroll?: boolean;
+  readonly skipRouteRedirect?: boolean;
 }
 
 export function openNewPopoverSurface(
@@ -153,6 +155,7 @@ export function createOverlayCommands(deps: {
     const current = currentNormalizedRoute(artifactId);
     if (!route || anchorMatchesRoute(anchor, current, artifactId)) return false;
     const href = `${buildArtifactRouteUrl(artifactId, route)}#${kind}=${encodeURIComponent(id)}`;
+    recordAnchoredRedirectAttempt({ artifactId, kind, id, targetRoute: route });
     if (!tryHostNavigate(href)) {
       savePendingOpen(artifactId, { kind, id });
       window.location.assign(href);
@@ -169,7 +172,13 @@ export function createOverlayCommands(deps: {
     openSeq += 1;
     const seq = openSeq;
     const anchor = findAnchor(kind, id);
-    if (anchor && navigateToItemRoute(kind, id, anchor)) return;
+    if (
+      !options?.skipRouteRedirect &&
+      anchor &&
+      navigateToItemRoute(kind, id, anchor)
+    ) {
+      return;
+    }
     if (
       !anchor ||
       anchor.kind === "page" ||

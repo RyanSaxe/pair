@@ -328,7 +328,7 @@ const SESSION_GROUPS = [
   ["archived", "Archived"],
 ] as const;
 
-function renderSessionPopover(
+export function renderSessionPopover(
   sessions: readonly PairSessionSummary[],
   currentId: string,
 ): string {
