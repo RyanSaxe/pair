@@ -143,6 +143,17 @@
   --ov-tint-120: background 120ms ease, color 120ms ease;
   --ov-tint-140: background 0.14s, color 0.14s;
   --ov-tint-150: background 0.15s, color 0.15s;
+  --ov-menu-ms: 160ms;
+  --ov-menu-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --ov-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ov-slide-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --ov-float-in: 240ms;
+  --ov-float-out: 200ms;
+  --ov-dock-in: 240ms;
+  --ov-dock-out: 200ms;
+  --ov-dock-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ov-motion-in: 280ms;
+  --ov-motion-out: 240ms;
   --ov-safe-b: 0px;
   --ov-input-fs: 0px;
   --ov-ctl-h: 28px;
@@ -182,4 +193,15 @@
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"] {
   --ov-hd-h: 36px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-root {
+    --ov-menu-ms: 0ms;
+    --ov-float-in: 0ms;
+    --ov-float-out: 0ms;
+    --ov-dock-in: 0ms;
+    --ov-dock-out: 0ms;
+    --ov-motion-in: 0ms;
+    --ov-motion-out: 0ms;
+  }
 }

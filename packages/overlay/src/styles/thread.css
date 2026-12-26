@@ -19,6 +19,11 @@
   padding: 2px var(--ov-pad-x, 14px) 6px;
   overflow-anchor: auto;
 }
+@media (hover: hover) and (pointer: fine) {
+  .thread {
+    scrollbar-gutter: stable;
+  }
+}
 .thread-track {
   display: block;
   min-width: 0;
@@ -308,9 +313,13 @@
   background: transparent;
   overflow: hidden;
   border-radius: 10px;
+  opacity: 1;
+  transition: opacity 160ms ease;
 }
 .reply-frame[data-animate-height="true"] {
-  transition: height 180ms var(--ease);
+  transition:
+    height 180ms var(--ease),
+    opacity 160ms ease;
 }
 .reply-frame[data-loading="true"] {
   position: absolute;

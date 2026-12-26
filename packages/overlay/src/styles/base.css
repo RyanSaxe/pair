@@ -69,19 +69,19 @@ mark.pair-hit[data-active="true"] {
     scrollbar-color: color-mix(in srgb, var(--fg) 22%, transparent) transparent;
   }
 }
-:where(.ov-root *)::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-:where(.ov-root *)::-webkit-scrollbar-track,
-:where(.ov-root *)::-webkit-scrollbar-corner {
-  background: transparent;
-}
-:where(.ov-root *)::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--fg) 20%, transparent);
-  border-radius: 999px;
-}
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
+  :where(.ov-root *)::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+  :where(.ov-root *)::-webkit-scrollbar-track,
+  :where(.ov-root *)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  :where(.ov-root *)::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--fg) 20%, transparent);
+    border-radius: 999px;
+  }
   :where(.ov-root *)::-webkit-scrollbar-thumb:hover {
     background: color-mix(in srgb, var(--fg) 36%, transparent);
   }
@@ -185,10 +185,13 @@ mark.pair-hit[data-active="true"] {
 :is(
   .tec-fold-shelf,
   .tec-timeline-fold,
+  .tec-run-sub-fold,
   .outline-revs-fold,
   .pop-notice-fold,
+  .pop-composer-fold,
   .send-sec-fold,
-  .send-banner-fold
+  .send-banner-fold,
+  .send-compose-fold
 ) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -200,19 +203,32 @@ mark.pair-hit[data-active="true"] {
     opacity 150ms ease,
     visibility 0ms linear 190ms;
 }
-:is(.tec-fold-shelf, .tec-timeline-fold, .outline-revs-fold) {
+:is(
+  .tec-fold-shelf,
+  .tec-timeline-fold,
+  .tec-run-sub-fold,
+  .outline-revs-fold
+) {
   visibility: hidden;
 }
-:is(.pop-notice-fold, .send-banner-fold) {
+:is(
+  .pop-notice-fold,
+  .pop-composer-fold,
+  .send-banner-fold,
+  .send-compose-fold
+) {
   pointer-events: none;
 }
 :is(
   .tec-fold-shelf[data-open="true"],
   .tec-timeline-fold[data-open="true"],
+  .tec-run-sub-fold[data-open="true"],
   .outline-revs-fold[data-open="true"],
   .pop-notice-fold[data-open="true"],
+  .pop-composer-fold[data-open="true"],
   .send-sec[data-open="true"] > .send-sec-fold,
-  .send-banner-fold[data-open="true"]
+  .send-banner-fold[data-open="true"],
+  .send-compose-fold[data-open="true"]
 ) {
   grid-template-rows: 1fr;
   opacity: 1;
@@ -226,10 +242,13 @@ mark.pair-hit[data-active="true"] {
 :is(
   .tec-fold-shelf-inner,
   .tec-timeline-fold-inner,
+  .tec-run-sub-fold-inner,
   .outline-revs-fold-inner,
   .pop-notice-fold-inner,
+  .pop-composer-fold-inner,
   .send-sec-fold-inner,
-  .send-banner-fold-inner
+  .send-banner-fold-inner,
+  .send-compose-fold-inner
 ) {
   overflow: hidden;
   min-height: 0;

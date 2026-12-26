@@ -5,6 +5,7 @@ import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { Check, RotateCcw, Sparkles } from "lucide-react";
 import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
 import { Composer } from "../components/Composer.tsx";
+import { Fold } from "../components/OverlayControls.tsx";
 import {
   hasFollowUpAfterAnswer,
   isPureAckMessage,
@@ -29,7 +30,11 @@ import {
   activeThreadError,
   activeThreadStatus,
 } from "../store/optimisticFeedback.ts";
-import { stableItemKey } from "../store/overlayStore.ts";
+import {
+  aliasItemKey,
+  resolveAliasedId,
+  stableItemKey,
+} from "../store/overlayStore.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import {
   useWorkbenchContext,
@@ -48,28 +53,77 @@ import {
 import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
 
 const DELIVERED_WINDOW_MS = 15_000;
+const recentSentReplies = new Map<string, PendingWorkbenchReply>();
 
-/** The hub can echo a reply back before its own request settles. */
-function isAlreadyDelivered(
-  messages: readonly WorkbenchMessage[],
+function matchesDeliveredReply(
+  msg: WorkbenchMessage,
   entry: PendingWorkbenchReply,
 ): boolean {
-  if (entry.status !== "sending") return false;
-  return messages.slice(-4).some((msg) => {
-    if (msg.author !== "reviewer") return false;
-    if (msg.markdown.trim() !== entry.text.trim()) return false;
-    const gapMs = Date.parse(msg.createdAt) - Date.parse(entry.createdAt);
-    return Number.isNaN(gapMs) || Math.abs(gapMs) <= DELIVERED_WINDOW_MS;
-  });
+  if (msg.author !== "reviewer" || msg.markdown.trim() !== entry.text.trim()) {
+    return false;
+  }
+  const gapMs = Date.parse(msg.createdAt) - Date.parse(entry.createdAt);
+  return Number.isNaN(gapMs) || Math.abs(gapMs) <= DELIVERED_WINDOW_MS;
 }
+
+function rememberPendingReplies(
+  pending: readonly PendingWorkbenchReply[],
+): void {
+  for (const entry of pending) {
+    if (entry.status === "sending") recentSentReplies.set(entry.id, entry);
+  }
+  while (recentSentReplies.size > 16) {
+    const oldest = recentSentReplies.keys().next().value;
+    if (oldest) recentSentReplies.delete(oldest);
+  }
+}
+
+/** Keeps optimistic and echoed reply identities aligned so arrival motion does not replay. */
+function reconcileDeliveredAliases(
+  item: WorkbenchThreadItem,
+  pending: readonly PendingWorkbenchReply[],
+): void {
+  rememberPendingReplies(pending);
+  const tail = item.messages.slice(-4);
+  if (tail.length === 0) return;
+  const claimed = new Set<string>();
+  for (const entry of recentSentReplies.values()) {
+    if (entry.targetId !== item.targetId || entry.threadId !== item.threadId) {
+      continue;
+    }
+    const existing = resolveAliasedId(entry.id);
+    if (existing !== entry.id) {
+      claimed.add(existing);
+      continue;
+    }
+    const match = tail.find(
+      (msg) => !claimed.has(msg.id) && matchesDeliveredReply(msg, entry),
+    );
+    if (match) {
+      claimed.add(match.id);
+      aliasItemKey(entry.id, match.id);
+    }
+  }
+}
+
+/** The hub can echo a reply back before its own request settles. */
+const isAlreadyDelivered = (
+  messages: readonly WorkbenchMessage[],
+  entry: PendingWorkbenchReply,
+): boolean => {
+  const aliased = resolveAliasedId(entry.id);
+  return (
+    entry.status === "sending" &&
+    aliased !== entry.id &&
+    messages.some((msg) => msg.id === aliased)
+  );
+};
 
 interface ThreadLiveState {
   readonly statusText?: string;
   readonly runError?: string;
   readonly unsent: readonly PendingWorkbenchReply[];
-  /** Set once the agent has the reviewer's last message. */
   readonly isAcknowledged: boolean;
-  /** The reviewer's last message, when it never reached the agent. */
   readonly undelivered?: WorkbenchMessage;
 }
 
@@ -80,18 +134,13 @@ function deriveThreadLiveState(
 ): ThreadLiveState {
   const { artifactId, status, runs, threads } = feedback;
   const local = threads.find((t) => t.id === item.threadId);
-  const statusText = local
-    ? activeThreadStatus({ kind: "thread", thread: local }, status, {
-        artifactId,
-        runs,
-      })
+  const env = { artifactId, runs };
+  const target = local ? { kind: "thread" as const, thread: local } : null;
+  const statusText = target
+    ? activeThreadStatus(target, status, env)
     : item.activeStatusText;
-  const runError = local
-    ? activeThreadError({ kind: "thread", thread: local }, status, {
-        artifactId,
-        runs,
-      })
-    : undefined;
+  const runError = target ? activeThreadError(target, status, env) : undefined;
+  reconcileDeliveredAliases(item, pending);
   const unsent = pending.filter(
     (entry) => !isAlreadyDelivered(item.messages, entry),
   );
@@ -158,19 +207,20 @@ function findOpening(item: WorkbenchThreadItem): WorkbenchMessage | undefined {
     : undefined;
 }
 
-function StatusChip(props: {
+const StatusChip = ({
+  label,
+  review,
+}: {
   readonly label: string;
   readonly review?: boolean;
-}): ReactElement {
-  return (
-    <span
-      className="cw-status ov-fixed"
-      data-attention={props.review ? "review" : undefined}
-    >
-      {props.label}
-    </span>
-  );
-}
+}): ReactElement => (
+  <span
+    className="cw-status ov-fixed"
+    data-attention={review ? "review" : undefined}
+  >
+    {label}
+  </span>
+);
 
 /** Every explicitly linked update folded into this row, newest first. */
 function UpdatesList(props: {
@@ -267,8 +317,9 @@ function ThreadReadingDoc(props: {
         {live.unsent.map((entry) => (
           <ThreadMessageRow
             {...shared}
-            key={entry.id}
+            key={stableItemKey(entry.id)}
             msg={{
+              id: entry.id,
               author: "reviewer",
               markdown: entry.text,
               attachments: entry.attachments ?? [],
@@ -404,7 +455,6 @@ function PaneContent(props: {
   readonly apiBase: string;
   readonly theme: PageTheme;
 }): ReactElement | null {
-  const { live, apiBase, theme } = props;
   const { selected: item, visibleItems } = useWorkbenchContext().model;
   if (!item) {
     return visibleItems.length === 0 ? null : (
@@ -413,27 +463,29 @@ function PaneContent(props: {
       </div>
     );
   }
-  switch (item.kind) {
-    case "thread":
-      return (
-        live && (
-          <ThreadReadingDoc
-            item={item}
-            live={live}
-            apiBase={apiBase}
-            theme={theme}
-          />
-        )
-      );
-    case "note":
-      return <NoteReadingDoc item={item} />;
-    case "page":
-      return <PageLivePreview item={item} theme={theme} />;
-    case "notification":
-      return <NotificationReadingDoc item={item} />;
-    default:
-      return null;
+  if (item.kind === "page") {
+    return <PageLivePreview item={item} theme={props.theme} />;
   }
+  let body: ReactElement | null = null;
+  if (item.kind === "thread" && props.live) {
+    body = (
+      <ThreadReadingDoc
+        item={item}
+        live={props.live}
+        apiBase={props.apiBase}
+        theme={props.theme}
+      />
+    );
+  } else if (item.kind === "note") {
+    body = <NoteReadingDoc item={item} />;
+  } else if (item.kind === "notification") {
+    body = <NotificationReadingDoc item={item} />;
+  }
+  return body ? (
+    <div key={item.key} className="cw-view-fade">
+      {body}
+    </div>
+  ) : null;
 }
 
 function PaneReplyBox(props: {
@@ -484,28 +536,57 @@ function PaneReplyBox(props: {
   );
 }
 
-/** Steady-height footer on resolved threads so resolving never shifts reading text. */
-function ResolvedThreadFooter(props: {
+/** Smoothly cross-folds between the reply composer and resolved banner. */
+function ThreadFooterRegion(props: {
   readonly thread: WorkbenchThreadItem;
+  readonly apiBase: string;
+  readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
   const { handlers } = useWorkbenchContext();
+  const { thread } = props;
   return (
-    <div className="cw-reply cw-resolved-footer ov-split ov-fixed ov-gap-8">
-      <span className="cw-resolved">
-        <Check size={14} aria-hidden="true" />
-        Resolved
-      </span>
-      <button
-        type="button"
-        className="btn"
-        onClick={() => handlers.resolveThread(props.thread)}
+    <div className="cw-footer-stack ov-fixed">
+      <Fold
+        className="cw-footer-fold"
+        innerClassName="cw-footer-fold-inner"
+        open={!thread.resolved}
       >
-        <RotateCcw size={13} aria-hidden="true" />
-        <span>Reopen</span>
-      </button>
+        <PaneReplyBox
+          itemKey={thread.key}
+          apiBase={props.apiBase}
+          composerRef={props.composerRef}
+        />
+      </Fold>
+      <Fold
+        className="cw-footer-fold"
+        innerClassName="cw-footer-fold-inner"
+        open={thread.resolved}
+      >
+        <div className="cw-reply cw-resolved-footer ov-split ov-fixed ov-gap-8">
+          <span className="cw-resolved">
+            <Check size={14} aria-hidden="true" />
+            Resolved
+          </span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => handlers.resolveThread(thread)}
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Reopen</span>
+          </button>
+        </div>
+      </Fold>
     </div>
   );
 }
+
+interface MotionEntry {
+  readonly id: string;
+  readonly author: "reviewer" | "agent";
+}
+
+const EMPTY_MOTION: readonly MotionEntry[] = [];
 
 /** What the pane shows, scrolls to, and searches for the selected item. */
 function derivePane({ props, model }: WorkbenchContextValue) {
@@ -515,7 +596,7 @@ function derivePane({ props, model }: WorkbenchContextValue) {
     isPreview: item?.kind === "page",
     thread: null,
     live: null,
-    messages: [],
+    motionMessages: EMPTY_MOTION,
     unsentCount: 0,
     opensAtLatest: false,
     apiBase: props.apiBase,
@@ -523,11 +604,16 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   if (item?.kind !== "thread") return base;
   const { messages } = item;
   const live = deriveThreadLiveState(item, props.feedback, active.pending);
+  const pendingEntries: MotionEntry[] = live.unsent.map((entry) => ({
+    id: entry.id,
+    author: "reviewer",
+  }));
   return {
     ...base,
     thread: item,
     live,
-    messages,
+    motionMessages:
+      pendingEntries.length > 0 ? [...messages, ...pendingEntries] : messages,
     unsentCount: live.unsent.length,
     opensAtLatest: active.pending.length > 0 || messages.length > 1,
     apiBase: resolveTargetApiBase(props.apiBase, item.targetId),
@@ -545,12 +631,12 @@ export function WorkbenchDetailPaneContent(refs: {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const theme = useDocumentThemeState();
   const pane = derivePane(ctx);
-  const { itemKey, isPreview, thread, live, messages, apiBase } = pane;
+  const { itemKey, isPreview, thread, live, motionMessages, apiBase } = pane;
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
     threadKey: itemKey ? `${props.openKey}:${itemKey}` : "",
-    messages,
+    messages: motionMessages,
     pendingCount: pane.unsentCount,
     statusText: live?.statusText,
     visible: ctx.paneVisible,
@@ -561,13 +647,16 @@ export function WorkbenchDetailPaneContent(refs: {
     enabled: !isPreview && item !== null,
     itemKey,
     query: searchText,
-    contentVersion: messages.length + pane.unsentCount,
+    contentVersion: motionMessages.length,
     matchStep: model.state.matchStep,
     onMatchStateChange: handlers.reportMatches,
   });
 
   return (
-    <div key="detail-pane" className="cw-pane-body ov-col ov-min0 cw-view-fade">
+    <div
+      key={`detail-pane:${model.state.view}`}
+      className="cw-pane-body ov-col ov-min0 cw-view-fade"
+    >
       {item && <WorkbenchPaneHeader item={item} />}
       <div
         ref={scrollRef}
@@ -596,16 +685,14 @@ export function WorkbenchDetailPaneContent(refs: {
             : null
         }
       />
-      {thread &&
-        (thread.resolved ? (
-          <ResolvedThreadFooter thread={thread} />
-        ) : (
-          <PaneReplyBox
-            itemKey={thread.key}
-            apiBase={apiBase}
-            composerRef={refs.composerRef}
-          />
-        ))}
+      {thread && (
+        <ThreadFooterRegion
+          key={thread.key}
+          thread={thread}
+          apiBase={apiBase}
+          composerRef={refs.composerRef}
+        />
+      )}
     </div>
   );
 }

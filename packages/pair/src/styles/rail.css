@@ -97,6 +97,7 @@
     padding: 10px 16px 6px;
   }
   .pair-nav {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -104,6 +105,49 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+  }
+  .pair-nav-indicator {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 0;
+    height: 0;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(0);
+    z-index: 0;
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 140ms ease;
+  }
+  .pair-nav-indicator::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .pair-nav[data-indicator-ready="1"] .pair-nav-indicator {
+    opacity: 1;
+  }
+  .pair-nav[data-indicator-snap="1"] .pair-nav-indicator {
+    transition: none;
+  }
+  .pair-nav > :not(.pair-nav-indicator) {
+    position: relative;
+    z-index: 1;
+  }
+  .pair-nav[data-indicator-ready="1"] .pair-nav-item[aria-current="page"],
+  .pair-nav[data-indicator-ready="1"] .pair-nav-item[aria-current="page"]:hover,
+  .pair-nav[data-indicator-ready="1"] .pair-nav-row.is-current,
+  .pair-nav[data-indicator-ready="1"] .pair-nav-row.is-current:hover {
+    background: transparent;
   }
   .pair-nav-item {
     display: flex;
@@ -141,6 +185,22 @@
     color: var(--accent);
     font: 600 10.5px/16px var(--sans);
     letter-spacing: 0.02em;
+    max-width: 48px;
+    overflow: hidden;
+    white-space: nowrap;
+    transform-origin: center;
+    transition:
+      opacity 200ms var(--ease),
+      transform 200ms var(--ease),
+      max-width 200ms var(--ease),
+      padding-inline 200ms var(--ease);
+  }
+  .pair-new-tag[data-fading="1"] {
+    opacity: 0;
+    transform: scale(0.86);
+    max-width: 0;
+    padding-inline: 0;
+    pointer-events: none;
   }
   .pair-nav-item.is-pending > span:first-child {
     opacity: 0.55;

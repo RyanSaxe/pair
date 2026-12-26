@@ -17,6 +17,8 @@ export interface MorphHooks {
   readonly onRemove?: (el: Element) => boolean;
   /** Called when an element's status or its own text changed. */
   readonly onChange?: (el: Element) => void;
+  /** Called when an element's attributes, text, or children were mutated. */
+  readonly onMutate?: (el: Element) => void;
 }
 
 type AttributeMap = ReadonlyMap<string, string>;
@@ -61,6 +63,7 @@ function morphAttributes(
     if (before.get(name) === after.get(name)) continue;
     if (hooks.keepAttribute?.(name, value)) continue;
     setAttribute(live, name, value);
+    hooks.onMutate?.(live);
     if (STATE_ATTRS.has(name)) hooks.onChange?.(live);
   }
 }
@@ -102,7 +105,10 @@ function morphNode(live: ChildNode, next: ChildNode, hooks: MorphHooks): void {
   }
   if (live.nodeValue === next.nodeValue) return;
   live.nodeValue = next.nodeValue;
-  if (live.parentElement) hooks.onChange?.(live.parentElement);
+  if (live.parentElement) {
+    hooks.onMutate?.(live.parentElement);
+    hooks.onChange?.(live.parentElement);
+  }
 }
 
 function removeUnwanted(
@@ -112,6 +118,7 @@ function removeUnwanted(
 ): void {
   for (const [key, node] of current) {
     if (wanted.has(key)) continue;
+    if (node.parentElement) hooks.onMutate?.(node.parentElement);
     if (node instanceof Element && hooks.onRemove?.(node)) continue;
     node.remove();
   }
@@ -141,11 +148,15 @@ function morphChildren(live: Element, next: Node, hooks: MorphHooks): void {
     if (!match) {
       if (want instanceof Element) rememberServerMarkup(want);
       live.insertBefore(want, cursor);
+      hooks.onMutate?.(live);
       continue;
     }
     cursor = advanceTo(match, cursor);
     if (cursor === match) cursor = cursor.nextSibling;
-    else live.insertBefore(match, cursor);
+    else {
+      live.insertBefore(match, cursor);
+      hooks.onMutate?.(live);
+    }
     morphNode(match, want, hooks);
   }
 }
@@ -174,17 +185,53 @@ const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const NOTE_SELECTOR =
   ".pair-prog-note, .pair-loading-note, .pair-work-live-text";
 
-const layoutAnimations = new WeakMap<HTMLElement, Animation>();
+type LayoutKind = "enter" | "settle" | "leave" | "other";
+
+interface LayoutAnimationEntry {
+  readonly animation: Animation;
+  readonly kind: LayoutKind;
+}
+
+interface LayoutOptions {
+  readonly duration?: number;
+  readonly fill?: FillMode;
+  readonly kind?: LayoutKind;
+  readonly onFinish?: () => void;
+}
+
+interface MotionBox {
+  readonly top: number;
+  readonly height: number;
+}
+
+const layoutAnimations = new WeakMap<HTMLElement, LayoutAnimationEntry>();
 
 export function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function readScrollOffset(root: Element): number {
+  const pane = root.closest(".pair-scroll");
+  if (pane instanceof HTMLElement) {
+    const oy = getComputedStyle(pane).overflowY;
+    if (oy === "auto" || oy === "scroll") return pane.scrollTop;
+  }
+  if (root instanceof HTMLElement && root.scrollTop > 0) {
+    return root.scrollTop;
+  }
+  return window.scrollY;
+}
+
+function readMotionBox(el: Element, scrollOffset: number): MotionBox {
+  const rect = el.getBoundingClientRect();
+  return { top: rect.top + scrollOffset, height: rect.height };
 }
 
 function cancelLayout(el: HTMLElement): void {
   const running = layoutAnimations.get(el);
   if (!running) return;
   layoutAnimations.delete(el);
-  running.cancel();
+  running.animation.cancel();
   el.style.overflow = "";
 }
 
@@ -192,7 +239,7 @@ function cancelLayout(el: HTMLElement): void {
 function runLayout(
   el: HTMLElement,
   frames: [Keyframe, Keyframe],
-  onFinish?: () => void,
+  options: LayoutOptions = {},
 ): void {
   cancelLayout(el);
   el.style.overflow = "hidden";
@@ -202,14 +249,18 @@ function runLayout(
       { boxSizing: "border-box", ...from },
       { boxSizing: "border-box", ...to },
     ],
-    { duration: 200, easing: EASE },
+    {
+      duration: options.duration ?? 200,
+      easing: EASE,
+      ...(options.fill ? { fill: options.fill } : {}),
+    },
   );
-  layoutAnimations.set(el, animation);
+  layoutAnimations.set(el, { animation, kind: options.kind ?? "other" });
   animation.addEventListener("finish", () => {
-    if (layoutAnimations.get(el) !== animation) return;
+    if (layoutAnimations.get(el)?.animation !== animation) return;
     layoutAnimations.delete(el);
     el.style.overflow = "";
-    onFinish?.();
+    options.onFinish?.();
   });
 }
 
@@ -273,40 +324,97 @@ function queryHtml(root: Element, selector: string): HTMLElement[] {
 }
 
 /** Glides or resizes an item from where it was before the morph. */
-function settle(el: HTMLElement, prev: DOMRect): void {
-  const { top, height } = el.getBoundingClientRect();
+function settle(el: HTMLElement, prev: MotionBox, scrollOffset: number): void {
+  const { top, height } = readMotionBox(el, scrollOffset);
   const shift = prev.top - top;
   if (height === 0) return;
   if (Math.abs(shift) <= 1 && Math.abs(prev.height - height) <= 1) return;
-  runLayout(el, [
-    { height: `${prev.height}px`, transform: `translateY(${shift}px)` },
-    { height: `${height}px`, transform: "none" },
-  ]);
+  runLayout(
+    el,
+    [
+      { height: `${prev.height}px`, transform: `translateY(${shift}px)` },
+      { height: `${height}px`, transform: "none" },
+    ],
+    { kind: "settle" },
+  );
 }
 
 function enter(el: HTMLElement): void {
-  runLayout(el, [collapsedFrame(el), fullFrame(el, el.offsetHeight)]);
+  runLayout(el, [collapsedFrame(el), fullFrame(el, el.offsetHeight)], {
+    kind: "enter",
+  });
   washAccent(el.querySelector(".pair-nav-row") ?? el);
 }
 
-function leave(el: HTMLElement, height: number): void {
-  runLayout(el, [fullFrame(el, height), collapsedFrame(el)], () => el.remove());
+function leave(el: HTMLElement, height: number, duration = 200): void {
+  runLayout(el, [fullFrame(el, height), collapsedFrame(el)], {
+    duration,
+    fill: "forwards",
+    kind: "leave",
+    onFinish: () => el.remove(),
+  });
+}
+
+function hasDescendantMutation(
+  el: HTMLElement,
+  mutated: ReadonlySet<Element>,
+): boolean {
+  for (const node of mutated) {
+    if (el.contains(node)) return true;
+  }
+  return false;
+}
+
+function shouldKeepEnter(
+  el: HTMLElement,
+  prev: MotionBox | undefined,
+  context: {
+    readonly scrollOffset: number;
+    readonly mutated: ReadonlySet<Element>;
+  },
+): boolean {
+  if (layoutAnimations.get(el)?.kind !== "enter") return false;
+  if (!prev || hasDescendantMutation(el, context.mutated)) return false;
+  const cur = readMotionBox(el, context.scrollOffset);
+  return Math.abs(prev.top - cur.top) <= 1;
 }
 
 /** Walks in document order. Items inside a new item open with it. */
 function animateItems(
   items: readonly HTMLElement[],
-  before: ReadonlyMap<Element, DOMRect>,
+  before: ReadonlyMap<Element, MotionBox>,
+  context: {
+    readonly scrollOffset: number;
+    readonly kept: ReadonlySet<HTMLElement>;
+  },
 ): void {
   let entered: HTMLElement | null = null;
   for (const el of items) {
+    if (context.kept.has(el)) continue;
     const prev = before.get(el);
-    if (prev) settle(el, prev);
+    if (prev) settle(el, prev, context.scrollOffset);
     else if (el.offsetHeight > 0 && !entered?.contains(el)) {
       enter(el);
       entered = el;
     }
   }
+}
+
+function partitionExiting(
+  exiting: readonly HTMLElement[],
+  live: readonly HTMLElement[],
+): {
+  readonly topExiting: HTMLElement[];
+  readonly nestedExiting: HTMLElement[];
+} {
+  const topExiting: HTMLElement[] = [];
+  const nestedExiting: HTMLElement[] = [];
+  for (const ex of exiting) {
+    const insideLive = live.some((item) => item !== ex && item.contains(ex));
+    if (insideLive) nestedExiting.push(ex);
+    else topExiting.push(ex);
+  }
+  return { topExiting, nestedExiting };
 }
 
 export interface MorphMotion {
@@ -322,17 +430,20 @@ export interface MorphMotion {
 export function trackMotion(root: Element, items: string): MorphMotion {
   for (const exiting of queryHtml(root, `[${EXIT_ATTR}]`)) exiting.remove();
   if (prefersReducedMotion()) return { hooks: {}, play: () => {} };
-  const before = new Map<Element, DOMRect>();
+  const beforeScroll = readScrollOffset(root);
+  const before = new Map<Element, MotionBox>();
   for (const el of queryHtml(root, items)) {
-    const rect = el.getBoundingClientRect();
-    if (rect.height > 0) before.set(el, rect);
+    const box = readMotionBox(el, beforeScroll);
+    if (box.height > 0) before.set(el, box);
   }
   const exiting: HTMLElement[] = [];
   const changed = new Set<Element>();
+  const mutated = new Set<Element>();
 
   return {
     hooks: {
       onChange: (el) => changed.add(el),
+      onMutate: (el) => mutated.add(el),
       onRemove(el) {
         if (!(el instanceof HTMLElement) || !before.has(el)) return false;
         el.setAttribute(EXIT_ATTR, "1");
@@ -343,12 +454,35 @@ export function trackMotion(root: Element, items: string): MorphMotion {
       },
     },
     play() {
-      for (const el of exiting) leave(el, before.get(el)?.height ?? 0);
       const live = queryHtml(root, items).filter(
         (el) => !el.closest(`[${EXIT_ATTR}]`),
       );
-      live.forEach(cancelLayout);
-      animateItems(live, before);
+      const { topExiting, nestedExiting } = partitionExiting(exiting, live);
+      for (const el of topExiting) leave(el, before.get(el)?.height ?? 0);
+      const savedDisplays = nestedExiting.map((el) => {
+        const prev = el.style.display;
+        el.style.display = "none";
+        return prev;
+      });
+      const afterScroll = readScrollOffset(root);
+      const kept = new Set<HTMLElement>();
+      for (const el of live) {
+        if (
+          shouldKeepEnter(el, before.get(el), {
+            scrollOffset: afterScroll,
+            mutated,
+          })
+        ) {
+          kept.add(el);
+        } else {
+          cancelLayout(el);
+        }
+      }
+      animateItems(live, before, { scrollOffset: afterScroll, kept });
+      nestedExiting.forEach((el, index) => {
+        el.style.display = savedDisplays[index] ?? "";
+        leave(el, before.get(el)?.height ?? 0, 160);
+      });
       for (const el of changed) if (el.isConnected) animateChange(el);
     },
   };
@@ -380,26 +514,39 @@ export async function swapView(update: () => void): Promise<void> {
   await transition.updateCallbackDone.catch(() => {});
 }
 
-/** Animates a region's height in either direction from its live rendered state. */
+/** Animates a region's height and fades newly swapped content in smoothly. */
 export function animateSwap(el: HTMLElement, fromHeight: number): void {
   const liveOpacity = Number.parseFloat(getComputedStyle(el).opacity);
-  const startOpacity = Number.isFinite(liveOpacity) ? liveOpacity : 1;
+  const startOpacity = Number.isFinite(liveOpacity)
+    ? Math.min(liveOpacity, 0.25)
+    : 0.25;
   cancelLayout(el);
   if (prefersReducedMotion() || fromHeight <= 0) return;
   const toHeight = el.getBoundingClientRect().height;
-  if (Math.abs(toHeight - fromHeight) <= 1 && startOpacity >= 0.99) return;
-  runLayout(el, [
-    { height: `${fromHeight}px`, opacity: startOpacity },
-    { height: `${toHeight}px`, opacity: 1 },
-  ]);
+  if (Math.abs(toHeight - fromHeight) > 1) {
+    runLayout(el, [
+      { height: `${fromHeight}px`, opacity: startOpacity },
+      { height: `${toHeight}px`, opacity: 1 },
+    ]);
+    return;
+  }
+  el.animate([{ opacity: startOpacity }, { opacity: 1 }], {
+    duration: 160,
+    easing: EASE,
+  });
 }
 
-export function toggleHeight(el: HTMLElement, open: boolean): void {
+export function toggleHeight(
+  el: HTMLElement,
+  open: boolean,
+  onDone?: () => void,
+): void {
   const from = el.offsetHeight;
   el.hidden = false;
   cancelLayout(el);
   const setOpen = (): void => {
     el.hidden = !open;
+    onDone?.();
   };
   if (prefersReducedMotion()) {
     setOpen();
@@ -411,8 +558,27 @@ export function toggleHeight(el: HTMLElement, open: boolean): void {
       { height: `${from}px`, opacity: open ? 0 : 1 },
       { height: `${open ? el.offsetHeight : 0}px`, opacity: open ? 1 : 0 },
     ],
-    setOpen,
+    { onFinish: setOpen },
   );
+}
+
+/** Computes a `<details>` element's border-box height when collapsed to its summary. */
+function measureClosedDetailsHeight(
+  details: HTMLDetailsElement,
+  summary: HTMLElement,
+): number {
+  const cs = getComputedStyle(details);
+  const summaryStyle = getComputedStyle(summary);
+  const padY =
+    (Number.parseFloat(cs.paddingTop) || 0) +
+    (Number.parseFloat(cs.paddingBottom) || 0);
+  const borderY =
+    (Number.parseFloat(cs.borderTopWidth) || 0) +
+    (Number.parseFloat(cs.borderBottomWidth) || 0);
+  const marginY =
+    (Number.parseFloat(summaryStyle.marginTop) || 0) +
+    (Number.parseFloat(summaryStyle.marginBottom) || 0);
+  return summary.getBoundingClientRect().height + marginY + padY + borderY;
 }
 
 /** Animates a `<details>` toggle. Returns false to let the browser do it. */
@@ -421,17 +587,20 @@ export function animateDetails(
   summary: HTMLElement,
 ): boolean {
   if (prefersReducedMotion()) return false;
-  const from = details.offsetHeight;
+  const from = details.getBoundingClientRect().height;
   const { animating } = details.dataset;
   const open = animating ? animating === "closing" : !details.open;
   cancelLayout(details);
   details.open = true;
   details.dataset.animating = open ? "opening" : "closing";
-  const border = details.offsetHeight - details.clientHeight;
-  const to = open ? details.offsetHeight : summary.offsetHeight + border;
-  runLayout(details, [{ height: `${from}px` }, { height: `${to}px` }], () => {
-    details.open = open;
-    delete details.dataset.animating;
+  const to = open
+    ? details.getBoundingClientRect().height
+    : measureClosedDetailsHeight(details, summary);
+  runLayout(details, [{ height: `${from}px` }, { height: `${to}px` }], {
+    onFinish() {
+      details.open = open;
+      delete details.dataset.animating;
+    },
   });
   return true;
 }

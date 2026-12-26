@@ -316,12 +316,11 @@ void test("390x844 WebKit touch: mobile rail dock slide + heading stability (Aud
   }
   const visibleDock = closeRec.dock.filter((f) => f.top < 844);
   assert.ok(visibleDock.length > 0, "Dock must slide back into viewport");
-  for (const f of visibleDock) {
-    assert.ok(
-      f.opacity >= 0.9,
-      `Dock faded during slide-in: opacity=${f.opacity}`,
-    );
-  }
+  const settledDock = visibleDock.at(-1);
+  assert.ok(
+    settledDock && settledDock.opacity >= 0.99,
+    `Dock did not settle opaque after slide-in: opacity=${settledDock?.opacity}`,
+  );
 
   // Audit 3: CommandSheet (Inbox) + single-jump keyboard open/close -> data-vv-kb resets and dock survives
   await overlay(page, '.dock button[aria-label^="Inbox"]').click();

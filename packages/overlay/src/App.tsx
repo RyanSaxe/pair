@@ -291,6 +291,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const hostDrawerOpen = useHostDrawerOpen();
   const ignoreDismissUntilRef = useRef(0);
   const guardPageClickUntilRef = useRef(0);
+  const dockFoldRef = useRef<(() => void) | null>(null);
 
   const onAnnotate = (selector: string, label: string): void => {
     ignoreDismissUntilRef.current = performance.now() + DISMISS_GUARD_MS;
@@ -410,7 +411,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onTriggerDockAction: actions.triggerDockAction,
     onEscape: handleEscape,
     onToggleSheet: () => actions.toggleSheet("search"),
-    onToggleFolded: () => dockStore.dispatch({ type: "toggle_folded" }),
+    onToggleFolded: () => {
+      if (dockFoldRef.current) dockFoldRef.current();
+      else dockStore.dispatch({ type: "toggle_folded" });
+    },
     onToggleConsoleDrawer: () => consoleStore.triggerShortcut("toggle_drawer"),
     onToggleConsoleTuck: () => consoleStore.triggerShortcut("toggle_tuck"),
     onToggleOrientation: toggleDockSlotEdge,
@@ -488,13 +492,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               store.setSurface({ kind: "comments", filterIds });
             }}
           />
-          {visibleSel && !dockSelection && (
-            <SelectionBar
-              rect={visibleSel.rect}
-              readOnlyNotes={readOnlyNotes}
-              onChoose={chooseSelection}
-            />
-          )}
+          <SelectionBar
+            rect={visibleSel && !dockSelection ? visibleSel.rect : null}
+            readOnlyNotes={readOnlyNotes}
+            onChoose={chooseSelection}
+          />
           <SurfaceHost />
           <TopEdgeConsole
             consoleStore={consoleStore}
@@ -529,6 +531,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             outlineBadgeCount={resolveOutlineBadgeState(outline).badgeCount}
             selectionMode={dockSelection}
             hideTooltips={pres.hideDockTooltips}
+            toggleFoldRef={dockFoldRef}
             dockActions={ctx.dockActions.actions}
             readOnlyNotes={readOnlyNotes}
             onGuardPageClick={(ms) => {

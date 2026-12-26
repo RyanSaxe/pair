@@ -32,6 +32,7 @@ import {
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 
+import { SwipeRow, type SwipeActionItem } from "../components/SwipeRow.tsx";
 import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
   useMenuDismiss,
@@ -54,11 +55,12 @@ export function ListRow(props: {
   readonly dataAttrs?: Readonly<Record<string, string | undefined>>;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
-  /** An adjacent control beside the row button (buttons cannot nest). */
-  readonly action?: ReactElement;
+  readonly swipeActions?: readonly SwipeActionItem[];
+  readonly onFullSwipe?: () => void;
+  readonly hoverActions?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
-  const { title, unread, action } = props;
+  const { title, unread, swipeActions, onFullSwipe, hoverActions } = props;
   const age = formatCompactAge(props.updatedAt);
   const row = (
     <button
@@ -67,7 +69,7 @@ export function ListRow(props: {
       role="tab"
       className={props.className ?? "cw-row ov-col ov-block ov-fg-2 ov-gap-2"}
       aria-selected={props.selected}
-      data-flip-key={action ? undefined : props.rowKey}
+      data-flip-key={props.rowKey}
       data-unread={unread ? "" : undefined}
       {...props.dataAttrs}
       title={title}
@@ -97,12 +99,17 @@ export function ListRow(props: {
       <span className="cw-row-bottom ov-split ov-min0">{props.children}</span>
     </button>
   );
-  if (!action) return row;
+  if (!swipeActions?.length && !hoverActions) return row;
   return (
-    <div className="cw-row-wrap" data-flip-key={props.rowKey}>
+    <SwipeRow
+      rowId={props.rowKey}
+      actions={swipeActions ?? []}
+      onFullSwipe={onFullSwipe}
+      hoverActions={hoverActions}
+      dataAttrs={{ "data-flip-key": props.rowKey }}
+    >
       {row}
-      {action}
-    </div>
+    </SwipeRow>
   );
 }
 
@@ -156,6 +163,21 @@ export function UndoToast(props: {
         Undo
       </button>
     </output>
+  );
+}
+
+export function ResolveUndoToastView(props: {
+  readonly visible?: boolean;
+}): ReactElement | null {
+  const { model, handlers } = useWorkbenchContext();
+  const toast = props.visible === false ? null : model.state.resolveToast;
+  return (
+    <UndoToast
+      className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast"
+      toast={
+        toast ? { label: toast.label, onUndo: handlers.undoResolve } : null
+      }
+    />
   );
 }
 
@@ -500,7 +522,7 @@ function PaneMeta(props: {
   );
 }
 
-function isAnswerOnlyItem(item: WorkbenchItem): boolean {
+export function isAnswerOnlyItem(item: WorkbenchItem): boolean {
   return (
     item.kind === "thread" &&
     item.sourceHref === null &&

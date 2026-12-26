@@ -467,21 +467,22 @@ function CodeViewHeader(props: {
           </button>
           <button
             type="button"
-            className="pk-code-action"
+            className="pk-code-action pk-code-copy"
             data-copied={props.copied}
             onClick={props.onCopy}
           >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              {props.copied ? (
+            <span className="pk-code-copy-icon" aria-hidden="true">
+              <svg className="pk-code-icon-copy" viewBox="0 0 16 16">
+                <rect width="8.5" height="8.5" x="5.5" y="5.5" rx="1.5" />
+                <path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" />
+              </svg>
+              <svg className="pk-code-icon-check" viewBox="0 0 16 16">
                 <path d="M3.5 8.5 6.5 11.5 13 4.5" />
-              ) : (
-                <>
-                  <rect width="8.5" height="8.5" x="5.5" y="5.5" rx="1.5" />
-                  <path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" />
-                </>
-              )}
-            </svg>
-            <span>{props.copied ? "Copied" : "Copy"}</span>
+              </svg>
+            </span>
+            <span className="pk-code-copy-label" data-reserve="Copied">
+              {props.copied ? "Copied" : "Copy"}
+            </span>
           </button>
         </div>
       </div>

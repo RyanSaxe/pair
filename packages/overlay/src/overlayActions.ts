@@ -215,7 +215,7 @@ export function createOverlayActions(deps: OverlayActionDeps) {
     item: NotificationItem,
     autoFocusComposer?: boolean,
   ): void => {
-    if (item.unread && item.attention !== "review") {
+    if (item.unread) {
       notifications.markRead(item.id);
     }
     if (item.targetId === deps.config.artifactId) {

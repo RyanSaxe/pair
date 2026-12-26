@@ -215,7 +215,7 @@
   border: 1px solid var(--cw-line);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms var(--ease);
+  transition: opacity var(--ov-menu-ms, 160ms) var(--ov-menu-ease, var(--ease));
 }
 .cw-match-nav[data-open="true"] {
   opacity: 1;
@@ -263,7 +263,8 @@
   transition: var(--ov-tint-120);
 }
 .cw-split-chev {
-  transition: transform 140ms var(--ease);
+  transition: transform var(--ov-menu-ms, 160ms)
+    var(--ov-menu-ease, var(--ease));
 }
 .cw-ver-btn[aria-expanded="true"] .cw-split-chev {
   transform: rotate(180deg);

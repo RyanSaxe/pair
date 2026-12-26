@@ -72,9 +72,23 @@
 .tec[data-edge="bottom"]:not([data-phase="open"]) {
   transform: translateY(calc(100% + 12px));
 }
-.tec.is-tucked .tec-expanded-fold,
-.tec:not(.is-tucked) .tec-tuck-fold {
-  contain: inline-size;
+.tec[data-morphing="true"] {
+  transition:
+    transform 220ms var(--ov-slide-ease),
+    visibility 0s linear 0s,
+    box-shadow 220ms ease,
+    background 220ms ease;
+}
+.tec-morph-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tec[data-edge="bottom"] .tec-morph-body {
+  flex-direction: column-reverse;
+}
+.tec-morph-body.is-swapped {
+  animation: ov-fade-in 150ms var(--ease);
 }
 .tec[data-tone="danger"] {
   background: color-mix(in srgb, var(--red) 7%, var(--ink));

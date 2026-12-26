@@ -1,7 +1,7 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -362,16 +362,16 @@ function createThreadScrollController(opts: {
       setHasNew(false);
       const apply = (): void => {
         el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
-      };
-      apply();
-      state.openRafId = window.requestAnimationFrame(() => {
-        state.openRafId = 0;
-        apply();
         state.prevTrackH = measureTrackHeight(
           el,
           trackEl ?? el.firstElementChild,
         );
         state.prevClientH = el.clientHeight;
+      };
+      apply();
+      state.openRafId = window.requestAnimationFrame(() => {
+        state.openRafId = 0;
+        apply();
       });
     },
     destroy: (): void => {
@@ -394,7 +394,7 @@ export function useThreadScroll(
     initialFollowRef.current = initialFollow;
   }, [initialFollow]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey) return undefined;
     const trackEl = trackRef?.current ?? el.firstElementChild;
@@ -405,6 +405,7 @@ export function useThreadScroll(
       onHasNewBelow: setHasNewBelow,
     });
     controllerRef.current = ctrl;
+    ctrl.resetForThread(initialFollowRef.current);
     return (): void => {
       ctrl.destroy();
       if (controllerRef.current === ctrl) controllerRef.current = null;
@@ -430,12 +431,22 @@ export function useThreadScroll(
     controllerRef.current?.resetForThread(scrollToBottom);
   }, []);
 
-  return {
-    hasNewBelow,
-    followNow,
-    notifyArrival,
-    syncIfFollowing,
-    jumpToLatest,
-    resetForThread,
-  };
+  return useMemo(
+    () => ({
+      hasNewBelow,
+      followNow,
+      notifyArrival,
+      syncIfFollowing,
+      jumpToLatest,
+      resetForThread,
+    }),
+    [
+      hasNewBelow,
+      followNow,
+      notifyArrival,
+      syncIfFollowing,
+      jumpToLatest,
+      resetForThread,
+    ],
+  );
 }

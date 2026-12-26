@@ -447,7 +447,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   assert.equal(await header.locator('[aria-haspopup="menu"]').count(), 0);
   await header.getByRole("button", { name: "Resolve" }).click();
   await header.getByRole("button", { name: "Reopen" }).waitFor();
-  assert.equal(await pane.locator("textarea").count(), 0);
+  await pane.locator("textarea").waitFor({ state: "detached" });
   await header.getByRole("button", { name: "Reopen" }).click();
   await pane.locator("textarea").waitFor();
 

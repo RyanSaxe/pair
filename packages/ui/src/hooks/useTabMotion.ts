@@ -25,9 +25,19 @@ function positionTabInk(options: {
   const { scroller, ink, active, animate } = options;
   const width = Math.max(0, active.offsetWidth - INK_INSET_PX * 2);
   const left = active.offsetLeft + INK_INSET_PX;
+  const nextWidth = `${width}px`;
+  const nextTransform = `translateX(${left}px)`;
+  const ready = scroller.getAttribute("data-ink-ready") === "true";
+  if (
+    ready &&
+    ink.style.width === nextWidth &&
+    ink.style.transform === nextTransform
+  ) {
+    return;
+  }
   if (!animate) scroller.setAttribute("data-ink-snap", "true");
-  ink.style.width = `${width}px`;
-  ink.style.transform = `translateX(${left}px)`;
+  ink.style.width = nextWidth;
+  ink.style.transform = nextTransform;
   scroller.setAttribute("data-ink-ready", "true");
   if (!animate) {
     ink.getBoundingClientRect();
@@ -112,6 +122,7 @@ export function useHeightSwap(
       return;
     }
     prevKeyRef.current = activeKey;
+    el.setAttribute("data-tab-switched", "true");
     const from =
       animRef.current === null
         ? lastHeightRef.current

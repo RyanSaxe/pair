@@ -579,7 +579,7 @@ export class PairIndexDb {
           category, attention, group_key, thread_id, status_label,
           href, fallback_href, unread, created_at
         FROM notifications
-        WHERE (? = 0 OR (unread = 1 AND COALESCE(attention, '') != 'quiet') OR attention = 'review')
+        WHERE (? = 0 OR (unread = 1 AND COALESCE(attention, '') != 'quiet'))
         ORDER BY unread DESC, created_at DESC
         LIMIT ?`,
       )
@@ -597,7 +597,7 @@ export class PairIndexDb {
     const countRow = CountRowSchema.parse(
       this.db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM notifications WHERE (unread = 1 AND COALESCE(attention, '') != 'quiet') OR attention = 'review'",
+          "SELECT COUNT(*) AS cnt FROM notifications WHERE unread = 1 AND COALESCE(attention, '') != 'quiet'",
         )
         .get(),
     );

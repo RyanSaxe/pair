@@ -16,10 +16,11 @@
 }
 .sheet.cw {
   --cw-line: color-mix(in srgb, var(--fg) 8%, transparent);
-  --cw-sel: color-mix(in srgb, var(--accent) 12%, transparent);
+  --cw-list-bg: var(--ov-surface-recess, var(--card));
+  --cw-sel: color-mix(in srgb, var(--accent) 12%, var(--cw-list-bg));
   width: min(980px, 100%);
   height: min(660px, 100%);
-  background: var(--ov-surface-recess, var(--card));
+  background: var(--cw-list-bg);
   isolation: isolate;
   display: grid;
   grid-template: var(
@@ -28,7 +29,7 @@
   );
 }
 .ov-root[data-theme="dark"] .sheet.cw {
-  --cw-sel: color-mix(in srgb, var(--accent) 22%, transparent);
+  --cw-sel: color-mix(in srgb, var(--accent) 22%, var(--cw-list-bg));
 }
 .ov-root:not([data-vv-narrow="true"]) .cw-list-stage {
   grid-area: 1 / 1 / -1 / -1;
@@ -137,8 +138,8 @@
   transform: translateY(-4px) scale(0.98);
   pointer-events: none;
   transition:
-    opacity 150ms var(--ease),
-    transform 150ms var(--ease);
+    opacity var(--ov-menu-ms, 160ms) var(--ov-menu-ease, var(--ease)),
+    transform var(--ov-menu-ms, 160ms) var(--ov-menu-ease, var(--ease));
 }
 .cw-menu[data-open="true"],
 .cw-fmenu[data-open="true"],
@@ -230,16 +231,19 @@
 @keyframes cw-incoming-wash {
   0%,
   24% {
-    background: var(--accent-soft);
+    background: color-mix(in srgb, var(--accent) 12%, var(--cw-list-bg));
   }
   100% {
-    background: transparent;
+    background: var(--cw-list-bg);
   }
 }
 .cw-row[data-incoming="true"]:not([aria-selected="true"]) {
   animation: cw-incoming-wash 900ms ease-out;
 }
 .cw-sec {
+  position: relative;
+  z-index: 1;
+  background: var(--cw-list-bg, var(--card));
   padding: 10px 14px 5px;
   font: 600 10.5px/14px var(--sans);
   letter-spacing: 0.04em;
@@ -251,6 +255,8 @@
 }
 .cw-row {
   position: relative;
+  z-index: 1;
+  background: var(--cw-list-bg, var(--card));
   min-height: var(--ov-row-h);
   justify-content: center;
   padding: var(--ov-row-py) var(--cw-row-px, 14px);
@@ -332,7 +338,7 @@
     filter: brightness(0.96);
   }
   .cw-row:not([aria-selected="true"]):hover {
-    background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+    background: color-mix(in srgb, var(--fg) 4.5%, var(--cw-list-bg));
   }
 }
 @media (hover: hover) and (pointer: fine) {
@@ -355,6 +361,7 @@
   display: none;
 }
 .ov-root[data-vv-narrow="true"] .sheet.cw {
+  --cw-list-bg: var(--ink);
   background: var(--ink);
 }
 .ov-root[data-vv-narrow="true"] .cw-hd-search {

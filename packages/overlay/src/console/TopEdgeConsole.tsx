@@ -53,6 +53,7 @@ interface TopEdgeConsoleProps extends Omit<
   readonly idleStatus?: StatusPillModel | null;
   readonly pastRevision?: PastRevisionConsoleInfo | null;
   readonly hidden?: boolean;
+  readonly onGuardPageClick?: (ms: number) => void;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
 }
 
@@ -297,6 +298,12 @@ function ConsoleExpandedBody(props: {
   );
 }
 
+function useTuckSwapClass(tucked: boolean): string {
+  const [swap, setSwap] = useState({ tucked, swapped: false });
+  if (swap.tucked !== tucked) setSwap({ tucked, swapped: true });
+  return swap.swapped ? "tec-morph-body is-swapped" : "tec-morph-body";
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -333,11 +340,12 @@ export function TopEdgeConsole(
   const { captureRect } = useConsoleLifecycle({
     store: consoleStore,
     model,
-    heldHasDrawer: hasStatusDrawer(resolvedStatus),
+    heldHasDrawer: hasStatusDrawer(shownStatus),
     drawerOpen: state.drawerOpen,
     visible,
     statusSlot,
     consoleRef,
+    onGuardPageClick: props.onGuardPageClick,
   });
   useSyncStatusClearanceVars({
     consoleRef,
@@ -347,6 +355,9 @@ export function TopEdgeConsole(
     narrow: vp.narrow,
     coarse: vp.coarse,
   });
+
+  const tuckedPrimary = model.tucked ? model.primary : null;
+  const morphBodyClass = useTuckSwapClass(tuckedPrimary !== null);
 
   if (model.morphKey === "hidden") return null;
 
@@ -363,7 +374,6 @@ export function TopEdgeConsole(
       });
     },
   };
-  const tuckedPrimary = model.tucked ? model.primary : null;
 
   return (
     <div
@@ -384,12 +394,10 @@ export function TopEdgeConsole(
         data-busy={flagAttr(model.primary?.busy)}
         data-idle={flagAttr(model.primary?.idle)}
       >
-        <FoldShelf
-          className="tec-tuck-fold"
-          value={tuckedPrimary}
-          render={(tuckedStatus) => (
+        {tuckedPrimary ? (
+          <div key="tucked" className={morphBodyClass}>
             <ConsoleTuckedContent
-              status={tuckedStatus}
+              status={tuckedPrimary}
               narrow={vp.narrow}
               edge={edge}
               onExpand={() => {
@@ -400,14 +408,11 @@ export function TopEdgeConsole(
                 });
               }}
             />
-          )}
-        />
-        <FoldShelf
-          className="tec-expanded-fold"
-          value={tuckedPrimary ? null : model}
-          render={(expandedModel) => (
+          </div>
+        ) : (
+          <div key="expanded" className={morphBodyClass}>
             <ConsoleExpandedBody
-              model={expandedModel}
+              model={model}
               state={state}
               consoleStore={consoleStore}
               openThreadId={overlay.effectiveOpenThreadId}
@@ -417,8 +422,8 @@ export function TopEdgeConsole(
               onPingRun={props.onPingRun}
               captureRect={captureRect}
             />
-          )}
-        />
+          </div>
+        )}
         {model.primary && (
           <ConsoleHairline
             status={model.primary}

@@ -47,6 +47,7 @@ import dockMenusCss from "./styles/dock-menus.css";
 import marksCss from "./styles/marks.css";
 import popoverCss from "./styles/popover.css";
 import sendCss from "./styles/send.css";
+import swipeActionsCss from "./styles/swipe-actions.css";
 import settingsCss from "./styles/settings.css";
 import stageCss from "./styles/stage.css";
 import surfacesCss from "./styles/surfaces.css";
@@ -197,6 +198,7 @@ const OVERLAY_STYLES = [
   workbenchHubsCss,
   commentsCss,
   sendCss,
+  swipeActionsCss,
   settingsCss,
   marksCss,
   stageCss,

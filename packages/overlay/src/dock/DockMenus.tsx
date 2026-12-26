@@ -46,6 +46,7 @@ import {
   HostActionIcon,
   type DockOverflowItem,
 } from "./dockItems.tsx";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import { useOverflowMenuLifecycle } from "../hooks/useDockLifecycle.ts";
 import { useVisualViewport, type SafeInsets } from "../viewport.ts";
 import type { DockDragSession } from "./dockMachine.ts";
@@ -235,6 +236,8 @@ export function DockGripButton(props: {
 }
 
 export function DockOverflowMenu(props: {
+  readonly open: boolean;
+  readonly active: boolean;
   readonly items: readonly DockOverflowItem[];
   readonly slot: DockSlot;
   readonly coord: DockCoord;
@@ -245,6 +248,7 @@ export function DockOverflowMenu(props: {
 }): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const measured = useOverflowMenuLifecycle({
+    active: props.active,
     menuRef,
     triggerRef: props.triggerRef,
     itemCount: props.items.length,
@@ -266,6 +270,9 @@ export function DockOverflowMenu(props: {
       ref={menuRef}
       className="dock-overflow-menu ov-col ov-gap-2 ink"
       data-side={edgeOfSlot(props.slot)}
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open || undefined}
+      inert={!props.open || undefined}
       role="menu"
       aria-label="More dock actions"
       style={pos}
@@ -315,6 +322,7 @@ const keepSelection = {
 };
 
 export function DockSelectionPill(props: {
+  readonly open?: boolean;
   readonly slot: DockSlot;
   readonly folded: boolean;
   readonly coord: DockCoord;
@@ -324,6 +332,7 @@ export function DockSelectionPill(props: {
   readonly onChoose: (mode: "note" | "ask") => void;
   readonly onCancel?: () => void;
 }): ReactElement {
+  const isOpen = props.open !== false;
   const vp = useVisualViewport();
   const { style, direction } = computeDockSelectionPillPlacement({
     slot: props.slot,
@@ -360,6 +369,9 @@ export function DockSelectionPill(props: {
       role="toolbar"
       aria-label="Annotate selection"
       data-direction={direction}
+      data-open={isOpen ? "true" : "false"}
+      aria-hidden={!isOpen || undefined}
+      inert={!isOpen || undefined}
       style={style}
     >
       {!props.readOnlyNotes &&
@@ -390,26 +402,45 @@ export function DockDragPreviewGhost(props: {
 }): ReactElement | null {
   const { drag, folded, compact, seamSnapshot } = props;
   const seamEdge = seamSnapshot ? drag.previewSeamEdge : null;
-  if (!drag.active || (!seamEdge && !drag.previewSlot)) return null;
-  const target = { seamEdge, effectiveSlot: drag.previewSlot ?? "rm" };
-  const { orientation } = resolveDockPlacement(target);
-  const size = settledDockSize({ orientation, folded, compact }, props.settled);
-  const pos = resolveDockTargetCoord({
-    ...target,
-    seamSnapshot,
-    size,
-    viewport: props.viewport,
-    safe: props.safe,
-  });
+  const active = drag.active && Boolean(seamEdge || drag.previewSlot);
+  const ghostSpec = active
+    ? (() => {
+        const target = { seamEdge, effectiveSlot: drag.previewSlot ?? "rm" };
+        const { orientation } = resolveDockPlacement(target);
+        const size = settledDockSize(
+          { orientation, folded, compact },
+          props.settled,
+        );
+        const pos = resolveDockTargetCoord({
+          ...target,
+          seamSnapshot,
+          size,
+          viewport: props.viewport,
+          safe: props.safe,
+        });
+        return {
+          folded,
+          edgeFlush: resolveDockEdgeFlushState({ ...target, dragging: false }),
+          pos,
+          size,
+        };
+      })()
+    : null;
+  const presence = useFoldPresence(ghostSpec, 140, { animateOnMount: true });
+  if (!presence.mounted || !presence.value) return null;
+  const { value } = presence;
   return (
     <div
-      className={folded ? "dock-snap-ghost is-min" : "dock-snap-ghost"}
-      data-edge-flush={resolveDockEdgeFlushState({
-        ...target,
-        dragging: false,
-      })}
+      className={value.folded ? "dock-snap-ghost is-min" : "dock-snap-ghost"}
+      data-edge-flush={value.edgeFlush}
+      data-open={presence.open ? "true" : "false"}
       aria-hidden="true"
-      style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}
+      style={{
+        left: value.pos.x,
+        top: value.pos.y,
+        width: value.size.w,
+        height: value.size.h,
+      }}
     />
   );
 }

@@ -343,8 +343,12 @@ function AccordionItems(props: {
                 <ChevronDownIcon className="pk-accordion-chevron" />
               </RadixAccordion.Trigger>
             </RadixAccordion.Header>
-            <RadixAccordion.Content className="pk-accordion-content">
-              <div className="pk-accordion-body">{item.content}</div>
+            <RadixAccordion.Content forceMount className="pk-accordion-content">
+              <div className="pk-accordion-panel">
+                <div className="pk-accordion-inner">
+                  <div className="pk-accordion-body">{item.content}</div>
+                </div>
+              </div>
             </RadixAccordion.Content>
           </RadixAccordion.Item>
         );

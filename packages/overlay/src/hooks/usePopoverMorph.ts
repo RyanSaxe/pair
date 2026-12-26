@@ -1,4 +1,10 @@
-import { useRef, useState, type CSSProperties, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import type { PopoverTarget } from "../store/anchorReveal.ts";
 import {
   edgeOfSlot,
@@ -8,6 +14,7 @@ import {
 import {
   readTopConsoleClearance,
   resolveLockedPopoverLayout,
+  resolveTargetLineRects,
   type LockedDesktopLayout,
 } from "../popoverLayout.ts";
 import {
@@ -34,7 +41,7 @@ export interface UsePopoverMorphOptions {
 const flag = (value: boolean): number => (value ? 1 : 0);
 
 function buildMorphKey(opts: UsePopoverMorphOptions): string {
-  return `${opts.targetKind}:${flag(opts.resolved)}:${flag(opts.wide)}:${flag(opts.hasRunError)}`;
+  return `${opts.targetKind}:${flag(opts.wide)}:${flag(opts.hasRunError)}`;
 }
 
 function buildLiveRectKey(opts: UsePopoverMorphOptions): string {
@@ -42,6 +49,7 @@ function buildLiveRectKey(opts: UsePopoverMorphOptions): string {
   return [
     opts.draftKey,
     opts.messageCount,
+    flag(opts.resolved),
     flag(opts.hasStatus),
     flag(opts.hasErrorBanner),
     flag(opts.hasOfflineNotice),
@@ -52,8 +60,9 @@ function buildLiveRectKey(opts: UsePopoverMorphOptions): string {
 
 /**
  * Owns discrete width+height box morphs for the Popover dialog (new->thread,
- * resolve/reopen, run error, and wide frame reveal), while keeping typing,
- * Fold banners, dragging, and manual resizing excluded from `morphKey`.
+ * run error, and wide frame reveal), while keeping typing, Fold banners,
+ * resolve/reopen composer fold, dragging, and manual resizing excluded from
+ * `morphKey`.
  */
 export function usePopoverMorph(opts: UsePopoverMorphOptions): void {
   const { interaction } = opts;
@@ -64,6 +73,89 @@ export function usePopoverMorph(opts: UsePopoverMorphOptions): void {
     disabled: Boolean(interaction.resizing || interaction.draggingAttr),
     requireOpenPhase: true,
   });
+}
+
+function syncModePillIndicator(
+  dialog: HTMLElement,
+  mode: "note" | "ask",
+): HTMLElement | null {
+  const list = dialog.querySelector<HTMLElement>(".mode-inline");
+  const active =
+    list?.querySelector<HTMLElement>(`.mode-pill.${mode}`) ??
+    list?.querySelector<HTMLElement>(".mode-pill.on");
+  if (!list || !active) return null;
+  list.style.setProperty("--mode-pill-x", `${active.offsetLeft}px`);
+  list.style.setProperty("--mode-pill-w", `${active.offsetWidth}px`);
+  return list;
+}
+
+/** Drives the sliding pill indicator behind the Note / Ask mode toggle. */
+function useModePillIndicator(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  mode: "note" | "ask",
+  active: boolean,
+): void {
+  const readyRef = useRef(false);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || !active) {
+      readyRef.current = false;
+      return undefined;
+    }
+    const list = syncModePillIndicator(dialog, mode);
+    if (!list) return undefined;
+    let rafId = 0;
+    if (!readyRef.current) {
+      readyRef.current = true;
+      rafId = requestAnimationFrame(() => {
+        if (list.isConnected) list.dataset.indicatorReady = "true";
+      });
+    }
+    if (typeof ResizeObserver === "undefined") {
+      return (): void => cancelAnimationFrame(rafId);
+    }
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (dialog.isConnected) syncModePillIndicator(dialog, mode);
+      });
+    });
+    ro.observe(list);
+    return (): void => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [dialogRef, mode, active]);
+}
+
+function resolvePinOriginVars(opts: {
+  readonly target: PopoverTarget;
+  readonly locked: LockedDesktopLayout | null;
+  readonly currentRoute: string;
+  readonly artifactId: string;
+}): Record<string, string> {
+  const { target, locked, currentRoute, artifactId } = opts;
+  if (!locked || locked.style.position !== "absolute") return {};
+  const originY = locked.side === "above" ? "100%" : "0px";
+  const popLeft = Number.parseFloat(String(locked.style.left ?? ""));
+  const popW = Number.parseFloat(String(locked.style.width ?? ""));
+  const rects = resolveTargetLineRects(target, currentRoute, artifactId);
+  const firstRect = rects[0];
+  if (!firstRect || !Number.isFinite(popLeft) || !Number.isFinite(popW)) {
+    return { "--pop-origin-x": "50%", "--pop-origin-y": originY };
+  }
+  const anchorDocX =
+    target.kind === "new"
+      ? firstRect.left + firstRect.width / 2 + window.scrollX
+      : firstRect.left + firstRect.width + window.scrollX;
+  const clamped = Math.max(
+    16,
+    Math.min(Math.max(16, popW - 16), anchorDocX - popLeft),
+  );
+  return {
+    "--pop-origin-x": `${Math.round(clamped)}px`,
+    "--pop-origin-y": originY,
+  };
 }
 
 function resolveSheetClear(
@@ -82,6 +174,8 @@ function resolveSheetClear(
 export interface PopoverPlacementInput {
   readonly target: PopoverTarget;
   readonly idKey: string;
+  readonly mode?: "note" | "ask";
+  readonly canSwitchMode?: boolean;
   readonly hasThread: boolean;
   readonly resolved: boolean;
   readonly wide: boolean;
@@ -103,6 +197,7 @@ export function usePopoverPlacement(input: PopoverPlacementInput): {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly interaction: SurfaceInteraction;
   readonly style: CSSProperties;
+  readonly side?: "above" | "below";
   readonly topClear: number;
   readonly bottomClear: number;
 } {
@@ -130,7 +225,7 @@ export function usePopoverPlacement(input: PopoverPlacementInput): {
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
   );
-  const { style, nextLocked } = resolveLockedPopoverLayout(
+  const { style: rawStyle, nextLocked } = resolveLockedPopoverLayout(
     layoutInput,
     lockedLayout,
   );
@@ -149,5 +244,24 @@ export function usePopoverPlacement(input: PopoverPlacementInput): {
     hasStatus: input.hasStatus,
     interaction,
   });
-  return { dialogRef, interaction, style, topClear, bottomClear };
+  useModePillIndicator(
+    dialogRef,
+    input.mode ?? "note",
+    Boolean(input.canSwitchMode),
+  );
+  const originVars = resolvePinOriginVars({
+    target: input.target,
+    locked: nextLocked,
+    currentRoute: input.currentRoute,
+    artifactId: input.artifactId,
+  });
+  const style: CSSProperties = { ...rawStyle, ...originVars };
+  return {
+    dialogRef,
+    interaction,
+    style,
+    side: nextLocked?.side,
+    topClear,
+    bottomClear,
+  };
 }

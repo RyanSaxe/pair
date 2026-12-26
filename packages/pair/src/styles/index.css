@@ -25,7 +25,7 @@
   /* Work page header & New work item toggle */
   .pair-work-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
@@ -334,6 +334,9 @@
       height: auto;
       min-height: 44px;
     }
+    .pair-work-new-btn {
+      margin-block: -7.5px;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .pair-work-tab,
@@ -429,9 +432,9 @@
       visibility: hidden;
       pointer-events: none;
       transition:
-        transform 220ms var(--ease),
-        box-shadow 220ms ease,
-        visibility 0s 220ms;
+        transform 240ms cubic-bezier(0.25, 1, 0.5, 1),
+        box-shadow 240ms ease,
+        visibility 0s 240ms;
     }
     :root[data-sidebar="open"] .pair-rail {
       transform: translateX(0);
@@ -442,8 +445,8 @@
         6px 0 24px -4px rgba(15, 17, 26, 0.16),
         18px 0 48px -8px rgba(15, 17, 26, 0.24);
       transition:
-        transform 220ms var(--ease),
-        box-shadow 220ms ease,
+        transform 300ms cubic-bezier(0.25, 1, 0.5, 1),
+        box-shadow 300ms ease,
         visibility 0s 0s;
     }
     :root[data-theme="dark"][data-sidebar="open"] .pair-rail {
@@ -473,11 +476,12 @@
       -webkit-backdrop-filter: blur(2.5px);
       backdrop-filter: blur(2.5px);
       will-change: opacity;
-      transition: opacity 220ms ease;
+      transition: opacity 240ms ease;
     }
     :root[data-sidebar="open"] .pair-scrim {
       opacity: 1;
       pointer-events: auto;
+      transition: opacity 300ms ease;
     }
     .pair-nav {
       overscroll-behavior: contain;
@@ -573,6 +577,8 @@
     .pair-scrim,
     .pair-pop,
     .pair-grip::after,
+    .pair-nav-indicator,
+    .pair-new-tag,
     .pair-nav-ver .pair-ic svg {
       transition: none !important;
       animation: none !important;

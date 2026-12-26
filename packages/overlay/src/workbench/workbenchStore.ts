@@ -180,6 +180,14 @@ export const sheetOpenKey = (opts: {
 }): string =>
   `${opts.initialTab ?? "default"}:${opts.initialThreadId ?? ""}:${opts.initialNotificationId ?? ""}`;
 
+export interface ResolveToast {
+  readonly key: string;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly isLocal: boolean;
+  readonly label: string;
+}
+
 export interface WorkbenchState {
   readonly openKey: string | null;
   readonly view: WorkbenchView;
@@ -213,6 +221,7 @@ export interface WorkbenchState {
   readonly selectedHubId: string | null;
   readonly hubRevealSeq: number;
   readonly hubArchiveToast: HubArchiveToast | null;
+  readonly resolveToast: ResolveToast | null;
   readonly expandedHubSections: readonly HubSection[];
 }
 
@@ -310,6 +319,7 @@ export function createInitialWorkbenchState(
     selectedHubId: null,
     hubRevealSeq: 0,
     hubArchiveToast: null,
+    resolveToast: null,
     expandedHubSections: [],
   };
 }

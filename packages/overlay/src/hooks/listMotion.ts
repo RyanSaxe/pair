@@ -9,11 +9,11 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import {
   MOTION_EASE,
   MOTION_ENTER_MS,
-  MOTION_EXIT_MS,
   prefersReducedMotion,
 } from "./surfaceMotion.ts";
 
 const SCROLL_ANCHOR_THRESHOLD_PX = 8;
+const EXIT_GHOST_MS = 110;
 
 interface RowSnap {
   readonly top: number;
@@ -48,6 +48,9 @@ function cloneExitGhost(el: HTMLElement): HTMLElement {
   const ghost =
     node instanceof HTMLElement ? node : document.createElement("div");
   ghost.removeAttribute("data-flip-key");
+  for (const inner of ghost.querySelectorAll("[data-flip-key]")) {
+    inner.removeAttribute("data-flip-key");
+  }
   ghost.removeAttribute("id");
   ghost.removeAttribute("aria-selected");
   ghost.setAttribute("data-list-exit-ghost", "true");
@@ -59,9 +62,10 @@ function cloneExitGhost(el: HTMLElement): HTMLElement {
 
 function readKeyedRows(container: HTMLElement): Map<string, HTMLElement> {
   const map = new Map<string, HTMLElement>();
-  for (const el of container.querySelectorAll<HTMLElement>("[data-flip-key]")) {
-    const key = el.getAttribute("data-flip-key");
-    if (key) map.set(key, el);
+  for (const child of container.children) {
+    if (!(child instanceof HTMLElement)) continue;
+    const key = child.getAttribute("data-flip-key");
+    if (key) map.set(key, child);
   }
   return map;
 }
@@ -121,10 +125,16 @@ function spawnExitGhost(opts: {
   clone.style.zIndex = "0";
   container.appendChild(clone);
   ghosts.add(clone);
-  const anim = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: MOTION_EXIT_MS,
-    easing: MOTION_EASE,
-  });
+  const anim = clone.animate(
+    [
+      { opacity: 1, transform: "translateY(0)" },
+      { opacity: 0, transform: "translateY(-4px)" },
+    ],
+    {
+      duration: EXIT_GHOST_MS,
+      easing: "ease-out",
+    },
+  );
   const cleanup = (): void => {
     ghosts.delete(clone);
     clone.remove();

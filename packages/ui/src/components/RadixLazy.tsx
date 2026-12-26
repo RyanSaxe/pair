@@ -116,8 +116,12 @@ function accordionFallback(props: AccordionProps): ReactElement {
               </button>
             </h3>
             {open && (
-              <div className="pk-accordion-content">
-                <div className="pk-accordion-body">{item.content}</div>
+              <div className="pk-accordion-content" data-state="open">
+                <div className="pk-accordion-panel">
+                  <div className="pk-accordion-inner">
+                    <div className="pk-accordion-body">{item.content}</div>
+                  </div>
+                </div>
               </div>
             )}
           </div>

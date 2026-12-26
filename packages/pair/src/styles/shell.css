@@ -2,15 +2,31 @@
   @view-transition {
     navigation: auto;
   }
+  :root {
+    view-transition-name: none;
+  }
+  .pair-main {
+    view-transition-name: pair-main;
+  }
   ::view-transition {
     pointer-events: none;
   }
+  ::view-transition-group(pair-main) {
+    animation: none;
+  }
+  ::view-transition-old(pair-main),
+  ::view-transition-new(pair-main) {
+    height: 100%;
+    object-fit: none;
+    object-position: top left;
+    overflow: clip;
+  }
   /* Keep the old view opaque under the new one so shared pixels never flash white. */
-  ::view-transition-old(root) {
+  ::view-transition-old(pair-main) {
     animation: none;
     mix-blend-mode: normal;
   }
-  ::view-transition-new(root) {
+  ::view-transition-new(pair-main) {
     animation: pair-view-in 180ms ease-out both;
     mix-blend-mode: normal;
   }
@@ -133,14 +149,14 @@
     align-self: flex-start;
     height: 100dvh;
     z-index: 30;
-    transition: margin-left 220ms var(--ease);
+    transition: margin-left 280ms cubic-bezier(0.25, 1, 0.5, 1);
   }
   :where(:root[data-sidebar="closed"]) .pair-rail {
     margin-left: calc(-1 * var(--sidebar-width));
     visibility: hidden;
     transition:
-      margin-left 220ms var(--ease),
-      visibility 0s 220ms;
+      margin-left 240ms cubic-bezier(0.25, 1, 0.5, 1),
+      visibility 0s 240ms;
   }
   :root[data-resizing] .pair-rail,
   :root[data-resizing] .pair-scrim {

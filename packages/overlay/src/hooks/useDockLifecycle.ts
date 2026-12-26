@@ -11,11 +11,13 @@ import {
   useState,
 } from "react";
 import {
+  clampFreeDockCoord,
   estimateDockSize,
   resolveDockAnchorOffsets,
   resolveDockClearancePx,
   resolveDockTargetCoord,
 } from "../dock/dockGeometry.ts";
+import { dockEdgeMargin } from "../dock/dockSlots.ts";
 import { subscribeHostMutations } from "../lib/dom.ts";
 import { subscribeOverlayPrefs } from "../state/overlayPrefs.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
@@ -32,6 +34,7 @@ import {
   createFrameTask,
   useDismissOnOutsideOrEscape,
 } from "./useDomPrimitives.ts";
+import { useHandlerRef } from "./useSurfaceLifecycle.ts";
 
 const FOLD_CLICK_GUARD_MS = 220;
 const POST_FOLD_TIP_SUPPRESS_MS = 240;
@@ -43,6 +46,26 @@ function setOrRemoveProperty(
 ): void {
   if (value) el.style.setProperty(name, value);
   else el.style.removeProperty(name);
+}
+
+function clampDraggingDockIntoViewport(
+  el: HTMLDivElement,
+  ctx: DockRuntimeContext,
+): void {
+  const liveW = Math.round(el.offsetWidth);
+  const edge = dockEdgeMargin(ctx.viewport.w);
+  if (liveW <= 0 || liveW + edge * 2 > ctx.viewport.w) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.left >= 0 && rect.right <= ctx.viewport.w) return;
+  const clamped = clampFreeDockCoord(
+    {
+      x: Math.round((ctx.viewport.w - liveW) / 2),
+      y: Math.round(rect.top),
+    },
+    { w: liveW, h: Math.round(el.offsetHeight) || ctx.size.h },
+    { safe: ctx.safe, viewport: ctx.viewport, flushX: false },
+  );
+  writeAnchoredTranslate(el, clamped);
 }
 
 /** Places the dock box and lends it the page frame's colors when attached. */
@@ -68,7 +91,9 @@ function useDockPlacementSync(
   useLayoutEffect(() => {
     const el = dockRef.current;
     if (!el) return;
-    if (!dragging && el.dataset.morphing !== "true") {
+    if (dragging) {
+      clampDraggingDockIntoViewport(el, ctx);
+    } else if (el.dataset.morphing !== "true") {
       writeAnchoredTranslate(el, { x, y, rightOffset, bottomOffset });
     }
     setOrRemoveProperty(el, "--ov-frame-bg", frameBg);
@@ -82,6 +107,7 @@ function useDockPlacementSync(
     dragging,
     frameBg,
     frameBorder,
+    ctx,
   ]);
 }
 
@@ -167,7 +193,7 @@ function useBlurWhenShielded({ dockRef, shieldActive }: DockRuntimeContext) {
 function useFrameSeamSync(ctx: DockRuntimeContext): void {
   const { dockStore, frameSelector, attachedSeamEdge } = ctx;
   const enabled = ctx.allowVertical && ctx.bucket === "desktop";
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!frameSelector || !enabled) {
       dockStore.dispatch({
         type: "seam_snapshot",
@@ -280,6 +306,11 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
       }),
   });
   useEffect(() => subscribeOverlayPrefs(captureRect), [captureRect]);
+  const fallbackFoldRef = useRef<(() => void) | null>(null);
+  useHandlerRef(ctx.toggleFoldRef ?? fallbackFoldRef, () => {
+    captureRect();
+    dockStore.dispatch({ type: "toggle_folded" });
+  });
 
   const { onPointerDown, onClickCapture } = useDockDrag(ctx, {
     foldGuardUntilRef,
@@ -314,21 +345,36 @@ interface OverflowMenuMeasurement {
   readonly vh: number;
 }
 
+function readMenuSize(
+  menu: HTMLElement | null,
+  fallbackH: number,
+): { readonly w: number; readonly h: number } {
+  if (!menu) return { w: DEFAULT_MENU_WIDTH_PX, h: fallbackH };
+  const rect = menu.getBoundingClientRect();
+  return {
+    w: Math.round(menu.offsetWidth || rect.width) || DEFAULT_MENU_WIDTH_PX,
+    h: Math.round(menu.offsetHeight || rect.height) || fallbackH,
+  };
+}
+
 function measureOverflowMenu(
   menu: HTMLElement | null,
   trigger: HTMLElement | null,
   itemCount: number,
 ): OverflowMenuMeasurement {
   const vp = readVisualViewport();
-  const menuRect = menu?.getBoundingClientRect() ?? new DOMRect();
-  const triggerRect = trigger?.getBoundingClientRect() ?? new DOMRect();
+  const size = readMenuSize(
+    menu,
+    itemCount * ESTIMATED_ITEM_HEIGHT_PX + MENU_PADDING_PX,
+  );
+  const triggerRect = trigger?.getBoundingClientRect();
   return {
-    menuW: Math.round(menuRect.width) || DEFAULT_MENU_WIDTH_PX,
-    menuH:
-      Math.round(menuRect.height) ||
-      itemCount * ESTIMATED_ITEM_HEIGHT_PX + MENU_PADDING_PX,
+    menuW: size.w,
+    menuH: size.h,
     triggerTop:
-      triggerRect.height > 0 ? Math.round(triggerRect.top) : undefined,
+      triggerRect && triggerRect.height > 0
+        ? Math.round(triggerRect.top)
+        : undefined,
     vw: vp.width,
     vh: vp.height,
   };
@@ -345,16 +391,18 @@ const sameMeasurement = (
   a.vh === b.vh;
 
 export function useOverflowMenuLifecycle(opts: {
+  readonly active: boolean;
   readonly menuRef: RefObject<HTMLDivElement | null>;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly itemCount: number;
   readonly onClose: () => void;
 }): OverflowMenuMeasurement {
-  const { menuRef, triggerRef, itemCount, onClose } = opts;
+  const { active, menuRef, triggerRef, itemCount, onClose } = opts;
   const [measured, setMeasured] = useState(() =>
     measureOverflowMenu(null, null, itemCount),
   );
   useLayoutEffect(() => {
+    if (!active) return undefined;
     const sync = (): void => {
       const next = measureOverflowMenu(
         menuRef.current,
@@ -365,9 +413,9 @@ export function useOverflowMenuLifecycle(opts: {
     };
     sync();
     return subscribeVisualViewport(sync);
-  }, [itemCount, menuRef, triggerRef]);
+  }, [active, itemCount, menuRef, triggerRef]);
   useDismissOnOutsideOrEscape({
-    active: true,
+    active,
     container: menuRef,
     trigger: triggerRef,
     onDismiss: (viaKeyboard) => {

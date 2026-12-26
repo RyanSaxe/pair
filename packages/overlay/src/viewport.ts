@@ -106,6 +106,26 @@ function settleKeyboardState(prev: KeyboardState): KeyboardState {
   return prev.phase === "closing" ? INITIAL_KEYBOARD_STATE : prev;
 }
 
+function samplePositiveKeyboardInset(
+  prev: KeyboardState,
+  nextInset: number,
+): KeyboardState {
+  if (prev.inset === 0 && nextInset > KEYBOARD_SINGLE_JUMP_PX) {
+    return {
+      phase: "opening",
+      inset: nextInset,
+      transitionMs: KEYBOARD_INSET_ANIM_MS,
+      stepping: false,
+    };
+  }
+  return {
+    phase: "open",
+    inset: nextInset,
+    transitionMs: 0,
+    stepping: prev.stepping || prev.phase === "opening" || prev.inset === 0,
+  };
+}
+
 function sampleKeyboardInset(
   prev: KeyboardState,
   nextInset: number,
@@ -115,22 +135,7 @@ function sampleKeyboardInset(
       ? INITIAL_KEYBOARD_STATE
       : prev;
   }
-  if (nextInset > 0) {
-    const singleJump = prev.inset === 0 && nextInset > KEYBOARD_SINGLE_JUMP_PX;
-    return singleJump
-      ? {
-          phase: "opening",
-          inset: nextInset,
-          transitionMs: KEYBOARD_INSET_ANIM_MS,
-          stepping: false,
-        }
-      : {
-          phase: "open",
-          inset: nextInset,
-          transitionMs: 0,
-          stepping: prev.inset > 0,
-        };
-  }
+  if (nextInset > 0) return samplePositiveKeyboardInset(prev, nextInset);
   const singleJumpClose =
     !prev.stepping &&
     prev.phase !== "closed" &&

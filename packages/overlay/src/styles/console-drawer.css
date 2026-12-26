@@ -71,7 +71,11 @@
 .tec-run-sub {
   display: flex;
   align-items: baseline;
+  margin-top: 2px;
   font: 400 11.5px/1.35 var(--sans);
+}
+.tec-run-sub-fold-inner {
+  display: flow-root;
 }
 .tec-run-fresh {
   font-weight: 400;
@@ -179,6 +183,12 @@
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid var(--line);
+}
+.tec-earlier-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding-top: 2px;
 }
 .tec-earlier-btn {
   width: 100%;

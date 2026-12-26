@@ -113,9 +113,20 @@ function renderTaskCard(task: PairAgreedTask): string {
 </section>`;
 }
 
+function agreedItemKey(item: PairAgreedItem): string {
+  if (item.id) return item.id;
+  return item.title
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "");
+}
+
 function renderAgreedItem(item: PairAgreedItem): string {
   const id = item.id ? escapeHtml(item.id) : "";
+  const key = escapeHtml(agreedItemKey(item));
   const idAttrs = id ? ` id="agreed-${id}" data-agreed-id="${id}"` : "";
+  const keyAttr = key ? ` data-key="${key}"` : "";
   const badge = item.badge
     ? `<span class="pk-sig">${escapeHtml(item.badge)}</span>`
     : "";
@@ -129,7 +140,7 @@ function renderAgreedItem(item: PairAgreedItem): string {
     label || quote
       ? `<div class="pair-agreed-source">${label}${quote}</div>`
       : "";
-  return `<li class="pair-agreed-item"${idAttrs}>
+  return `<li class="pair-agreed-item"${idAttrs}${keyAttr}>
   <div class="pair-agreed-head"><span class="pair-agreed-title">${escapeHtml(item.title)}</span>${badge}</div>
   ${paragraph("pair-agreed-detail", item.detail)}
   ${source}

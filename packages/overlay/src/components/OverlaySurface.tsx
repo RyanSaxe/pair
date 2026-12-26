@@ -373,6 +373,23 @@ function resolveStageProps(
   };
 }
 
+function syncClosingKeyboardInset(
+  el: HTMLDialogElement | null,
+  freeze: boolean,
+): void {
+  if (!el) return;
+  if (!freeze) {
+    el.style.removeProperty("--vv-kb-inset");
+    el.style.removeProperty("--vv-kb-ms");
+    return;
+  }
+  const inset =
+    window.getComputedStyle(el).getPropertyValue("--vv-kb-inset").trim() ||
+    "0px";
+  el.style.setProperty("--vv-kb-inset", inset);
+  el.style.setProperty("--vv-kb-ms", "0ms");
+}
+
 export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const fallbackRef = useRef<HTMLDialogElement | null>(null);
   const dialogRef = props.dialogRef ?? fallbackRef;
@@ -385,6 +402,8 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
     targets: [dialogRef, stageRef],
     present: true,
     closing,
+    onBeforePhase: () =>
+      syncClosingKeyboardInset(dialogRef.current, closing && !isFloating),
     onExited,
   });
   useModalFocus(

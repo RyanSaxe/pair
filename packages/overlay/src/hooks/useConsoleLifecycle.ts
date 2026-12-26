@@ -194,6 +194,14 @@ function runConsoleShortcut(
   else if (hasDrawer) morphTo({ type: "toggle_drawer", hasDrawer: true });
 }
 
+const DISMISS_CLICK_GUARD_MS = 400;
+
+/** Cancels Pair's in-flight page tap without interrupting host page clicks. */
+function cancelOverlayPageTap(): void {
+  if (typeof document === "undefined") return;
+  document.dispatchEvent(new Event("pointercancel"));
+}
+
 export function useConsoleLifecycle(opts: {
   readonly store: ConsoleStore;
   readonly model: ConsoleViewModel;
@@ -202,6 +210,7 @@ export function useConsoleLifecycle(opts: {
   readonly visible: boolean;
   readonly statusSlot: StatusSlot;
   readonly consoleRef: RefObject<HTMLOutputElement | null>;
+  readonly onGuardPageClick?: (ms: number) => void;
 }): { readonly captureRect: () => void } {
   const {
     store,
@@ -211,11 +220,12 @@ export function useConsoleLifecycle(opts: {
     visible,
     statusSlot,
     consoleRef,
+    onGuardPageClick,
   } = opts;
   const { captureRect } = useBoxMorph(consoleRef, {
     morphKey: model.morphKey,
     resetKey: statusSlot,
-    axis: "width",
+    axis: "both",
     disabled: model.morphKey === "hidden",
     requireOpenPhase: true,
   });
@@ -241,7 +251,11 @@ export function useConsoleLifecycle(opts: {
       !model.tucked &&
       (model.showDrawer || model.copyFallbackText !== null),
     container: consoleRef,
-    onDismiss: () => {
+    onDismiss: (viaKeyboard) => {
+      if (!viaKeyboard) {
+        onGuardPageClick?.(DISMISS_CLICK_GUARD_MS);
+        cancelOverlayPageTap();
+      }
       captureRect();
       store.dispatch({ type: "collapse" });
     },

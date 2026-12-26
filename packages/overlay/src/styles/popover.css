@@ -18,6 +18,9 @@
 }
 .popover {
   --pop-cue: var(--accent);
+  --morph-inner-w: auto;
+  --pop-origin-x: 50%;
+  --pop-origin-y: 0px;
   z-index: var(--z-popover, 2147483020);
   width: 376px;
   max-width: calc(var(--vv-w, 100vw) - 24px);
@@ -44,6 +47,55 @@
     var(--pair-scroll-y, 0px),
     0
   );
+}
+.ov-root[data-surface-mode="floating"] .popover[data-anchored="doc"] {
+  transform-origin: var(--pop-origin-x, 50%) var(--pop-origin-y, 0px);
+  scale: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--ov-float-in) ease,
+    scale 240ms var(--ease),
+    translate 240ms var(--ease),
+    border-color 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
+}
+.ov-root[data-surface-mode="floating"]
+  .popover[data-anchored="doc"]:not([data-phase="open"]) {
+  opacity: 0;
+  scale: 0.96;
+  translate: 0 -6px;
+  transition-duration: var(--ov-float-out), 180ms, 180ms, 0.16s, 0.16s;
+}
+.ov-root[data-surface-mode="floating"]
+  .popover[data-anchored="doc"][data-side="above"]:not([data-phase="open"]) {
+  translate: 0 6px;
+}
+.ov-root[data-surface-mode="floating"]
+  .popover[data-anchored="doc"]:is([data-dragging], [data-resizing]) {
+  transition: none;
+}
+.ov-root[data-surface-mode="sheet"] .ov-stage > .popover {
+  transition:
+    transform var(--ov-motion-in) var(--ov-slide-ease),
+    translate var(--ov-motion-out) var(--ov-slide-ease),
+    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
+    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
+    border-color 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .popover:not([data-phase="open"]) {
+  transition-duration:
+    var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
+    var(--vv-kb-ms, 0ms), 0.16s, 0.16s;
+}
+.popover[data-morphing="true"] {
+  overflow: hidden;
+}
+.popover[data-morphing="true"] > .pop-body {
+  width: var(--morph-inner-w);
+  min-width: var(--morph-inner-w);
 }
 .popover[data-has-thread="true"] .pop-body {
   padding-block: 0;
@@ -75,19 +127,67 @@
   border-radius: 7px;
 }
 .mode-inline {
+  --mode-pill-x: 0px;
+  --mode-pill-w: 0px;
+  position: relative;
   gap: 3px;
 }
+.mode-inline::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--mode-pill-w, 0px);
+  transform: translateX(var(--mode-pill-x, 0px));
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--pop-cue, var(--accent)) 14%,
+    transparent
+  );
+  pointer-events: none;
+  opacity: 0;
+}
+.mode-inline[data-indicator-ready="true"]::before {
+  opacity: 1;
+  transition:
+    transform 190ms var(--ease),
+    width 190ms var(--ease),
+    background-color 160ms var(--ease);
+}
 .mode-pill {
-  transition: var(--ov-tint-140);
+  position: relative;
+  z-index: 1;
+  transition: color 140ms ease;
   height: 26px;
   padding: var(--mode-pill-pad, 0 9px);
   border-radius: 8px;
   font: 500 12px/1 var(--sans);
   min-height: var(--mode-pill-min-h, auto);
 }
-.mode-pill:hover {
+.mode-pill:not(.on):hover {
   color: var(--fg);
   background: var(--wash);
+}
+.mode-pill[data-tip]::after {
+  transition: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mode-pill[data-tip]:hover::after {
+    transition: none;
+    animation: mode-tip-in 0.12s ease 0.4s both;
+  }
+}
+@keyframes mode-tip-in {
+  from {
+    opacity: 0;
+    translate: -50% 2px;
+  }
+  to {
+    opacity: 1;
+    translate: -50% 0;
+  }
 }
 .mode-pill.on {
   background: transparent;
@@ -160,6 +260,17 @@
 .pop-notice-fold-inner {
   display: flow-root;
 }
+.pop-composer-fold {
+  flex-shrink: 0;
+  margin: 0 calc(var(--ov-pad-x, 14px) * -1);
+}
+.pop-composer-fold-inner {
+  display: flow-root;
+}
+.popover[data-has-thread="true"] .pop-composer-fold .composer-wrap {
+  margin: 0;
+  max-height: none;
+}
 .pop-offline-note {
   margin: 0 0 8px;
   padding: 5px 8px;
@@ -191,6 +302,25 @@
   right: 0;
   bottom: calc(100% + 6px);
   translate: 0 2px;
+}
+.pop-resolved-badge-wrap {
+  display: inline-grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  scale: 0.92;
+  transition:
+    grid-template-columns 180ms var(--ease),
+    opacity 150ms ease,
+    scale 180ms var(--ease);
+}
+.pop-resolved-badge-wrap[data-open="true"] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  scale: 1;
+}
+.pop-resolved-badge-inner {
+  overflow: hidden;
+  min-width: 0;
 }
 .pop-resolved-badge {
   padding: 2px 7px;

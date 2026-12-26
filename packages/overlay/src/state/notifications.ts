@@ -177,11 +177,10 @@ export const isNotificationQuiet = (
   item: Pick<NotificationItem, "attention">,
 ): boolean => item.attention === "quiet";
 
-/** Review stays actionable until settled; quiet never rings; default uses unread. */
+/** Quiet never rings; all other notifications are actionable while unread. */
 export function isNotificationActionable(
   item: Pick<NotificationItem, "attention" | "unread">,
 ): boolean {
-  if (item.attention === "review") return true;
   if (item.attention === "quiet") return false;
   return item.unread;
 }

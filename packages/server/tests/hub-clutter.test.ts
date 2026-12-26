@@ -282,7 +282,7 @@ void test("PairIndexDb safely migrates legacy notifications table and computes a
       statusLabel: "Proposed",
       href: "/s/ses-1/work#proposal=csv",
       fallbackHref: "/s/ses-1/work",
-      unread: false,
+      unread: true,
       createdAt: "2026-12-09T11:00:00.000Z",
     }),
   );
@@ -307,10 +307,22 @@ void test("PairIndexDb safely migrates legacy notifications table and computes a
   );
 
   const listed = migrated.listNotifications();
-  // legacy-1 (unread standard) + review-1 (attention: review even when unread=false) = 2; quiet-1 excluded.
+  // legacy-1 (unread standard) + review-1 (unread review) = 2; quiet-1 excluded.
   assert.equal(listed.unreadCount, 2);
   const reviewItem = listed.items.find((n) => n.id === "review-1");
   assert.equal(reviewItem?.groupKey, "proposal:csv");
   assert.equal(reviewItem?.threadId, "thr-1");
   assert.equal(reviewItem?.statusLabel, "Proposed");
+
+  // Marking a review-attention notification read clears unread and drops unreadCount.
+  assert.equal(migrated.markRead("review-1"), true);
+  assert.equal(migrated.listNotifications().unreadCount, 1);
+  assert.equal(
+    migrated
+      .listNotifications({ unreadOnly: true })
+      .items.some((n) => n.id === "review-1"),
+    false,
+  );
+  assert.equal(migrated.markRead("legacy-1"), true);
+  assert.equal(migrated.listNotifications().unreadCount, 0);
 });

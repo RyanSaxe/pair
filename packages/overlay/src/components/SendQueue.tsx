@@ -8,7 +8,7 @@ import {
   type RefObject,
   useRef,
 } from "react";
-import { Check, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
 import { useDisclosureSet } from "../hooks/useDomPrimitives.ts";
@@ -24,6 +24,7 @@ import {
 } from "../store/presentation.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Fold, IconButton } from "./OverlayControls.tsx";
+import { HoverActionButton, SwipeRow } from "./SwipeRow.tsx";
 
 function SendList<T>(props: {
   readonly items: readonly T[];
@@ -97,35 +98,62 @@ function SendNoteRow(props: {
 }): ReactElement {
   const { note } = props;
   const { actions, config, runtime } = useOverlayContext();
+  const openNote = (): void => actions.openItem("note", note.id);
+  const deleteNote = (): void => runtime.deleteNote(note.id);
   return (
-    <SendRow
-      noteId={note.id}
-      num={props.num}
-      text={note.text}
-      anchor={note.anchor}
-      tag={
-        note.draft && (
-          <span className="send-draft-tag ov-fixed ov-fg-2">Draft</span>
-        )
+    <SwipeRow
+      rowId={`send-note:${note.id}`}
+      layout="inline"
+      dataAttrs={{ "data-send-note-id": note.id }}
+      actions={[
+        {
+          key: "delete",
+          label: "Delete",
+          ariaLabel: "Delete note",
+          tone: "danger",
+          icon: <Trash2 size={14} />,
+          onAction: deleteNote,
+        },
+      ]}
+      onFullSwipe={deleteNote}
+      hoverActions={
+        <>
+          <HoverActionButton
+            label="Edit note"
+            tip="Edit"
+            icon={<Pencil size={13} />}
+            onClick={openNote}
+          />
+          <HoverActionButton
+            label="Delete note"
+            tip="Delete"
+            icon={<Trash2 size={13} />}
+            danger
+            onClick={deleteNote}
+          />
+        </>
       }
-      extra={
-        <AttachmentStrip
-          attachments={note.attachments}
-          apiBase={config.apiBase}
-          variant="compact"
-          fileIconSize={12}
-        />
-      }
-      action={
-        <IconButton
-          className="icon-btn danger"
-          label="Delete note"
-          icon={<Trash2 size={13} />}
-          onClick={() => runtime.deleteNote(note.id)}
-        />
-      }
-      onSelect={() => actions.openItem("note", note.id)}
-    />
+    >
+      <SendRow
+        num={props.num}
+        text={note.text}
+        anchor={note.anchor}
+        tag={
+          note.draft && (
+            <span className="send-draft-tag ov-fixed ov-fg-2">Draft</span>
+          )
+        }
+        extra={
+          <AttachmentStrip
+            attachments={note.attachments}
+            apiBase={config.apiBase}
+            variant="compact"
+            fileIconSize={12}
+          />
+        }
+        onSelect={openNote}
+      />
+    </SwipeRow>
   );
 }
 

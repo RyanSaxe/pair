@@ -3,10 +3,12 @@ import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   ArrowUp,
+  ArrowUpRight,
   Bell,
   Check,
   CircleHelp,
   FileText,
+  MailOpen,
   MessageSquare,
   Pin,
   StickyNote,
@@ -17,6 +19,10 @@ import {
   type DropdownMenuProps,
   HighlightedText,
 } from "../components/OverlayControls.tsx";
+import {
+  HoverActionButton,
+  type SwipeActionItem,
+} from "../components/SwipeRow.tsx";
 import { useListMotion } from "../hooks/listMotion.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import {
@@ -37,7 +43,8 @@ import {
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
-import { ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
+import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
+import type { SheetHandlers } from "./useSheetHandlers.ts";
 
 function FilterMenu(
   props: Omit<DropdownMenuProps, "open" | "onToggle" | "onDismiss"> & {
@@ -384,6 +391,75 @@ function RowStatus({
   );
 }
 
+function buildWorkbenchSwipeActions(
+  item: WorkbenchItem,
+  handlers: SheetHandlers,
+): readonly SwipeActionItem[] {
+  const actions: SwipeActionItem[] = [];
+  if (item.unread) {
+    actions.push({
+      key: "read",
+      label: "Mark read",
+      ariaLabel: `Mark ${item.title} read`,
+      tone: "accent",
+      icon: <MailOpen size={15} />,
+      onAction: () => handlers.markItemRead(item, { explicit: true }),
+    });
+  }
+  if (item.kind === "thread" && !item.resolved) {
+    actions.push({
+      key: "resolve",
+      label: "Resolve",
+      ariaLabel: `Resolve ${item.title}`,
+      tone: "ok",
+      icon: <Check size={15} />,
+      onAction: () => handlers.resolveThread(item),
+    });
+  }
+  return actions;
+}
+
+function renderWorkbenchHoverActions(
+  item: WorkbenchItem,
+  handlers: SheetHandlers,
+): ReactElement | null {
+  const canRead = item.unread;
+  const canResolve = item.kind === "thread" && !item.resolved;
+  const canOpen = !isAnswerOnlyItem(item);
+  if (!canRead && !canResolve && !canOpen) return null;
+  return (
+    <>
+      {canRead && (
+        <HoverActionButton
+          label={`Mark ${item.title} read`}
+          tip="Mark read"
+          icon={<MailOpen size={13} />}
+          preventFocusSteal
+          onClick={() => handlers.markItemRead(item, { explicit: true })}
+        />
+      )}
+      {canResolve && (
+        <HoverActionButton
+          label={`Resolve ${item.title}`}
+          tip="Resolve"
+          icon={<Check size={14} />}
+          preventFocusSteal
+          onClick={() => handlers.resolveThread(item)}
+        />
+      )}
+      {canOpen && (
+        <HoverActionButton
+          label={`Open ${item.title}`}
+          tip="Open"
+          icon={<ArrowUpRight size={13} />}
+          preventFocusSteal
+          onClick={() => handlers.openItem(item)}
+        />
+      )}
+    </>
+  );
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -394,6 +470,8 @@ function WorkbenchRow(props: {
   const { searchText, activeNamespace } = model.data.parsedQuery;
   const isResolved = item.kind === "thread" && item.resolved;
   const activeStatus = resolveRowActiveStatus(item, sheet.feedback);
+  const swipeActions = buildWorkbenchSwipeActions(item, handlers);
+  const hoverActions = renderWorkbenchHoverActions(item, handlers);
   return (
     <ListRow
       rowKey={item.key}
@@ -413,6 +491,8 @@ function WorkbenchRow(props: {
           )}
         </>
       }
+      swipeActions={swipeActions}
+      hoverActions={hoverActions}
       dataAttrs={{
         "data-incoming": incoming ? "true" : undefined,
         "data-pinned": item.isPinned ? "" : undefined,
@@ -476,8 +556,9 @@ export function WorkbenchListContent(props: {
   if (unknownNamespace) emptyLabel = `No namespace “${unknownNamespace}”.`;
   else if (isFiltered) emptyLabel = "No matching results.";
 
+  const filterKey = `${state.localOnly ? 1 : 0}:${activeNamespace ?? ""}:${state.selectedKinds.join(",")}`;
   return (
-    <div key={state.view} className="cw-view-fade">
+    <div key={`${state.view}:${filterKey}`} className="cw-view-fade">
       <div className="cw-incoming-anchor" aria-live="polite">
         <button
           ref={pillRef}

@@ -183,6 +183,47 @@ function RunStateGlyph(props: {
   );
 }
 
+function RunRowSubtitle(props: {
+  readonly updatedLabel: string;
+  readonly currentStep?: string;
+  readonly showStep: boolean;
+  readonly freshness: RunFreshness;
+}): ReactElement | null {
+  const { updatedLabel, currentStep, showStep, freshness } = props;
+  if (updatedLabel) {
+    return (
+      <span className="tec-run-sub ov-min0 ov-fg-2">
+        <span
+          className="tec-run-fresh ov-num ov-fixed ov-nowrap ov-fg-3"
+          data-freshness={freshness}
+        >
+          {updatedLabel}
+        </span>
+        {showStep && (
+          <span className="tec-run-sub-sep ov-fixed ov-fg-3" aria-hidden="true">
+            ·
+          </span>
+        )}
+        {showStep && <span className="ov-truncate ov-min0">{currentStep}</span>}
+      </span>
+    );
+  }
+  if (!currentStep) return null;
+  return (
+    <span
+      className="tec-run-sub-fold"
+      data-open={showStep ? "true" : "false"}
+      aria-hidden={!showStep || undefined}
+    >
+      <span className="tec-run-sub-fold-inner">
+        <span className="tec-run-sub ov-min0 ov-fg-2">
+          <span className="ov-truncate ov-min0">{currentStep}</span>
+        </span>
+      </span>
+    </span>
+  );
+}
+
 function RunRowBody(props: {
   readonly run: CalmRunSummary;
   readonly view: RunRowView;
@@ -199,7 +240,7 @@ function RunRowBody(props: {
       <span className="tec-run-glyph ov-glyph" aria-hidden="true">
         <RunStateGlyph state={run.state} />
       </span>
-      <span className="tec-run-copy ov-min0 ov-gap-2">
+      <span className="tec-run-copy ov-min0">
         <span className="tec-run-head ov-min0">
           <span className="tec-run-title ov-truncate ov-min0 ov-fg">
             {run.label}
@@ -208,29 +249,12 @@ function RunRowBody(props: {
             {run.elapsed.text}
           </span>
         </span>
-        {(updatedLabel || showStep) && (
-          <span className="tec-run-sub ov-min0 ov-fg-2">
-            {updatedLabel && (
-              <span
-                className="tec-run-fresh ov-num ov-fixed ov-nowrap ov-fg-3"
-                data-freshness={props.freshness}
-              >
-                {updatedLabel}
-              </span>
-            )}
-            {updatedLabel && showStep && (
-              <span
-                className="tec-run-sub-sep ov-fixed ov-fg-3"
-                aria-hidden="true"
-              >
-                ·
-              </span>
-            )}
-            {showStep && (
-              <span className="ov-truncate ov-min0">{run.currentStep}</span>
-            )}
-          </span>
-        )}
+        <RunRowSubtitle
+          updatedLabel={updatedLabel}
+          currentStep={run.currentStep}
+          showStep={showStep}
+          freshness={props.freshness}
+        />
       </span>
       <RunRowTrailing {...props.view} />
     </>
@@ -483,7 +507,7 @@ export function RunDrawer(props: {
         />
       )}
       {earlier.length > 0 && (
-        <div className="tec-earlier ov-min0 ov-gap-2">
+        <div className="tec-earlier ov-min0">
           <button
             type="button"
             className="tec-earlier-btn ov-split ov-num ov-fg-3"
@@ -496,17 +520,19 @@ export function RunDrawer(props: {
           <FoldShelf
             value={props.showEarlier ? earlier : null}
             render={(rows) => (
-              <TrackedRunList
-                runs={rows}
-                soloEligible={false}
-                activeRunId={activeRunId}
-                openThreadId={props.openThreadId}
-                staleRunMinutes={props.staleRunMinutes}
-                nowMs={props.nowMs}
-                onToggleRun={props.onToggleRun}
-                onOpenRun={props.onOpenRun}
-                onPingRun={props.onPingRun}
-              />
+              <div className="tec-earlier-list ov-min0">
+                <TrackedRunList
+                  runs={rows}
+                  soloEligible={false}
+                  activeRunId={activeRunId}
+                  openThreadId={props.openThreadId}
+                  staleRunMinutes={props.staleRunMinutes}
+                  nowMs={props.nowMs}
+                  onToggleRun={props.onToggleRun}
+                  onOpenRun={props.onOpenRun}
+                  onPingRun={props.onPingRun}
+                />
+              </div>
             )}
           />
         </div>

@@ -19,6 +19,7 @@ import { isEditableNode } from "../overlayShortcuts.ts";
 import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
 import type { HostModalSurface } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
+import { MOTION_EASE, prefersReducedMotion } from "./surfaceMotion.ts";
 import {
   readEventDetail,
   createSingleTimer,
@@ -298,15 +299,43 @@ export function useDropdownKeyboardFocus(
   }, [open, menuRef, targetRef]);
 }
 
-export function useNavProgressVisible(): boolean {
-  const [visible, setVisible] = useState(false);
+type NavProgressPhase = "idle" | "loading" | "completing";
+
+interface NavProgressState {
+  readonly phase: NavProgressPhase;
+  readonly seq: number;
+}
+
+const NAV_COMPLETE_MS = 180;
+const INITIAL_NAV_PROGRESS: NavProgressState = { phase: "idle", seq: 0 };
+
+function readBarTransform(el: HTMLElement | null): string {
+  if (!el) return "scaleX(0.2)";
+  const raw = window.getComputedStyle(el).transform;
+  return raw && raw !== "none" ? raw : "scaleX(0.2)";
+}
+
+export function useNavProgressState(
+  barRef: RefObject<HTMLDivElement | null>,
+): NavProgressState {
+  const [state, setState] = useState<NavProgressState>(INITIAL_NAV_PROGRESS);
+  const fromTransformRef = useRef("scaleX(0.2)");
+
   useEffect(() => {
     const showTimer = createSingleTimer();
     const safetyTimer = createSingleTimer();
+    const begin = (): void => {
+      setState((prev) => ({ phase: "loading", seq: prev.seq + 1 }));
+    };
     const stop = (): void => {
       showTimer.clear();
       safetyTimer.clear();
-      setVisible(false);
+      setState((prev) => {
+        if (prev.phase !== "loading") return prev;
+        if (prefersReducedMotion()) return { phase: "idle", seq: prev.seq };
+        fromTransformRef.current = readBarTransform(barRef.current);
+        return { phase: "completing", seq: prev.seq };
+      });
     };
     const onPending = (event: Event): void => {
       const detail = readEventDetail(event);
@@ -316,9 +345,9 @@ export function useNavProgressVisible(): boolean {
       }
       if (detail.immediate === true) {
         showTimer.clear();
-        setVisible(true);
+        begin();
       } else {
-        showTimer.start(() => setVisible(true), 80);
+        showTimer.start(begin, 80);
       }
       safetyTimer.start(stop, 10_000);
     };
@@ -330,6 +359,35 @@ export function useNavProgressVisible(): boolean {
       window.removeEventListener("pair-overlay:nav-pending", onPending);
       window.removeEventListener("pair-overlay:route-changed", stop);
     };
-  }, []);
-  return visible;
+  }, [barRef]);
+
+  useLayoutEffect(() => {
+    if (state.phase !== "completing") return undefined;
+    const finish = (): void =>
+      setState((prev) =>
+        prev.phase === "completing" && prev.seq === state.seq
+          ? { phase: "idle", seq: prev.seq }
+          : prev,
+      );
+    const el = barRef.current;
+    const timer = window.setTimeout(finish, NAV_COMPLETE_MS + 40);
+    if (!el || typeof el.animate !== "function") {
+      return (): void => window.clearTimeout(timer);
+    }
+    const anim = el.animate(
+      [
+        { transform: fromTransformRef.current, opacity: 1 },
+        { transform: "scaleX(1)", opacity: 1, offset: 0.55 },
+        { transform: "scaleX(1)", opacity: 0 },
+      ],
+      { duration: NAV_COMPLETE_MS, easing: MOTION_EASE, fill: "forwards" },
+    );
+    anim.addEventListener("finish", finish, { once: true });
+    return (): void => {
+      window.clearTimeout(timer);
+      anim.cancel();
+    };
+  }, [barRef, state.phase, state.seq]);
+
+  return state;
 }

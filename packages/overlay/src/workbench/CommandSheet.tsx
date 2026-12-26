@@ -13,6 +13,7 @@ import {
   SurfaceHeader,
 } from "../components/OverlaySurface.tsx";
 import { useTabIndicator } from "../hooks/listMotion.ts";
+import { useMobileEdgeSwipeBack } from "../hooks/useMobileEdgeSwipeBack.ts";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import {
@@ -41,6 +42,7 @@ import {
   WorkbenchHubFilterItems,
   WorkbenchListContent,
 } from "./WorkbenchList.tsx";
+import { ResolveUndoToastView } from "./WorkbenchPaneHeader.tsx";
 import {
   type MirrorSegment,
   type NamespaceCompletionState,
@@ -357,7 +359,7 @@ function SearchInput(props: {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const { activeIdx, activeMatch, setActiveIdx } =
     useCompletionHighlight(completion);
-  const menuPresence = useFoldPresence(completion, 150, {
+  const menuPresence = useFoldPresence(completion, 160, {
     animateOnMount: true,
   });
   const readCaret = (el: HTMLInputElement): number => {
@@ -472,9 +474,10 @@ function CommandSheetBody(props: {
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
-  const { model, handlers } = useWorkbenchContext();
+  const { props: sheet, model, handlers } = useWorkbenchContext();
   const { isHubsView, listHidden, detailHidden } = props;
   const { onListMount, onListScrollTop } = model.inboxOrder;
+  const listStageRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const bindNavRef = useCallback(
     (el: HTMLElement | null): void => {
@@ -484,10 +487,17 @@ function CommandSheetBody(props: {
     [onListMount],
   );
   usePaneReturnKey(props.paneRef, handlers.focusSearch);
+  useMobileEdgeSwipeBack({
+    enabled: listHidden,
+    paneRef: props.paneRef,
+    listStageRef,
+    onCommitBack: () => sheet.workbenchStore.patch({ mobileView: "list" }),
+  });
 
   return (
     <>
       <div
+        ref={listStageRef}
         className="cw-list-stage"
         aria-hidden={flagAttr(listHidden)}
         inert={listHidden || undefined}
@@ -532,7 +542,8 @@ function CommandSheetBody(props: {
           <WorkbenchDetailPaneContent composerRef={props.composerRef} />
         )}
       </section>
-      {isHubsView && <HubArchiveToastView />}
+      <HubArchiveToastView visible={isHubsView} />
+      <ResolveUndoToastView visible={!isHubsView} />
     </>
   );
 }
@@ -575,6 +586,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     markItemRead: handlers.markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,
     hubArchiveToast: state.hubArchiveToast,
+    resolveToast: state.resolveToast,
     onRestoreSearchFocus: handlers.focusSearchHome,
   });
 

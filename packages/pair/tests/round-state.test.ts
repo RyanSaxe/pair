@@ -423,7 +423,11 @@ void test("PairSessionStore updates observable FTS5 search results on agreed/pag
 
   const notif = sessions.getSession("ses-fts")?.notifications[0];
   assert.ok(notif);
+  assert.equal(notif.attention, "review");
+  assert.equal(indexDb.listNotifications().unreadCount, 1);
   assert.equal(sessions.markNotificationRead(notif.id), true);
+  assert.equal(sessions.getSession("ses-fts")?.notifications[0]?.unread, false);
+  assert.equal(indexDb.listNotifications().unreadCount, 0);
 
   const guidance = buildPairAfterToolGuidance({
     event: {

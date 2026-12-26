@@ -10,7 +10,6 @@ import {
   type WorkbenchThreadItem,
   applyNamespaceCompletion,
   isNeedsAnswerItem,
-  isReviewAttentionItem,
   listItemUpdates,
   type WorkbenchItem,
   type WorkbenchView,
@@ -279,18 +278,20 @@ export function useSheetHandlers(
       threadId,
       ...patch,
     });
-  const markItemRead = (item: WorkbenchItem): void => {
+  const markItemRead = (
+    item: WorkbenchItem,
+    opts?: { readonly explicit?: boolean },
+  ): void => {
     if (
       !item.unread ||
-      isNeedsAnswerItem(item) ||
-      isReviewAttentionItem(item) ||
+      (!opts?.explicit && isNeedsAnswerItem(item)) ||
       isExplicitPreviewUrl()
     ) {
       return;
     }
     store.dispatch({ type: "add_sticky_key", key: item.key });
     for (const update of listItemUpdates(item)) {
-      if (update.unread && update.attention !== "review") {
+      if (update.unread) {
         props.onMarkNotificationRead(update.id);
       }
     }
@@ -544,11 +545,36 @@ export function useSheetHandlers(
           selectedKey: selected?.key ?? null,
         });
         markThreadNotificationsRead(item.threadId);
+        store.patch({
+          resolveToast: {
+            key: item.key,
+            targetId: item.targetId,
+            threadId: item.threadId,
+            isLocal: item.isLocal,
+            label: "Thread resolved",
+          },
+        });
+      } else {
+        store.patch({ resolveToast: null });
       }
       if (item.isLocal) {
         if (resolved) props.onMarkThreadRead(item.threadId);
         props.onResolveThread(item.threadId, resolved);
       } else patchRemote(item, { resolved });
+      focusSearchHome();
+    },
+    undoResolve: (): void => {
+      const toast = state.resolveToast;
+      if (!toast) return;
+      store.patch({ resolveToast: null, selectedKey: toast.key });
+      if (toast.isLocal) props.onResolveThread(toast.threadId, false);
+      else {
+        void client.patchCrossTargetThread(artifactId, apiBase, {
+          targetId: toast.targetId,
+          threadId: toast.threadId,
+          resolved: false,
+        });
+      }
       focusSearchHome();
     },
     deleteNote: (item: WorkbenchNoteItem): void => {

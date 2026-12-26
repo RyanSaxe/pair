@@ -45,13 +45,25 @@ function syncTabInk(animate: boolean): void {
   const ink = list?.querySelector<HTMLElement>("[data-work-tab-ink]");
   const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
   if (!list || !ink || !active) return;
+  const nextWidth = `${active.offsetWidth}px`;
+  const nextTransform = `translateX(${active.offsetLeft}px)`;
+  const ready = list.getAttribute("data-ink-ready") === "1";
+  if (
+    ready &&
+    ink.style.width === nextWidth &&
+    ink.style.transform === nextTransform
+  ) {
+    return;
+  }
   list.toggleAttribute("data-ink-snap", !animate);
-  ink.style.width = `${active.offsetWidth}px`;
-  ink.style.transform = `translateX(${active.offsetLeft}px)`;
+  ink.style.width = nextWidth;
+  ink.style.transform = nextTransform;
   list.setAttribute("data-ink-ready", "1");
-  // Settle the ink before transitions come back on.
-  ink.getBoundingClientRect();
-  list.removeAttribute("data-ink-snap");
+  if (!animate) {
+    // Settle the ink before transitions come back on.
+    ink.getBoundingClientRect();
+    list.removeAttribute("data-ink-snap");
+  }
 }
 
 function parseProposalHash(hash: string): string | null {
@@ -355,13 +367,21 @@ export function createWorkController(deps: WorkControllerDeps) {
     },
     handleDetailsClick(evt: MouseEvent, target: Element): void {
       if (evt.defaultPrevented) return;
-      const summary = target.closest<HTMLElement>(
-        ".pair-round-progress-head, .pair-round-summary-head, .pair-work-activity-head",
-      );
+      if (target.closest("a[href], button, input, select, textarea")) return;
+      const summary = target.closest<HTMLElement>("summary");
       const details = summary?.parentElement;
-      if (summary && details instanceof HTMLDetailsElement) {
-        if (animateDetails(details, summary)) evt.preventDefault();
+      if (
+        !summary ||
+        !(details instanceof HTMLDetailsElement) ||
+        details.hasAttribute("data-no-motion")
+      ) {
+        return;
       }
+      const isSupported =
+        summary.matches(
+          ".pair-round-progress-head, .pair-round-summary-head, .pair-work-activity-head",
+        ) || details.closest(".pair-doc") !== null;
+      if (isSupported && animateDetails(details, summary)) evt.preventDefault();
     },
   };
 }
@@ -428,6 +448,26 @@ function placeMenu(menu: HTMLElement, toggle: HTMLElement): void {
 const CARD_ACTION_CONTROLS =
   "button[data-proposal-action], button[data-proposal-menu-toggle], button[data-proposal-delete], input[data-proposal-plan-first]";
 
+function syncMainButtonBusy(
+  main: HTMLElement,
+  action: string,
+  busy: boolean,
+): void {
+  if (busy && isProposalPrimaryAction(action)) {
+    main.dataset.prevLabel ??= main.textContent ?? "";
+    if (!main.style.minWidth) {
+      main.style.minWidth = `${main.getBoundingClientRect().width}px`;
+    }
+    main.textContent = "Starting…";
+    return;
+  }
+  if (!busy && main.dataset.prevLabel !== undefined) {
+    main.textContent = main.dataset.prevLabel;
+    delete main.dataset.prevLabel;
+    main.style.minWidth = "";
+  }
+}
+
 function setCardActionBusy(
   card: HTMLElement,
   action: string,
@@ -440,15 +480,10 @@ function setCardActionBusy(
   )) {
     el.disabled = busy;
   }
-  const main = card.querySelector<HTMLElement>(".pair-prop-split-main");
-  if (!main) return;
-  if (busy && isProposalPrimaryAction(action)) {
-    main.dataset.prevLabel ??= main.textContent ?? "";
-    main.textContent = "Starting…";
-  } else if (!busy && main.dataset.prevLabel !== undefined) {
-    main.textContent = main.dataset.prevLabel;
-    delete main.dataset.prevLabel;
-  }
+  const main = card.querySelector<HTMLElement>(
+    `:scope > :not([${EXIT_ATTR}]) .pair-prop-split-main`,
+  );
+  if (main) syncMainButtonBusy(main, action, busy);
 }
 
 /** Renames the start button and menu rows when "Plan first" is toggled. */

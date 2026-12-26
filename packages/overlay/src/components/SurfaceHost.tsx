@@ -1,9 +1,11 @@
-import type {
-  ReactElement,
-  PointerEvent as ReactPointerEvent,
-  CSSProperties,
+import {
+  useRef,
+  type ReactElement,
+  type PointerEvent as ReactPointerEvent,
+  type CSSProperties,
 } from "react";
-import { useNavProgressVisible } from "../hooks/useSurfaceLifecycle.ts";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
+import { useNavProgressState } from "../hooks/useSurfaceLifecycle.ts";
 import { MessageSquare, Sparkles } from "lucide-react";
 import {
   computeSelectionBarPosition,
@@ -44,9 +46,18 @@ import { SendPopover } from "./SendPopover.tsx";
 import { SettingsModal } from "./SettingsModal.tsx";
 
 export function NavProgressBar(): ReactElement | null {
-  return useNavProgressVisible() ? (
-    <div className="ov-nav-progress" aria-hidden="true" />
-  ) : null;
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const progress = useNavProgressState(barRef);
+  if (progress.phase === "idle") return null;
+  return (
+    <div
+      ref={barRef}
+      key={progress.seq}
+      className="ov-nav-progress"
+      data-state={progress.phase}
+      aria-hidden="true"
+    />
+  );
 }
 
 function preventMousePointerDown(
@@ -56,16 +67,18 @@ function preventMousePointerDown(
 }
 
 interface SelectionBarProps {
-  rect: SelectionBarRect;
+  rect: SelectionBarRect | null;
   readOnlyNotes?: boolean;
   onChoose: (mode: "note" | "ask") => void;
 }
 
-export function SelectionBar(props: SelectionBarProps): ReactElement {
+export function SelectionBar(props: SelectionBarProps): ReactElement | null {
+  const presence = useFoldPresence(props.rect, 160, { animateOnMount: true });
+  if (!presence.mounted || !presence.value) return null;
   const vp = readVisualViewport();
   const docWidth = Math.max(vp.width, document.documentElement.scrollWidth);
   const pos = computeSelectionBarPosition({
-    rect: props.rect,
+    rect: presence.value,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     docWidth,
@@ -78,6 +91,9 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
       role="toolbar"
       aria-label="Annotate selection"
       data-placement={pos.placement}
+      data-open={presence.open ? "true" : "false"}
+      aria-hidden={!presence.open || undefined}
+      inert={!presence.open || undefined}
       style={{
         position: "absolute",
         left: `${pos.left}px`,

@@ -57,7 +57,11 @@ import { renderBlockMarkdown, renderInlineMarkdown } from "../lib/markdown.tsx";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 import { Fold, IconButton, InlineError } from "./OverlayControls.tsx";
-import { SurfaceHeader, OverlaySurface } from "./OverlaySurface.tsx";
+import {
+  SurfaceHeader,
+  OverlaySurface,
+  useSurfacePresence,
+} from "./OverlaySurface.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 import {
   isReplyMessageReady,
@@ -397,11 +401,16 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
           {p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true)}
         </q>
       </span>
-      {p.thread?.resolved && (
+      <Fold
+        className="pop-resolved-badge-wrap ov-fixed"
+        innerClassName="pop-resolved-badge-inner"
+        open={Boolean(p.thread?.resolved)}
+        exitMs={180}
+      >
         <span className="pop-resolved-badge ov-inline ov-fixed ov-nowrap">
           Resolved
         </span>
-      )}
+      </Fold>
     </SurfaceHeader>
   );
 }
@@ -543,14 +552,24 @@ function PopoverBody(props: {
           />
         )}
       </Fold>
-      {!thread?.resolved && !submittedNote && (
-        <PopoverComposer p={p} fill={props.fillComposer} />
+      {thread ? (
+        <Fold
+          className="pop-composer-fold"
+          innerClassName="pop-composer-fold-inner"
+          open={!thread.resolved}
+          exitMs={190}
+        >
+          <PopoverComposer p={p} fill={false} />
+        </Fold>
+      ) : (
+        !submittedNote && <PopoverComposer p={p} fill={props.fillComposer} />
       )}
     </div>
   );
 }
 
 function NewTargetBoxes({ p }: { p: PopoverModel }): ReactElement | null {
+  const { closing } = useSurfacePresence();
   const { target } = p;
   if (target.kind !== "new") return null;
   return (
@@ -562,6 +581,7 @@ function NewTargetBoxes({ p }: { p: PopoverModel }): ReactElement | null {
             className="target-box"
             data-kind={target.anchor.kind}
             data-mode={target.mode}
+            data-closing={closing ? "true" : undefined}
             style={{
               left: `${rect.left + window.scrollX}px`,
               top: `${rect.top + window.scrollY}px`,
@@ -592,6 +612,8 @@ function usePopoverSurfacePlacement(props: PopoverProps, p: PopoverModel) {
   return usePopoverPlacement({
     target: props.target,
     idKey: props.idKey,
+    mode: p.meta.mode,
+    canSwitchMode: props.target.kind === "new" && !p.readOnlyNotes,
     hasThread: p.thread !== null,
     resolved: Boolean(p.thread?.resolved),
     wide: p.wide,
@@ -614,7 +636,7 @@ export function Popover(props: PopoverProps): ReactElement {
   const { target } = props;
   const p = usePopoverModel(props.surface, target);
   const { mode, anchor } = p.meta;
-  const { dialogRef, interaction, style, topClear, bottomClear } =
+  const { dialogRef, interaction, style, side, topClear, bottomClear } =
     usePopoverSurfacePlacement(props, p);
   const [prevExternalFocus] = useState(captureExternalFocus);
   const surfaceMode = useSurfaceMode();
@@ -652,6 +674,7 @@ export function Popover(props: PopoverProps): ReactElement {
           "data-has-thread": toDataFlag(p.thread !== null),
           "data-wide": toDataFlag(p.wide),
           "data-anchored": isDocAnchored ? "doc" : undefined,
+          "data-side": isDocAnchored ? side : undefined,
         }}
         interaction={interaction}
         modalFocus={surfaceMode === "sheet" ? SHEET_FOCUS : false}

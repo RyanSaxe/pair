@@ -324,6 +324,20 @@
         transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
         width 200ms cubic-bezier(0.22, 1, 0.36, 1);
     }
+
+    .pk-tabs-panels[data-tab-switched="true"]
+      > [role="tabpanel"]:not([hidden]) {
+      animation: pk-tab-panel-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes pk-tab-panel-in {
+      from {
+        opacity: 0;
+      }
+      to {
+        opacity: 1;
+      }
+    }
   }
 
   .pk-tabs-nav {

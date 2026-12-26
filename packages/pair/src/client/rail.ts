@@ -102,6 +102,77 @@ function setPopVisible(el: HTMLElement, visible: boolean): void {
   );
 }
 
+function activeNavTarget(navEl: HTMLElement): HTMLElement | null {
+  const current = navEl.querySelector<HTMLElement>('[aria-current="page"]');
+  if (!current) return null;
+  return current.closest<HTMLElement>(".pair-nav-row") ?? current;
+}
+
+function measureNavIndicator(navEl: HTMLElement): {
+  readonly indicator: HTMLElement;
+  readonly transform: string;
+  readonly height: string;
+} | null {
+  const indicator = navEl.querySelector<HTMLElement>(".pair-nav-indicator");
+  const target = activeNavTarget(navEl);
+  if (!indicator || !target) return null;
+  const navRect = navEl.getBoundingClientRect();
+  const rowRect = target.getBoundingClientRect();
+  if (rowRect.height <= 0 || navRect.height <= 0) return null;
+  const top =
+    Math.round((rowRect.top - navRect.top + navEl.scrollTop) * 100) / 100;
+  const height = Math.round(rowRect.height * 100) / 100;
+  return {
+    indicator,
+    transform: `translateY(${top}px)`,
+    height: `${height}px`,
+  };
+}
+
+function positionNavIndicator(
+  navEl: HTMLElement | null,
+  animate: boolean,
+): void {
+  if (!navEl) return;
+  const measured = measureNavIndicator(navEl);
+  if (!measured) return;
+  const { indicator, transform, height } = measured;
+  const ready = navEl.getAttribute("data-indicator-ready") === "1";
+  if (
+    ready &&
+    indicator.style.transform === transform &&
+    indicator.style.height === height
+  ) {
+    return;
+  }
+  const snap = !animate || !ready || prefersReducedMotion();
+  navEl.toggleAttribute("data-indicator-snap", snap);
+  indicator.style.transform = transform;
+  indicator.style.height = height;
+  navEl.setAttribute("data-indicator-ready", "1");
+  if (snap) {
+    indicator.getBoundingClientRect();
+    navEl.removeAttribute("data-indicator-snap");
+  }
+}
+
+function fadeOutNewBadge(badge: Element): void {
+  if (!(badge instanceof HTMLElement) || prefersReducedMotion()) {
+    badge.remove();
+    return;
+  }
+  if (badge.dataset.fading === "1") return;
+  badge.dataset.fading = "1";
+  let done = false;
+  const remove = (): void => {
+    if (done) return;
+    done = true;
+    badge.remove();
+  };
+  badge.addEventListener("transitionend", remove, { once: true });
+  window.setTimeout(remove, 260);
+}
+
 export function createRailController(deps: RailControllerDeps) {
   const { boot, app, navEl, popMap } = deps;
   const root = document.documentElement;
@@ -222,6 +293,7 @@ export function createRailController(deps: RailControllerDeps) {
     else delete root.dataset.sidebar;
     closeAllPops();
     syncChrome();
+    if (!collapsed) positionNavIndicator(navEl, false);
   }
 
   function navigateToLatestRound(): void {
@@ -272,6 +344,7 @@ export function createRailController(deps: RailControllerDeps) {
         isPreviewEmbed || isMobileViewport() || isStoredClosed(),
         false,
       );
+      positionNavIndicator(navEl, false);
     },
     isCollapsed,
     setCollapsed,
@@ -315,6 +388,7 @@ export function createRailController(deps: RailControllerDeps) {
           (name === "aria-expanded" && next === "false"),
       });
       motion.play();
+      positionNavIndicator(navEl, true);
     },
     patchRoundPop(html: string): void {
       const pop = popMap.round;
@@ -322,6 +396,7 @@ export function createRailController(deps: RailControllerDeps) {
       const motion = trackMotion(pop, "[data-round]");
       morphHtml(pop, html, motion.hooks);
       motion.play();
+      positionNavIndicator(navEl, true);
     },
     toggleVersions(button: HTMLButtonElement): void {
       const list = document.getElementById(
@@ -330,7 +405,7 @@ export function createRailController(deps: RailControllerDeps) {
       if (!list) return;
       const open = button.getAttribute("aria-expanded") !== "true";
       button.setAttribute("aria-expanded", String(open));
-      toggleHeight(list, open);
+      toggleHeight(list, open, () => positionNavIndicator(navEl, true));
     },
     exportRound(): void {
       document.getElementById("pairExportRound")?.click();
@@ -353,6 +428,7 @@ export function createRailController(deps: RailControllerDeps) {
       } else {
         syncChrome();
       }
+      positionNavIndicator(navEl, false);
     },
   };
 }
@@ -446,7 +522,7 @@ export function createSeenPages(
       const id = badge.getAttribute("data-new-badge") ?? "";
       const link = badge.closest("[data-page-rev]");
       const latest = Number(link?.getAttribute("data-page-rev") ?? 1);
-      if ((seen[id] ?? 0) >= latest) badge.remove();
+      if ((seen[id] ?? 0) >= latest) fadeOutNewBadge(badge);
       else unseen += 1;
     }
     setOverlayDockActionBadge("pair-sidebar", unseen || null);

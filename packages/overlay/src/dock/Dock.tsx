@@ -4,7 +4,13 @@
  * `useSafeRect`, with all external DOM/browser subscriptions in
  * `hooks/useDockLifecycle.ts`.
  */
-import { useRef, type MouseEvent, type ReactElement } from "react";
+import {
+  useRef,
+  type MouseEvent,
+  type ReactElement,
+  type RefObject,
+} from "react";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import { useDockLifecycle } from "../hooks/useDockLifecycle.ts";
 import { flagAttr } from "../lib/dom.ts";
 import {
@@ -30,6 +36,7 @@ import {
 import {
   buildDockIconItems,
   type DockItemsSource,
+  type DockOverflowItem,
   DockItemsStrip,
 } from "./dockItems.tsx";
 import {
@@ -68,6 +75,7 @@ interface DockProps extends DockItemsSource {
   readonly reviewCount: number;
   readonly selectionMode?: boolean;
   readonly hideTooltips?: boolean;
+  readonly toggleFoldRef?: RefObject<(() => void) | null>;
   readonly onGuardPageClick?: (ms: number) => void;
   readonly onOpenSend: () => void;
   readonly onOpenOverflow?: () => void;
@@ -203,6 +211,67 @@ function deriveChrome(
   };
 }
 
+function DockTransientMenus(props: {
+  readonly chooseSelection: ((mode: "note" | "ask") => void) | undefined;
+  readonly showOverflowMenu: boolean;
+  readonly overflowItems: readonly DockOverflowItem[];
+  readonly slot: ReturnType<typeof resolveDockPlacement>["slot"];
+  readonly folded: boolean;
+  readonly coord: ReturnType<typeof resolveDockTargetCoord>;
+  readonly size: DockSize;
+  readonly safe: SafeInsets;
+  readonly readOnlyNotes?: boolean;
+  readonly overflowTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly onCancelSelection?: () => void;
+  readonly onCloseOverflow: () => void;
+}): ReactElement {
+  const { slot, folded, coord, size, safe } = props;
+  const selectionPresence = useFoldPresence(
+    props.chooseSelection
+      ? { slot, folded, coord, size, onChoose: props.chooseSelection }
+      : null,
+    160,
+    { animateOnMount: true },
+  );
+  const overflowPresence = useFoldPresence(
+    props.showOverflowMenu
+      ? { items: props.overflowItems, slot, coord, size }
+      : null,
+    160,
+    { animateOnMount: true },
+  );
+  return (
+    <>
+      {selectionPresence.mounted && selectionPresence.value && (
+        <DockSelectionPill
+          open={selectionPresence.open}
+          slot={selectionPresence.value.slot}
+          folded={selectionPresence.value.folded}
+          coord={selectionPresence.value.coord}
+          size={selectionPresence.value.size}
+          safe={safe}
+          readOnlyNotes={props.readOnlyNotes}
+          onChoose={selectionPresence.value.onChoose}
+          onCancel={props.onCancelSelection}
+        />
+      )}
+      {overflowPresence.mounted && overflowPresence.value && (
+        <DockOverflowMenu
+          open={overflowPresence.open}
+          active={props.showOverflowMenu}
+          items={overflowPresence.value.items}
+          slot={overflowPresence.value.slot}
+          coord={overflowPresence.value.coord}
+          size={overflowPresence.value.size}
+          safe={safe}
+          triggerRef={props.overflowTriggerRef}
+          onClose={props.onCloseOverflow}
+        />
+      )}
+    </>
+  );
+}
+
 export function Dock(props: DockProps): ReactElement {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -259,6 +328,7 @@ export function Dock(props: DockProps): ReactElement {
     morphKey,
     hidden: chrome.hidden,
     shieldActive: chrome.shieldActive,
+    toggleFoldRef: props.toggleFoldRef,
     onGuardPageClick: props.onGuardPageClick,
   });
 
@@ -291,29 +361,22 @@ export function Dock(props: DockProps): ReactElement {
         safe={safe}
         settled={state.settledSizes}
       />
-      {chrome.chooseSelection && (
-        <DockSelectionPill
-          slot={placement.slot}
-          folded={state.folded}
-          coord={layout.coord}
-          size={layout.size}
-          safe={safe}
-          readOnlyNotes={props.readOnlyNotes}
-          onChoose={chrome.chooseSelection}
-          onCancel={props.onCancelSelection}
-        />
-      )}
-      {chrome.showOverflowMenu && (
-        <DockOverflowMenu
-          items={overflowItems}
-          slot={placement.slot}
-          coord={layout.coord}
-          size={layout.size}
-          safe={safe}
-          triggerRef={overflowTriggerRef}
-          onClose={() => props.dockStore.dispatch({ type: "close_overflow" })}
-        />
-      )}
+      <DockTransientMenus
+        chooseSelection={chrome.chooseSelection}
+        showOverflowMenu={chrome.showOverflowMenu}
+        overflowItems={overflowItems}
+        slot={placement.slot}
+        folded={state.folded}
+        coord={layout.coord}
+        size={layout.size}
+        safe={safe}
+        readOnlyNotes={props.readOnlyNotes}
+        overflowTriggerRef={overflowTriggerRef}
+        onCancelSelection={props.onCancelSelection}
+        onCloseOverflow={() =>
+          props.dockStore.dispatch({ type: "close_overflow" })
+        }
+      />
       <div
         ref={dockRef}
         className={chrome.className}

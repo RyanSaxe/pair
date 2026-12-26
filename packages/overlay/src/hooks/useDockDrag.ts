@@ -22,6 +22,7 @@ import {
   findNearestFrameSeamEdge,
   resolveNearestDockSlot,
 } from "../dock/dockGeometry.ts";
+import { dockEdgeMargin } from "../dock/dockSlots.ts";
 import {
   type DockState,
   type DockStore,
@@ -64,6 +65,7 @@ export interface DockRuntimeContext {
   readonly morphKey: string;
   readonly hidden: boolean;
   readonly shieldActive: boolean;
+  readonly toggleFoldRef?: RefObject<(() => void) | null>;
   readonly onGuardPageClick?: (ms: number) => void;
 }
 
@@ -152,7 +154,7 @@ export function subscribeFrameSeam(
   onSnapshot: (snap: FrameSeamSnapshot | null) => void,
 ): () => void {
   let observedEl: HTMLElement | null = null;
-  const { schedule, cancel } = createFrameTask(() => {
+  const sync = (): void => {
     const el = queryFrameElement(frameSelector);
     if (el !== observedEl) {
       resizeObserver.disconnect();
@@ -160,7 +162,8 @@ export function subscribeFrameSeam(
       if (el) resizeObserver.observe(el);
     }
     onSnapshot(measureFrameElement(el));
-  });
+  };
+  const { schedule, cancel } = createFrameTask(sync);
   const resizeObserver = new ResizeObserver(schedule);
   const unsubRoot = subscribeDocumentAttributes(
     ["style", "data-page-full", "data-edge-drag", "data-theme", "class"],
@@ -171,7 +174,7 @@ export function subscribeFrameSeam(
     types: ["childList"],
     directTargetOnly: true,
   });
-  schedule();
+  sync();
   window.addEventListener("resize", schedule, { passive: true });
   return (): void => {
     cancel();
@@ -262,6 +265,31 @@ function resolveDropTarget(
   };
 }
 
+function computeDragOffset(
+  drag: ActiveDrag,
+  el: HTMLDivElement | null,
+  delta: { readonly dx: number; readonly dy: number },
+): DockCoord {
+  const liveSize = el
+    ? {
+        w: Math.round(el.offsetWidth) || drag.size.w,
+        h: Math.round(el.offsetHeight) || drag.size.h,
+      }
+    : drag.size;
+  const vp = readVisualViewport();
+  const edge = dockEdgeMargin(vp.width);
+  const centeredOrigX = drag.origX + Math.round((drag.size.w - liveSize.w) / 2);
+  return clampFreeDockCoord(
+    { x: centeredOrigX + delta.dx, y: drag.origY + delta.dy },
+    liveSize,
+    {
+      safe: drag.safe,
+      viewport: { w: vp.width, h: vp.height },
+      flushX: liveSize.w + edge * 2 > vp.width,
+    },
+  );
+}
+
 function stepActiveDrag(
   drag: ActiveDrag,
   event: PointerEvent,
@@ -280,11 +308,7 @@ function stepActiveDrag(
     drag.moved = true;
     drag.captured = capturePointer(el, event.pointerId);
   }
-  const offset = clampFreeDockCoord(
-    { x: drag.origX + dx, y: drag.origY + dy },
-    drag.size,
-    { safe: drag.safe, flushX: true },
-  );
+  const offset = computeDragOffset(drag, el, { dx, dy });
   if (el) writeAnchoredTranslate(el, offset);
   const drop = resolveDropTarget(ctx, event);
   if (
@@ -294,6 +318,30 @@ function stepActiveDrag(
   ) {
     drag.drop = drop;
     ctx.dockStore.dispatch({ type: "drag_move", offset, ...drop });
+  }
+}
+
+function applyDragOutcome(
+  commit: boolean,
+  drag: ActiveDrag,
+  ctx: DockRuntimeContext,
+): void {
+  const { previewSeamEdge, previewSlot } = drag.drop;
+  if (commit && previewSeamEdge) {
+    commitFrameSeamEdge(previewSeamEdge);
+    return;
+  }
+  if (commit && previewSlot) {
+    setBarPlacementSlot({
+      bucket: ctx.bucket,
+      target: "dock",
+      slot: previewSlot,
+    });
+    return;
+  }
+  const el = ctx.dockRef.current;
+  if (el && !ctx.state.drag.active) {
+    writeAnchoredTranslate(el, { x: drag.origX, y: drag.origY });
   }
 }
 
@@ -312,25 +360,13 @@ export function useDockDrag(
   const finishDrag = useEffectEvent((commit: boolean): void => {
     const drag = dragRef.current;
     dragRef.current = null;
-    const el = ctx.dockRef.current;
-    if (drag?.captured) releasePointer(el, drag.pointerId);
+    if (drag?.captured) releasePointer(ctx.dockRef.current, drag.pointerId);
+    if (drag?.moved) opts.captureMorph();
     ctx.dockStore.dispatch({ type: "drag_end" });
     if (!drag?.moved) return;
     suppressClickUntilRef.current =
       performance.now() + POST_DRAG_CLICK_GUARD_MS;
-    const { previewSeamEdge, previewSlot } = drag.drop;
-    if (commit && previewSeamEdge) {
-      opts.captureMorph();
-      commitFrameSeamEdge(previewSeamEdge);
-    } else if (commit && previewSlot) {
-      setBarPlacementSlot({
-        bucket: ctx.bucket,
-        target: "dock",
-        slot: previewSlot,
-      });
-    } else if (el) {
-      writeAnchoredTranslate(el, { x: drag.origX, y: drag.origY });
-    }
+    applyDragOutcome(commit, drag, ctx);
   });
 
   useEffect(() => {

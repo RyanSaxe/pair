@@ -1,6 +1,7 @@
 import { type ReactElement, type RefObject, Fragment, useRef } from "react";
 import {
   Archive,
+  ArrowUpRight,
   Check,
   ChevronRight,
   FileText,
@@ -9,7 +10,12 @@ import {
   RotateCcw,
 } from "lucide-react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  HoverActionButton,
+  type SwipeActionItem,
+} from "../components/SwipeRow.tsx";
 import { useListMotion } from "../hooks/listMotion.ts";
+import { useFoldPresence } from "../hooks/surfaceMotion.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import {
   COLLAPSIBLE_HUB_SECTIONS,
@@ -82,39 +88,59 @@ function HubRowSubline(props: {
   );
 }
 
-function HubRowAction({ item }: HubEntryProps): ReactElement {
-  const { model, handlers } = useWorkbenchContext();
-  const isArchived = resolveHubLiveness(item) === "archived";
-  const label = isArchived ? "Restore" : "Archive";
-  const ActionIcon = isArchived ? RotateCcw : Archive;
-  return (
-    <button
-      type="button"
-      className="icon-btn cw-hub-row-act"
-      tabIndex={-1}
-      disabled={model.hubs.busyIds.has(item.artifactId)}
-      aria-label={`${label} ${item.title}`}
-      data-tip={label}
-      onMouseDown={keepSearchFocus}
-      onClick={(ev) => {
-        ev.stopPropagation();
-        handlers.archiveHubs([item], !isArchived);
-      }}
-    >
-      <ActionIcon size={14} aria-hidden="true" />
-    </button>
-  );
-}
-
 function resolveHubRowFlags(item: ArtifactIndexEntry, currentId: string) {
   const section = resolveHubSection(item);
-  const isCurrent = item.artifactId === currentId;
-  const isCleanupTarget = section === "offline" || section === "scratch";
   return {
-    isCurrent,
+    isCurrent: item.artifactId === currentId,
     isMuted: section !== "live",
-    isCleanupTarget,
-    showInlineAction: !isCurrent && (isCleanupTarget || section === "archived"),
+    isArchived: resolveHubLiveness(item) === "archived",
+  };
+}
+
+function buildHubRowActions(opts: {
+  readonly item: ArtifactIndexEntry;
+  readonly isArchived: boolean;
+  readonly busy: boolean;
+  readonly onToggleArchive: () => void;
+  readonly onOpen: () => void;
+}): {
+  readonly swipeActions: readonly SwipeActionItem[];
+  readonly hoverActions: ReactElement;
+} {
+  const { item, isArchived, busy, onToggleArchive, onOpen } = opts;
+  const label = isArchived ? "Restore" : "Archive";
+  const ActionIcon = isArchived ? RotateCcw : Archive;
+  return {
+    swipeActions: [
+      {
+        key: "archive",
+        label,
+        ariaLabel: `${label} ${item.title}`,
+        tone: isArchived ? "accent" : "neutral",
+        icon: <ActionIcon size={15} />,
+        disabled: busy,
+        onAction: onToggleArchive,
+      },
+    ],
+    hoverActions: (
+      <>
+        <HoverActionButton
+          label={`${label} ${item.title}`}
+          tip={label}
+          icon={<ActionIcon size={13} />}
+          disabled={busy}
+          preventFocusSteal
+          onClick={onToggleArchive}
+        />
+        <HoverActionButton
+          label={`Open ${item.title}`}
+          tip="Open"
+          icon={<ArrowUpRight size={13} />}
+          preventFocusSteal
+          onClick={onOpen}
+        />
+      </>
+    ),
   };
 }
 
@@ -125,6 +151,18 @@ function HubRow({ item }: HubEntryProps): ReactElement {
   const delta = computeHubUnseenDelta(item, hubs.seenMap, sheet.artifactId);
   const trail = formatHubTrail(item);
   const flags = resolveHubRowFlags(item, sheet.artifactId);
+  const busy = hubs.busyIds.has(artifactId);
+  const toggleArchive = (): void =>
+    handlers.archiveHubs([item], !flags.isArchived);
+  const rowActions = flags.isCurrent
+    ? null
+    : buildHubRowActions({
+        item,
+        isArchived: flags.isArchived,
+        busy,
+        onToggleArchive: toggleArchive,
+        onOpen: () => handlers.openHub(item),
+      });
   return (
     <ListRow
       className="cw-row ov-col ov-block ov-fg-2 ov-gap-2 cw-hub-row"
@@ -139,10 +177,11 @@ function HubRow({ item }: HubEntryProps): ReactElement {
           <Check size={11} className="cw-hub-cur-ic" aria-label="Current hub" />
         )
       }
-      action={flags.showInlineAction ? <HubRowAction item={item} /> : undefined}
+      swipeActions={rowActions?.swipeActions}
+      onFullSwipe={flags.isCurrent || busy ? undefined : toggleArchive}
+      hoverActions={rowActions?.hoverActions}
       dataAttrs={{
         "data-muted": flags.isMuted ? "" : undefined,
-        "data-throwaway": flags.isCleanupTarget ? "" : undefined,
         "data-hub-id": artifactId,
       }}
       onSelect={() => handlers.selectHub(item)}
@@ -172,6 +211,11 @@ function HubSectionHeader(props: {
     currentArtifactId: sheet.artifactId,
     isSearching,
   });
+  const bulkPresence = useFoldPresence(
+    archivable.length > 0 ? archivable : null,
+    150,
+    { animateOnMount: true },
+  );
   const label = (
     <>
       <span>{title}</span>
@@ -198,15 +242,22 @@ function HubSectionHeader(props: {
       ) : (
         <span className="ov-inline ov-gap-6">{label}</span>
       )}
-      {archivable.length > 0 && (
+      {bulkPresence.mounted && bulkPresence.value && (
         <button
           type="button"
           className="cw-hub-sec-act ov-fixed ov-nowrap"
+          data-open={bulkPresence.open ? "true" : "false"}
+          aria-hidden={!bulkPresence.open || undefined}
+          inert={!bulkPresence.open || undefined}
           disabled={busyIds.size > 0}
           onMouseDown={keepSearchFocus}
-          onClick={() => handlers.archiveHubs(archivable, true, { bulk: true })}
+          onClick={() =>
+            handlers.archiveHubs(bulkPresence.value ?? archivable, true, {
+              bulk: true,
+            })
+          }
         >
-          Archive {archivable.length}
+          Archive {bulkPresence.value.length}
         </button>
       )}
     </div>
@@ -252,8 +303,9 @@ export function WorkbenchHubListContent(props: {
   if (!loaded) emptyLabel = "Loading hubs…";
   else if (isFiltered) emptyLabel = "No matching hubs.";
 
+  const hubFilterKey = `${state.hubStatusFilter}:${state.hubSelectedKind ?? ""}`;
   return (
-    <div key="hubs" className="cw-view-fade">
+    <div key={`hubs:${hubFilterKey}`} className="cw-view-fade">
       <RowList
         listRef={listRef}
         label="Hubs"

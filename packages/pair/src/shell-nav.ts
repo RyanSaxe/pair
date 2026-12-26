@@ -271,7 +271,7 @@ export function renderNavList(context: NavContext): string {
     proposed > 0
       ? `<span class="pair-nav-count" data-work-proposed-count="${proposed}" title="${proposed} proposed">${proposed}</span>`
       : "";
-  return `<a class="pair-nav-item" href="${roundRoute(session, round.number)}" data-key="agreed"${current("agreed")}><span>Agreed</span></a>${pages.join("")}<div class="pair-nav-sep"></div><a class="pair-nav-item" href="${buildSessionRoute(session.id, { view: "work" })}" data-key="work"${current("work")}><span>Work</span>${badge}</a>`;
+  return `<span class="pair-nav-indicator" data-key="pair-nav-indicator" aria-hidden="true"></span><a class="pair-nav-item" href="${roundRoute(session, round.number)}" data-key="agreed"${current("agreed")}><span>Agreed</span></a>${pages.join("")}<div class="pair-nav-sep"></div><a class="pair-nav-item" href="${buildSessionRoute(session.id, { view: "work" })}" data-key="work"${current("work")}><span>Work</span>${badge}</a>`;
 }
 
 interface StripLink {

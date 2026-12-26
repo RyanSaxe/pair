@@ -425,9 +425,11 @@ function HubArticle({ item }: HubProps): ReactElement {
   );
 }
 
-export function HubArchiveToastView(): ReactElement | null {
+export function HubArchiveToastView(props: {
+  readonly visible?: boolean;
+}): ReactElement | null {
   const { model, handlers } = useWorkbenchContext();
-  const toast = model.state.hubArchiveToast;
+  const toast = props.visible === false ? null : model.state.hubArchiveToast;
   return (
     <UndoToast
       className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-hub-toast"
@@ -449,7 +451,11 @@ export function WorkbenchHubPaneContent(): ReactElement {
           item ? "cw-scroll ov-scroll cw-hub-scroll" : "cw-scroll ov-scroll"
         }
       >
-        {item && <HubArticle item={item} />}
+        {item && (
+          <div key={item.artifactId} className="cw-view-fade">
+            <HubArticle item={item} />
+          </div>
+        )}
       </div>
     </div>
   );

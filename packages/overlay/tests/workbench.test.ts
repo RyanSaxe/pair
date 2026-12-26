@@ -326,10 +326,21 @@ void test("countActionableActivity deduplicates threads, respects attention sema
     },
   ];
 
-  // Two open unread threads + 1 review-attention item (never folded into thread) + 2 unkeyed items (never time-merged).
-  // Quiet item never counts; linked non-review item folds onto th-local-1.
+  // Two open unread threads + 2 unkeyed items = 4; read review-attention item clears count,
+  // quiet item never counts, and linked non-review item folds onto th-local-1.
   assert.equal(
     countActionableActivity({ threads: unifiedThreads, notifications }),
+    4,
+  );
+  // An unread review-attention item counts until marked read.
+  const unreadReviewNotifications = notifications.map((n) =>
+    n.id === "n-review-read" ? { ...n, unread: true } : n,
+  );
+  assert.equal(
+    countActionableActivity({
+      threads: unifiedThreads,
+      notifications: unreadReviewNotifications,
+    }),
     5,
   );
 

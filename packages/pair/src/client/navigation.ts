@@ -45,7 +45,7 @@ import {
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
-  ".pair-work-progress > *, .pair-prog-row, [data-proposal], .pair-prop-origin, [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity, .pair-work-activity-row, .pair-loading-log-row";
+  ".pair-agreed-item, .pair-work-progress > *, .pair-prog-row, [data-proposal], .pair-prop-origin, [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity, .pair-work-activity-row, .pair-loading-log-row";
 
 export interface NavigationDeps {
   readonly boot: MutableShellBoot;
@@ -93,6 +93,12 @@ function revealGoLatestInRoundPop(): void {
   goLatest.removeAttribute("hidden");
   const sep = goLatest.nextElementSibling;
   if (sep?.classList.contains("pair-pop-sep")) sep.removeAttribute("hidden");
+}
+
+function collapseMobileRailIfOpen(rail: RailController): void {
+  if (isMobileViewport() && !rail.isCollapsed()) {
+    rail.setCollapsed(true, false);
+  }
 }
 
 export function createNavigationController(deps: NavigationDeps) {
@@ -236,6 +242,9 @@ export function createNavigationController(deps: NavigationDeps) {
     const restoreScroll = viewHistory.trackScroll(options);
     syncPageData(docEl, data, isReadOnly);
     recordShownView(data, page);
+    if (!options.inPlace && !options.fromHub) {
+      collapseMobileRailIfOpen(deps.getRail());
+    }
     const motion = await showContent({
       docEl,
       data,
@@ -265,9 +274,9 @@ export function createNavigationController(deps: NavigationDeps) {
     markSeen(docEl, data, options);
     syncChrome(data);
     work.initView({ fresh: !options.inPlace });
-    view.motion?.play();
     const isAtProposal = !options.inPlace && work.focusProposal(hash);
     if (!view.isTsx && !isAtProposal) view.restoreScroll();
+    view.motion?.play();
     if (!options.fromHub && isMobileViewport()) {
       deps.getRail().setCollapsed(true, false);
     }
@@ -444,7 +453,8 @@ export function createNavigationController(deps: NavigationDeps) {
     if (url.origin !== window.location.origin) return false;
     const route = parseSameSessionRoute(url.pathname, boot.sessionId);
     if (!route) return false;
-    deps.getRail().closeAllPops();
+    const rail = deps.getRail();
+    rail.closeAllPops();
     void navigateInPlace(`${url.pathname}${url.search}${url.hash}`, route, {
       trustedGesture,
     });

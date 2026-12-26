@@ -534,33 +534,45 @@ function nextPinPresenceState(
   };
 }
 
+function createClusterCache() {
+  let prev = new Map<string, MarkCluster>();
+  return {
+    read: (): ReadonlyMap<string, MarkCluster> => prev,
+    write: (
+      clusters: readonly MarkCluster[],
+      keyForId?: (id: string) => string,
+    ): void => {
+      const next = new Map<string, MarkCluster>();
+      for (const c of clusters) next.set(clusterKeyOf(c, keyForId), c);
+      prev = next;
+    },
+  };
+}
+
 export function usePinClusterPresence(opts: {
   readonly clusters: readonly MarkCluster[];
   readonly routeKey: string;
   readonly keyForId?: (id: string) => string;
 }): readonly PinPresenceEntry[] {
   const { clusters, routeKey, keyForId } = opts;
-  const lastClustersRef = useRef<Map<string, MarkCluster>>(new Map());
+  const [clusterCache] = useState(createClusterCache);
   const [state, setState] = useState<PinPresenceState>(() =>
     initialPinPresence(clusters, routeKey, keyForId),
   );
 
-  useLayoutEffect(() => {
-    const prevClusters = lastClustersRef.current;
-    setState((prev) =>
-      nextPinPresenceState(prev, {
-        clusters,
-        prevClusters,
-        routeKey,
-        keyForId,
-      }),
-    );
-    const next = new Map<string, MarkCluster>();
-    for (const c of clusters) next.set(clusterKeyOf(c, keyForId), c);
-    lastClustersRef.current = next;
-  }, [clusters, routeKey, keyForId]);
+  const synced = nextPinPresenceState(state, {
+    clusters,
+    prevClusters: clusterCache.read(),
+    routeKey,
+    keyForId,
+  });
+  if (synced !== state) setState(synced);
 
-  const hasEntering = state.entering.size > 0;
+  useLayoutEffect(() => {
+    clusterCache.write(clusters, keyForId);
+  }, [clusterCache, clusters, keyForId]);
+
+  const hasEntering = synced.entering.size > 0;
   useEffect(() => {
     if (!hasEntering) return undefined;
     return afterFirstPaint(() => {
@@ -570,7 +582,7 @@ export function usePinClusterPresence(opts: {
     });
   }, [hasEntering]);
 
-  const exitingKey = [...state.exiting.keys()].join("\0");
+  const exitingKey = [...synced.exiting.keys()].join("\0");
   useEffect(() => {
     if (!exitingKey) return undefined;
     const keys = new Set(exitingKey.split("\0"));
@@ -587,24 +599,17 @@ export function usePinClusterPresence(opts: {
     return (): void => window.clearTimeout(timer);
   }, [exitingKey]);
 
-  const sameRoute = state.routeKey === routeKey;
-  const reduced = prefersReducedMotion();
+  const sameRoute = synced.routeKey === routeKey;
   const liveEntries: PinPresenceEntry[] = clusters.map((cluster) => {
     const key = clusterKeyOf(cluster, keyForId);
-    const isFresh =
-      sameRoute &&
-      state.hydrated &&
-      !reduced &&
-      !state.known.has(key) &&
-      !state.exiting.has(key);
     return {
       key,
       cluster,
-      phase: isFresh || state.entering.has(key) ? "entering" : "open",
+      phase: sameRoute && synced.entering.has(key) ? "entering" : "open",
     };
   });
   const exitingEntries: PinPresenceEntry[] = sameRoute
-    ? [...state.exiting.entries()].map(([key, cluster]) => ({
+    ? [...synced.exiting.entries()].map(([key, cluster]) => ({
         key,
         cluster,
         phase: "exiting",

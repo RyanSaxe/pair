@@ -18,8 +18,8 @@
   will-change: transform;
   contain: layout style;
   transition:
-    transform 220ms var(--ov-slide-ease),
-    opacity var(--ov-motion-in) ease,
+    transform var(--ov-dock-in, 240ms) var(--ov-dock-ease, var(--ease)),
+    opacity 160ms ease,
     visibility 0s linear 0s,
     background-color 180ms var(--ease),
     border-color 180ms var(--ease),
@@ -28,6 +28,10 @@
   touch-action: none;
   user-select: none;
   cursor: grab;
+}
+.dock[data-morphing="true"] {
+  transition-property:
+    transform, opacity, visibility, background-color, border-color, box-shadow;
 }
 .dock[data-edge-flush="right"] {
   border-radius: var(--dock-r) 0 0 var(--dock-r);
@@ -114,19 +118,37 @@
   left: var(--dock-pad);
   top: calc(var(--dock-pad) + 24px + 8px);
 }
-.dock[data-popup-overlap="true"],
-.ov-root[data-vv-coarse="true"][data-vv-kb="true"] .dock {
+.dock[data-popup-overlap="true"] {
   opacity: 0;
   pointer-events: none;
 }
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"]
+  .dock:not([data-dock-hidden="true"]) {
+  transform: translateY(calc(100% + 16px));
+  opacity: 0;
+  pointer-events: none;
+}
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"]
+  .dock[data-edge="top"]:not([data-dock-hidden="true"]) {
+  transform: translateY(calc(-100% - 16px));
+}
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"]
+  .dock[data-edge="left"]:not([data-dock-hidden="true"]) {
+  transform: translateX(calc(-100% - 16px));
+}
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"]
+  .dock[data-edge="right"]:not([data-dock-hidden="true"]) {
+  transform: translateX(calc(100% + 16px));
+}
 .dock[data-dock-hidden="true"] {
   transform: translateY(calc(100% + 16px));
+  opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition:
-    transform 200ms var(--ov-slide-ease),
-    opacity 200ms ease,
-    visibility 0s linear 200ms;
+    transform var(--ov-dock-out, 200ms) var(--ov-dock-ease, var(--ease)),
+    opacity 120ms ease,
+    visibility 0s linear var(--ov-dock-out, 200ms);
 }
 .dock[data-edge="top"][data-dock-hidden="true"] {
   transform: translateY(calc(-100% - 16px));
@@ -184,6 +206,11 @@
 .dock.still :is(.dock-items, .dock-items-inner, .grip) {
   transition: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .dock.still {
+    opacity: 0;
+  }
+}
 .dock.dragging {
   transform: scale(1.025);
   background-color: var(--ink);
@@ -239,7 +266,6 @@
 .dock:is([data-edge="left"], [data-edge="right"]) [data-tip]::after {
   bottom: auto;
   top: 50%;
-  translate: 0 -50%;
 }
 .dock:is(.dragging, .folding, .no-tips) [data-tip]::after {
   display: none;
@@ -260,6 +286,9 @@
 }
 .ov-root[data-vv-coarse="true"][data-vv-short="true"] .dock:not(.min) {
   --dock-pad: 3px;
+}
+.ov-root[data-vv-narrow="true"] .dock.dragging {
+  max-width: calc(var(--vv-w, 100vw) - 16px);
 }
 .ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min):not(.dragging) {
   --dock-pad: 6px;
