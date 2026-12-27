@@ -406,7 +406,7 @@ function DockSendButton(props: {
         <Send size={15} />
         {!props.folded && badge && (
           <span
-            className="send-cnt"
+            className="bell-cnt"
             data-wide={badge.length > 1 ? "true" : undefined}
           >
             {badge}
