@@ -238,9 +238,9 @@ export function CopyActionButton(props: CopyActionButtonProps): ReactElement {
 
 export function HighlightedText(props: {
   readonly text: string;
-  readonly query: string;
+  readonly query?: string;
 }): ReactElement {
-  const { text, query } = props;
+  const { text, query = "" } = props;
   if (!query.trim()) return <>{text}</>;
   const segments = parseSnippetHighlights(text, query);
   const keyed: Array<{

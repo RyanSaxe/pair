@@ -299,6 +299,7 @@ export interface WorkbenchContextValue {
   readonly model: SheetModel;
   readonly handlers: SheetHandlers;
   readonly paneVisible: boolean;
+  readonly isNarrow: boolean;
   readonly onStepMatch?: (delta: -1 | 1) => void;
 }
 

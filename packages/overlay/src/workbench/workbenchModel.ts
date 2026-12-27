@@ -236,6 +236,34 @@ function snapExcerptStart(
   return nextSpace !== -1 && nextSpace < hitIndex ? nextSpace + 1 : start;
 }
 
+export function textMatchesSearchQuery(text: string, query: string): boolean {
+  const terms = extractSearchTerms(query);
+  if (terms.length === 0) return false;
+  const lower = text.toLowerCase();
+  return terms.some((term) => lower.includes(term.toLowerCase()));
+}
+
+export function windowSnippetAroundMatch(
+  rawText: string,
+  query: string,
+  maxLen = 84,
+): string {
+  const text = rawText.replaceAll(/\s+/g, " ").replaceAll("...", "…").trim();
+  const bracketIdx = text.indexOf("[");
+  if (bracketIdx < 0) return buildMatchExcerpt(text, query, maxLen);
+  if (bracketIdx <= 24) return text;
+  const start = snapExcerptStart(
+    text,
+    Math.max(0, bracketIdx - 20),
+    bracketIdx,
+  );
+  const slice = text
+    .slice(start)
+    .replace(/^[\s·:;—–-]+/, "")
+    .trim();
+  return `${start > 0 ? "…" : ""}${slice}`;
+}
+
 export function buildMatchExcerpt(
   rawText: string,
   query: string,
@@ -470,6 +498,7 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
+  readonly searchSnippet?: string;
   /** Explicitly linked notifications about this thread, newest first. */
   readonly updates: readonly NotificationItem[];
 }
@@ -657,6 +686,7 @@ export function summarizeUnifiedThreads(options: {
 
 export {
   isDuplicateText,
+  stripInlineMarkdown,
   stripLeadingTitle,
   summarizeLine,
 } from "./workbenchText.ts";

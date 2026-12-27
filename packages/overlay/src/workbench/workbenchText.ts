@@ -1,4 +1,4 @@
-function stripInlineMarkdown(text: string): string {
+export function stripInlineMarkdown(text: string): string {
   return text
     .replaceAll(/`+([^`\n]*)`+/g, "$1")
     .replaceAll(/!?\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")

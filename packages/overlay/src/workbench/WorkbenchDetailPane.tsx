@@ -47,6 +47,7 @@ import type {
   WorkbenchThreadItem,
 } from "./workbenchModel.ts";
 import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
+import { WorkbenchPaneFindBar } from "./WorkbenchSearchBar.tsx";
 import {
   NoteReadingDoc,
   NotificationReadingDoc,
@@ -535,6 +536,7 @@ export function WorkbenchDetailPaneContent(refs: {
   return (
     <div className="cw-pane-body ov-col ov-min0">
       {item && <WorkbenchPaneHeader item={item} />}
+      <WorkbenchPaneFindBar />
       <div
         ref={scrollRef}
         className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}`}

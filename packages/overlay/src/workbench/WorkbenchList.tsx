@@ -1,5 +1,4 @@
 import { type ReactElement, type RefObject, Fragment, useRef } from "react";
-import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   ArrowUp,
@@ -34,14 +33,15 @@ import { useWorkbenchContext } from "./useCommandSheet.ts";
 import { pluralizeKind } from "./workbenchItems.ts";
 import {
   type OpenFilterMenu,
-  isDuplicateText,
   listItemUpdates,
-  stripLeadingTitle,
-  summarizeLine,
   VIEWS,
   type WorkbenchItem,
-  type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
+import {
+  buildSubline,
+  listCurrentThreadUpdates,
+  resolveSearchMatchSnippet,
+} from "./workbenchSnippets.ts";
 import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
 import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
 import {
@@ -79,9 +79,11 @@ function formatKindsLabel([first, ...others]: readonly string[]): string {
 }
 
 export function WorkbenchFilterItems(): ReactElement {
-  const { props, model, handlers } = useWorkbenchContext();
+  const { props, model, handlers, isNarrow } = useWorkbenchContext();
   const { localOnly, selectedKinds } = model.state;
-  const { knownNamespaces, parsedQuery, scopedCount, kindCounts } = model.data;
+  const { knownNamespaces, parsedQuery, scopedCount, kindCounts, isSearching } =
+    model.data;
+  const resultCount = model.visibleItems.length;
   const { activeNamespace } = parsedQuery;
   const localLabel = `This ${props.scopeLabel?.trim() || "page"}`;
   let scopeLabel = "All scopes";
@@ -149,6 +151,11 @@ export function WorkbenchFilterItems(): ReactElement {
         triggerDataAttrs={{ "data-filter-menu": "kind" }}
         items={kindItems}
       />
+      {isNarrow && isSearching && (
+        <span className="cw-filter-count ov-num ov-nowrap ov-fg-3">
+          {resultCount === 1 ? "1 result" : `${resultCount} results`}
+        </span>
+      )}
     </>
   );
 }
@@ -239,99 +246,6 @@ const EMPTY_LABELS = {
   hubs: "Nothing here yet.",
   search: "Nothing here yet.",
 } as const;
-
-/** Updates arriving at or after the thread's last message (older statuses fade away). */
-function listCurrentThreadUpdates(
-  item: WorkbenchThreadItem,
-): readonly NotificationItem[] {
-  const lastReplyAt = item.messages.at(-1)?.createdAt ?? "";
-  return item.updates.filter((update) => update.createdAt >= lastReplyAt);
-}
-
-function threadPreviewCandidates(
-  item: WorkbenchThreadItem,
-): readonly (string | null)[] {
-  const newsSummary =
-    listCurrentThreadUpdates(item).find((u) => !u.statusLabel)?.summary ?? null;
-  return [
-    newsSummary,
-    item.messages.at(-1)?.markdown ?? null,
-    item.messages[0]?.markdown ?? null,
-    item.anchorQuote,
-    item.options.map((opt) => opt.label).join(" · "),
-    item.targetTitle,
-  ];
-}
-
-function previewCandidates(item: WorkbenchItem): readonly (string | null)[] {
-  switch (item.kind) {
-    case "thread":
-      return threadPreviewCandidates(item);
-    case "note":
-      return [item.anchorQuote, item.note.text];
-    case "notification":
-      return [item.notification.summary];
-    case "page":
-      // Brackets mark a full-text match, which says more than the subtitle.
-      return item.snippet.includes("[")
-        ? [item.snippet, item.subtitle]
-        : [item.subtitle, item.snippet];
-    default:
-      return [];
-  }
-}
-
-function formatRouteOrigin(route: string | null | undefined): string {
-  if (!route) return "";
-  const trimmed = route.replace(/\/+$/, "");
-  const pageMatch = /\/p\/([^/?#]+)$/.exec(trimmed);
-  const seg = pageMatch?.[1] ?? trimmed.split("/").at(-1) ?? "";
-  if (!seg || seg === "index") return "";
-  try {
-    return decodeURIComponent(seg)
-      .replace(/^r\d+-/, "")
-      .replaceAll(/[-_]+/g, " ")
-      .replace(/\b\w/g, (ch) => ch.toUpperCase());
-  } catch {
-    return seg;
-  }
-}
-
-function resolveRowOrigin(
-  item: WorkbenchItem,
-  currentArtifactId: string,
-): string {
-  if (item.kind === "thread") {
-    if (item.sourceLabel?.trim()) return item.sourceLabel.trim();
-    const targetTitle = item.targetTitle.trim();
-    if (!item.isLocal && targetTitle) return targetTitle;
-    return formatRouteOrigin(item.anchorRoute) || targetTitle;
-  }
-  if (item.kind === "note") return formatRouteOrigin(item.note.anchor.route);
-  if (item.kind === "notification" && item.targetId !== currentArtifactId) {
-    return formatRouteOrigin(item.notification.href);
-  }
-  return "";
-}
-
-/** Source (artifact or page) and the first preview that adds to the title. */
-function buildSubline(
-  item: WorkbenchItem,
-  currentArtifactId: string,
-): { readonly origin: string; readonly preview: string } {
-  const { title } = item;
-  const rawOrigin = resolveRowOrigin(item, currentArtifactId);
-  const origin =
-    rawOrigin && !isDuplicateText(rawOrigin, title) ? rawOrigin : "";
-  const preview =
-    previewCandidates(item)
-      .map((raw) => summarizeLine(stripLeadingTitle(raw ?? "", title), ""))
-      .find(
-        (line) =>
-          !isDuplicateText(line, title) && !isDuplicateText(line, origin),
-      ) ?? "";
-  return { origin, preview };
-}
 
 const ROW_ICONS = {
   Ask: <CircleHelp size={14} />,
@@ -542,6 +456,38 @@ function buildRowMeta(
   };
 }
 
+function deriveRowPresentation(opts: {
+  readonly item: WorkbenchItem;
+  readonly view: string;
+  readonly searchText: string;
+  readonly artifactId: string;
+  readonly feedback: FeedbackState;
+  readonly warningLabel?: string;
+}) {
+  const { item, view, searchText, artifactId, feedback, warningLabel } = opts;
+  const sub = buildSubline(item, artifactId);
+  const isSearchResults = view === "search" && searchText !== "";
+  if (isSearchResults) {
+    const matchSnippet = resolveSearchMatchSnippet(item, searchText);
+    return {
+      isSearchResults: true,
+      warning: undefined,
+      activeStatus: undefined,
+      origin: matchSnippet ? "" : sub.origin,
+      preview: matchSnippet || sub.preview,
+    };
+  }
+  return {
+    isSearchResults: false,
+    warning: warningLabel,
+    activeStatus: warningLabel
+      ? undefined
+      : resolveRowActiveStatus(item, feedback),
+    origin: sub.origin,
+    preview: sub.preview,
+  };
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -559,7 +505,15 @@ function WorkbenchRow(props: {
     onPingRun: sheet.onPingRun,
   });
   const meta = buildRowMeta(item, incoming, warning !== null);
-  const sub = buildSubline(item, sheet.artifactId);
+  const searchText = model.data.parsedQuery.searchText;
+  const rowSub = deriveRowPresentation({
+    item,
+    view: model.state.view,
+    searchText,
+    artifactId: sheet.artifactId,
+    feedback: sheet.feedback,
+    warningLabel: warning?.label,
+  });
   const hasAction = Boolean(
     warning &&
     (warning.buttonIdle === "Ping" ? sheet.onPingRun : sheet.onRetryWake),
@@ -568,6 +522,7 @@ function WorkbenchRow(props: {
     <ListRow
       rowKey={item.key}
       title={item.title}
+      titleQuery={searchText}
       selected={props.selected}
       unread={item.unread}
       dotTone={warning ? "warn" : undefined}
@@ -586,15 +541,13 @@ function WorkbenchRow(props: {
       onOpen={() => handlers.activateItem(item)}
     >
       <WorkbenchRowSubline
-        warning={warning?.label}
-        activeStatus={
-          warning ? undefined : resolveRowActiveStatus(item, sheet.feedback)
-        }
-        origin={sub.origin}
-        preview={sub.preview}
-        searchText={model.data.parsedQuery.searchText}
+        warning={rowSub.warning}
+        activeStatus={rowSub.activeStatus}
+        origin={rowSub.origin}
+        preview={rowSub.preview}
+        searchText={searchText}
       />
-      <RowStatus item={item} />
+      {!rowSub.isSearchResults && <RowStatus item={item} />}
     </ListRow>
   );
 }

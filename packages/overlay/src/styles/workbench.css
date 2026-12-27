@@ -91,18 +91,58 @@
   height: 28px;
   font: 400 max(14px, var(--ov-input-fs))/28px var(--sans);
 }
+.cw-q[data-has-match-nav="true"] {
+  --cw-q-pad-r: 108px;
+}
+.cw-q[data-has-clear="true"] {
+  --cw-q-pad-r: 56px;
+}
+.ov-root[data-vv-coarse="true"] .cw-q[data-has-clear="true"] {
+  --cw-q-pad-r: 68px;
+}
 .cw-q > input,
 .cw-q-mirror {
   position: absolute;
   inset: 0;
   width: 100%;
-  padding: 0 108px 0 0;
+  padding: 0 var(--cw-q-pad-r, 0px) 0 0;
   border: 0;
   outline: 0;
   background: none;
   font: inherit;
   letter-spacing: 0;
   white-space: pre;
+}
+.cw-q-clear-wrap {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
+  gap: 4px;
+}
+.cw-q-clear {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font: 500 13px/1 var(--sans);
+  color: var(--accent);
+  transition: var(--ov-tint-120);
+}
+.cw-q-clear:active {
+  background: var(--accent-soft);
+}
+.ov-root[data-vv-coarse="true"] .cw-q-clear {
+  min-height: 36px;
+  padding: 0 10px;
+}
+.cw-q-clear-sep {
+  display: none;
+}
+.ov-root[data-vv-narrow="true"] .cw-q-clear-sep {
+  display: block;
+  width: 1px;
+  height: 16px;
+  background: var(--line);
 }
 .cw-q > input {
   color: var(--fg);
@@ -363,6 +403,9 @@
   font: 400 12.5px/18px var(--sans);
 }
 @media (hover: hover) {
+  .cw-q-clear:hover {
+    background: var(--accent-soft);
+  }
   .cw-hd:hover .cw-grip {
     opacity: 1;
     color: var(--fg-2);

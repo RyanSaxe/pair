@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { HighlightedText } from "../components/OverlayControls.tsx";
 import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
   isDeliveryFailedItem,
@@ -62,6 +63,7 @@ export function ListRow(props: {
   readonly className?: string;
   readonly rowKey: string;
   readonly title: string;
+  readonly titleQuery?: string;
   readonly selected: boolean;
   readonly unread: boolean;
   readonly dotTone?: "warn";
@@ -115,7 +117,9 @@ export function ListRow(props: {
         <span className="ic" aria-hidden="true">
           {props.icon}
         </span>
-        <span className="cw-row-t ov-truncate ov-fill ov-fg-2">{title}</span>
+        <span className="cw-row-t ov-truncate ov-fill ov-fg-2">
+          <HighlightedText text={title} query={props.titleQuery} />
+        </span>
         <span className="ov-inline ov-fixed ov-gap-5">
           {age && <span className="cw-row-age ov-num ov-fg-3">{age}</span>}
           {props.marks}

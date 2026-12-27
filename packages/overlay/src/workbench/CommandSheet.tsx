@@ -7,13 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  GripVertical,
-  Search,
-} from "lucide-react";
+import { ChevronRight, GripVertical, Search } from "lucide-react";
 import {
   OverlaySurface,
   SurfaceHeader,
@@ -53,6 +47,11 @@ import {
   WorkbenchListContent,
 } from "./WorkbenchList.tsx";
 import { ResolveUndoToastView } from "./WorkbenchPaneHeader.tsx";
+import {
+  hasHeaderMatchNav,
+  SearchClearButton,
+  WorkbenchMatchNav,
+} from "./WorkbenchSearchBar.tsx";
 import {
   type MirrorSegment,
   type NamespaceCompletionState,
@@ -295,52 +294,6 @@ function QueryMirror(props: {
   );
 }
 
-function WorkbenchMatchNav(): ReactElement | null {
-  const { model, onStepMatch } = useWorkbenchContext();
-  const { matchTotal, matchIndex } = model.state;
-  const visible = matchTotal > 0 && Boolean(onStepMatch);
-  const presence = useFoldPresence(
-    visible ? { matchTotal, matchIndex } : null,
-    MOTION_MENU_EXIT_MS,
-    { animateOnMount: true },
-  );
-  if (!presence.mounted || !presence.value || !onStepMatch) return null;
-  const active = presence.value;
-  const stepButton = (delta: -1 | 1): ReactElement => {
-    const label = delta < 0 ? "Previous match" : "Next match";
-    return (
-      <button
-        type="button"
-        className="cw-match-btn ov-glyph ov-fg-2"
-        aria-label={label}
-        data-tip={`${label} (Ctrl+${delta < 0 ? "P" : "N"})`}
-        onMouseDown={keepSearchFocus}
-        onClick={() => onStepMatch(delta)}
-      >
-        {delta < 0 ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      </button>
-    );
-  };
-  return (
-    <div
-      className="cw-match-nav ov-inline ov-fixed ov-fg-2"
-      aria-label="Search matches"
-      data-open={presence.open ? "true" : "false"}
-      aria-hidden={!visible || undefined}
-      inert={!visible || undefined}
-    >
-      <span className="cw-match-count ov-num ov-nowrap ov-fg-3">
-        <span className="ov-fg">{active.matchIndex + 1}</span>
-        <span className="cw-match-sep-ch">/</span>
-        <span>{active.matchTotal}</span>
-      </span>
-      <span className="cw-match-div ov-fixed" aria-hidden="true" />
-      {stepButton(-1)}
-      {stepButton(1)}
-    </div>
-  );
-}
-
 /** The highlighted row belongs to the prefix it was picked for. */
 function useCompletionHighlight(completion: NamespaceCompletionState | null) {
   const { prefix, matches } = completion ?? { prefix: "", matches: [] };
@@ -384,8 +337,16 @@ function SearchInput(props: {
     scrollLeft,
   });
 
+  const showMatchNav = hasHeaderMatchNav(ctx);
+  const showClear = state.query !== "" && !showMatchNav;
+
   return (
-    <div ref={wrapRef} className="cw-q ov-fill">
+    <div
+      ref={wrapRef}
+      className="cw-q ov-fill"
+      data-has-match-nav={flagAttr(showMatchNav)}
+      data-has-clear={flagAttr(showClear)}
+    >
       <QueryMirror
         segments={segments}
         scrollLeft={scrollLeft}
@@ -422,7 +383,8 @@ function SearchInput(props: {
           }
         }}
       />
-      <WorkbenchMatchNav />
+      <SearchClearButton visible={showClear} />
+      <WorkbenchMatchNav visible={showMatchNav} />
       {menuPresence.mounted && menuPresence.value && (
         <NamespaceMenu
           completion={menuPresence.value}
@@ -635,8 +597,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [canStepMatches, store],
   );
   const ctxValue = useMemo(
-    () => ({ props, model, handlers, paneVisible, onStepMatch }),
-    [props, model, handlers, paneVisible, onStepMatch],
+    () => ({ props, model, handlers, paneVisible, isNarrow, onStepMatch }),
+    [props, model, handlers, paneVisible, isNarrow, onStepMatch],
   );
 
   return (

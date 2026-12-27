@@ -137,6 +137,11 @@
 .cw-fanchor {
   position: relative;
 }
+.cw-filter-count {
+  margin-left: auto;
+  padding-right: 2px;
+  font: 400 12px/1 var(--sans);
+}
 .cw-fbtn {
   height: var(--cw-fbtn-h, 26px);
   max-width: 100%;

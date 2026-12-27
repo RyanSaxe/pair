@@ -59,6 +59,91 @@
   padding: var(--cw-pane-bar-pad, 6px 14px 6px var(--ov-pane-px));
   border-bottom: 1px solid var(--cw-line);
 }
+.cw-find-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 200ms var(--ease),
+    opacity 160ms ease;
+}
+.cw-find-fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+.cw-find-fold-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.cw-find-bar {
+  min-height: 46px;
+  padding: 4px 10px 4px 12px;
+  background: color-mix(in srgb, var(--fg) 3%, var(--cw-pane-bg, var(--ink)));
+  border-bottom: 1px solid var(--cw-line);
+}
+.cw-find-chip {
+  min-height: 36px;
+  max-width: 100%;
+  border-radius: 9px;
+  background: var(--wash);
+  border: 1px solid var(--cw-line);
+  overflow: hidden;
+}
+.cw-find-query {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 4px 0 10px;
+  color: var(--fg);
+  font: 500 13px/18px var(--sans);
+  transition: var(--ov-tint-120);
+}
+.cw-find-clear {
+  width: 32px;
+  height: 36px;
+  min-width: 32px;
+  min-height: 36px;
+  border-radius: 0 8px 8px 0;
+  transition: var(--ov-tint-120);
+}
+.cw-find-query:active,
+.cw-find-clear:active,
+.cw-find-btn:active {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+.cw-find-ic {
+  color: var(--fg-3);
+}
+.cw-find-stepper {
+  height: 38px;
+  padding: 0 1px 0 10px;
+  gap: 1px;
+  border-radius: 9px;
+  background: var(--wash);
+  border: 1px solid var(--cw-line);
+}
+.cw-find-count {
+  display: inline-flex;
+  align-items: baseline;
+  font: 500 12.5px/1 var(--sans);
+  padding-right: 6px;
+  user-select: none;
+}
+.cw-find-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 7px;
+  transition: var(--ov-tint-120);
+}
+.cw-find-btn:disabled {
+  opacity: 0.32;
+  pointer-events: none;
+}
 .ov-root:not([data-vv-narrow="true"]) .cw-pane-bar {
   height: var(--cw-pane-bar-min-h, 42px);
 }
@@ -301,6 +386,12 @@
   color: var(--fg);
 }
 @media (hover: hover) {
+  .cw-find-query:hover,
+  .cw-find-clear:hover,
+  .cw-find-btn:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
   .cw-pane-open:hover {
     background: var(--accent-soft);
   }
@@ -395,6 +486,30 @@
   height: 28px;
   min-width: 28px;
   min-height: 28px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-bar {
+  min-height: 36px;
+  padding: 2px 10px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-chip,
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-query {
+  min-height: 30px;
+  font-size: 12.5px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-clear {
+  width: 28px;
+  height: 30px;
+  min-width: 28px;
+  min-height: 30px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-stepper {
+  height: 32px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-find-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-reply {
   padding: 4px 10px;

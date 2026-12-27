@@ -183,10 +183,14 @@ function isAskThread(
 }
 
 function toThreadItem(
-  thread: JoinedThread,
-  updates: readonly NotificationItem[],
+  entry: {
+    readonly thread: JoinedThread;
+    readonly updates: readonly NotificationItem[];
+    readonly searchSnippet?: string;
+  },
   input: DeriveWorkbenchInput,
 ): WorkbenchThreadItem {
+  const { thread, updates, searchSnippet } = entry;
   const { id, targetId, resolved, local, remote } = thread;
   const details = describeThread(thread, input);
   const latestUpdate = updates[0]?.createdAt ?? "";
@@ -206,6 +210,7 @@ function toThreadItem(
       local !== undefined &&
       anchorMatchesRoute(local.anchor, input.currentRoute, input.artifactId),
     isPinned: input.search.pinnedDocIds.has(key),
+    ...(searchSnippet ? { searchSnippet } : {}),
     updates,
     ...details,
     updatedAt:
@@ -600,8 +605,20 @@ export function deriveWorkbench(input: DeriveWorkbenchInput) {
     localThreads: input.feedback.threads,
   });
   const activity = coalesceActivity({ threads: joined, notifications });
+  const searchSnippetsById = new Map(
+    input.search.hits.map((hit) => [hit.document.id, hit.snippet]),
+  );
   const threads = activity.threads.map(({ thread, updates }) =>
-    toThreadItem(thread, updates, input),
+    toThreadItem(
+      {
+        thread,
+        updates,
+        searchSnippet: searchSnippetsById.get(
+          `thread:${thread.targetId}:${thread.id}`,
+        ),
+      },
+      input,
+    ),
   );
   const allItems = buildWorkbenchItems(input, threads, activity.standalone);
 
