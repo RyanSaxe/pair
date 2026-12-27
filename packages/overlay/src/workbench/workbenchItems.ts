@@ -402,17 +402,26 @@ function belongsInView(
 
 const DEFAULT_STALE_WAIT_MINUTES = 5;
 
+function parseTimestampMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 export function resolveWaitingLastActivityMs(
   item: WorkbenchThreadItem,
   feedback: DeriveWorkbenchInput["feedback"],
 ): number {
   const run = feedback.runs?.[`thread:${item.threadId}`];
-  const iso =
-    run && run.state === "running" && item.targetId === feedback.artifactId
+  const localRunIso =
+    run?.state === "running" && item.targetId === feedback.artifactId
       ? run.updatedAt
-      : item.updatedAt;
-  const parsed = Date.parse(iso);
-  return Number.isFinite(parsed) ? parsed : 0;
+      : undefined;
+  return Math.max(
+    parseTimestampMs(item.updatedAt),
+    parseTimestampMs(localRunIso),
+    parseTimestampMs(item.activeRunSteps?.at(-1)?.at),
+  );
 }
 
 export function isStalledWaitingItem(
