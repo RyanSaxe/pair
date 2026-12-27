@@ -555,6 +555,7 @@ export function readLogSinceOffset(logPath: string, offset: number): string {
 
 function runPreflightChild(options: {
   readonly entrypoint: string;
+  readonly daemonArgs: readonly string[];
   readonly env: NodeJS.ProcessEnv;
   readonly timeoutMs: number;
 }): Promise<{
@@ -565,7 +566,7 @@ function runPreflightChild(options: {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [options.entrypoint, "hub", "--check"],
+      [options.entrypoint, ...options.daemonArgs, "--check"],
       {
         stdio: ["ignore", "pipe", "pipe"],
         cwd: os.homedir(),
@@ -599,6 +600,7 @@ function runPreflightChild(options: {
 
 export async function preflightDaemonEntrypoint(options: {
   readonly entrypoint: string;
+  readonly daemonArgs?: readonly string[];
   readonly env: NodeJS.ProcessEnv;
   readonly timeoutMs?: number;
 }): Promise<void> {
@@ -606,6 +608,7 @@ export async function preflightDaemonEntrypoint(options: {
   try {
     const result = await runPreflightChild({
       entrypoint: options.entrypoint,
+      daemonArgs: options.daemonArgs ?? ["hub"],
       env: {
         ...options.env,
         PAIR_STATE_DIR: tempStateDir,

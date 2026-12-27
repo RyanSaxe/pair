@@ -267,9 +267,13 @@ export interface PluginFeedbackReplyNotificationDecision {
   readonly statusLabel?: string;
 }
 
+export const PLUGIN_API_VERSION = 1;
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
+  readonly pluginApiVersion?: number;
+  readonly minHubVersion?: string;
   readonly namespace?: string;
   readonly kindLabel?: string;
   register(context: PairPluginContext): Promise<void> | void;

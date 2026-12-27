@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PLUGIN_API_VERSION } from "@ryansaxe/pair-protocol";
 import type {
   PairPlugin,
   PairPluginContext,
@@ -192,6 +193,8 @@ export function createPairPlugin(
     id: "pair",
     kindLabel: "Pair session",
     version: readPackageVersion(import.meta.url),
+    pluginApiVersion: PLUGIN_API_VERSION,
+    minHubVersion: "1.0.0",
     namespace: "pair",
     register(context: PairPluginContext): void {
       context.registerNotificationProvider({

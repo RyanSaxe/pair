@@ -7,10 +7,12 @@ import type { TestContext } from "node:test";
 import {
   NotificationItemSchema,
   OverlayAttachmentSchema,
+  PLUGIN_API_VERSION,
   SearchDocumentSchema,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import {
+  PluginHost,
   computeArtifactLiveness,
   createTargetNotification,
   loadConfig,
@@ -799,4 +801,83 @@ void test("GET /api/artifacts/:id/export returns clean self-contained downloadab
     `${env.url}/api/artifacts/does-not-exist/export`,
   );
   assert.equal(missingRes.status, 404);
+});
+
+void test("PluginHost validates pluginApiVersion and minHubVersion at registration", async () => {
+  const host = new PluginHost();
+  host.setHubVersion("1.1.0");
+
+  await host.registerPlugin({
+    id: "compat-ok",
+    pluginApiVersion: PLUGIN_API_VERSION,
+    minHubVersion: "1.0.0",
+    register() {},
+  });
+  assert.equal(host.hasPlugin("compat-ok"), true);
+
+  await assert.rejects(
+    () =>
+      host.registerPlugin(
+        {
+          id: "future-api",
+          pluginApiVersion: PLUGIN_API_VERSION + 1,
+          register() {},
+        },
+        { specifier: "@example/future-plugin" },
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /plugin API v2/i);
+      assert.match(err.message, /supports plugin API v1/i);
+      assert.match(
+        err.message,
+        /pair-mcp plugin remove @example\/future-plugin/,
+      );
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      host.registerPlugin(
+        {
+          id: "needs-newer-hub",
+          pluginApiVersion: PLUGIN_API_VERSION,
+          minHubVersion: "1.2.0",
+          register() {},
+        },
+        { specifier: "@example/newer-plugin" },
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /requires pair-mcp hub >= 1\.2\.0/i);
+      assert.match(err.message, /hub is 1\.1\.0/i);
+      assert.match(
+        err.message,
+        /pair-mcp plugin remove @example\/newer-plugin/,
+      );
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      host.registerPlugin({
+        id: "bad-semver",
+        minHubVersion: "not-a-version",
+        register() {},
+      }),
+    /invalid minHubVersion/i,
+  );
+
+  // Dev workspace version (0.0.0-v1) skips the minHubVersion floor
+  const devHost = new PluginHost();
+  devHost.setHubVersion("0.0.0-v1");
+  await devHost.registerPlugin({
+    id: "dev-ok",
+    pluginApiVersion: PLUGIN_API_VERSION,
+    minHubVersion: "1.0.0",
+    register() {},
+  });
+  assert.equal(devHost.hasPlugin("dev-ok"), true);
 });

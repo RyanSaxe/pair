@@ -388,6 +388,7 @@ export function createPairServer(
   bindPluginSyncInvalidation(sse, pluginSync);
   const plugins = new PluginHost();
   plugins.setBuildHash(buildHash);
+  plugins.setHubVersion(version);
   const tsxCompiler = new TsxCompiler({
     configDir,
     getAssetHash: getOverlayAssetHash,

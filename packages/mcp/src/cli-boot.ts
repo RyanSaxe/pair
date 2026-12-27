@@ -44,6 +44,7 @@ export interface StartPairMcpCliOptions {
   readonly transport?: Transport;
   readonly daemon?: boolean;
   readonly daemonEntrypoint?: string;
+  readonly daemonArgs?: readonly string[];
   readonly buildHash?: string;
 }
 
@@ -211,6 +212,7 @@ async function startDaemonMcpCli(options: {
     configDir: cliOptions.configDir,
     env,
     entrypoint,
+    daemonArgs: cliOptions.daemonArgs,
   });
   const ensureFreshDaemon = createEnsureFreshDaemon({
     baseUrl,
@@ -218,6 +220,7 @@ async function startDaemonMcpCli(options: {
     configDir: cliOptions.configDir,
     env,
     entrypoint,
+    daemonArgs: cliOptions.daemonArgs,
     initialBuildHash: fp.initialBuildHash,
     buildHash: cliOptions.buildHash,
     computeExpectedFingerprint: fp.computeForBuildHash,

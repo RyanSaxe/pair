@@ -53,12 +53,17 @@ export interface PairMcpCliIo {
   readonly stateDir?: string;
   readonly defaultPluginFactories?: readonly PairPluginFactory[];
   readonly daemonEntrypoint?: string;
+  readonly daemonArgs?: readonly string[];
 }
 
 type ResolvedCliIo = Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
   Pick<
     PairMcpCliIo,
-    "configDir" | "stateDir" | "defaultPluginFactories" | "daemonEntrypoint"
+    | "configDir"
+    | "stateDir"
+    | "defaultPluginFactories"
+    | "daemonEntrypoint"
+    | "daemonArgs"
   >;
 
 interface PluginCliIo {
@@ -351,6 +356,7 @@ async function restartRunningHubIfPresent(io: ResolvedCliIo): Promise<boolean> {
     configDir: io.configDir,
     env: io.env,
     entrypoint: target.entrypoint,
+    daemonArgs: io.daemonArgs,
   });
   return true;
 }
@@ -429,6 +435,7 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
   });
   await preflightDaemonEntrypoint({
     entrypoint,
+    daemonArgs: io.daemonArgs,
     env: io.configDir ? { ...io.env, PAIR_CONFIG_DIR: io.configDir } : io.env,
   });
   const ensured = await restartDaemonHub({
@@ -438,6 +445,7 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
     configDir: io.configDir,
     env: io.env,
     entrypoint,
+    daemonArgs: io.daemonArgs,
   });
   const pidNote = ensured.pid === undefined ? "" : ` (PID ${ensured.pid})`;
   io.stdout(`Pair hub running at ${ensured.baseUrl}${pidNote}.`);
@@ -575,6 +583,7 @@ export async function runPairMcpCli(
     stateDir: io.stateDir,
     defaultPluginFactories: io.defaultPluginFactories,
     daemonEntrypoint: io.daemonEntrypoint,
+    daemonArgs: io.daemonArgs,
   };
 
   if (isTopLevelHelpRequest(argv)) {
@@ -604,6 +613,7 @@ export async function runPairMcpCli(
     stateDir: resolvedIo.stateDir,
     defaultPluginFactories: resolvedIo.defaultPluginFactories,
     daemonEntrypoint: resolvedIo.daemonEntrypoint,
+    daemonArgs: resolvedIo.daemonArgs,
   });
   attachStdioShutdown(started);
   return 0;

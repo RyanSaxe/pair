@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   NotificationItemSchema,
+  PLUGIN_API_VERSION,
   SearchDocumentSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
@@ -17,6 +18,7 @@ import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import type { TsxCompiler } from "./compiler/tsx.ts";
 import type { ServerConfig } from "./config.ts";
 import type { PairIndexDb } from "./index-db.ts";
+import { getHubPackageVersion } from "./routes-lifecycle.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
 
@@ -107,6 +109,66 @@ function formatRemovalHint(specifier: string | undefined): string {
     : "";
 }
 
+const SEMVER_CORE_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+
+function parseSemverCore(
+  version: string,
+): readonly [number, number, number] | null {
+  const match = SEMVER_CORE_RE.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemverTuple(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2] - b[2];
+}
+
+function assertPluginMinHubVersion(
+  plugin: PairPlugin,
+  hubVersion: string,
+  hint: string,
+): void {
+  const requiredRaw = plugin.minHubVersion?.trim();
+  if (!requiredRaw) return;
+  const required = parseSemverCore(requiredRaw);
+  if (!required) {
+    throw new Error(
+      `Plugin "${plugin.id}" declares invalid minHubVersion "${plugin.minHubVersion}". Expected semver like "1.0.0".${hint}`,
+    );
+  }
+  const normalizedHub = hubVersion.trim();
+  if (normalizedHub.startsWith("0.0.0")) return;
+  const current = parseSemverCore(normalizedHub);
+  if (!current) return;
+  if (compareSemverTuple(current, required) < 0) {
+    throw new Error(
+      `Plugin "${plugin.id}" requires pair-mcp hub >= ${requiredRaw}, but hub is ${normalizedHub}. Update @ryansaxe/pair-mcp to >= ${requiredRaw}.${hint}`,
+    );
+  }
+}
+
+export function assertPluginCompatibility(
+  plugin: PairPlugin,
+  options?: { readonly specifier?: string; readonly hubVersion?: string },
+): void {
+  const hint = formatRemovalHint(options?.specifier);
+  if (
+    plugin.pluginApiVersion !== undefined &&
+    plugin.pluginApiVersion !== PLUGIN_API_VERSION
+  ) {
+    throw new Error(
+      `Plugin "${plugin.id}" targets plugin API v${plugin.pluginApiVersion}, but this hub supports plugin API v${PLUGIN_API_VERSION}. Update @ryansaxe/pair-mcp or the plugin package so both target plugin API v${PLUGIN_API_VERSION}.${hint}`,
+    );
+  }
+  const hubVersion = options?.hubVersion ?? getHubPackageVersion();
+  assertPluginMinHubVersion(plugin, hubVersion, hint);
+}
+
 export function computeHubFingerprint(
   hubVersion: string,
   plugins: readonly PluginDescriptor[],
@@ -133,6 +195,7 @@ export class PluginHost implements ExtendedPluginContext {
   private readonly prefixOwners = new Map<string, RegisteredPrefixOwner[]>();
   private serverContext: PluginServerContext | undefined;
   private buildHash = "";
+  private hubVersion: string | undefined;
   private activeRegistration: {
     readonly pluginId: string;
     readonly specifier?: string;
@@ -148,6 +211,10 @@ export class PluginHost implements ExtendedPluginContext {
 
   setBuildHash(buildHash: string): void {
     this.buildHash = buildHash.trim();
+  }
+
+  setHubVersion(version: string): void {
+    this.hubVersion = version.trim();
   }
 
   getBuildHash(): string {
@@ -187,8 +254,12 @@ export class PluginHost implements ExtendedPluginContext {
 
   async registerPlugin(
     plugin: PairPlugin,
-    options?: { readonly specifier?: string },
+    options?: { readonly specifier?: string; readonly hubVersion?: string },
   ): Promise<void> {
+    assertPluginCompatibility(plugin, {
+      specifier: options?.specifier,
+      hubVersion: options?.hubVersion ?? this.hubVersion,
+    });
     if (this.pluginsById.has(plugin.id)) {
       const hint = formatRemovalHint(options?.specifier);
       throw new Error(`Plugin "${plugin.id}" is already registered.${hint}`);

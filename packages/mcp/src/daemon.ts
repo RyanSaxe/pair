@@ -468,8 +468,12 @@ async function ensureDaemonHubLocked(
   const daemonEnv = buildDaemonEnv(options);
   const hadStaleHub = rechecked !== null;
   if (rechecked) {
-    if (daemonArgs.length === 1 && daemonArgs[0] === "hub") {
-      await preflightDaemonEntrypoint({ entrypoint, env: daemonEnv });
+    if (daemonArgs.at(-1) === "hub") {
+      await preflightDaemonEntrypoint({
+        entrypoint,
+        daemonArgs,
+        env: daemonEnv,
+      });
     }
     await stopStaleHubForRestart(options, rechecked);
   }

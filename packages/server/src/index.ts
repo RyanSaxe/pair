@@ -97,6 +97,7 @@ export type {
 
 export {
   PluginHost,
+  assertPluginCompatibility,
   computeHubFingerprint,
   loadConfiguredPlugins,
   loadPluginFromSpecifier,
