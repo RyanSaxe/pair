@@ -62,9 +62,8 @@ Shadow DOM host (`#__pair_overlay_host__`):
   a note, draw over a region screenshot, or add a general note. Page controls
   stay interactive by default because clicks go to the page first. To target a
   button, link, or other interactive control, use **Pick element**
-  (<kbd>C</kbd>) or **Option+Click**. Active element outlines attach directly to
-  the DOM element (`[data-pair-active-target]`) so highlights stay locked during
-  scrolling.
+  (<kbd>C</kbd>) or **Option+Click**. Active element outlines render inside the
+  Shadow DOM overlay without mutating host DOM attributes.
 - **Dock-aware mobile selection:** On touch viewports, highlighting text leaves
   the dock untouched and raises an equal-peer `Note | Ask | ×` pill in the
   dock-aware lane (above bottom docks, below top docks, or bottom-center when
@@ -79,5 +78,5 @@ Shadow DOM host (`#__pair_overlay_host__`):
    reopens a spinner.
 2. **Opt-in `set_status` tool (Layer 2):** During multi-step work or parallel
    subagents, an agent calls `set_status` (optionally with `runId`) to post
-   short phase updates. The overlay displays a calm minute-step status pill with
-   a collapsible multi-agent timeline drawer.
+   short phase updates. The overlay displays live runs in the Top-Edge Console
+   with an expandable multi-run drawer.

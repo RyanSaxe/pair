@@ -12,6 +12,7 @@ import {
   escapeInlineStyleCss,
   resolveNamespace,
   resolveThemePalettes,
+  resolveThreadIncludeInReview,
 } from "../src/index.ts";
 
 void test("OriginRelativeHrefSchema accepts single-slash paths and rejects absolute or protocol-relative URLs", () => {
@@ -214,4 +215,45 @@ void test("reactions accept one Unicode emoji including joined sequences", () =>
   for (const invalid of ["", "ship", "🚀🔥", " 🚀", "🚀\n"]) {
     assert.equal(ReactionSchema.safeParse(invalid).success, false);
   }
+});
+
+void test("resolveThreadIncludeInReview excludes unanswered agent-only threads until the reviewer replies", () => {
+  const baseThread = {
+    id: "thr-ask-1",
+    targetId: "t-1",
+    revision: 1,
+    anchor: { type: "page" as const },
+    state: "unread" as const,
+    messages: [
+      {
+        id: "m-1",
+        author: "agent" as const,
+        text: "Should we use option A or B?",
+        createdAt: "2026-12-27T10:00:00.000Z",
+      },
+    ],
+    createdAt: "2026-12-27T10:00:00.000Z",
+    updatedAt: "2026-12-27T10:00:00.000Z",
+  };
+  assert.equal(resolveThreadIncludeInReview(baseThread, undefined), false);
+
+  const answeredThread = {
+    ...baseThread,
+    state: "waiting" as const,
+    messages: [
+      ...baseThread.messages,
+      {
+        id: "m-2",
+        author: "reviewer" as const,
+        text: "Use option A",
+        createdAt: "2026-12-27T10:01:00.000Z",
+      },
+    ],
+    updatedAt: "2026-12-27T10:01:00.000Z",
+  };
+  assert.equal(resolveThreadIncludeInReview(answeredThread, undefined), true);
+  assert.equal(
+    resolveThreadIncludeInReview(baseThread, { includeInReview: true }),
+    true,
+  );
 });

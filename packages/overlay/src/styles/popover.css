@@ -32,6 +32,9 @@
   --ov-surface-transitions:
     border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
+.popover:is([data-resized="true"], [data-resizing="true"]) {
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+}
 .popover[data-mode="note"] {
   --pop-cue: var(--note);
 }

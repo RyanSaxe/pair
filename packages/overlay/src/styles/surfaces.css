@@ -120,6 +120,10 @@
   max-width: 100%;
   max-height: 100%;
 }
+.ov-stage > .ov-surface:is([data-resized="true"], [data-resizing="true"]) {
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+}
 :where(.ov-root[data-surface-mode="sheet"] .ov-stage) > .ov-surface {
   transition:
     transform var(--ov-motion-in) var(--ov-slide-ease),
@@ -383,17 +387,17 @@
 }
 .rz:is([data-edge="n"], [data-edge="s"]) {
   inset-inline: 11px;
-  height: 8px;
+  height: 10px;
   cursor: ns-resize;
 }
 .rz:is([data-edge="e"], [data-edge="w"]) {
   inset-block: 11px;
-  width: 8px;
+  width: 10px;
   cursor: ew-resize;
 }
 .rz:is([data-edge="ne"], [data-edge="nw"], [data-edge="se"], [data-edge="sw"]) {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .rz:is([data-edge="nw"], [data-edge="se"]) {
   cursor: nwse-resize;
@@ -411,7 +415,7 @@
   left: -5px;
 }
 .rz:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) {
-  right: -8px;
+  right: -5px;
 }
 .rz:is([data-edge="n"], [data-edge="s"])::after {
   inset: 3px 8px;

@@ -1,14 +1,45 @@
-import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import {
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
+  type NotificationItem,
+} from "@ryansaxe/pair-protocol";
+import {
+  buildSearchPattern,
   isDuplicateText,
+  splitMatches,
   stripInlineMarkdown,
   stripLeadingTitle,
   summarizeLine,
   textMatchesSearchQuery,
   windowSnippetAroundMatch,
+  type SnippetSegment,
   type WorkbenchItem,
   type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
+
+const SNIPPET_MARK_RE = new RegExp(
+  `${SEARCH_SNIPPET_MARK_OPEN}([^${SEARCH_SNIPPET_MARK_CLOSE}]*)${SEARCH_SNIPPET_MARK_CLOSE}`,
+);
+
+/** Uses the server's sentinel match marks, or finds the query when there are none. */
+export function parseSnippetHighlights(
+  snippet: string,
+  query = "",
+): SnippetSegment[] {
+  const marked = splitMatches(snippet, SNIPPET_MARK_RE);
+  const pattern = buildSearchPattern(query);
+  if (pattern && !marked.some((seg) => seg.match)) {
+    return splitMatches(snippet, pattern);
+  }
+  return marked.map(({ text, match }) => ({
+    text: match
+      ? text
+      : text
+          .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+          .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, ""),
+    match,
+  }));
+}
 
 /** Updates arriving at or after the thread's last message (older statuses fade away). */
 export function listCurrentThreadUpdates(
@@ -42,8 +73,8 @@ function previewCandidates(item: WorkbenchItem): readonly (string | null)[] {
     case "notification":
       return [item.notification.summary];
     case "page":
-      // Brackets mark a full-text match, which says more than the subtitle.
-      return item.snippet.includes("[")
+      // Sentinel marks indicate a full-text match, which says more than the subtitle.
+      return item.snippet.includes(SEARCH_SNIPPET_MARK_OPEN)
         ? [item.snippet, item.subtitle]
         : [item.subtitle, item.snippet];
     default:

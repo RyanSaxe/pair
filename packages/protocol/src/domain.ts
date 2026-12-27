@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
+/** Private-Use Unicode sentinels emitted by SQLite FTS5 snippet() so literal `[...]` text is never corrupted. */
+export const SEARCH_SNIPPET_MARK_OPEN = "\uE000";
+export const SEARCH_SNIPPET_MARK_CLOSE = "\uE001";
+
 export const ArtifactKindSchema = z.enum(["html", "tsx", "url"]);
 export type ArtifactKind = z.infer<typeof ArtifactKindSchema>;
 

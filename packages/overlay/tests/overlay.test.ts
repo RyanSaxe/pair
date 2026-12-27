@@ -58,10 +58,8 @@ import {
   type OverlayAction,
   type OverlayTransport,
 } from "../src/transport.ts";
-import {
-  parseSnippetHighlights,
-  collectNamespaces,
-} from "../src/workbench/workbenchModel.ts";
+import { collectNamespaces } from "../src/workbench/workbenchModel.ts";
+import { parseSnippetHighlights } from "../src/workbench/workbenchSnippets.ts";
 import { createCoalescedPoll } from "../src/workbench/hubDataClient.ts";
 
 function makeSearchHit(id: string, namespace: string): SearchHit {
@@ -92,20 +90,27 @@ void test("readOverlayDistFile rejects path traversal and reads built overlay bu
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
 });
 
-void test("parseSnippetHighlights strips FTS brackets into highlight segments and collectNamespaces keeps active filter visible", () => {
+void test("parseSnippetHighlights uses FTS sentinels without corrupting literal brackets and collectNamespaces keeps active filter visible", () => {
   const segments = parseSnippetHighlights(
-    "Found [OAuth] token in [PKCE] flow...",
+    "Found \uE000OAuth\uE001 token in items[0] and \uE000PKCE\uE001 flow...",
   );
   assert.deepEqual(segments, [
     { text: "Found ", match: false },
     { text: "OAuth", match: true },
-    { text: " token in ", match: false },
+    { text: " token in items[0] and ", match: false },
     { text: "PKCE", match: true },
     { text: " flow...", match: false },
   ]);
-  for (const seg of segments) {
-    assert.doesNotMatch(seg.text, /[[\]]/);
-  }
+
+  // Plain text with literal brackets preserves every character verbatim
+  const literalBrackets = parseSnippetHighlights(
+    "Check [TODO] and arr[idx] in config",
+    "config",
+  );
+  assert.deepEqual(literalBrackets, [
+    { text: "Check [TODO] and arr[idx] in ", match: false },
+    { text: "config", match: true },
+  ]);
 
   const namespaces = collectNamespaces({
     hits: [makeSearchHit("d1", "docs")],
@@ -114,7 +119,7 @@ void test("parseSnippetHighlights strips FTS brackets into highlight segments an
   });
   assert.deepEqual(namespaces, ["alpha", "docs", "empty-ns"]);
 
-  // Plain server snippets without [...] brackets highlight query terms cleanly
+  // Plain server snippets without sentinels highlight query terms cleanly
   const querySegs = parseSnippetHighlights(
     "Live Preview of components in preview mode",
     "preview",

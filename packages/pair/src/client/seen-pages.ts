@@ -1,6 +1,6 @@
 import { hasPreviewQueryParam } from "../shared/routes.ts";
 import { setOverlayDockActionBadge } from "./dom.ts";
-import { prefersReducedMotion } from "./morph.ts";
+import { EXIT_ATTR, prefersReducedMotion } from "./morph.ts";
 import { parseSeenPagesPayload } from "./types.ts";
 import type { MutableShellBoot, SeenPages } from "./types.ts";
 
@@ -107,6 +107,7 @@ export function createSeenPages(
     const seen = mergeNewest(readLocal(), hubSeen);
     let unseen = 0;
     for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
+      if (badge.closest(`[${EXIT_ATTR}]`)) continue;
       const id = badge.getAttribute("data-new-badge") ?? "";
       const link = badge.closest("[data-page-rev]");
       const latest = Number(link?.getAttribute("data-page-rev") ?? 1);

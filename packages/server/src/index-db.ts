@@ -3,6 +3,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   NotificationItemSchema,
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
   SearchDocumentSchema,
   SearchTierSchema,
 } from "@ryansaxe/pair-protocol";
@@ -169,7 +171,7 @@ const FTS_SEARCH_SQL = `
       WHEN d.id IN (SELECT id FROM search_fts WHERE search_fts MATCH ?) THEN 4
       ELSE 5
     END AS title_rank,
-    snippet(search_fts, 3, '[', ']', '...', 16) AS snippet,
+    snippet(search_fts, 3, '${SEARCH_SNIPPET_MARK_OPEN}', '${SEARCH_SNIPPET_MARK_CLOSE}', '...', 16) AS snippet,
     bm25(search_fts, 0.0, 10.0, 3.0, 1.0, 1.0) AS bm25_score
   FROM search_fts
   JOIN search_docs d ON d.id = search_fts.id

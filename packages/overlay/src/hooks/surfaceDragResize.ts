@@ -369,14 +369,14 @@ export function useDesktopHeaderDrag(opts: {
 type LimitTuple = readonly [number, number, number, number, number];
 
 const LIMITS: Readonly<Record<SurfaceKey, LimitTuple>> = {
-  popover: [280, 900, 188, 900, 12],
-  thread: [300, 1000, 240, 1100, 12],
-  sheet: [600, 1600, 360, 1200, 16],
-  send: [300, 720, 250, 900, 12],
-  settings: [460, 1000, 360, 900, 16],
-  "host-modal": [400, 960, 320, 900, 16],
-  outline: [260, 560, 200, 760, 12],
-  comments: [280, 520, 180, 720, 12],
+  popover: [280, 1400, 188, 1200, 12],
+  thread: [300, 1400, 240, 1200, 12],
+  sheet: [600, 2000, 360, 1400, 16],
+  send: [300, 1200, 250, 1200, 12],
+  settings: [460, 1400, 360, 1200, 16],
+  "host-modal": [400, 1400, 320, 1200, 16],
+  outline: [260, 900, 200, 1000, 12],
+  comments: [280, 900, 180, 1000, 12],
 };
 
 interface DraggedBox {

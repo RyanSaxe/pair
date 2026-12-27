@@ -5,7 +5,7 @@ artifact, note, and thread in a local SQLite FTS5 index (`cache/index.sqlite`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/search-dark.png">
-  <img alt="The Command Sheet search modal querying retry across billing and infra namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="../assets/search-light.png">
+  <img alt="The Command Workbench search modal querying retry across billing and infra namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="../assets/search-light.png">
 </picture>
 
 ## Command Workbench (`⌘K` and `B`)
@@ -24,8 +24,9 @@ dock. Selecting the Bell button opens **Inbox** when unread items exist, or
 - Narrow results with the **Scope** and **Kinds** filter dropdowns (**Status**
   and **Type** in **Hubs**). **Scope** switches between all scopes, the current
   page or session, and known namespaces. **Kinds** filters by item type.
-- In **Inbox**, items group under **This page** and **Elsewhere**. In
-  **Search**, items group under **Pinned**, **Unread**, and **Recent**.
+- Items group under **Needs retry**, **Unread**, **Pinned**, **This page**, and
+  **Elsewhere** (**Live**, **Offline**, **Scratch**, and **Archived** in
+  **Hubs**).
 - Use the arrow keys and <kbd>Enter</kbd> to move through results and read
   threads, reply inline, or answer `ask_user` questions in the detail pane.
 - Pin frequently referenced pages or threads so they stay under **Pinned**.

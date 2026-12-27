@@ -74,8 +74,8 @@ void test("resolveActiveThreadOptions shows initial Ask options and keeps them h
 
 void test("windowSnippetAroundMatch keeps leading context tight so matched terms stay visible", () => {
   const longLead =
-    "A very long introductory paragraph explaining background context before the [target] term appears here";
+    "A very long introductory paragraph explaining background context before the \uE000target\uE001 term appears here";
   const windowed = windowSnippetAroundMatch(longLead, "target");
   assert.ok(windowed.startsWith("…"));
-  assert.ok(windowed.indexOf("[target]") <= 16);
+  assert.ok(windowed.indexOf("\uE000target\uE001") <= 16);
 });

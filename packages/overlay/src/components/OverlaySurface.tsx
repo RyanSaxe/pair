@@ -290,7 +290,7 @@ function ResizeHandles(props: {
           onPointerMove={control.onPointerMove}
           onPointerUp={control.onPointerUp}
           onPointerCancel={control.onPointerCancel}
-          onLostPointerCapture={control.onPointerCancel}
+          onLostPointerCapture={control.onPointerUp}
           onDoubleClick={control.onReset}
         />
       ))}
@@ -347,6 +347,20 @@ function shouldBypassStage(
   return placement === "doc" || (placement === "sheet-top" && !showScrim);
 }
 
+function buildInteractionAttrs(
+  isFloating: boolean,
+  ix: SurfaceInteraction | undefined,
+): Record<string, string | undefined> {
+  if (!ix) return {};
+  return {
+    "data-resizable":
+      isFloating && ix.resizeHandles.enabled ? "true" : undefined,
+    "data-resized": isFloating && ix.size ? "true" : undefined,
+    "data-resizing": ix.resizing ? "true" : undefined,
+    "data-dragging": ix.draggingAttr,
+  };
+}
+
 function buildDialogAttrs(opts: {
   readonly surface: OverlaySurfaceProps;
   readonly surfaceMode: SurfaceMode;
@@ -354,16 +368,12 @@ function buildDialogAttrs(opts: {
   readonly closing: boolean;
   readonly slideEdge?: SurfaceSlideEdge;
 }): Record<string, string | undefined> {
-  const ix = opts.surface.interaction;
   return {
     ...opts.surface.dialogAttrs,
     "data-surface-mode": opts.surfaceMode,
     "data-closing": opts.closing ? "true" : undefined,
     "data-slide-edge": opts.slideEdge,
-    "data-resizable":
-      opts.isFloating && ix?.resizeHandles.enabled ? "true" : undefined,
-    "data-resizing": ix?.resizing ? "true" : undefined,
-    "data-dragging": ix?.draggingAttr,
+    ...buildInteractionAttrs(opts.isFloating, opts.surface.interaction),
   };
 }
 

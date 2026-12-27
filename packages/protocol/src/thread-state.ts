@@ -332,7 +332,8 @@ export function resolveThreadIncludeInReview(
   if (isLegacyAlreadySent(thread, extra, legacyLastSentAt)) return false;
   if (extra?.includeInReview !== undefined) return extra.includeInReview;
   const sentAt = extra?.lastSentAt ?? legacyLastSentAt;
-  return sentAt === undefined || thread.updatedAt > sentAt;
+  if (sentAt !== undefined) return thread.updatedAt > sentAt;
+  return thread.messages.some((m) => m.author === "reviewer");
 }
 
 export function isNewlyResolvedThread(

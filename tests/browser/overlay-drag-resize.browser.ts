@@ -383,3 +383,52 @@ void test("WebKit 375x812 touch viewport disables drag and resize handles and ig
   assert.equal(await page.locator(".rz").count(), 0);
   assert.equal(await page.locator("[data-drag-handle]").count(), 0);
 });
+
+void test("Desktop Chromium: east handle overlaps border, spotlight modal resizes past 96px top cap, and lostpointercapture commits resize", async (t) => {
+  const fx = await openHarness(t, chromium, {
+    viewport: { width: 1280, height: 800 },
+  });
+  if (!fx) return;
+  const { page } = fx;
+
+  // Open Command Workbench (spotlight placement)
+  await page.keyboard.press("b");
+  const sheet = page.locator(".sheet.cw");
+  await sheet.waitFor({ state: "visible" });
+  const sheetBox = await settledBox(sheet);
+  const eastHandle = await sheet.locator('.rz[data-edge="e"]').boundingBox();
+  assert.ok(eastHandle);
+  // East handle extends inside the modal border (not strictly outside)
+  assert.ok(
+    eastHandle.x < sheetBox.x + sheetBox.width - 2,
+    `Expected east handle (${eastHandle.x}) to overlap inside right border (${sheetBox.x + sheetBox.width})`,
+  );
+
+  // Drag north edge up near top of viewport and south edge down near bottom: height exceeds 800 - 108 = 692px
+  await dragEdge(sheet, "n", { x: 0, y: -200 });
+  await dragEdge(sheet, "s", { x: 0, y: 300 });
+  const tallBox = await settledBox(sheet);
+  assert.ok(
+    tallBox.height > 710,
+    `Expected spotlight modal height (${tallBox.height}) to exceed old 96px top-padding cap`,
+  );
+
+  // Simulate lostpointercapture mid-drag: resized width must commit rather than snap back
+  const beforeLost = await settledBox(sheet);
+  const eHandle = await sheet.locator('.rz[data-edge="e"]').boundingBox();
+  assert.ok(eHandle);
+  const startX = eHandle.x + eHandle.width / 2;
+  const startY = eHandle.y + eHandle.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 80, startY, { steps: 4 });
+  await sheet.locator('.rz[data-edge="e"]').evaluate((el) => {
+    el.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true }));
+  });
+  await page.mouse.up();
+  const afterLost = await settledBox(sheet);
+  assert.ok(
+    afterLost.width >= beforeLost.width + 50,
+    `Expected lostpointercapture to commit resize (before=${beforeLost.width}, after=${afterLost.width})`,
+  );
+});

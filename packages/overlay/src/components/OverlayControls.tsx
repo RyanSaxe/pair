@@ -19,7 +19,7 @@ import {
   useCopyFeedback,
 } from "../hooks/useSurfaceLifecycle.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import { parseSnippetHighlights } from "../workbench/workbenchModel.ts";
+import { parseSnippetHighlights } from "../workbench/workbenchSnippets.ts";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { WakeRetryRequest } from "../transport.ts";
 

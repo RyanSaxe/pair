@@ -1,4 +1,8 @@
-import type { SearchHit, NotificationItem } from "@ryansaxe/pair-protocol";
+import {
+  SEARCH_SNIPPET_MARK_OPEN,
+  type SearchHit,
+  type NotificationItem,
+} from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
   LiveRun,
@@ -206,20 +210,20 @@ export function extractSearchTerms(query: string): string[] {
   return terms.toSorted((a, b) => b.length - a.length);
 }
 
-function buildSearchPattern(query: string): RegExp | null {
+export function buildSearchPattern(query: string): RegExp | null {
   const terms = extractSearchTerms(query);
   if (terms.length === 0) return null;
   const escaped = terms.map((v) => v.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return new RegExp(`(${escaped.join("|")})`, "gi");
 }
 
-interface SnippetSegment {
+export interface SnippetSegment {
   readonly text: string;
   readonly match: boolean;
 }
 
 /** Splitting on a pattern with one group puts the matches at odd positions. */
-const splitMatches = (text: string, pattern: RegExp): SnippetSegment[] =>
+export const splitMatches = (text: string, pattern: RegExp): SnippetSegment[] =>
   text
     .split(pattern)
     .map((part, idx) => ({ text: part, match: idx % 2 === 1 }))
@@ -248,20 +252,18 @@ export function windowSnippetAroundMatch(
   maxLen = 84,
 ): string {
   const text = rawText.replaceAll(/\s+/g, " ").replaceAll("...", "…").trim();
-  const bracketIdx = text.indexOf("[");
-  if (bracketIdx < 0) return buildMatchExcerpt(text, query, maxLen);
-  if (bracketIdx <= 14) return text;
-  const start = snapExcerptStart(
-    text,
-    Math.max(0, bracketIdx - 12),
-    bracketIdx,
-  );
+  const markIdx = text.indexOf(SEARCH_SNIPPET_MARK_OPEN);
+  if (markIdx < 0) return buildMatchExcerpt(text, query, maxLen);
+  if (markIdx <= 14) return text;
+  const start = snapExcerptStart(text, Math.max(0, markIdx - 12), markIdx);
   const slice = text
     .slice(start)
     .replace(/^[\s·:;—–-]+/, "")
     .trim();
   let prefix = "";
-  if (start > 0) prefix = slice.startsWith("[") ? "… " : "…";
+  if (start > 0) {
+    prefix = slice.startsWith(SEARCH_SNIPPET_MARK_OPEN) ? "… " : "…";
+  }
   return `${prefix}${slice}`;
 }
 
@@ -409,22 +411,6 @@ export function matchStepDeltaForKey(ev: {
   return ev.ctrlKey && !ev.metaKey && !ev.shiftKey
     ? (CTRL_STEP_KEYS[key] ?? 0)
     : 0;
-}
-
-/** Uses the server's `[match]` marks, or finds the query when there are none. */
-export function parseSnippetHighlights(
-  snippet: string,
-  query = "",
-): SnippetSegment[] {
-  const marked = splitMatches(snippet, /\[([^\]]*)\]/);
-  const pattern = buildSearchPattern(query);
-  if (pattern && !marked.some((seg) => seg.match)) {
-    return splitMatches(snippet, pattern);
-  }
-  return marked.map(({ text, match }) => ({
-    text: match ? text : text.replaceAll("[", ""),
-    match,
-  }));
 }
 
 export type WorkbenchView = "inbox" | "waiting" | "hubs" | "search";

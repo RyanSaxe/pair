@@ -18,7 +18,7 @@ skill, and six OS-level terminal commands.
 | --- | --- | --- |
 | `@ryansaxe/pair-protocol` | `packages/protocol` | Shared Zod schemas, plugin contracts, formatting helpers, and theme tokens |
 | `@ryansaxe/pair-wake` | `packages/wake` | Agent CLI wake adapters, `wake.provider` protocol v1 runner, and terminal messaging |
-| `@ryansaxe/pair-overlay` | `packages/overlay` | Preact Shadow DOM dock, popovers, Bell inbox, Command Sheet, Top-Edge Console, and drawing stage |
+| `@ryansaxe/pair-overlay` | `packages/overlay` | Preact Shadow DOM dock, popovers, Bell inbox, Command Workbench, Top-Edge Console, and drawing stage |
 | `@ryansaxe/pair-ui` | `packages/ui` | Built-in React TSX component kit (`@/ui`, `@/ui/radix`) and offline vendor ESM bundle |
 | `@ryansaxe/pair-server` | `packages/server` | Local HTTP/SSE hub, SQLite FTS5 index, TSX and Tailwind v4 JIT compilers, loopback proxy, and plugin host |
 | `@ryansaxe/pair-mcp` | `packages/mcp` | Standalone MCP stdio server (`pair-mcp`), detached hub daemon CLI, plugin CLI, and component reference resource |
