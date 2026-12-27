@@ -6,7 +6,7 @@
   .pk-page {
     max-width: 960px;
     margin: 0 auto;
-    padding: 56px 24px 96px;
+    padding: max(56px, calc(var(--pair-status-top, 0px) + 16px)) 24px 96px;
   }
 
   .pk-page-head {
@@ -138,7 +138,7 @@
   .pk-badge[data-tone="warn"],
   .pk-badge[data-tone="danger"] {
     background: var(--pk-tone-soft);
-    color: var(--pk-tone);
+    color: var(--pk-tone-fg);
     border-color: transparent;
   }
 
@@ -388,7 +388,8 @@
 
   @media (max-width: 640px) {
     .pk-page {
-      padding: 24px 14px calc(112px + env(safe-area-inset-bottom, 0px));
+      padding: max(24px, calc(var(--pair-status-top, 0px) + 14px)) 14px
+        calc(112px + env(safe-area-inset-bottom, 0px));
     }
   }
 }

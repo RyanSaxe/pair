@@ -12,6 +12,7 @@ import type {
   TextareaHTMLAttributes,
 } from "react";
 import { useId, useMemo, useState } from "react";
+import { isReadOnlyDocument } from "../hooks/useArtifactBridge.ts";
 import { cx } from "./classNames.ts";
 
 export type ButtonVariant =
@@ -130,10 +131,15 @@ export function Input(props: InputProps): ReactElement {
     wrapperClassName,
     id,
     className,
+    disabled,
+    readOnly,
     "aria-describedby": ariaDescribedBy,
     "aria-invalid": ariaInvalid,
     ...rest
   } = props;
+  const docReadOnly = isReadOnlyDocument();
+  const isReadOnly = Boolean(docReadOnly || readOnly);
+  const isDisabled = Boolean(disabled || docReadOnly);
   const meta = useFieldMeta({
     id,
     label,
@@ -151,6 +157,9 @@ export function Input(props: InputProps): ReactElement {
           {...rest}
           id={meta.fieldId}
           className={cx("pk-input", className)}
+          disabled={isDisabled}
+          readOnly={isReadOnly}
+          data-readonly={isReadOnly ? "true" : undefined}
           aria-invalid={ariaInvalid ?? (error ? true : undefined)}
           aria-describedby={meta.describedBy}
         />
@@ -170,10 +179,15 @@ export function Textarea(props: TextareaProps): ReactElement {
     wrapperClassName,
     id,
     className,
+    disabled,
+    readOnly,
     "aria-describedby": ariaDescribedBy,
     "aria-invalid": ariaInvalid,
     ...rest
   } = props;
+  const docReadOnly = isReadOnlyDocument();
+  const isReadOnly = Boolean(docReadOnly || readOnly);
+  const isDisabled = Boolean(disabled || docReadOnly);
   const meta = useFieldMeta({
     id,
     label,
@@ -191,6 +205,9 @@ export function Textarea(props: TextareaProps): ReactElement {
           {...rest}
           id={meta.fieldId}
           className={cx("pk-textarea", className)}
+          disabled={isDisabled}
+          readOnly={isReadOnly}
+          data-readonly={isReadOnly ? "true" : undefined}
           aria-invalid={ariaInvalid ?? (error ? true : undefined)}
           aria-describedby={meta.describedBy}
         />

@@ -179,11 +179,13 @@
 
   .pk-code-action[aria-pressed="true"] {
     --pk-action-tone: var(--pk-accent);
+    --pk-action-fg: var(--pk-accent-text);
     --pk-action-soft: var(--pk-accent-soft);
   }
 
   .pk-code-action[data-copied="true"] {
     --pk-action-tone: var(--pk-ok);
+    --pk-action-fg: var(--pk-ok-text);
     --pk-action-soft: var(--pk-ok-soft);
   }
 
@@ -195,7 +197,7 @@
       var(--pk-action-tone) 45%,
       var(--pk-border)
     );
-    color: var(--pk-action-tone);
+    color: var(--pk-action-fg);
     font-weight: 600;
   }
 
@@ -291,6 +293,24 @@
   .pk-code-scroll,
   .pk-split-pane {
     padding: 8px 0;
+    background-color: var(--pk-code-bg);
+    background-image:
+      linear-gradient(to right, var(--pk-code-bg) 35%, transparent),
+      linear-gradient(to left, var(--pk-code-bg) 35%, transparent),
+      linear-gradient(to right, var(--pk-scroll-shadow), transparent),
+      linear-gradient(to left, var(--pk-scroll-shadow), transparent);
+    background-position:
+      left calc(var(--pk-gutter-add) + var(--pk-gutter-ln)) center,
+      right center,
+      left calc(var(--pk-gutter-add) + var(--pk-gutter-ln)) center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      36px 100%,
+      36px 100%,
+      18px 100%,
+      18px 100%;
+    background-attachment: local, local, scroll, scroll;
   }
 
   .pk-code-lines {
@@ -474,16 +494,23 @@
 
   .pk-code-word-add,
   .pk-code-word-del {
-    color: inherit;
-    border-radius: 0;
+    color: light-dark(
+      color-mix(in srgb, var(--pk-code-fg) 80%, #111318),
+      color-mix(in srgb, var(--pk-code-fg) 92%, #ffffff)
+    );
+    border-radius: 2px;
   }
 
   .pk-code-word-add {
     background: var(--pk-diff-add-word);
+    box-shadow: inset 0 -1px 0
+      color-mix(in srgb, var(--pk-diff-add-sign) 38%, transparent);
   }
 
   .pk-code-word-del {
     background: var(--pk-diff-del-word);
+    box-shadow: inset 0 -1px 0
+      color-mix(in srgb, var(--pk-diff-del-sign) 38%, transparent);
   }
 
   .pk-split-panes,

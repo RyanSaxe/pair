@@ -37,6 +37,31 @@
     --pk-warn-soft: color-mix(in srgb, var(--pk-warn) 12%, transparent);
     --pk-danger: var(--red, light-dark(#d20f39, #f38ba8));
     --pk-danger-soft: color-mix(in srgb, var(--pk-danger) 12%, transparent);
+    /* AA-contrast foreground tokens for semantic badges and pills across all presets */
+    --pk-accent-text: light-dark(
+      color-mix(in srgb, var(--pk-accent) 75%, #111318),
+      var(--pk-accent)
+    );
+    --pk-ok-text: light-dark(
+      color-mix(in srgb, var(--pk-ok) 62%, #111318),
+      color-mix(in srgb, var(--pk-ok) 88%, #ffffff)
+    );
+    --pk-warn-text: light-dark(
+      color-mix(
+        in srgb,
+        var(--warn-fg, color-mix(in srgb, var(--pk-warn) 62%, #3d2200)) 74%,
+        #241100
+      ),
+      var(--warn-fg, var(--pk-warn))
+    );
+    --pk-danger-text: light-dark(
+      color-mix(in srgb, var(--pk-danger) 78%, #111318),
+      color-mix(in srgb, var(--pk-danger) 92%, #ffffff)
+    );
+    --pk-scroll-shadow: light-dark(
+      color-mix(in srgb, var(--pk-fg) 22%, transparent),
+      rgba(0, 0, 0, 0.44)
+    );
 
     --pk-code-bg: light-dark(
       color-mix(in srgb, var(--pk-bg) 97%, var(--pk-fg)),
@@ -52,13 +77,19 @@
       rgba(46, 160, 67, 0.11),
       rgba(166, 227, 161, 0.11)
     );
-    --pk-diff-add-word: light-dark(#b9dfc4, rgba(166, 227, 161, 0.26));
+    --pk-diff-add-word: light-dark(
+      rgba(46, 160, 67, 0.16),
+      rgba(166, 227, 161, 0.17)
+    );
     --pk-diff-add-sign: light-dark(#1a7f37, #a6e3a1);
     --pk-diff-del-bg: light-dark(
       rgba(207, 34, 46, 0.1),
       rgba(243, 139, 168, 0.12)
     );
-    --pk-diff-del-word: light-dark(#f4c3cb, rgba(243, 139, 168, 0.26));
+    --pk-diff-del-word: light-dark(
+      rgba(207, 34, 46, 0.14),
+      rgba(243, 139, 168, 0.17)
+    );
     --pk-diff-del-sign: light-dark(#cf222e, #f38ba8);
 
     --pk-font-sans:

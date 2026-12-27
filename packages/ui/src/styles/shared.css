@@ -26,9 +26,33 @@
   .pk-fold,
   .pk-figure,
   .pk-formula {
-    background: var(--pk-surface);
+    background-color: var(--pk-surface);
     border: 1px solid var(--pk-border);
     border-radius: var(--pk-radius);
+  }
+
+  /* Drop redundant outer frame when disclosures nest directly inside a Card */
+  .pk-card > .pk-accordion,
+  .pk-card > .pk-fold {
+    background-color: transparent;
+    border: 0;
+    border-top: 1px solid var(--pk-border);
+    border-radius: 0;
+  }
+
+  .pk-card > :is(.pk-accordion, .pk-fold):first-child {
+    border-top: 0;
+  }
+
+  .pk-card > .pk-accordion .pk-accordion-trigger,
+  .pk-card > .pk-fold > .pk-fold-summary {
+    padding-inline: 2px;
+    border-radius: var(--pk-radius-sm);
+  }
+
+  .pk-card > .pk-accordion .pk-accordion-body,
+  .pk-card > .pk-fold > .pk-fold-panel .pk-fold-body {
+    padding-inline: 2px;
   }
 
   /* Shared horizontal scroll containers (code blocks, split panes, formulas) */
@@ -45,21 +69,25 @@
   /* Semantic tone variables shared by Badge, Callout/Alert, and Progress */
   :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="accent"] {
     --pk-tone: var(--pk-accent);
+    --pk-tone-fg: var(--pk-accent-text);
     --pk-tone-soft: var(--pk-accent-soft);
   }
 
   :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="ok"] {
     --pk-tone: var(--pk-ok);
+    --pk-tone-fg: var(--pk-ok-text);
     --pk-tone-soft: var(--pk-ok-soft);
   }
 
   :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="warn"] {
     --pk-tone: var(--pk-warn);
+    --pk-tone-fg: var(--pk-warn-text);
     --pk-tone-soft: var(--pk-warn-soft);
   }
 
   :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="danger"] {
     --pk-tone: var(--pk-danger);
+    --pk-tone-fg: var(--pk-danger-text);
     --pk-tone-soft: var(--pk-danger-soft);
   }
 
@@ -80,7 +108,9 @@
     outline-offset: -2px;
   }
 
-  :is(.pk-input, .pk-textarea, .pk-select-trigger):focus-visible {
+  :is(.pk-input, .pk-textarea, .pk-select-trigger):not(
+      [data-readonly="true"]
+    ):focus-visible {
     outline: none;
     border-color: var(--pk-accent);
     box-shadow: 0 0 0 3px var(--pk-accent-soft);

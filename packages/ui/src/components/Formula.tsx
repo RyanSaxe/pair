@@ -3,7 +3,12 @@
  * display math with optional Copy TeX, and color-annotated equations whose
  * pieces link bidirectionally with their explanation rows via CSS :has().
  */
-import type { CSSProperties, ReactElement } from "react";
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactElement,
+} from "react";
 import { useMemo, useState } from "react";
 import {
   resolveFormulaParts,
@@ -160,37 +165,56 @@ function FormulaStage(props: {
   cleanTex: string;
   annotated: boolean;
   onHoverTone: (tone: FormulaTone | null) => void;
+  onToggleTone: (tone: FormulaTone) => void;
 }): ReactElement {
-  const { rendered, cleanTex, annotated, onHoverTone } = props;
-  const handleInspect = annotated
-    ? (event: { target: EventTarget | null }): void => {
-        onHoverTone(parseToneAttr(event.target));
-      }
-    : undefined;
-  const handleLeave = annotated ? (): void => onHoverTone(null) : undefined;
-  if (rendered) {
+  const { rendered, cleanTex, annotated, onHoverTone, onToggleTone } = props;
+  if (!rendered) {
+    return (
+      <div className="pk-formula-stage">
+        <code>{cleanTex}</code>
+      </div>
+    );
+  }
+  if (!annotated) {
     return (
       <div
         className="pk-formula-stage"
-        onMouseOver={handleInspect}
-        onFocus={handleInspect}
-        onMouseLeave={handleLeave}
-        onBlur={handleLeave}
         // Safe: HTML comes solely from Temml with trust restricted to \data
         dangerouslySetInnerHTML={{ __html: rendered.mainHtml }}
       />
     );
   }
+  const handleInspect = (event: { target: EventTarget | null }): void => {
+    onHoverTone(parseToneAttr(event.target));
+  };
+  const handleLeave = (): void => onHoverTone(null);
+  const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const tone = parseToneAttr(event.target);
+    if (!tone) return;
+    event.stopPropagation();
+    onToggleTone(tone);
+  };
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const tone = parseToneAttr(event.target);
+    if (!tone) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onToggleTone(tone);
+  };
   return (
     <div
       className="pk-formula-stage"
+      role="presentation"
       onMouseOver={handleInspect}
       onFocus={handleInspect}
       onMouseLeave={handleLeave}
       onBlur={handleLeave}
-    >
-      <code>{cleanTex}</code>
-    </div>
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      // Safe: HTML comes solely from Temml with trust restricted to \data
+      dangerouslySetInnerHTML={{ __html: rendered.mainHtml }}
+    />
   );
 }
 
@@ -210,6 +234,14 @@ function FormulaDisplay(props: {
   const annotated = parts.length > 0 || props.hasPartsProp;
   const activeTone = hoveredTone ?? pinnedTone;
   const cleanTex = stripPartWrappers(props.tex);
+  const togglePinnedTone = (tone: FormulaTone): void => {
+    if (pinnedTone === tone) {
+      setPinnedTone(null);
+      setHoveredTone(null);
+      return;
+    }
+    setPinnedTone(tone);
+  };
 
   return (
     <figure
@@ -225,6 +257,7 @@ function FormulaDisplay(props: {
         cleanTex={cleanTex}
         annotated={annotated}
         onHoverTone={setHoveredTone}
+        onToggleTone={togglePinnedTone}
       />
       {parts.length > 0 && (
         <ul className="pk-formula-parts">
@@ -239,11 +272,7 @@ function FormulaDisplay(props: {
                 onMouseLeave={() => setHoveredTone(null)}
                 onFocus={() => setHoveredTone(part.tone)}
                 onBlur={() => setHoveredTone(null)}
-                onClick={() =>
-                  setPinnedTone((prev) =>
-                    prev === part.tone ? null : part.tone,
-                  )
-                }
+                onClick={() => togglePinnedTone(part.tone)}
               >
                 {part.symbolHtml.length > 0 && (
                   <span

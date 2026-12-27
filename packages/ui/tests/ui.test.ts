@@ -433,3 +433,88 @@ void test("tokens.css Catppuccin light-dark() fallbacks match THEME_PRESETS.catp
     );
   }
 });
+
+void test("Input and Textarea honor read-only revision documents via data-pair-readonly", () => {
+  const prevDocument = Reflect.get(globalThis, "document");
+  const prevWindow = Reflect.get(globalThis, "window");
+  Object.defineProperty(globalThis, "document", {
+    value: {
+      documentElement: {
+        getAttribute: (name: string) =>
+          name === "data-pair-readonly" ? "1" : null,
+      },
+      querySelector: () => null,
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "window", {
+    value: { location: { search: "" } },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const readOnlyHtml = render(
+      h(
+        "div",
+        null,
+        h(ui.Input, {
+          id: "rev-input",
+          label: "Rollout note",
+          defaultValue: "Shipped",
+        }),
+        h(ui.Textarea, {
+          id: "rev-notes",
+          label: "Summary",
+          defaultValue: "Frozen text",
+        }),
+      ),
+    );
+    assertElemAttrs(
+      readOnlyHtml,
+      "<input",
+      'id="rev-input"',
+      'disabled=""',
+      'readOnly=""',
+      'data-readonly="true"',
+    );
+    assertElemAttrs(
+      readOnlyHtml,
+      "<textarea",
+      'id="rev-notes"',
+      'disabled=""',
+      'readOnly=""',
+      'data-readonly="true"',
+    );
+  } finally {
+    if (prevDocument === undefined) {
+      Reflect.deleteProperty(globalThis, "document");
+    } else {
+      Object.defineProperty(globalThis, "document", {
+        value: prevDocument,
+        configurable: true,
+        writable: true,
+      });
+    }
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, "window");
+    } else {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+
+  const editableHtml = render(
+    h(
+      "div",
+      null,
+      h(ui.Input, { id: "live-input", defaultValue: "Live" }),
+      h(ui.Textarea, { id: "live-notes", defaultValue: "Editable" }),
+    ),
+  );
+  assert.doesNotMatch(editableHtml, /data-readonly="true"/);
+  assert.doesNotMatch(editableHtml, /\bdisabled=""/);
+});

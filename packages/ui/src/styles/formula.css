@@ -85,16 +85,22 @@
     padding: 22px 20px;
     background-color: var(--pk-surface);
     background-image:
-      linear-gradient(to right, var(--pk-surface) 30%, transparent),
-      linear-gradient(to left, var(--pk-surface) 30%, transparent),
+      linear-gradient(to right, var(--pk-surface) 35%, transparent),
+      linear-gradient(to left, var(--pk-surface) 35%, transparent),
       linear-gradient(
         to right,
-        color-mix(in srgb, var(--pk-fg) 14%, transparent),
+        light-dark(
+          color-mix(in srgb, var(--pk-fg) 26%, transparent),
+          rgba(0, 0, 0, 0.48)
+        ),
         transparent
       ),
       linear-gradient(
         to left,
-        color-mix(in srgb, var(--pk-fg) 14%, transparent),
+        light-dark(
+          color-mix(in srgb, var(--pk-fg) 26%, transparent),
+          rgba(0, 0, 0, 0.48)
+        ),
         transparent
       );
     background-position:
@@ -104,10 +110,10 @@
       right center;
     background-repeat: no-repeat;
     background-size:
-      28px 100%,
-      28px 100%,
-      14px 100%,
-      14px 100%;
+      36px 100%,
+      36px 100%,
+      20px 100%,
+      20px 100%;
     background-attachment: local, local, scroll, scroll;
   }
 
@@ -212,6 +218,7 @@
   .pk-formula math [data-part] {
     color: var(--pk-f-tone);
     border-radius: 4px;
+    cursor: pointer;
     transition:
       opacity 0.15s,
       background-color 0.15s,
