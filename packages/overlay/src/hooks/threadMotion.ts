@@ -130,18 +130,16 @@ interface ThreadMotionEntry {
 
 interface UseThreadMotionOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
-  readonly trackRef?: RefObject<HTMLElement | null>;
   readonly threadKey: string;
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
   readonly statusText?: string;
   readonly visible?: boolean;
   readonly scrollToBottomOnOpen?: boolean;
+  readonly bottomAnchored?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
-  readonly prependSeq?: number;
   readonly onLoadOlder?: () => void;
-  readonly onBeforePrependRef?: RefObject<() => void>;
 }
 
 interface ThreadMotionResult {
@@ -264,18 +262,16 @@ export function useThreadLiveMotion(
 ): ThreadMotionResult {
   const {
     scrollRef,
-    trackRef,
     threadKey,
     messages,
     pendingCount,
     statusText,
     visible = true,
     scrollToBottomOnOpen = true,
+    bottomAnchored = true,
     hasOlder,
     loadingOlder,
-    prependSeq,
     onLoadOlder,
-    onBeforePrependRef,
   } = opts;
   const openScrollRef = useRef<{ key: string; scrollToBottom: boolean }>({
     key: threadKey,
@@ -290,14 +286,12 @@ export function useThreadLiveMotion(
 
   const scroll = useThreadScroll({
     scrollRef,
-    trackRef,
     threadKey,
     initialFollow: scrollToBottomOnOpen,
+    bottomAnchored,
     hasOlder,
     loadingOlder,
-    prependSeq,
     onLoadOlder,
-    onBeforePrependRef,
   });
   const { notifyArrival, syncIfFollowing, resetForThread } = scroll;
 

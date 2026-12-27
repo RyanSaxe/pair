@@ -396,14 +396,11 @@ export function ThreadWorkingRow(props: {
 
 export function ThreadNewReplyPill(props: {
   readonly visible: boolean;
-  readonly sticky?: boolean;
   readonly onClick: () => void;
 }): ReactElement {
   return (
     <div
-      className={
-        props.sticky ? "thread-jump-wrap is-sticky" : "thread-jump-wrap"
-      }
+      className="thread-jump-wrap"
       data-visible={props.visible ? "true" : undefined}
       aria-hidden={!props.visible}
     >

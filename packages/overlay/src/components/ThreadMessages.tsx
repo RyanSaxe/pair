@@ -502,14 +502,11 @@ function PopoverThreadStatusFooter(props: {
 
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const beforePrependRef = useRef<() => void>(() => {});
   const history = useThreadHistory({
     apiBase: props.apiBase,
     threadId: props.threadId,
     baseMessages: props.messages,
     hasOlderFromServer: Boolean(props.hasOlderMessages),
-    onBeforePrepend: () => beforePrependRef.current(),
   });
   const displayed = history.messages;
   const visibleStatusText = resolveVisibleStatusText(
@@ -527,52 +524,51 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const highlightQuery = props.highlightQuery?.trim() ?? "";
   const threadMotion = useThreadLiveMotion({
     scrollRef,
-    trackRef,
     threadKey: props.threadId,
     messages: displayed,
     pendingCount: 0,
     statusText: visibleStatusText,
     scrollToBottomOnOpen: highlightQuery.length === 0,
+    bottomAnchored: true,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
-    prependSeq: history.prependSeq,
     onLoadOlder: history.loadOlder,
-    onBeforePrependRef: beforePrependRef,
   });
   useThreadSearchHighlight(scrollRef, highlightQuery, displayed.length);
 
   const itemProps = { ...props, messages: [...displayed] };
   return (
-    <div ref={scrollRef} className="thread ov-scroll">
-      <div ref={trackRef} className="thread-track">
-        <ThreadHistoryLoader loading={history.loadingOlder} />
-        {displayed.map((msg, idx) =>
-          renderPopoverMessageItem({
-            props: itemProps,
-            msg,
-            idx,
-            visibleStatusText,
-          }),
-        )}
-        <ThreadOptionsBlock
-          messages={props.messages}
-          hasOlderMessages={props.hasOlderMessages}
-          options={props.options}
-          onPickOption={props.onPickOption}
-        />
-        <PopoverThreadStatusFooter
-          threadId={props.threadId}
-          lastMsg={displayed.at(-1)}
-          runError={props.runError}
-          deliveryStage={deliveryStage}
-          onPingRun={props.onPingRun}
-        />
+    <>
+      <div ref={scrollRef} className="thread ov-scroll">
+        <div className="thread-track">
+          <ThreadHistoryLoader loading={history.loadingOlder} />
+          {displayed.map((msg, idx) =>
+            renderPopoverMessageItem({
+              props: itemProps,
+              msg,
+              idx,
+              visibleStatusText,
+            }),
+          )}
+          <ThreadOptionsBlock
+            messages={props.messages}
+            hasOlderMessages={props.hasOlderMessages}
+            options={props.options}
+            onPickOption={props.onPickOption}
+          />
+          <PopoverThreadStatusFooter
+            threadId={props.threadId}
+            lastMsg={displayed.at(-1)}
+            runError={props.runError}
+            deliveryStage={deliveryStage}
+            onPingRun={props.onPingRun}
+          />
+        </div>
       </div>
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}
-        sticky
         onClick={threadMotion.jumpToLatest}
       />
-    </div>
+    </>
   );
 }

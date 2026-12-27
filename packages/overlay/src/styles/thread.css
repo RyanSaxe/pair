@@ -9,14 +9,19 @@
   -webkit-user-select: text;
 }
 .popover[data-has-thread="true"] .thread {
-  padding: 12px var(--ov-pad-x, 14px);
+  padding: 0 var(--ov-pad-x, 14px);
+}
+.popover[data-has-thread="true"] .thread-track {
+  padding: 12px 0;
 }
 .popover[data-has-thread="true"] .inline-error {
   margin-bottom: 8px;
 }
 .thread {
+  display: flex;
+  flex-direction: column-reverse;
   margin: 0 calc(var(--ov-pad-x, 14px) * -1);
-  padding: 2px var(--ov-pad-x, 14px) 6px;
+  padding: 0 var(--ov-pad-x, 14px);
 }
 @media (hover: hover) and (pointer: fine) {
   .thread {
@@ -26,6 +31,8 @@
 .thread-track {
   display: block;
   min-width: 0;
+  margin-bottom: auto;
+  padding: 2px 0 6px;
 }
 .thread-track > * + * {
   margin-top: 12px;
@@ -177,10 +184,6 @@
   pointer-events: none;
   z-index: 5;
 }
-.thread-jump-wrap.is-sticky {
-  position: sticky;
-  bottom: 8px;
-}
 .thread-jump-pill {
   position: absolute;
   bottom: 10px;
@@ -209,9 +212,6 @@
     opacity 180ms ease-out,
     transform 200ms var(--ease),
     visibility 0s linear 0s;
-}
-.thread-jump-wrap.is-sticky .thread-jump-pill {
-  bottom: 0;
 }
 .inline-error {
   margin-top: 8px;
@@ -448,16 +448,18 @@
 }
 .ov-root[data-vv-short="true"] .thread {
   margin-top: 0;
+}
+.ov-root[data-vv-short="true"] .thread-track {
   padding-top: 8px;
 }
 .ov-root[data-vv-short="true"] .thread-track > * + * {
   margin-top: 8px;
 }
-:is(.thread, .inline-error) + .composer-wrap .composer {
+:is(.thread, .thread-jump-wrap, .inline-error) + .composer-wrap .composer {
   margin-top: 8px;
 }
 .popover[data-has-thread="true"]
-  :is(.thread, .inline-error)
+  :is(.thread, .thread-jump-wrap, .inline-error)
   + .composer-wrap
   .composer {
   margin-top: 0;

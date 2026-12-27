@@ -4,10 +4,12 @@
   --cw-pane-bar-min-h: 37px;
   --cw-pane-bar-pad: 4px 12px 4px var(--ov-pane-px);
   --cw-scroll-pad: 12px var(--ov-pane-px);
+  --cw-scroll-py: 12px;
 }
 .ov-root[data-vv-short="true"] {
   --cw-pane-bar-min-h: 37px;
   --cw-scroll-pad: 10px var(--ov-pane-px);
+  --cw-scroll-py: 10px;
   --cw-toast-b: 48px;
 }
 .ov-root[data-vv-coarse="true"] {
@@ -19,11 +21,13 @@
   --cw-pane-bar-pad: max(4px, env(safe-area-inset-top, 0px)) 10px 4px;
   --cw-pane-bar-gap: 6px;
   --cw-scroll-pad: 14px var(--ov-pane-px) 20px;
+  --cw-scroll-py: 14px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"] {
   --cw-pane-bar-min-h: 34px;
   --cw-pane-bar-pad: 2px 10px 2px var(--ov-pane-px);
   --cw-scroll-pad: 8px var(--ov-pane-px);
+  --cw-scroll-py: 8px;
 }
 .ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-pane {
   border-bottom-right-radius: calc(var(--ov-radius, 16px) - 1px);
@@ -203,7 +207,16 @@ section.cw-pane:focus-visible {
   z-index: 0;
   isolation: isolate;
   padding: var(--cw-scroll-pad, 18px var(--ov-pane-px));
-  overflow-anchor: none;
+}
+.cw-scroll.is-thread {
+  display: flex;
+  flex-direction: column-reverse;
+  padding-block: 0;
+}
+.cw-scroll.is-thread > .cw-scroll-track {
+  min-width: 0;
+  margin-bottom: auto;
+  padding: var(--cw-scroll-py, 18px) 0;
 }
 .cw-pane-empty {
   font: 400 13px/20px var(--sans);

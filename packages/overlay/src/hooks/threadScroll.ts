@@ -15,21 +15,18 @@ export interface ThreadScrollController {
   readonly syncIfFollowing: () => void;
   readonly jumpToLatest: () => void;
   readonly resetForThread: (scrollToBottom: boolean) => void;
-  readonly captureBeforePrepend: () => void;
-  readonly applyPendingPrepend: () => void;
   readonly destroy: () => void;
 }
 
 export interface UseThreadScrollOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
-  readonly trackRef?: RefObject<HTMLElement | null>;
   readonly threadKey: string;
   readonly initialFollow: boolean;
+  /** True for bottom-anchored flex-direction: column-reverse thread scrollers. */
+  readonly bottomAnchored?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
-  readonly prependSeq?: number;
   readonly onLoadOlder?: () => void;
-  readonly onBeforePrependRef?: RefObject<() => void>;
 }
 
 export interface ThreadScrollHandle {
@@ -41,16 +38,31 @@ export interface ThreadScrollHandle {
   readonly resetForThread: (scrollToBottom: boolean) => void;
 }
 
-const SMOOTH_JUMP_MS = 450;
 const TOP_LOAD_THRESHOLD_PX = 260;
 const INITIAL_ARM_DELAY_MS = 260;
 
-function isNearBottom(el: HTMLElement): boolean {
+function maxScrollOffset(el: HTMLElement): number {
+  return Math.max(0, el.scrollHeight - el.clientHeight);
+}
+
+function distanceFromBottom(el: HTMLElement, bottomAnchored: boolean): number {
+  if (bottomAnchored) return Math.abs(el.scrollTop);
+  return Math.max(0, maxScrollOffset(el) - el.scrollTop);
+}
+
+function distanceFromTop(el: HTMLElement, bottomAnchored: boolean): number {
+  if (bottomAnchored) {
+    return Math.max(0, maxScrollOffset(el) - Math.abs(el.scrollTop));
+  }
+  return Math.max(0, el.scrollTop);
+}
+
+function isNearBottom(el: HTMLElement, bottomAnchored: boolean): boolean {
   const threshold = Math.min(
     24,
     Math.max(12, Math.floor(el.clientHeight * 0.2)),
   );
-  return el.scrollHeight - el.clientHeight - el.scrollTop <= threshold;
+  return distanceFromBottom(el, bottomAnchored) <= threshold;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -76,28 +88,16 @@ interface ScrollState {
   pinnedToBottom: boolean;
   hasNewBelow: boolean;
   armedTopLoad: boolean;
-  smoothUntil: number;
-  openRafId: number;
   armTimerId: number;
+  summaryRafId: number;
   prevScrollTop: number;
-  prevTrackH: number;
-  prevClientH: number;
   touchStartY: number | null;
-  prependSnap: {
-    readonly scrollHeight: number;
-    readonly scrollTop: number;
-  } | null;
 }
 
 interface TopLoadBridge {
   hasOlder: boolean;
   loadingOlder: boolean;
   onLoadOlder?: () => void;
-}
-
-function measureTrackHeight(el: HTMLElement, trackEl: Element | null): number {
-  const trackH = trackEl ? trackEl.getBoundingClientRect().height : 0;
-  return Math.max(trackH, el.scrollHeight);
 }
 
 function attachTouchSwipeDismiss(
@@ -130,26 +130,64 @@ function attachTouchSwipeDismiss(
   el.addEventListener("touchcancel", clearTouch, { passive: true, signal });
 }
 
+function attachSummaryHoldListener(opts: {
+  readonly el: HTMLElement;
+  readonly state: ScrollState;
+  readonly bottomAnchored: boolean;
+  readonly signal: AbortSignal;
+}): void {
+  const { el, state, bottomAnchored, signal } = opts;
+  el.addEventListener(
+    "click",
+    (ev) => {
+      const summary =
+        ev.target instanceof Element ? ev.target.closest("summary") : null;
+      if (!summary) return;
+      state.pinnedToBottom = false;
+      if (!bottomAnchored) return;
+      // In column-reverse, expanding a <details> below its <summary> pushes the
+      // summary upward; one post-click adjustment keeps the clicked row steady.
+      const beforeTop = summary.getBoundingClientRect().top;
+      window.cancelAnimationFrame(state.summaryRafId);
+      state.summaryRafId = window.requestAnimationFrame(() => {
+        state.summaryRafId = 0;
+        const shift = summary.getBoundingClientRect().top - beforeTop;
+        if (Math.abs(shift) > 0.5) {
+          el.scrollTop += shift;
+          state.prevScrollTop = el.scrollTop;
+        }
+      });
+    },
+    { capture: true, signal },
+  );
+}
+
+function didScrollTowardTop(
+  prevTop: number,
+  curTop: number,
+  bottomAnchored: boolean,
+): boolean {
+  return bottomAnchored
+    ? Math.abs(curTop) > Math.abs(prevTop) + 2
+    : curTop < prevTop - 2;
+}
+
 function createThreadScrollController(opts: {
   readonly el: HTMLElement;
-  readonly trackEl: Element | null;
   readonly initialFollow: boolean;
+  readonly bottomAnchored: boolean;
   readonly topLoad: TopLoadBridge;
   readonly onHasNewBelow: (next: boolean) => void;
 }): ThreadScrollController {
-  const { el, trackEl, topLoad, onHasNewBelow } = opts;
+  const { el, bottomAnchored, topLoad, onHasNewBelow } = opts;
   const state: ScrollState = {
     pinnedToBottom: opts.initialFollow,
     hasNewBelow: false,
     armedTopLoad: false,
-    smoothUntil: 0,
-    openRafId: 0,
     armTimerId: 0,
+    summaryRafId: 0,
     prevScrollTop: el.scrollTop,
-    prevTrackH: measureTrackHeight(el, trackEl),
-    prevClientH: el.clientHeight,
     touchStartY: null,
-    prependSnap: null,
   };
 
   const setHasNew = (next: boolean): void => {
@@ -159,7 +197,12 @@ function createThreadScrollController(opts: {
   };
 
   const writeBottom = (): void => {
-    el.scrollTop = el.scrollHeight;
+    el.scrollTop = bottomAnchored ? 0 : el.scrollHeight;
+    state.prevScrollTop = el.scrollTop;
+  };
+
+  const writeTop = (): void => {
+    el.scrollTop = bottomAnchored ? -maxScrollOffset(el) : 0;
     state.prevScrollTop = el.scrollTop;
   };
 
@@ -172,71 +215,37 @@ function createThreadScrollController(opts: {
     ) {
       return;
     }
-    if (el.scrollTop <= TOP_LOAD_THRESHOLD_PX) topLoad.onLoadOlder?.();
+    if (distanceFromTop(el, bottomAnchored) <= TOP_LOAD_THRESHOLD_PX) {
+      topLoad.onLoadOlder?.();
+    }
   };
 
   const listeners = new AbortController();
   const { signal } = listeners;
   attachTouchSwipeDismiss(el, state, signal);
-  // Clicking a <summary> disclosure inside the thread keeps the summary in place.
-  el.addEventListener(
-    "click",
-    (ev) => {
-      if (ev.target instanceof Element && ev.target.closest("summary")) {
-        state.pinnedToBottom = false;
-        state.smoothUntil = 0;
-      }
-    },
-    { capture: true, signal },
-  );
+  attachSummaryHoldListener({ el, state, bottomAnchored, signal });
 
   el.addEventListener(
     "scroll",
     () => {
       const curTop = el.scrollTop;
-      if (curTop < state.prevScrollTop - 2) state.armedTopLoad = true;
+      if (didScrollTowardTop(state.prevScrollTop, curTop, bottomAnchored)) {
+        state.armedTopLoad = true;
+      }
       state.prevScrollTop = curTop;
-      if (isNearBottom(el)) {
+      if (isNearBottom(el, bottomAnchored)) {
         state.pinnedToBottom = true;
-        state.smoothUntil = 0;
         setHasNew(false);
         return;
       }
       state.pinnedToBottom = false;
-      state.smoothUntil = 0;
       maybeLoadOlder();
     },
     { passive: true, signal },
   );
 
-  // Only keep pinned to bottom when following; never fight reading/momentum scroll.
-  const ro =
-    typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(() => {
-          const nextTrackH = measureTrackHeight(
-            el,
-            trackEl ?? el.firstElementChild,
-          );
-          const nextClientH = el.clientHeight;
-          const grew = nextTrackH > state.prevTrackH + 0.5;
-          const viewportShrank = nextClientH < state.prevClientH - 0.5;
-          state.prevTrackH = nextTrackH;
-          state.prevClientH = nextClientH;
-          if (
-            state.pinnedToBottom &&
-            (grew || viewportShrank) &&
-            performance.now() >= state.smoothUntil
-          ) {
-            writeBottom();
-          }
-        });
-  ro?.observe(el);
-  if (trackEl) ro?.observe(trackEl);
-
   const followNow = (): void => {
     state.pinnedToBottom = true;
-    state.smoothUntil = 0;
     setHasNew(false);
     writeBottom();
   };
@@ -249,79 +258,42 @@ function createThreadScrollController(opts: {
         return;
       }
       if (state.pinnedToBottom) {
-        state.smoothUntil = 0;
         writeBottom();
-      } else if (!isNearBottom(el)) {
+      } else if (!isNearBottom(el, bottomAnchored)) {
         setHasNew(true);
       }
     },
     syncIfFollowing: (): void => {
-      if (state.pinnedToBottom && performance.now() >= state.smoothUntil) {
-        writeBottom();
-      }
+      if (state.pinnedToBottom) writeBottom();
     },
     jumpToLatest: (): void => {
       state.pinnedToBottom = true;
       setHasNew(false);
       if (!prefersReducedMotion() && typeof el.scrollTo === "function") {
-        state.smoothUntil = performance.now() + SMOOTH_JUMP_MS;
-        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        el.scrollTo({
+          top: bottomAnchored ? 0 : el.scrollHeight,
+          behavior: "smooth",
+        });
       } else {
-        state.smoothUntil = 0;
         writeBottom();
       }
     },
     resetForThread: (scrollToBottom): void => {
-      window.cancelAnimationFrame(state.openRafId);
       window.clearTimeout(state.armTimerId);
+      window.cancelAnimationFrame(state.summaryRafId);
       state.pinnedToBottom = scrollToBottom;
       state.armedTopLoad = false;
-      state.smoothUntil = 0;
-      state.prependSnap = null;
       setHasNew(false);
-      const apply = (): void => {
-        el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
-        state.prevScrollTop = el.scrollTop;
-        state.prevTrackH = measureTrackHeight(
-          el,
-          trackEl ?? el.firstElementChild,
-        );
-        state.prevClientH = el.clientHeight;
-      };
-      apply();
-      state.openRafId = window.requestAnimationFrame(() => {
-        state.openRafId = 0;
-        apply();
-      });
+      if (scrollToBottom) writeBottom();
+      else writeTop();
       state.armTimerId = window.setTimeout(() => {
         state.armedTopLoad = true;
       }, INITIAL_ARM_DELAY_MS);
     },
-    captureBeforePrepend: (): void => {
-      state.prependSnap = {
-        scrollHeight: el.scrollHeight,
-        scrollTop: el.scrollTop,
-      };
-    },
-    applyPendingPrepend: (): void => {
-      const snap = state.prependSnap;
-      state.prependSnap = null;
-      if (!snap || state.pinnedToBottom) return;
-      const delta = el.scrollHeight - snap.scrollHeight;
-      if (delta > 0) {
-        el.scrollTop = snap.scrollTop + delta;
-        state.prevScrollTop = el.scrollTop;
-        state.prevTrackH = measureTrackHeight(
-          el,
-          trackEl ?? el.firstElementChild,
-        );
-      }
-    },
     destroy: (): void => {
-      window.cancelAnimationFrame(state.openRafId);
       window.clearTimeout(state.armTimerId);
+      window.cancelAnimationFrame(state.summaryRafId);
       listeners.abort();
-      ro?.disconnect();
     },
   };
 }
@@ -331,14 +303,12 @@ export function useThreadScroll(
 ): ThreadScrollHandle {
   const {
     scrollRef,
-    trackRef,
     threadKey,
     initialFollow,
+    bottomAnchored = true,
     hasOlder = false,
     loadingOlder = false,
-    prependSeq = 0,
     onLoadOlder,
-    onBeforePrependRef,
   } = opts;
   const controllerRef = useRef<ThreadScrollController | null>(null);
   const [hasNewBelow, setHasNewBelow] = useState(false);
@@ -352,7 +322,6 @@ export function useThreadScroll(
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey) return undefined;
-    const trackEl = trackRef?.current ?? el.firstElementChild;
     const follow = readInitialFollow();
     const topLoadBridge: TopLoadBridge = {
       get hasOlder() {
@@ -367,25 +336,18 @@ export function useThreadScroll(
     };
     const ctrl = createThreadScrollController({
       el,
-      trackEl,
       initialFollow: follow,
+      bottomAnchored,
       topLoad: topLoadBridge,
       onHasNewBelow: setHasNewBelow,
     });
     controllerRef.current = ctrl;
-    if (onBeforePrependRef) {
-      onBeforePrependRef.current = ctrl.captureBeforePrepend;
-    }
     ctrl.resetForThread(follow);
     return (): void => {
       ctrl.destroy();
       if (controllerRef.current === ctrl) controllerRef.current = null;
     };
-  }, [scrollRef, trackRef, threadKey, onBeforePrependRef]);
-
-  useLayoutEffect(() => {
-    if (prependSeq > 0) controllerRef.current?.applyPendingPrepend();
-  }, [prependSeq]);
+  }, [scrollRef, threadKey, bottomAnchored]);
 
   const followNow = useCallback((): void => {
     controllerRef.current?.followNow();

@@ -479,10 +479,7 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   };
 }
 
-function usePaneThreadHistory(
-  pane: ReturnType<typeof derivePane>,
-  onBeforePrepend: () => void,
-) {
+function usePaneThreadHistory(pane: ReturnType<typeof derivePane>) {
   const { thread, apiBase } = pane;
   const opening = thread ? findOpening(thread) : null;
   const history = useThreadHistory({
@@ -491,7 +488,6 @@ function usePaneThreadHistory(
     baseMessages: thread?.messages ?? [],
     hasOlderFromServer: Boolean(thread?.hasOlderMessages),
     excludeMessageId: opening?.id,
-    onBeforePrepend,
   });
   const motionMessages = thread
     ? [
@@ -510,29 +506,24 @@ export function WorkbenchDetailPaneContent(refs: {
   const { selected: item } = model;
   const { searchText } = model.data.parsedQuery;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const beforePrependRef = useRef<() => void>(() => {});
   const theme = useDocumentThemeState();
   const pane = derivePane(ctx);
   const { itemKey, isPreview, thread, live, apiBase } = pane;
-  const { history, motionMessages } = usePaneThreadHistory(pane, () =>
-    beforePrependRef.current(),
-  );
+  const { history, motionMessages } = usePaneThreadHistory(pane);
+  const isThread = Boolean(thread);
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
-    trackRef,
     threadKey: itemKey ? `${props.openKey}:${itemKey}` : "",
     messages: motionMessages,
     pendingCount: pane.unsentCount,
     statusText: live?.statusText,
     visible: ctx.paneVisible,
     scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
+    bottomAnchored: isThread,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
-    prependSeq: history.prependSeq,
     onLoadOlder: history.loadOlder,
-    onBeforePrependRef: beforePrependRef,
   });
   useDomSearchMatchStepper({
     scrollRef,
@@ -550,9 +541,9 @@ export function WorkbenchDetailPaneContent(refs: {
       <WorkbenchPaneFindBar />
       <div
         ref={scrollRef}
-        className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}`}
+        className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}${isThread ? " is-thread" : ""}`}
       >
-        <div ref={trackRef}>
+        <div className="cw-scroll-track">
           <PaneContent
             live={live}
             conversation={history.messages}

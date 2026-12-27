@@ -105,7 +105,6 @@ interface HistoryState {
   readonly retained: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loading: boolean;
-  readonly prependSeq: number;
 }
 
 function initialHistoryState(
@@ -119,7 +118,6 @@ function initialHistoryState(
     retained: cached?.retained ?? [],
     hasOlder: cached ? cached.hasOlder : hasOlderFromServer,
     loading: false,
-    prependSeq: 0,
   };
 }
 
@@ -170,7 +168,6 @@ function applyHistoryPage(
     retained: prev.retained,
     hasOlder: nextHasOlder,
     loading: false,
-    prependSeq: prev.prependSeq + 1,
   };
 }
 
@@ -181,18 +178,16 @@ export interface UseThreadHistoryOptions {
   readonly hasOlderFromServer: boolean;
   /** Opening message already rendered above the conversation (e.g. Ask heading). */
   readonly excludeMessageId?: string;
-  readonly onBeforePrepend?: () => void;
 }
 
 export interface UseThreadHistoryResult {
   readonly messages: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loadingOlder: boolean;
-  readonly prependSeq: number;
   readonly loadOlder: () => void;
 }
 
-/** Pure data hook for paginated thread history; scroll anchoring stays in threadScroll. */
+/** Pure data hook for paginated thread history. */
 export function useThreadHistory(
   opts: UseThreadHistoryOptions,
 ): UseThreadHistoryResult {
@@ -202,7 +197,6 @@ export function useThreadHistory(
     baseMessages,
     hasOlderFromServer,
     excludeMessageId,
-    onBeforePrepend,
   } = opts;
   const key = cacheKey(apiBase, threadId);
   const [state, setState] = useState<HistoryState>(() =>
@@ -253,7 +247,6 @@ export function useThreadHistory(
       .then((page) => {
         if (inflightKeyRef.current !== key) return;
         inflightKeyRef.current = null;
-        onBeforePrepend?.();
         setState((prev) =>
           applyHistoryPage(prev, { key, page, excludeMessageId }),
         );
@@ -271,7 +264,6 @@ export function useThreadHistory(
     excludeMessageId,
     hasOlder,
     key,
-    onBeforePrepend,
     threadId,
   ]);
 
@@ -279,7 +271,6 @@ export function useThreadHistory(
     messages: combined,
     hasOlder,
     loadingOlder: effective.loading,
-    prependSeq: effective.prependSeq,
     loadOlder,
   };
 }
