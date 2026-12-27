@@ -128,7 +128,7 @@ void test("pair mcp hub --check exits cleanly as a child process when settings.j
   // Regression: top-level await in cli.ts caused Node exit 13 when hub loaded @ryansaxe/pair
   const { stderr } = await execFileAsync(
     process.execPath,
-    [cliEntry, "mcp", "hub", "--check"],
+    ["--no-warnings", cliEntry, "mcp", "hub", "--check"],
     {
       env: {
         ...process.env,
