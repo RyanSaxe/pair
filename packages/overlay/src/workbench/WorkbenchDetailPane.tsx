@@ -176,23 +176,46 @@ function deriveThreadLiveState(
   };
 }
 
+function resolveThreadStalledSinceMs(opts: {
+  readonly item: WorkbenchThreadItem;
+  readonly live: ThreadLiveState;
+  readonly feedback: FeedbackState;
+  readonly staleRunMinutes: number;
+  readonly suppressStaleWarnings?: boolean;
+}): number | undefined {
+  if (
+    opts.suppressStaleWarnings ||
+    opts.live.unsent.length > 0 ||
+    opts.live.undelivered ||
+    opts.live.runError
+  ) {
+    return undefined;
+  }
+  return isStalledWaitingItem(opts.item, {
+    feedback: opts.feedback,
+    staleRunMinutes: opts.staleRunMinutes,
+  })
+    ? resolveWaitingLastActivityMs(opts.item, opts.feedback)
+    : undefined;
+}
+
 function ThreadFooter(props: {
   readonly item: WorkbenchThreadItem;
   readonly live: ThreadLiveState;
 }): ReactElement | null {
   const { item, live } = props;
-  const { feedback, onRetryWake, onPingRun } = useWorkbenchContext().props;
+  const { feedback, suppressStaleWarnings, onRetryWake, onPingRun } =
+    useWorkbenchContext().props;
   const { staleRunMinutes } = useOverlayPrefsLive();
   const lastMsg = item.messages.at(-1);
   const lastAuthor = live.unsent.length > 0 ? "reviewer" : lastMsg?.author;
-  const isStalled =
-    live.unsent.length === 0 &&
-    !live.undelivered &&
-    !live.runError &&
-    isStalledWaitingItem(item, { feedback, staleRunMinutes });
-  const stalledSinceMs = isStalled
-    ? resolveWaitingLastActivityMs(item, feedback)
-    : undefined;
+  const stalledSinceMs = resolveThreadStalledSinceMs({
+    item,
+    live,
+    feedback,
+    staleRunMinutes,
+    suppressStaleWarnings,
+  });
   return (
     <WorkbenchThreadFooter
       threadId={item.threadId}

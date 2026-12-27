@@ -60,6 +60,7 @@ export interface OverlayState {
   readonly feedback: FeedbackState;
   readonly hydrated: boolean;
   readonly connectionState: ConnectionState;
+  readonly resyncing: boolean;
   readonly sending: boolean;
   readonly showSendingPill: boolean;
   readonly revision: number;
@@ -99,6 +100,7 @@ type OverlayPatchFields = Partial<
   Pick<
     OverlayState,
     | "connectionState"
+    | "resyncing"
     | "sending"
     | "showSendingPill"
     | "revision"
@@ -278,6 +280,7 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     feedback: rawFeedback,
     hydrated: false,
     connectionState: "connecting",
+    resyncing: false,
     sending: false,
     showSendingPill: false,
     revision: config.revision,

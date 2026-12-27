@@ -313,6 +313,15 @@ function shouldAutoTuckEmptyIdle(
   );
 }
 
+function resolveConsoleStaleMinutes(
+  configured: number,
+  overlay: { readonly resyncing: boolean; readonly connectionState: string },
+): number {
+  return overlay.resyncing || overlay.connectionState !== "connected"
+    ? 0
+    : configured;
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -428,7 +437,10 @@ export function TopEdgeConsole(
               state={state}
               consoleStore={consoleStore}
               openThreadId={overlay.effectiveOpenThreadId}
-              staleRunMinutes={prefs.staleRunMinutes}
+              staleRunMinutes={resolveConsoleStaleMinutes(
+                prefs.staleRunMinutes,
+                overlay,
+              )}
               nowMs={overlay.calmNowMs}
               actions={actions}
               onPingRun={props.onPingRun}

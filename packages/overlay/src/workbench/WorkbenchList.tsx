@@ -549,7 +549,7 @@ function WorkbenchRow(props: {
     item,
     view: model.state.view,
     feedback: sheet.feedback,
-    staleRunMinutes,
+    staleRunMinutes: sheet.suppressStaleWarnings ? 0 : staleRunMinutes,
     onRetryWake: sheet.onRetryWake,
     onPingRun: sheet.onPingRun,
   });

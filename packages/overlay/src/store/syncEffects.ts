@@ -359,11 +359,13 @@ export function createOverlaySyncRuntime(opts: {
 
   /** Ticks when a status line changes with age, such as "stale" runs. */
   const scheduleCalmClock = (): void => {
-    const { feedback, calmNowMs } = store.getState();
+    const { feedback, calmNowMs, resyncing, connectionState } =
+      store.getState();
+    timers.clear("calm");
+    if (resyncing || connectionState !== "connected") return;
     const now = Date.now();
     const delayMs = nextCalmClockDelayMs(feedback, now);
     const isBehind = now - calmNowMs > 500;
-    timers.clear("calm");
     if (delayMs === null && !isBehind) return;
     timers.set("calm", isBehind ? 0 : Math.max(50, (delayMs ?? 0) + 50), () =>
       store.patch({ calmNowMs: Date.now() }),
@@ -382,20 +384,62 @@ export function createOverlaySyncRuntime(opts: {
     let prev = store.getState();
     return (): void => {
       const next = store.getState();
-      const { feedback, calmNowMs, rawFeedback } = prev;
+      const { feedback, calmNowMs, rawFeedback, resyncing, connectionState } =
+        prev;
       prev = next;
       if (next.rawFeedback.inputs !== rawFeedback.inputs) publishInputs();
-      if (next.feedback !== feedback || next.calmNowMs !== calmNowMs) {
+      if (
+        next.feedback !== feedback ||
+        next.calmNowMs !== calmNowMs ||
+        next.resyncing !== resyncing ||
+        next.connectionState !== connectionState
+      ) {
         scheduleCalmClock();
       }
     };
   };
 
-  const onVisibility = (): void => {
+  let hiddenAtMs: number | null = isDocumentVisible() ? null : Date.now();
+  let resyncSeq = 0;
+  let resyncInFlight = false;
+
+  const resyncFeedback = (signal: AbortSignal): void => {
+    if (signal.aborted || resyncInFlight) return;
+    resyncInFlight = true;
+    const seq = (resyncSeq += 1);
+    store.patch({ resyncing: true });
+    store.dispatch({ type: "bump_signal", target: "inbox" });
+    void transport
+      .fetchFeedback()
+      .then((raw) => {
+        if (!signal.aborted) incoming.apply(raw);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (resyncSeq === seq) resyncInFlight = false;
+        if (!signal.aborted && resyncSeq === seq) {
+          store.patch({ resyncing: false, calmNowMs: Date.now() });
+        }
+      });
+  };
+
+  const onVisibility = (signal: AbortSignal): void => {
     const docVisible = isDocumentVisible();
-    store.patch({ docVisible });
+    if (!docVisible) {
+      hiddenAtMs ??= Date.now();
+      store.patch({ docVisible });
+      return;
+    }
+    const sleptMs = hiddenAtMs === null ? 0 : Date.now() - hiddenAtMs;
+    hiddenAtMs = null;
+    if (sleptMs >= 2000) {
+      store.patch({ docVisible, resyncing: true });
+      resyncFeedback(signal);
+    } else {
+      store.patch({ docVisible });
+    }
     const openId = store.getState().effectiveOpenThreadId;
-    if (docVisible && openId && incoming.isThreadUnread(openId)) {
+    if (openId && incoming.isThreadUnread(openId)) {
       markThreadSeen(openId);
     }
   };
@@ -419,24 +463,17 @@ export function createOverlaySyncRuntime(opts: {
     publishInputs();
     const unsubStore = store.subscribe(onStoreChange());
     scheduleCalmClock();
-    onVisibility();
-    document.addEventListener("visibilitychange", onVisibility, { signal });
+    onVisibility(signal);
+    document.addEventListener("visibilitychange", () => onVisibility(signal), {
+      signal,
+    });
     window.addEventListener("beforeunload", deletes.flushOnUnload, { signal });
     const unsubTheme = subscribeDocumentTheme((theme) =>
       store.patch({ theme }),
     );
     const unsubTransport = transport.subscribe(incoming.handleEvent, {
       onConnectionChange: (connectionState) => store.patch({ connectionState }),
-      onReconnect: () => {
-        if (signal.aborted) return;
-        store.dispatch({ type: "bump_signal", target: "inbox" });
-        void transport
-          .fetchFeedback()
-          .then((raw) => {
-            if (!signal.aborted) incoming.apply(raw);
-          })
-          .catch(() => undefined);
-      },
+      onReconnect: () => resyncFeedback(signal),
     });
     return (): void => {
       listeners.abort();

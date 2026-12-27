@@ -581,3 +581,118 @@ void test("long thread wheel scrollback in Inbox loads all history without block
     `expected no prepend viewport teleport, saw ${summary.maxPrependJump}px`,
   );
 });
+
+void test("phone delivery stage stays on the same row from Sending to Waiting for agent and suppresses stale flash during post-wake resync", async (t) => {
+  const { hub, pageUrl } = await setupHub(t);
+  const thread = hub.store.createThread(SESSION_ID, {
+    anchor: { type: "page" },
+    text: "Check delivery stage alignment",
+  });
+  hub.store.addThreadMessage(SESSION_ID, thread.id, {
+    author: "agent",
+    text: "Ready for your follow-up.",
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: pageUrl,
+    contextOptions: {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    },
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  await page.route(
+    (url) => url.pathname.includes("/threads/"),
+    async (r) => {
+      if (r.request().method() === "POST") {
+        await new Promise((res) => setTimeout(res, 350));
+      }
+      await r.continue();
+    },
+  );
+
+  await openInbox(page);
+  await overlay(page, SHEET).waitFor({ state: "visible" });
+  const row = overlay(
+    page,
+    `.cw-row[data-flip-key="thread:${SESSION_ID}:${thread.id}"]`,
+  );
+  await row.click();
+  await overlay(page, ".cw-reply textarea").fill("Testing row stability");
+  await overlay(page, '.cw-reply button[aria-label="Send reply"]').click();
+
+  const sendingRow = overlay(
+    page,
+    '.msg-stage[data-phase="waking"] .msg-stage-row',
+  );
+  await sendingRow.waitFor({ state: "visible" });
+  const sendingBox = await sendingRow.boundingBox();
+  assert.ok(sendingBox, "expected Sending stage row box");
+
+  const waitingRow = overlay(
+    page,
+    '.msg-stage[data-phase="sent"] .msg-stage-row',
+  );
+  await waitingRow.waitFor({ state: "visible" });
+  const waitingBox = await waitingRow.boundingBox();
+  assert.ok(waitingBox, "expected Waiting for agent stage row box");
+  assert.ok(
+    Math.abs(waitingBox.y - sendingBox.y) <= 1.5,
+    `delivery stage hopped vertically: ${sendingBox.y} -> ${waitingBox.y}`,
+  );
+
+  // Simulate waking after 12m asleep while /feedback resync is in flight:
+  // the amber StalledWaitingBar must stay hidden while resyncing.
+  await page.route(
+    (url) => url.pathname.endsWith("/feedback"),
+    async (r) => {
+      await new Promise((res) => setTimeout(res, 260));
+      await r.continue();
+    },
+  );
+
+  const sawStaleFlash = await page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const realNow = Date.now.bind(Date);
+        let offsetMs = 0;
+        Date.now = () => realNow() + offsetMs;
+        let hidden = false;
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => (hidden ? "hidden" : "visible"),
+        });
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => hidden,
+        });
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+        offsetMs = 12 * 60_000;
+        let flashed = false;
+        hidden = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        const check = (): void => {
+          const sr = document.getElementById(
+            "__pair_overlay_host__",
+          )?.shadowRoot;
+          if (sr?.querySelector(".msg-stalled-bar")) flashed = true;
+        };
+        const id = window.setInterval(check, 25);
+        window.setTimeout(() => {
+          window.clearInterval(id);
+          Date.now = realNow;
+          resolve(flashed);
+        }, 180);
+      }),
+  );
+  assert.equal(
+    sawStaleFlash,
+    false,
+    "stalled amber bar must not flash during post-wake resync",
+  );
+});

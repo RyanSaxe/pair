@@ -68,6 +68,7 @@ export interface CommandSheetProps {
   readonly hubBase?: string;
   readonly namespace?: string;
   readonly scopeLabel?: string;
+  readonly suppressStaleWarnings?: boolean;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
   readonly initialNotificationId?: string;
@@ -154,7 +155,10 @@ function selectActiveDraft(
 function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
   const { hubs } = useHubsSnapshot(props.hubBase ?? "");
   const search = useSearchSnapshot(props.hubBase ?? "");
-  const { staleRunMinutes } = useOverlayPrefsLive();
+  const { staleRunMinutes: configuredStaleRunMinutes } = useOverlayPrefsLive();
+  const staleRunMinutes = props.suppressStaleWarnings
+    ? 0
+    : configuredStaleRunMinutes;
   const {
     artifactId,
     artifactTitle,

@@ -341,11 +341,10 @@ export function MessageDeliveryStage(props: {
       />
     );
 
-  if (!hasSteps) return line;
   return (
     <div className="msg-stage-wrap ov-col ov-min0">
       {line}
-      <StageStepsDrawer open={expanded} steps={stage.steps} />
+      {hasSteps && <StageStepsDrawer open={expanded} steps={stage.steps} />}
     </div>
   );
 }
