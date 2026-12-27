@@ -2,7 +2,7 @@ import { type ReactElement, type ReactNode, useRef } from "react";
 import { closeOpenSwipeRow, useSwipeRow } from "../hooks/useSwipeRow.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 
-export type SwipeActionTone = "accent" | "ok" | "neutral" | "danger";
+export type SwipeActionTone = "accent" | "ok" | "warn" | "neutral" | "danger";
 
 export interface SwipeActionItem {
   readonly key: string;

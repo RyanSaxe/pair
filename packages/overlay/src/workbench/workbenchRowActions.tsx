@@ -1,5 +1,5 @@
 import { type ReactElement, useState } from "react";
-import { Check, Pin } from "lucide-react";
+import { Check, Pin, Radio, RotateCw } from "lucide-react";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import {
@@ -7,7 +7,6 @@ import {
   resolveWaitingLastActivityMs,
 } from "./workbenchItems.ts";
 import { isDeliveryFailedItem, type WorkbenchItem } from "./workbenchModel.ts";
-import { keepSearchFocus } from "./workbenchStore.ts";
 
 export interface RowDeliveryWarning {
   readonly label: string;
@@ -51,10 +50,12 @@ export function WorkbenchRowMarks(props: {
 }
 
 export interface RowWarningAction {
+  readonly kind: "ping" | "retry";
   readonly label: string;
   readonly buttonIdle: string;
   readonly buttonBusy: string;
   readonly buttonDone?: string;
+  readonly available: boolean;
   readonly run: () => Promise<unknown>;
 }
 
@@ -72,9 +73,11 @@ export function resolveRowWarningAction(opts: {
   const delivery = resolveDeliveryWarning(opts.item);
   if (delivery) {
     return {
+      kind: "retry",
       label: delivery.label,
       buttonIdle: "Retry",
       buttonBusy: "Retrying…",
+      available: Boolean(opts.onRetryWake),
       run: () => Promise.resolve(opts.onRetryWake?.(delivery.retryTarget)),
     };
   }
@@ -89,10 +92,12 @@ export function resolveRowWarningAction(opts: {
   const quiet = formatQuietDuration(new Date(lastMs).toISOString(), Date.now());
   const { threadId, targetId } = opts.item;
   return {
+    kind: "ping",
     label: quiet ? `${quiet} · No update yet` : "No update yet",
     buttonIdle: "Ping",
     buttonBusy: "Pinging…",
     buttonDone: "Pinged",
+    available: Boolean(opts.onPingRun),
     run: () =>
       Promise.resolve(opts.onPingRun?.(`thread:${threadId}`, targetId)),
   };
@@ -100,38 +105,41 @@ export function resolveRowWarningAction(opts: {
 
 type ActionButtonPhase = "idle" | "busy" | "done";
 
-function resolveActionButtonLabel(
-  action: RowWarningAction,
-  phase: ActionButtonPhase,
-): string {
-  if (phase === "busy") return action.buttonBusy;
-  if (phase === "done" && action.buttonDone) return action.buttonDone;
-  return action.buttonIdle;
+export interface RowWarningTrigger {
+  readonly kind: "ping" | "retry";
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly icon: (size: number) => ReactElement;
+  readonly trigger: () => void;
 }
 
-export function RowActionButton(props: {
-  readonly action: RowWarningAction;
-}): ReactElement {
-  const { action } = props;
+export function useRowWarningTrigger(
+  warning: RowWarningAction | null,
+): RowWarningTrigger | null {
   const [phase, setPhase] = useState<ActionButtonPhase>("idle");
-  const label = resolveActionButtonLabel(action, phase);
-  return (
-    <button
-      type="button"
-      className="cw-row-retry-btn inline-warn-btn ov-fixed"
-      disabled={phase !== "idle"}
-      onMouseDown={keepSearchFocus}
-      onClick={(ev) => {
-        ev.stopPropagation();
-        if (phase !== "idle") return;
-        setPhase("busy");
-        void action.run().then(
-          () => setPhase(action.buttonDone ? "done" : "idle"),
-          () => setPhase("idle"),
-        );
-      }}
-    >
-      {label}
-    </button>
-  );
+  if (!warning || !warning.available) return null;
+  let label = warning.buttonIdle;
+  if (phase === "busy") label = warning.buttonBusy;
+  else if (phase === "done" && warning.buttonDone) label = warning.buttonDone;
+  return {
+    kind: warning.kind,
+    label,
+    disabled: phase !== "idle",
+    icon: (size: number) => {
+      if (phase === "done") return <Check size={size} />;
+      return warning.kind === "ping" ? (
+        <Radio size={size} />
+      ) : (
+        <RotateCw size={size} />
+      );
+    },
+    trigger: () => {
+      if (phase !== "idle") return;
+      setPhase("busy");
+      void warning.run().then(
+        () => setPhase(warning.buttonDone ? "done" : "idle"),
+        () => setPhase("idle"),
+      );
+    },
+  };
 }

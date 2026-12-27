@@ -387,9 +387,6 @@
   color: var(--warn-fg);
   font-weight: 500;
 }
-.cw-row-retry-btn {
-  margin-right: 12px;
-}
 .cw-row[aria-selected="true"] {
   background: var(--cw-sel);
   box-shadow: inset 2px 0 0 var(--accent);

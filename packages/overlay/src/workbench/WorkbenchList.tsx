@@ -46,7 +46,8 @@ import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
 import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
 import {
   resolveRowWarningAction,
-  RowActionButton,
+  type RowWarningTrigger,
+  useRowWarningTrigger,
   WorkbenchRowMarks,
 } from "./workbenchRowActions.tsx";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
@@ -339,8 +340,20 @@ function RowStatus({
 function buildWorkbenchSwipeActions(
   item: WorkbenchItem,
   handlers: SheetHandlers,
+  warningTrigger: RowWarningTrigger | null,
 ): readonly SwipeActionItem[] {
   const actions: SwipeActionItem[] = [];
+  if (warningTrigger) {
+    actions.push({
+      key: warningTrigger.kind,
+      label: warningTrigger.label,
+      ariaLabel: `${warningTrigger.label} ${item.title}`,
+      tone: "warn",
+      icon: warningTrigger.icon(15),
+      disabled: warningTrigger.disabled,
+      onAction: warningTrigger.trigger,
+    });
+  }
   if (item.unread) {
     actions.push({
       key: "read",
@@ -367,13 +380,24 @@ function buildWorkbenchSwipeActions(
 function renderWorkbenchHoverActions(
   item: WorkbenchItem,
   handlers: SheetHandlers,
+  warningTrigger: RowWarningTrigger | null,
 ): ReactElement | null {
   const canRead = item.unread;
   const canResolve = item.kind === "thread" && !item.resolved;
   const canOpen = !isAnswerOnlyItem(item);
-  if (!canRead && !canResolve && !canOpen) return null;
+  if (!warningTrigger && !canRead && !canResolve && !canOpen) return null;
   return (
     <>
+      {warningTrigger && (
+        <HoverActionButton
+          label={`${warningTrigger.label} ${item.title}`}
+          tip={warningTrigger.label}
+          icon={warningTrigger.icon(13)}
+          disabled={warningTrigger.disabled}
+          preventFocusSteal
+          onClick={warningTrigger.trigger}
+        />
+      )}
       {canRead && (
         <HoverActionButton
           label={`Mark ${item.title} read`}
@@ -514,10 +538,7 @@ function WorkbenchRow(props: {
     feedback: sheet.feedback,
     warningLabel: warning?.label,
   });
-  const hasAction = Boolean(
-    warning &&
-    (warning.buttonIdle === "Ping" ? sheet.onPingRun : sheet.onRetryWake),
-  );
+  const warningTrigger = useRowWarningTrigger(warning);
   return (
     <ListRow
       rowKey={item.key}
@@ -531,11 +552,8 @@ function WorkbenchRow(props: {
       marks={
         <WorkbenchRowMarks resolved={meta.isResolved} pinned={item.isPinned} />
       }
-      swipeActions={buildWorkbenchSwipeActions(item, handlers)}
-      hoverActions={renderWorkbenchHoverActions(item, handlers)}
-      trailingAction={
-        hasAction && warning ? <RowActionButton action={warning} /> : undefined
-      }
+      swipeActions={buildWorkbenchSwipeActions(item, handlers, warningTrigger)}
+      hoverActions={renderWorkbenchHoverActions(item, handlers, warningTrigger)}
       dataAttrs={meta.dataAttrs}
       onSelect={() => handlers.selectRow(item)}
       onOpen={() => handlers.activateItem(item)}

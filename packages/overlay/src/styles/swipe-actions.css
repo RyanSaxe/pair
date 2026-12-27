@@ -98,6 +98,11 @@
   background: color-mix(in srgb, var(--ok) 15%, var(--page));
   border-color: color-mix(in srgb, var(--ok) 42%, transparent);
 }
+.ov-swipe-act[data-tone="warn"] {
+  color: var(--warn-fg);
+  background: color-mix(in srgb, var(--warn) 15%, var(--page));
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+}
 .ov-swipe-act[data-tone="neutral"] {
   color: var(--fg);
   background: var(--raise);
