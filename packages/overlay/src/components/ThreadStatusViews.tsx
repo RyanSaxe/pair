@@ -17,6 +17,7 @@ import {
   type ThreadDeliveryStage,
   useLiveElapsedSeconds,
 } from "../store/optimisticFeedback.ts";
+import { formatQuietDuration } from "../state/storeUtils.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
@@ -425,6 +426,90 @@ export function ThreadNewReplyPill(props: {
   );
 }
 
+function StalledWaitingBar(props: {
+  readonly sinceMs: number;
+  readonly resetKey: string;
+  readonly onPing?: () => Promise<unknown>;
+}): ReactElement {
+  const elapsedSec = useLiveElapsedSeconds(props.sinceMs);
+  const quiet = formatQuietDuration(
+    new Date(props.sinceMs).toISOString(),
+    props.sinceMs + elapsedSec * 1000,
+  );
+  const label = quiet ? `${quiet} · No update yet` : "No update yet";
+  return (
+    <output className="msg-stalled-bar ov-split ov-gap-8" aria-live="polite">
+      <span className="ov-inline ov-min0 ov-gap-6">
+        <span className="status-dot is-warn" aria-hidden="true" />
+        <span className="ov-truncate">{label}</span>
+      </span>
+      {props.onPing && (
+        <StagePingButton key={props.resetKey} onPing={props.onPing} />
+      )}
+    </output>
+  );
+}
+
+function shouldShowDeliveryStage(
+  stage: ThreadDeliveryStage | null,
+  hasStalledBar: boolean,
+): stage is ThreadDeliveryStage {
+  if (!stage) return false;
+  return (
+    !hasStalledBar || stage.phase !== "sent" || Boolean(stage.steps?.length)
+  );
+}
+
+function WorkbenchStageFooterContent(props: {
+  readonly deliveryStage: ThreadDeliveryStage | null;
+  readonly lastAuthor?: "reviewer" | "agent";
+  readonly stalledSinceMs?: number;
+  readonly resetKey: string;
+  readonly onPingAgain?: () => Promise<unknown>;
+}): ReactElement | null {
+  const { deliveryStage, lastAuthor, stalledSinceMs, resetKey, onPingAgain } =
+    props;
+  const stalledBar =
+    stalledSinceMs === undefined ? null : (
+      <StalledWaitingBar
+        sinceMs={stalledSinceMs}
+        resetKey={resetKey}
+        onPing={onPingAgain}
+      />
+    );
+  if (deliveryStage?.phase === "working" && lastAuthor !== "reviewer") {
+    return (
+      <>
+        <ThreadWorkingRow
+          statusText={deliveryStage.label}
+          sinceMs={deliveryStage.sinceMs}
+          rowClassName="cw-msg ov-msg is-agent"
+          whoClassName="cw-msg-who ov-who"
+          iconClassName="cw-agent-ic"
+        />
+        {stalledBar}
+      </>
+    );
+  }
+  const showStage = shouldShowDeliveryStage(
+    deliveryStage,
+    stalledSinceMs !== undefined,
+  );
+  if (!showStage) return stalledBar;
+  return (
+    <>
+      <div className="cw-msg-stage-row ov-row">
+        <MessageDeliveryStage
+          stage={deliveryStage}
+          resetKey={resetKey}
+          onPingAgain={stalledBar ? undefined : onPingAgain}
+        />
+      </div>
+      {stalledBar}
+    </>
+  );
+}
+
 export function WorkbenchThreadFooter(props: {
   readonly threadId: string;
   readonly targetId: string;
@@ -436,13 +521,14 @@ export function WorkbenchThreadFooter(props: {
   };
   readonly runError?: string;
   readonly deliveryStage: ThreadDeliveryStage | null;
+  readonly stalledSinceMs?: number;
   readonly onRetryWake?: RetryWake;
   readonly onPingRun?: (
     runId: string,
     targetId?: string,
   ) => Promise<void> | void;
 }): ReactElement | null {
-  const { undelivered, deliveryStage, onRetryWake, onPingRun } = props;
+  const { undelivered, onRetryWake, onPingRun } = props;
   if (undelivered) {
     return (
       <WakeDeliveryBanner
@@ -458,29 +544,17 @@ export function WorkbenchThreadFooter(props: {
     );
   }
   if (props.runError) return <ThreadRunErrorRow message={props.runError} />;
-  if (deliveryStage?.phase === "working" && props.lastAuthor !== "reviewer") {
-    return (
-      <ThreadWorkingRow
-        statusText={deliveryStage.label}
-        sinceMs={deliveryStage.sinceMs}
-        rowClassName="cw-msg ov-msg is-agent"
-        whoClassName="cw-msg-who ov-who"
-        iconClassName="cw-agent-ic"
-      />
-    );
-  }
-  if (!deliveryStage) return null;
   const onPingAgain = onPingRun
     ? () =>
         Promise.resolve(onPingRun(`thread:${props.threadId}`, props.targetId))
     : undefined;
   return (
-    <div className="cw-msg-stage-row ov-row">
-      <MessageDeliveryStage
-        stage={deliveryStage}
-        resetKey={`${props.threadId}:${props.lastMessageId ?? ""}`}
-        onPingAgain={onPingAgain}
-      />
-    </div>
+    <WorkbenchStageFooterContent
+      deliveryStage={props.deliveryStage}
+      lastAuthor={props.lastAuthor}
+      stalledSinceMs={props.stalledSinceMs}
+      resetKey={`${props.threadId}:${props.lastMessageId ?? ""}`}
+      onPingAgain={onPingAgain}
+    />
   );
 }

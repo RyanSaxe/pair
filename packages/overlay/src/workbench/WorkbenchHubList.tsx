@@ -75,8 +75,9 @@ function HubRowSubline(props: {
   if (isHubWorking(item)) {
     detail = item.statusText?.trim();
     lead = (
-      <span className="working cw-hub-working-tag">
-        {runCount > 1 ? `${runCount} working` : "Working"}
+      <span className="cw-hub-working-tag ov-inline ov-gap-4">
+        <span className="status-dot is-accent is-pulse" aria-hidden="true" />
+        <span>{runCount > 1 ? `${runCount} working` : "Working"}</span>
       </span>
     );
   } else if (deltaLabel) {

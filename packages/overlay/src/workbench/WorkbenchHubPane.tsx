@@ -21,6 +21,7 @@ import {
   computeHubUnseenDelta,
   formatHubContext,
   formatHubKind,
+  formatHubSubtitle,
   formatProxyHost,
   isHubWorking,
   resolveHubLiveness,
@@ -31,7 +32,6 @@ import {
   PaneActionSep,
   PaneBackButton,
   PaneCloseButton,
-  PaneOpenTitle,
   UndoToast,
 } from "./WorkbenchPaneHeader.tsx";
 
@@ -374,15 +374,21 @@ function HubBar({ item }: HubProps): ReactElement {
   return (
     <div className="cw-pane-bar ov-row ov-fixed ov-min0">
       <PaneBackButton />
-      {isCurrent ? (
-        <p className="cw-meta ov-truncate ov-fill ov-fg-2">{item.title}</p>
-      ) : (
-        <PaneOpenTitle
-          title={item.title}
-          onOpen={() => handlers.openHub(item)}
-        />
-      )}
+      <p className="cw-meta ov-truncate ov-fill ov-fg-3">
+        {formatHubSubtitle(item)}
+      </p>
       <div className="cw-open ov-inline ov-fixed ov-gap-4">
+        {!isCurrent && (
+          <button
+            type="button"
+            className="cw-hub-open-btn ov-inline ov-fixed ov-nowrap ov-gap-4"
+            aria-label={`Open ${item.title}`}
+            onClick={() => handlers.openHub(item)}
+          >
+            <span>Open</span>
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </button>
+        )}
         {showArchiveAction && (
           <>
             <button

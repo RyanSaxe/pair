@@ -14,6 +14,7 @@ import { stableItemKey } from "../store/overlayStore.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
+  resolveActiveThreadOptions,
 } from "../workbench/workbenchModel.ts";
 import {
   AttachmentStrip,
@@ -379,13 +380,6 @@ export function ThreadQuickPicks(props: {
   );
 }
 
-export function hasFollowUpAfterAnswer(
-  messages: readonly { readonly selectedOptionId?: string }[],
-): boolean {
-  const idx = messages.findLastIndex((msg) => Boolean(msg.selectedOptionId));
-  return idx >= 0 && idx < messages.length - 1;
-}
-
 export function isPureAckMessage(
   msg: Pick<
     ThreadMessageModel,
@@ -397,19 +391,21 @@ export function isPureAckMessage(
 
 function ThreadOptionsBlock(props: {
   readonly messages: readonly ThreadMessage[];
+  readonly hasOlderMessages?: boolean;
   readonly options?: readonly ThreadOption[];
   readonly onPickOption?: (option: ThreadOption) => void;
 }): ReactElement | null {
-  const { messages, options, onPickOption } = props;
-  if (!options?.length || !onPickOption || hasFollowUpAfterAnswer(messages)) {
-    return null;
-  }
-  const answeredOptionId =
-    messages.findLast((msg) => msg.selectedOptionId)?.selectedOptionId ?? null;
+  const { messages, hasOlderMessages, options, onPickOption } = props;
+  const active = resolveActiveThreadOptions({
+    options,
+    messages,
+    hasOlderMessages,
+  });
+  if (active.length === 0 || !onPickOption) return null;
   return (
     <ThreadQuickPicks
-      options={options}
-      answeredOptionId={answeredOptionId}
+      options={active}
+      answeredOptionId={null}
       className="pop-picks"
       onPick={onPickOption}
     />
@@ -560,6 +556,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
         )}
         <ThreadOptionsBlock
           messages={props.messages}
+          hasOlderMessages={props.hasOlderMessages}
           options={props.options}
           onPickOption={props.onPickOption}
         />

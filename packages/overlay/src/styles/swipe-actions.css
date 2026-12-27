@@ -161,6 +161,19 @@
   color: var(--fg-2);
 }
 @media (hover: hover) and (pointer: fine) {
+  .ov-swipe-row {
+    --ov-row-hover-bg: var(--card);
+  }
+  .cw-list .ov-swipe-row {
+    --ov-row-hover-bg: color-mix(
+      in srgb,
+      var(--fg) 4.5%,
+      var(--cw-list-bg, var(--card))
+    );
+  }
+  .cw-list .ov-swipe-row:has(.cw-row[aria-selected="true"]) {
+    --ov-row-hover-bg: var(--cw-sel);
+  }
   .ov-swipe-row:hover,
   .ov-swipe-row:focus-within {
     z-index: 4;
@@ -184,6 +197,20 @@
     pointer-events: none;
     transition: opacity 130ms var(--ease);
   }
+  .ov-hover-actions::before {
+    content: "";
+    position: absolute;
+    inset-block: -3px;
+    right: 100%;
+    width: 20px;
+    background: linear-gradient(
+      to right,
+      transparent,
+      var(--ov-row-hover-bg, var(--card)) 85%
+    );
+    pointer-events: none;
+    z-index: -1;
+  }
   .ov-swipe-row:not([data-swipe-enabled="true"]):is(:hover, :focus-within)
     > .ov-hover-actions {
     opacity: 1;
@@ -204,6 +231,42 @@
   }
   .ov-hover-actions [data-tip]:hover::after {
     translate: -50% 0;
+  }
+  .ov-hover-actions .ov-hover-btn:last-child[data-tip]::after {
+    left: auto;
+    right: 0;
+    translate: 0 2px;
+  }
+  .ov-hover-actions .ov-hover-btn:last-child[data-tip]:hover::after {
+    translate: 0 0;
+  }
+  :is(.cw-rows, .send-list)
+    > :is(.ov-swipe-row:first-child, .cw-sec:first-child + .ov-swipe-row)
+    .ov-hover-actions
+    [data-tip]::after {
+    bottom: auto;
+    top: calc(100% + 6px);
+    translate: -50% -2px;
+  }
+  :is(.cw-rows, .send-list)
+    > :is(.ov-swipe-row:first-child, .cw-sec:first-child + .ov-swipe-row)
+    .ov-hover-actions
+    [data-tip]:hover::after {
+    translate: -50% 0;
+  }
+  :is(.cw-rows, .send-list)
+    > :is(.ov-swipe-row:first-child, .cw-sec:first-child + .ov-swipe-row)
+    .ov-hover-actions
+    .ov-hover-btn:last-child[data-tip]::after {
+    left: auto;
+    right: 0;
+    translate: 0 -2px;
+  }
+  :is(.cw-rows, .send-list)
+    > :is(.ov-swipe-row:first-child, .cw-sec:first-child + .ov-swipe-row)
+    .ov-hover-actions
+    .ov-hover-btn:last-child[data-tip]:hover::after {
+    translate: 0 0;
   }
 }
 

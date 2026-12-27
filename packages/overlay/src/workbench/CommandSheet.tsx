@@ -46,7 +46,10 @@ import {
   WorkbenchHubFilterItems,
   WorkbenchListContent,
 } from "./WorkbenchList.tsx";
-import { ResolveUndoToastView } from "./WorkbenchPaneHeader.tsx";
+import {
+  DeleteNoteUndoToastView,
+  ResolveUndoToastView,
+} from "./WorkbenchPaneHeader.tsx";
 import {
   hasHeaderMatchNav,
   SearchClearButton,
@@ -188,10 +191,45 @@ function entersPane(ev: KeyboardEvent<HTMLInputElement>): boolean {
   );
 }
 
-function handleSearchNavKey(
+function focusOpenFilterMenu(input: HTMLInputElement, delta: -1 | 1): boolean {
+  const dialog = input.closest("dialog");
+  const menu = dialog?.querySelector<HTMLElement>(
+    '.cw-fmenu[data-open="true"]',
+  );
+  if (!menu) return false;
+  const items = Array.from(
+    menu.querySelectorAll<HTMLButtonElement>("button.cw-fm-row"),
+  );
+  if (items.length === 0) return false;
+  const selected = items.find((btn) => btn.hasAttribute("data-selected"));
+  const target = delta < 0 ? items.at(-1) : (selected ?? items[0]);
+  target?.focus();
+  return true;
+}
+
+function handleOpenFilterMenuKey(
   ev: KeyboardEvent<HTMLInputElement>,
   { model, handlers }: WorkbenchContextValue,
+): boolean {
+  if (model.state.openFilterMenu === null) return false;
+  if (ev.key === "Escape") {
+    handlers.dismissFilterMenu(true);
+    return consumeKey(ev);
+  }
+  const delta = listMoveDeltaForKey(ev);
+  if (delta !== 0) {
+    focusOpenFilterMenu(ev.currentTarget, delta);
+    return consumeKey(ev);
+  }
+  return ev.key === "Enter" ? consumeKey(ev) : false;
+}
+
+function handleSearchNavKey(
+  ev: KeyboardEvent<HTMLInputElement>,
+  ctx: WorkbenchContextValue,
 ): void {
+  if (handleOpenFilterMenuKey(ev, ctx)) return;
+  const { model, handlers } = ctx;
   const { view, query } = model.state;
   const nextTab = resolveTabSwitchForKey(ev, view, query === "");
   const delta = listMoveDeltaForKey(ev);
@@ -338,7 +376,7 @@ function SearchInput(props: {
   });
 
   const showMatchNav = hasHeaderMatchNav(ctx);
-  const showClear = state.query !== "" && !showMatchNav;
+  const showClear = state.query !== "";
 
   return (
     <div
@@ -383,8 +421,10 @@ function SearchInput(props: {
           }
         }}
       />
-      <SearchClearButton visible={showClear} />
-      <WorkbenchMatchNav visible={showMatchNav} />
+      <div className="cw-q-trail ov-inline ov-fixed ov-gap-4">
+        <SearchClearButton visible={showClear} />
+        <WorkbenchMatchNav visible={showMatchNav} />
+      </div>
       {menuPresence.mounted && menuPresence.value && (
         <NamespaceMenu
           completion={menuPresence.value}
@@ -540,6 +580,7 @@ function CommandSheetBody(props: {
       </section>
       <HubArchiveToastView visible={isHubsView} />
       <ResolveUndoToastView visible={!isHubsView} />
+      <DeleteNoteUndoToastView visible={!isHubsView} />
     </>
   );
 }

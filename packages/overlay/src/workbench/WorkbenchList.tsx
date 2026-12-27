@@ -79,6 +79,23 @@ function formatKindsLabel([first, ...others]: readonly string[]): string {
     : `${others.length + 1} kinds`;
 }
 
+function resolveScopeLabel(
+  localOnly: boolean,
+  activeNamespace: string | null,
+  localLabel: string,
+): string {
+  if (localOnly) return localLabel;
+  return activeNamespace ? `in:${activeNamespace}` : "All scopes";
+}
+
+function shouldShowKindFilter(
+  view: string,
+  kindCount: number,
+  selectedCount: number,
+): boolean {
+  return view !== "waiting" || kindCount > 1 || selectedCount > 0;
+}
+
 export function WorkbenchFilterItems(): ReactElement {
   const { props, model, handlers, isNarrow } = useWorkbenchContext();
   const { localOnly, selectedKinds } = model.state;
@@ -87,9 +104,7 @@ export function WorkbenchFilterItems(): ReactElement {
   const resultCount = model.visibleItems.length;
   const { activeNamespace } = parsedQuery;
   const localLabel = `This ${props.scopeLabel?.trim() || "page"}`;
-  let scopeLabel = "All scopes";
-  if (localOnly) scopeLabel = localLabel;
-  else if (activeNamespace) scopeLabel = `in:${activeNamespace}`;
+  const scopeLabel = resolveScopeLabel(localOnly, activeNamespace, localLabel);
 
   const toggleKind = (label: string | null): void =>
     props.workbenchStore.dispatch({ type: "toggle_kind", label });
@@ -134,6 +149,12 @@ export function WorkbenchFilterItems(): ReactElement {
     })),
   ];
 
+  const showKindFilter = shouldShowKindFilter(
+    model.state.view,
+    kindCounts.length,
+    selectedKinds.length,
+  );
+
   return (
     <>
       <FilterMenu
@@ -142,16 +163,20 @@ export function WorkbenchFilterItems(): ReactElement {
         isSet={localOnly || activeNamespace !== null}
         menuAriaLabel="Scope filter"
         triggerDataAttrs={{ "data-filter-menu": "scope" }}
+        preventMouseSteal
         items={scopeItems}
       />
-      <FilterMenu
-        menu="kind"
-        label={formatKindsLabel(selectedKinds)}
-        isSet={selectedKinds.length > 0}
-        menuAriaLabel="Kind filter"
-        triggerDataAttrs={{ "data-filter-menu": "kind" }}
-        items={kindItems}
-      />
+      {showKindFilter && (
+        <FilterMenu
+          menu="kind"
+          label={formatKindsLabel(selectedKinds)}
+          isSet={selectedKinds.length > 0}
+          menuAriaLabel="Kind filter"
+          triggerDataAttrs={{ "data-filter-menu": "kind" }}
+          preventMouseSteal
+          items={kindItems}
+        />
+      )}
       {isNarrow && isSearching && (
         <span className="cw-filter-count ov-num ov-nowrap ov-fg-3">
           {resultCount === 1 ? "1 result" : `${resultCount} results`}

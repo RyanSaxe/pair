@@ -251,17 +251,19 @@ export function windowSnippetAroundMatch(
   const text = rawText.replaceAll(/\s+/g, " ").replaceAll("...", "…").trim();
   const bracketIdx = text.indexOf("[");
   if (bracketIdx < 0) return buildMatchExcerpt(text, query, maxLen);
-  if (bracketIdx <= 24) return text;
+  if (bracketIdx <= 14) return text;
   const start = snapExcerptStart(
     text,
-    Math.max(0, bracketIdx - 20),
+    Math.max(0, bracketIdx - 12),
     bracketIdx,
   );
   const slice = text
     .slice(start)
     .replace(/^[\s·:;—–-]+/, "")
     .trim();
-  return `${start > 0 ? "…" : ""}${slice}`;
+  let prefix = "";
+  if (start > 0) prefix = slice.startsWith("[") ? "… " : "…";
+  return `${prefix}${slice}`;
 }
 
 export function buildMatchExcerpt(
@@ -274,11 +276,13 @@ export function buildMatchExcerpt(
   if (!pattern || text.length <= maxLen) return text;
   const hit = pattern.exec(text);
   if (!hit || hit.index < 0) return text;
-  const end = Math.min(
-    text.length,
-    Math.max(0, hit.index - Math.floor(maxLen * 0.35)) + maxLen,
+  const lead = Math.min(12, Math.floor(maxLen * 0.25));
+  const start = snapExcerptStart(
+    text,
+    Math.max(0, hit.index - lead),
+    hit.index,
   );
-  const start = snapExcerptStart(text, Math.max(0, end - maxLen), hit.index);
+  const end = Math.min(text.length, start + maxLen);
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }
 
@@ -686,6 +690,7 @@ export function summarizeUnifiedThreads(options: {
 
 export {
   isDuplicateText,
+  resolveActiveThreadOptions,
   stripInlineMarkdown,
   stripLeadingTitle,
   summarizeLine,

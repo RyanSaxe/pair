@@ -66,6 +66,7 @@ import {
 import { usePopoverPlacement } from "../hooks/usePopoverMorph.ts";
 import { toDataFlag } from "../store/presentation.ts";
 import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";
+import { resolveActiveThreadOptions } from "../workbench/workbenchModel.ts";
 
 type PopoverModel = ReturnType<typeof usePopoverModel>;
 
@@ -450,7 +451,7 @@ function ThreadConversation(props: {
       threadId={thread.id}
       messages={thread.messages}
       hasOlderMessages={thread.hasOlderMessages}
-      options={thread.resolved ? undefined : thread.options}
+      options={resolveActiveThreadOptions(thread)}
       acknowledgedMessageId={thread.acknowledgedMessageId}
       statusText={p.statusText}
       runs={p.runs}
@@ -476,6 +477,7 @@ function PopoverBody(props: {
   readonly fillComposer: boolean;
 }): ReactElement {
   const { p } = props;
+  const { runtime } = useOverlayContext();
   const { thread, submittedNote } = p;
   return (
     <div className="pop-body ov-col">
@@ -518,14 +520,37 @@ function PopoverBody(props: {
         )}
       </Fold>
       {thread ? (
-        <Fold
-          className="pop-composer-fold"
-          innerClassName="pop-composer-fold-inner"
-          open={!thread.resolved}
-          exitMs={190}
-        >
-          <PopoverComposer p={p} fill={false} />
-        </Fold>
+        <>
+          <Fold
+            className="pop-composer-fold"
+            innerClassName="pop-composer-fold-inner"
+            open={!thread.resolved}
+            exitMs={190}
+          >
+            <PopoverComposer p={p} fill={false} />
+          </Fold>
+          <Fold
+            className="pop-composer-fold"
+            innerClassName="pop-composer-fold-inner"
+            open={thread.resolved}
+            exitMs={190}
+          >
+            <div className="pop-resolved-footer ov-split ov-fixed ov-gap-8">
+              <span className="cw-resolved">
+                <Check size={14} aria-hidden="true" />
+                Resolved
+              </span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => runtime.resolveThread(thread.id, false)}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>Reopen</span>
+              </button>
+            </div>
+          </Fold>
+        </>
       ) : (
         !submittedNote && <PopoverComposer p={p} fill={props.fillComposer} />
       )}

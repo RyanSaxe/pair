@@ -3,7 +3,11 @@
  */
 import type { KeyboardEvent } from "react";
 import { isCoarsePointer, readVisualViewport } from "../viewport.ts";
-import { matchStepDeltaForKey, type WorkbenchView } from "./workbenchModel.ts";
+import {
+  matchStepDeltaForKey,
+  resolveActiveThreadOptions,
+  type WorkbenchView,
+} from "./workbenchModel.ts";
 import type { WorkbenchContextValue } from "./useCommandSheet.ts";
 
 type Delta = -1 | 1;
@@ -49,8 +53,34 @@ export const isEnterPaneKey = (ev: KeyModifiers): boolean =>
 export const isShiftTab = (ev: KeyModifiers): boolean =>
   ev.key === "Tab" && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
 
-export const isPaneReturnSearchKey = (ev: KeyModifiers): boolean =>
-  isPlainCtrlKey(ev, "h") || isShiftTab(ev);
+const PANE_FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function findFirstPaneFocusable(pane: Element): HTMLElement | null {
+  for (const el of pane.querySelectorAll(PANE_FOCUSABLE_SELECTOR)) {
+    if (
+      el instanceof HTMLElement &&
+      el.offsetParent !== null &&
+      !el.hasAttribute("hidden") &&
+      !el.closest("[inert]")
+    ) {
+      return el;
+    }
+  }
+  return null;
+}
+
+export function isPaneReturnSearchKey(
+  ev: KeyModifiers & { readonly target?: EventTarget | null },
+): boolean {
+  if (isPlainCtrlKey(ev, "h")) return true;
+  if (!isShiftTab(ev)) return false;
+  if (!(ev.target instanceof Element)) return true;
+  const pane = ev.target.closest(".cw-pane");
+  if (!pane || ev.target === pane) return true;
+  const first = findFirstPaneFocusable(pane);
+  return !first || ev.target === first || first.contains(ev.target);
+}
 
 /** Steps with wraparound; an unknown current entry starts from the first one. */
 export function stepThrough<T>(
@@ -152,10 +182,15 @@ const pickByNumber: DialogKeyRule = (ev, { model, handlers }) => {
   if (hasCommandModifier(ev) || isEditable(ev) || isPhoneViewport()) {
     return false;
   }
-  if (isHubsView || selected?.kind !== "thread" || selected.resolved) {
-    return false;
-  }
-  const option = selected.options[Number(ev.key) - 1];
+  if (isHubsView || selected?.kind !== "thread") return false;
+  const options = resolveActiveThreadOptions({
+    resolved: selected.resolved,
+    options: selected.options,
+    messages: selected.messages,
+    hasOlderMessages: selected.hasOlderMessages,
+    hasPendingReply: active.pending.some((entry) => entry.status !== "failed"),
+  });
+  const option = options[Number(ev.key) - 1];
   if (!option || active.draft.trim()) return false;
   ev.preventDefault();
   handlers.pickOption(option);
@@ -198,9 +233,9 @@ const DIALOG_KEY_RULES: readonly DialogKeyRule[] = [
   switchTab,
   stepMatch,
   crossPane,
+  deferToFilterMenu,
   cycleUnread,
   pickByNumber,
-  deferToFilterMenu,
   moveList,
   openFromList,
 ];

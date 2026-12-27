@@ -32,9 +32,12 @@
 .ov-root:not([data-vv-narrow="true"]) .cw-pane {
   grid-area: 2 / 2 / 4 / 3;
 }
-.cw-pane:focus,
-.cw-pane:focus-visible {
+.cw-pane:focus {
   outline: 0;
+}
+section.cw-pane:focus-visible {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 .cw-resolved-ic,
 .cw-pin-ic,
@@ -227,7 +230,7 @@
 .cw-prose p + p {
   margin-top: 8px;
 }
-.cw-prose pre {
+.cw-prose pre:not(.md-pre) {
   font-family: var(--mono);
   font-size: 12.5px;
   margin: 10px 0 0;
@@ -236,6 +239,10 @@
   background: var(--page);
   box-shadow: inset 0 0 0 1px var(--cw-line);
   overflow-x: auto;
+}
+.cw-prose .md-code-block .md-pre {
+  font-size: 12.5px;
+  padding: 10px 12px;
 }
 .cw-prose code {
   padding: 1px 5px;
@@ -294,6 +301,22 @@
   min-width: 0;
   max-width: calc(100% + var(--ov-pane-px) * 2);
   overflow: hidden;
+}
+.msg-stalled-bar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent);
+  color: var(--warn-fg);
+  font: 500 11.5px/1.35 var(--sans);
+}
+.msg-stalled-bar .msg-stage-ping {
+  height: 22px;
+  padding: 0 8px;
 }
 .cw-msg-err {
   font: 400 12px/16px var(--sans);

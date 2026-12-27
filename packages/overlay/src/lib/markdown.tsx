@@ -37,6 +37,32 @@ function MarkdownCodeBlock(props: {
   else if (copied) label = "Copied";
   return (
     <div className="md-code-block" data-lang={props.lang || undefined}>
+      <div className="md-code-hd ov-split ov-gap-8">
+        <span className="md-code-lang ov-truncate ov-fg-3">
+          {props.lang || "code"}
+        </span>
+        <button
+          type="button"
+          className="md-code-copy ov-inline ov-fg-2 ov-gap-4 ov-fixed"
+          data-copied={copied ? "true" : undefined}
+          aria-label={label === "Copy" ? "Copy code" : label}
+          onClick={() => {
+            if (manualSelect) setManualSelect(false);
+            else {
+              void copy(props.content).then(
+                (ok) => !ok && setManualSelect(true),
+              );
+            }
+          }}
+        >
+          {copied ? (
+            <Check size={12} aria-hidden="true" />
+          ) : (
+            <Copy size={12} aria-hidden="true" />
+          )}
+          <span>{label}</span>
+        </button>
+      </div>
       {manualSelect ? (
         <textarea
           ref={selectAll}
@@ -52,25 +78,6 @@ function MarkdownCodeBlock(props: {
           <code>{props.content}</code>
         </pre>
       )}
-      <button
-        type="button"
-        className="md-code-copy ov-inline ov-fg-2 ov-gap-4"
-        data-copied={copied ? "true" : undefined}
-        aria-label={label === "Copy" ? "Copy code" : label}
-        onClick={() => {
-          if (manualSelect) setManualSelect(false);
-          else {
-            void copy(props.content).then((ok) => !ok && setManualSelect(true));
-          }
-        }}
-      >
-        {copied ? (
-          <Check size={12} aria-hidden="true" />
-        ) : (
-          <Copy size={12} aria-hidden="true" />
-        )}
-        <span>{label}</span>
-      </button>
     </div>
   );
 }

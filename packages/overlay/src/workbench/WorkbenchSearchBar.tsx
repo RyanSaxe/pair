@@ -29,9 +29,10 @@ export function SearchClearButton(props: {
     <span className="cw-q-clear-wrap ov-inline ov-fixed">
       <button
         type="button"
-        className="cw-q-clear ov-inline ov-nowrap"
+        className="cw-q-clear ov-glyph ov-fg-3"
         tabIndex={-1}
         aria-label="Clear search"
+        data-tip="Clear search"
         onMouseDown={keepSearchFocus}
         onClick={() => {
           sheet.workbenchStore.dispatch({
@@ -42,7 +43,7 @@ export function SearchClearButton(props: {
           handlers.focusSearch();
         }}
       >
-        Clear
+        <X size={13} aria-hidden="true" />
       </button>
       <span className="cw-q-clear-sep ov-fixed" aria-hidden="true" />
     </span>

@@ -208,10 +208,6 @@
   margin: 3px 4px;
 }
 .cw-match-nav {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  translate: 0 -50%;
   height: var(--cw-match-nav-h, 26px);
   padding: var(--cw-match-nav-pad, 1px 2px 1px 7px);
   gap: var(--cw-match-nav-gap, 1px);
@@ -350,10 +346,6 @@
   .cw-tab-n {
     font-size: 11px;
   }
-}
-.ov-root[data-vv-narrow="true"] .cw-fanchor:last-of-type .cw-fmenu {
-  left: auto;
-  right: 0;
 }
 .ov-root[data-vv-narrow="true"] .cw-rev-of {
   display: none;

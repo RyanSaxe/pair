@@ -1,3 +1,29 @@
+import type { ThreadOption } from "@ryansaxe/pair-protocol/overlay-types";
+
+export function resolveActiveThreadOptions(thread: {
+  readonly resolved?: boolean;
+  readonly options?: readonly ThreadOption[];
+  readonly messages: readonly {
+    readonly author: "reviewer" | "agent";
+    readonly selectedOptionId?: string;
+  }[];
+  readonly hasOlderMessages?: boolean;
+  readonly hasPendingReply?: boolean;
+}): readonly ThreadOption[] {
+  if (
+    thread.resolved ||
+    !thread.options?.length ||
+    thread.hasOlderMessages ||
+    thread.hasPendingReply
+  ) {
+    return [];
+  }
+  const answered = thread.messages.some(
+    (msg) => msg.author === "reviewer" || Boolean(msg.selectedOptionId),
+  );
+  return answered ? [] : thread.options;
+}
+
 export function stripInlineMarkdown(text: string): string {
   return text
     .replaceAll(/`+([^`\n]*)`+/g, "$1")

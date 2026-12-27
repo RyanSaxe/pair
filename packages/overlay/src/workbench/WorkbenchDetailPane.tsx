@@ -5,7 +5,6 @@ import { Check, RotateCcw } from "lucide-react";
 import { Composer } from "../components/Composer.tsx";
 import { Fold } from "../components/OverlayControls.tsx";
 import {
-  hasFollowUpAfterAnswer,
   isPureAckMessage,
   isWakeDeliveryFailed,
   MessageAckBadge,
@@ -18,6 +17,7 @@ import {
   ThreadHistoryLoader,
   WorkbenchThreadFooter,
 } from "../components/ThreadStatusViews.tsx";
+import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import { useThreadHistory } from "../hooks/useThreadHistory.ts";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
@@ -40,12 +40,17 @@ import {
   useWorkbenchContext,
   type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
-import type {
-  PendingWorkbenchReply,
-  WorkbenchMessage,
-  WorkbenchThreadItem,
+import {
+  isStalledWaitingItem,
+  resolveWaitingLastActivityMs,
+} from "./workbenchItems.ts";
+import {
+  resolveActiveThreadOptions,
+  type PendingWorkbenchReply,
+  type WorkbenchMessage,
+  type WorkbenchThreadItem,
 } from "./workbenchModel.ts";
-import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
+import { WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
 import { WorkbenchPaneFindBar } from "./WorkbenchSearchBar.tsx";
 import {
   NoteReadingDoc,
@@ -176,9 +181,18 @@ function ThreadFooter(props: {
   readonly live: ThreadLiveState;
 }): ReactElement | null {
   const { item, live } = props;
-  const { onRetryWake, onPingRun } = useWorkbenchContext().props;
+  const { feedback, onRetryWake, onPingRun } = useWorkbenchContext().props;
+  const { staleRunMinutes } = useOverlayPrefsLive();
   const lastMsg = item.messages.at(-1);
   const lastAuthor = live.unsent.length > 0 ? "reviewer" : lastMsg?.author;
+  const isStalled =
+    live.unsent.length === 0 &&
+    !live.undelivered &&
+    !live.runError &&
+    isStalledWaitingItem(item, { feedback, staleRunMinutes });
+  const stalledSinceMs = isStalled
+    ? resolveWaitingLastActivityMs(item, feedback)
+    : undefined;
   return (
     <WorkbenchThreadFooter
       threadId={item.threadId}
@@ -192,6 +206,7 @@ function ThreadFooter(props: {
       }
       runError={live.runError}
       deliveryStage={live.deliveryStage}
+      stalledSinceMs={stalledSinceMs}
       onRetryWake={onRetryWake}
       onPingRun={onPingRun}
     />
@@ -220,9 +235,13 @@ function ThreadReadingDoc(props: {
   const { pending } = model.active;
   const isAsk = item.typeLabel === "Ask";
   const opening = findOpening(item);
-  const answered =
-    pending.findLast((entry) => entry.selectedOptionId) ??
-    item.messages.findLast((msg) => msg.selectedOptionId);
+  const activeOptions = resolveActiveThreadOptions({
+    resolved: item.resolved,
+    options: item.options,
+    messages: item.messages,
+    hasOlderMessages: item.hasOlderMessages,
+    hasPendingReply: pending.some((entry) => entry.status !== "failed"),
+  });
   const shared = {
     variant: "workbench",
     apiBase: props.apiBase,
@@ -248,14 +267,12 @@ function ThreadReadingDoc(props: {
         <blockquote className="cw-quote ov-fg-2">{item.anchorQuote}</blockquote>
       )}
       {opening && renderMessage(opening)}
-      {!hasFollowUpAfterAnswer(item.messages) && (
-        <ThreadQuickPicks
-          options={item.resolved ? [] : item.options}
-          answeredOptionId={answered?.selectedOptionId ?? null}
-          className="cw-picks"
-          onPick={handlers.pickOption}
-        />
-      )}
+      <ThreadQuickPicks
+        options={activeOptions}
+        answeredOptionId={null}
+        className="cw-picks"
+        onPick={handlers.pickOption}
+      />
       <div className="cw-thread ov-col ov-gap-4">
         <ThreadHistoryLoader loading={loadingOlder} />
         {conversation.map((msg) =>
@@ -491,7 +508,6 @@ export function WorkbenchDetailPaneContent(refs: {
   const ctx = useWorkbenchContext();
   const { props, model, handlers } = ctx;
   const { selected: item } = model;
-  const { undoDelete } = props;
   const { searchText } = model.data.parsedQuery;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -528,16 +544,6 @@ export function WorkbenchDetailPaneContent(refs: {
     onMatchStateChange: handlers.reportMatches,
   });
 
-  const undoToast = undoDelete
-    ? {
-        label: `Note ${undoDelete.noteNumber} deleted`,
-        onUndo: () => {
-          undoDelete.undo();
-          handlers.focusSearchHome();
-        },
-      }
-    : null;
-
   return (
     <div className="cw-pane-body ov-col ov-min0">
       {item && <WorkbenchPaneHeader item={item} />}
@@ -560,7 +566,6 @@ export function WorkbenchDetailPaneContent(refs: {
         visible={threadMotion.hasNewBelow}
         onClick={threadMotion.jumpToLatest}
       />
-      <UndoToast toast={undoToast} />
       {thread && (
         <ThreadFooterRegion
           key={thread.key}

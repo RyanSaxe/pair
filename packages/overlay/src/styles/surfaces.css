@@ -15,9 +15,9 @@
   pointer-events: none;
   z-index: var(--stage-z, var(--z-panel, 2147483024));
   transition: top var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
-  padding: max(12px, env(safe-area-inset-top, 0px))
+  padding: max(12px, var(--stage-top-clear, 0px), env(safe-area-inset-top, 0px))
     max(12px, env(safe-area-inset-right, 0px))
-    max(12px, env(safe-area-inset-bottom, 0px))
+    max(12px, var(--stage-bottom-clear, 0px), env(safe-area-inset-bottom, 0px))
     max(12px, env(safe-area-inset-left, 0px));
 }
 .ov-stage[data-scrim="true"] {
@@ -68,17 +68,26 @@
 .ov-stage[data-placement="sheet-top"] {
   align-items: flex-start;
   justify-content: center;
-  padding-top: max(8px, env(safe-area-inset-top, 0px));
+  padding-top: max(
+    8px,
+    var(--stage-top-clear, 0px),
+    env(safe-area-inset-top, 0px)
+  );
 }
 .ov-root[data-vv-short="true"] .ov-stage {
-  padding: max(8px, env(safe-area-inset-top, 0px))
-    max(10px, env(safe-area-inset-right, 0px)) 8px
+  padding: max(8px, var(--stage-top-clear, 0px), env(safe-area-inset-top, 0px))
+    max(10px, env(safe-area-inset-right, 0px))
+    max(8px, var(--stage-bottom-clear, 8px))
     max(10px, env(safe-area-inset-left, 0px));
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"] .ov-stage {
-  padding: max(4px, env(safe-area-inset-top, 0px))
-    max(8px, env(safe-area-inset-right, 0px)) 4px
+  padding: max(4px, var(--stage-top-clear, 0px), env(safe-area-inset-top, 0px))
+    max(8px, env(safe-area-inset-right, 0px))
+    max(4px, var(--stage-bottom-clear, 4px))
     max(8px, env(safe-area-inset-left, 0px));
+}
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"] .ov-stage {
+  padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
 }
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"],
 .ov-root[data-vv-narrow="true"][data-vv-short="true"]

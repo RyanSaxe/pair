@@ -1,17 +1,17 @@
 /* Attachment thumbnails, file chips, and the composer attachment shelf. */
 
 .ov-root[data-vv-short="true"] {
-  --att-size: 38px;
+  --att-size: 42px;
   --att-file-chip-h: 38px;
 }
 .ov-root[data-vv-coarse="true"][data-vv-short="true"] {
-  --att-size: 44px;
+  --att-size: 48px;
 }
 .ov-root[data-vv-coarse="true"] {
   --att-file-chip-min-h: 36px;
   --att-file-chip-pad: 0 2px 0 10px;
   --att-file-rm-size: 34px;
-  --att-size: 52px;
+  --att-size: 56px;
   --shelf-file-chip-pad: 0 4px 0 12px;
   --shelf-file-rm-size: 36px;
   --att-file-rm-ml: 0;
@@ -109,8 +109,8 @@
   background: var(--page);
 }
 .composer-atts-shelf .att {
-  width: var(--att-size, 44px);
-  height: var(--att-size, 44px);
+  width: var(--att-size, 52px);
+  height: var(--att-size, 52px);
   border-radius: 8px;
   overflow: hidden;
   border: 0;
@@ -129,11 +129,22 @@
   box-shadow: none;
 }
 .composer-atts-shelf .att :is(.rm, .ed) {
+  width: 16px;
+  height: 16px;
   background: var(--thumb-btn-bg);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   color: var(--thumb-btn-fg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.composer-atts-shelf .att .rm {
+  top: 2px;
+  right: 2px;
+}
+.composer-atts-shelf .att .ed {
+  bottom: 2px;
+  left: 2px;
+  right: auto;
 }
 .composer-atts-shelf .att-file-chip {
   gap: 7px;
@@ -181,14 +192,14 @@
   inset: -3px -3px -11px -11px;
 }
 .ov-root[data-vv-coarse="true"] .atts .att:has(.ed) .rm::before {
-  inset: -3px -3px -2px -10px;
+  inset: -2px -2px -12px -12px;
 }
 .ov-root[data-vv-coarse="true"] .atts .att:has(.ed) .ed::before {
-  inset: -2px -3px -3px -10px;
+  inset: -12px -12px -2px -2px;
 }
 .ov-root[data-vv-coarse="true"] .composer-atts-shelf .att :is(.rm, .ed) {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 .send-att-chips :is(.att, .att-file-chip) {
   animation: send-chip-in 180ms var(--ease);
@@ -368,6 +379,12 @@
   max-height: min(46%, 96px);
   padding-block: 4px;
 }
+.ov-root[data-vv-short="true"]
+  .popover[data-has-thread="true"]
+  .pop-composer-fold
+  .composer-wrap {
+  max-height: none;
+}
 .ov-root[data-vv-short="true"] .composer {
   margin-top: 4px;
 }
@@ -398,16 +415,16 @@
   .composer:not(:has(.composer-atts-shelf))
   .composer-scroll {
   min-width: 0;
-  min-height: 36px;
-  max-height: 40px;
+  min-height: 44px;
+  max-height: 76px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   textarea {
-  min-height: 36px;
-  max-height: 40px;
-  padding: 7px 10px;
+  min-height: 44px;
+  max-height: 76px;
+  padding: 10px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
@@ -562,9 +579,21 @@
   padding-bottom: 8px;
 }
 @media (pointer: coarse), (hover: none) {
+  .msg-reactions {
+    gap: 6px;
+  }
   .msg-reactions button {
-    min-width: 36px;
-    min-height: 36px;
-    font-size: 17px;
+    position: relative;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .msg-reactions button::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
   }
 }

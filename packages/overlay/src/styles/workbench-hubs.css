@@ -125,8 +125,28 @@
 }
 .cw-hub-working-tag {
   font-size: 11.5px;
-  font-weight: 500;
-  color: transparent;
+  font-weight: 600;
+  color: var(--accent);
+}
+.cw-hub-working-tag > .status-dot {
+  width: 6px;
+  height: 6px;
+}
+.cw-hub-open-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font: 500 12px/1 var(--sans);
+  color: var(--accent);
+  background: var(--accent-soft);
+  transition: var(--ov-tint-120);
+}
+.ov-root[data-vv-coarse="true"] .cw-hub-open-btn {
+  min-height: 34px;
+  padding: 0 10px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-hub-open-btn {
+  min-height: 28px;
 }
 .cw-row-shell {
   width: 100%;
@@ -435,6 +455,9 @@
   .cw-hub-mark-seen:hover {
     color: var(--fg);
     background: var(--wash);
+  }
+  .cw-hub-open-btn:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
   }
   .cw-hub-preview-btn:hover {
     border-color: var(--line-2);

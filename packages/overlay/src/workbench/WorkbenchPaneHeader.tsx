@@ -208,13 +208,39 @@ export function UndoToast(props: {
 export function ResolveUndoToastView(props: {
   readonly visible?: boolean;
 }): ReactElement | null {
-  const { model, handlers } = useWorkbenchContext();
-  const toast = props.visible === false ? null : model.state.resolveToast;
+  const { props: sheet, model, handlers } = useWorkbenchContext();
+  const toast =
+    props.visible === false || sheet.undoDelete
+      ? null
+      : model.state.resolveToast;
   return (
     <UndoToast
       className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast"
       toast={
         toast ? { label: toast.label, onUndo: handlers.undoResolve } : null
+      }
+    />
+  );
+}
+
+export function DeleteNoteUndoToastView(props: {
+  readonly visible?: boolean;
+}): ReactElement | null {
+  const { props: sheet, handlers } = useWorkbenchContext();
+  const undoDelete = props.visible === false ? undefined : sheet.undoDelete;
+  return (
+    <UndoToast
+      className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast"
+      toast={
+        undoDelete
+          ? {
+              label: `Note ${undoDelete.noteNumber} deleted`,
+              onUndo: () => {
+                undoDelete.undo();
+                handlers.focusSearchHome();
+              },
+            }
+          : null
       }
     />
   );

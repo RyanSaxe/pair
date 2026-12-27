@@ -41,11 +41,28 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--page);
   border: 1px solid var(--line);
   font: 400 12px/1.45 var(--mono);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  background:
+    linear-gradient(to right, var(--page) 30%, transparent) left center / 24px
+      100% local no-repeat,
+    linear-gradient(to left, var(--page) 30%, transparent) right center / 24px
+      100% local no-repeat,
+    linear-gradient(
+        to right,
+        color-mix(in srgb, var(--fg) 14%, transparent),
+        transparent
+      )
+      left center / 14px 100% scroll no-repeat,
+    linear-gradient(
+        to left,
+        color-mix(in srgb, var(--fg) 14%, transparent),
+        transparent
+      )
+      right center / 14px 100% scroll no-repeat,
+    var(--page);
 }
 .reply-inline pre code {
   padding: 0;
@@ -58,6 +75,24 @@
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--line);
   border-radius: 10px;
+  background:
+    linear-gradient(to right, var(--raise) 30%, transparent) left center / 24px
+      100% local no-repeat,
+    linear-gradient(to left, var(--raise) 30%, transparent) right center / 24px
+      100% local no-repeat,
+    linear-gradient(
+        to right,
+        color-mix(in srgb, var(--fg) 14%, transparent),
+        transparent
+      )
+      left center / 14px 100% scroll no-repeat,
+    linear-gradient(
+        to left,
+        color-mix(in srgb, var(--fg) 14%, transparent),
+        transparent
+      )
+      right center / 14px 100% scroll no-repeat,
+    var(--raise);
 }
 .reply-inline table {
   width: max-content;
