@@ -2,7 +2,7 @@
   :root {
     --page-width: 1160px;
     --page-left: max(0px, calc((100vw - var(--page-width)) / 2));
-    --sidebar-saved: 224px;
+    --sidebar-saved: 248px;
     --sidebar-width: var(--sidebar-saved);
   }
   @supports (margin-left: round(down, 1px, 1px)) {
@@ -31,7 +31,7 @@
   }
   @media (max-width: 1160px), (pointer: coarse) and (max-height: 500px) {
     :root {
-      --sidebar-width: 224px;
+      --sidebar-width: 248px;
     }
     html,
     body.pair-shell-body {
@@ -137,7 +137,11 @@
     max-width: none;
     box-sizing: border-box;
     margin: 0 auto;
-    padding-top: 14px;
+    padding-top: clamp(
+      14px,
+      calc(var(--pair-status-top, 0px) * 100),
+      var(--pair-top-bar-clear, 48px)
+    );
     padding-right: var(--doc-pad-x);
     padding-bottom: calc(
       var(--doc-pad-b) +
@@ -146,9 +150,14 @@
     padding-left: var(--doc-pad-x);
     font-size: 14.5px;
     line-height: 1.6;
+    transition: padding-top 180ms var(--ease);
   }
   .pair-doc:not(:has(> .pg-strip)) {
-    padding-top: 24px;
+    padding-top: clamp(
+      24px,
+      calc(var(--pair-status-top, 0px) * 100),
+      var(--pair-top-bar-clear, 50px)
+    );
   }
   .pair-doc .pk-page {
     max-width: none;

@@ -135,7 +135,7 @@ try {
   if (Number.isInteger(page) && page > 1160)
     root.style.setProperty("--page-width", page + "px");
   const sidebar = Number(localStorage.getItem("pair:sidebar-width"));
-  if (Number.isInteger(sidebar) && sidebar >= 225 && sidebar <= 400)
+  if (Number.isInteger(sidebar) && sidebar >= 249 && sidebar <= 400)
     root.style.setProperty("--sidebar-saved", sidebar + "px");
 } catch {}
 </script>`;

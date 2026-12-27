@@ -231,7 +231,7 @@ function renderNavIndicator(
     return `<span class="pk-pulse" title="Building page"></span>`;
   }
   if (isUnseen(context, page)) {
-    return `<span class="pair-new-tag" data-new-badge="${escapeHtml(page.id)}">new</span>`;
+    return `<span class="pair-new-tag" data-new-badge="${escapeHtml(page.id)}" title="New" aria-label="New"></span>`;
   }
   return "";
 }

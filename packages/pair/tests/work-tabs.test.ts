@@ -3,6 +3,7 @@ import test from "node:test";
 import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import { z } from "zod";
 import { ReviewerProposalError } from "../src/index.ts";
+import { resolveWorkCardStatus } from "../src/shared/work-copy.ts";
 import {
   extractRailMarkup,
   fetchText,
@@ -178,6 +179,10 @@ void test("Save for later hides draft from agents, refuses agent overwrite, and 
   assert.match(
     workHtml,
     /data-proposal="my-secret-draft"[^>]*data-saved-draft="1"/,
+  );
+  assert.match(
+    workHtml,
+    /pair-card-head[\s\S]*Refactor billing retries[\s\S]*pair-draft-pill">Draft<\/span>/,
   );
   assert.match(workHtml, /data-proposal-delete="1">Delete<\/button>/);
   assert.match(workHtml, new RegExp(uploaded.url.replaceAll("/", "\\/")));
@@ -514,14 +519,15 @@ void test("Active work cards reflect honest plan-approval, idle, and live work:<
     /data-work-badge="1" data-work-status="awaiting-plan">Awaiting plan approval<\/span>/,
   );
 
-  // idle-item now shows pulsing Running badge, live status line, elapsed timer, and expandable activity log
+  // idle-item now shows pulsing Running badge and unified activity disclosure (omitting standalone .pair-work-live)
   assert.match(
     liveRunCardHtml,
     /class="pair-running-pill" data-work-badge="1" data-work-status="running">[\s\S]*Running<\/span>/,
   );
+  assert.equal(liveRunCardHtml.includes('data-work-live="1"'), false);
   assert.match(
     liveRunCardHtml,
-    /data-work-live-text="1">Deleting unused snapshots<\/p>/,
+    /data-work-live-text="1" data-latest="Deleting unused snapshots"/,
   );
   assert.match(
     liveRunCardHtml,
@@ -635,10 +641,45 @@ void test("Proposal partial updates, auto-closing work runs, errored run display
   assert.match(errHtml, /Fix auth token refresh/);
   const errCard = errHtml.slice(errHtml.indexOf('data-proposal="auth-fix"'));
   assert.match(errCard, /data-work-status="error">Error<\/span>/);
+  assert.equal(errCard.includes('data-work-live="1"'), false);
   assert.match(
     errCard,
-    /pair-work-live is-error[\s\S]*data-work-live-text="1">Token test suite failed<\/p>/,
+    /pair-work-activity is-error[\s\S]*data-work-live-text="1" data-latest="Token test suite failed"/,
   );
+
+  // Even while another session run is running AND the card has a stored "running" step,
+  // a crashed work:<id> run stays Error and never disguises as Running.
+  await h.tools.set_status({
+    targetId: "polish-work-ses",
+    runId: "work:other-task",
+    text: "Working on unrelated task",
+    state: "running",
+  });
+  const errWithConcurrentRunHtml = await fetchText(
+    `${h.url}/s/polish-work-ses/work`,
+  );
+  const errWithConcurrentCard = errWithConcurrentRunHtml.slice(
+    errWithConcurrentRunHtml.indexOf('data-proposal="auth-fix"'),
+  );
+  assert.match(errWithConcurrentCard, /data-work-status="error">Error<\/span>/);
+  assert.doesNotMatch(errWithConcurrentCard, /data-work-status="running"/);
+  assert.equal(
+    resolveWorkCardStatus({
+      state: "here",
+      planItFirst: false,
+      sessionPhase: "build",
+      hasRunningStep: true,
+      hasAnySessionRunRunning: true,
+      workRunState: "error",
+    }),
+    "error",
+  );
+  await h.tools.set_status({
+    targetId: "polish-work-ses",
+    runId: "work:other-task",
+    text: "Done",
+    state: "done",
+  });
 
   // Running work:<id> closes automatically when proposal is marked done via partial update (no title/delivers echo)
   await h.tools.set_status({

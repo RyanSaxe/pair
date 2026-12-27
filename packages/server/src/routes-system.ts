@@ -364,7 +364,7 @@ function buildConfigPayload(config: ServerConfig): {
   return {
     config,
     palettes: resolveThemePalettes(config.theme),
-    themeCss: formatPageThemeCss(config.theme),
+    themeCss: formatPageThemeCss(config.theme, { surfaceToken: "raise" }),
     overlayThemeCss: formatOverlayThemeCss(config.theme),
   };
 }

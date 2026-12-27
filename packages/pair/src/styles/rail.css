@@ -168,7 +168,7 @@
   }
   .pair-nav-item[aria-current="page"] {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-fg, var(--accent));
     font-weight: 600;
   }
   .pair-nav-sep {
@@ -179,30 +179,23 @@
   }
   .pair-new-tag {
     flex: none;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font: 600 10.5px/16px var(--sans);
-    letter-spacing: 0.02em;
-    max-width: 48px;
-    overflow: hidden;
-    white-space: nowrap;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
     transform-origin: center;
     transition:
       opacity 200ms var(--ease),
       transform 200ms var(--ease),
-      max-width 200ms var(--ease),
-      padding-inline 200ms var(--ease);
+      width 200ms var(--ease);
   }
   .pair-new-tag[data-fading="1"] {
     opacity: 0;
-    transform: scale(0.86);
-    max-width: 0;
-    padding-inline: 0;
+    transform: scale(0);
+    width: 0;
     pointer-events: none;
   }
-  .pair-nav-item.is-pending > span:first-child {
+  .pair-nav-item.is-pending:not([aria-current="page"]) > span:first-child {
     opacity: 0.55;
   }
 
@@ -239,7 +232,7 @@
   }
   .pair-nav-row .pair-nav-item[aria-current="page"] {
     background: none;
-    color: var(--accent);
+    color: var(--accent-fg, var(--accent));
     font-weight: 600;
   }
   .pair-nav-ver {
@@ -456,6 +449,17 @@
     right: 8px;
     max-height: 60vh;
     overflow-y: auto;
+  }
+  #pairRoundPop .pair-pop-row[data-round] .pair-grow {
+    flex: none;
+  }
+  #pairRoundPop .pair-pop-row[data-round] .pair-s {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* Thin scrollbars on internal rail panels (fine pointer only) */

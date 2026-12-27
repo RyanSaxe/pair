@@ -66,7 +66,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       raise: "#262637",
       fg: "#cdd6f4",
       "fg-2": "#a6adc8",
-      "fg-3": "#868ba3",
+      "fg-3": "#8f95ad",
       accent: "#89b4fa",
       "on-accent": "#1e1e2e",
       note: "#cba6f7",
@@ -86,7 +86,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       fg: "#292524",
       "fg-2": "#57534e",
       "fg-3": "#78716c",
-      accent: "#0284c7",
+      accent: "#036ea8",
       "on-accent": "#ffffff",
       note: "#7c3aed",
       warn: "#b45309",
@@ -100,7 +100,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       raise: "#27231f",
       fg: "#f5f5f4",
       "fg-2": "#a8a29e",
-      "fg-3": "#918a84",
+      "fg-3": "#968f89",
       accent: "#38bdf8",
       "on-accent": "#171513",
       note: "#c4b5fd",
@@ -134,7 +134,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       raise: "#1c1c21",
       fg: "#f4f4f5",
       "fg-2": "#a1a1aa",
-      "fg-3": "#858590",
+      "fg-3": "#8a8a96",
       accent: "#60a5fa",
       "on-accent": "#09090b",
       note: "#a78bfa",
@@ -151,9 +151,9 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       page: "#e1e2e7",
       card: "#e9e9ed",
       raise: "#f5f5f7",
-      fg: "#2c50a3",
-      "fg-2": "#4c5b9b",
-      "fg-3": "#5c6794",
+      fg: "#24283b",
+      "fg-2": "#414868",
+      "fg-3": "#565f89",
       accent: "#1c5cc4",
       "on-accent": "#ffffff",
       note: "#7847bd",
@@ -168,7 +168,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       raise: "#24283b",
       fg: "#c0caf5",
       "fg-2": "#a9b1d6",
-      "fg-3": "#828ab5",
+      "fg-3": "#8b94bf",
       accent: "#7aa2f7",
       "on-accent": "#1a1b26",
       note: "#bb9af7",
@@ -193,7 +193,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       note: "#907aa9",
       warn: "#ea9d34",
       ok: "#56949f",
-      red: "#b4637a",
+      red: "#a54e68",
       ink: "#fffaf3",
     },
     dark: {
@@ -202,7 +202,7 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
       raise: "#26233a",
       fg: "#e0def4",
       "fg-2": "#9d99b8",
-      "fg-3": "#8782a0",
+      "fg-3": "#948fae",
       accent: "#9ccfd8",
       "on-accent": "#191724",
       note: "#c4a7e7",
@@ -367,6 +367,19 @@ const ZERO_SPEC_THEME_SELECTORS = {
   dark: ':where(:root[data-theme="dark"]), :where([data-theme="dark"])',
 } as const;
 
+export function formatSemanticFgCssDecls(
+  mode: "light" | "dark",
+  indent = "  ",
+): string {
+  const isDark = mode === "dark";
+  return [
+    `${indent}--note-fg: ${isDark ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
+    `${indent}--warn-fg: ${isDark ? "var(--warn)" : "color-mix(in srgb, var(--warn) 50%, #3d2200)"};`,
+    `${indent}--ok-fg: ${isDark ? "var(--ok)" : "color-mix(in srgb, var(--ok) 62%, #0b2e13)"};`,
+    `${indent}--accent-fg: ${isDark ? "var(--accent)" : "color-mix(in srgb, var(--accent) 78%, var(--fg))"};`,
+  ].join("\n");
+}
+
 function formatFullTokenDecls(options: {
   readonly tokens: ThemeTokens;
   readonly mode: "light" | "dark";
@@ -386,8 +399,7 @@ function formatFullTokenDecls(options: {
     `${indent}--wash: color-mix(in srgb, var(--fg) 5%, transparent);`,
     `${indent}--wash-2: color-mix(in srgb, var(--fg) 9%, transparent);`,
     `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
-    `${indent}--note-fg: ${isDark ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
-    `${indent}--warn-fg: ${isDark ? "var(--warn)" : "color-mix(in srgb, var(--warn) 62%, #3d2200)"};`,
+    formatSemanticFgCssDecls(mode, indent),
     `${indent}--shadow-pop: ${isDark ? "0 16px 38px rgba(0, 0, 0, 0.45)" : "0 12px 32px rgba(20, 22, 34, 0.14)"}, 0 0 0 1px var(--line);`,
     `${indent}--shadow-ink: ${isDark ? "0 8px 24px rgba(0, 0, 0, 0.45)" : "0 6px 20px rgba(20, 22, 34, 0.14)"}, 0 0 0 1px var(--line);`,
     formatKitAndShadcnAliasDecls(indent, {

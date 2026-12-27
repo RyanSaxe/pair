@@ -199,19 +199,67 @@ function renderLiveStrip(live: WorkCardLive): string {
     : "";
 }
 
-function renderActivityLog(run: LiveRun | undefined): string {
-  const steps = run?.steps.slice(-MAX_ACTIVITY_ROWS) ?? [];
-  if (steps.length === 0) return "";
-  const runActive = run?.state === "running";
-  const rows = steps.map(({ text, at, status = "done" }) => {
-    const key = escapeHtml(`${at}:${text}`);
-    const visual = status === "running" && !runActive ? "clock" : status;
-    return `<li class="pair-work-activity-row" data-key="${key}" data-status="${visual}">${statusDot("pair-step-ic", visual)}<span class="pair-work-activity-note">${escapeHtml(text)}</span>${relativeTime("pair-work-activity-time", at)}</li>`;
-  });
-  return `<details class="pair-work-activity" data-work-activity="1">
+function resolveActivityStepVisual(
+  status: "running" | "done" | "error" | undefined,
+  runActive: boolean,
+): "running" | "done" | "error" | "clock" {
+  const resolved = status ?? "done";
+  return resolved === "running" && !runActive ? "clock" : resolved;
+}
+
+function resolveActivitySummaryIcon(
+  live: WorkCardLive,
+  isError: boolean,
+  latestVisual: "running" | "done" | "error" | "clock",
+): string {
+  if (live.statusKind === "running") return PULSE;
+  if (isError) return statusDot("pair-step-ic", "error");
+  return statusDot("pair-step-ic", latestVisual);
+}
+
+function renderActivityElapsedPart(live: WorkCardLive): string {
+  if (live.statusKind !== "running") return "";
+  const elapsed = elapsedTime("pair-work-live-elapsed", live.liveStartedAt);
+  return elapsed
+    ? `<span class="pair-meta-sep" aria-hidden="true">·</span>${elapsed}`
+    : "";
+}
+
+function renderActivityRow(
+  step: LiveRun["steps"][number],
+  runActive: boolean,
+): string {
+  const { text, at, status } = step;
+  const key = escapeHtml(`${at}:${text}`);
+  const visual = resolveActivityStepVisual(status, runActive);
+  return `<li class="pair-work-activity-row" data-key="${key}" data-status="${visual}">${statusDot("pair-step-ic", visual)}<span class="pair-work-activity-note">${escapeHtml(text)}</span>${relativeTime("pair-work-activity-time", at)}</li>`;
+}
+
+function renderActivityLog(live: WorkCardLive): string {
+  const run = live.liveRun;
+  if (!run || run.steps.length === 0) return "";
+  const steps = run.steps.slice(-MAX_ACTIVITY_ROWS);
+  const runActive = run.state === "running";
+  const isError = live.statusKind === "error" || run.state === "error";
+  const latest = steps.at(-1);
+  const summaryIcon = resolveActivitySummaryIcon(
+    live,
+    isError,
+    resolveActivityStepVisual(latest?.status, runActive),
+  );
+  const latestText = latest?.text.trim() || live.liveText?.trim() || "Activity";
+  const countText = countLabel(steps.length, "step");
+  const rows = steps.map((step) => renderActivityRow(step, runActive));
+  const escapedLatest = escapeHtml(latestText);
+  return `<details class="pair-work-activity${isError ? " is-error" : ""}" data-work-activity="1">
   <summary class="pair-work-activity-head">
-    <span class="pair-work-activity-label">Activity</span>
-    <span class="pair-work-activity-count" data-work-activity-count="1">${countLabel(steps.length, "step")}</span>
+    <span class="pair-work-activity-collapsed">
+      ${summaryIcon}
+      <span class="pair-work-activity-latest" data-work-live-text="1" data-latest="${escapedLatest}" aria-label="${escapedLatest}"></span>
+      <span class="pair-work-activity-count" data-work-activity-count="1">${countText}</span>
+      ${renderActivityElapsedPart(live)}
+    </span>
+    <span class="pair-work-activity-expanded">Activity · ${countText}</span>
     ${CHEVRON}
   </summary>
   <ul class="pair-work-activity-log">${rows.join("\n")}</ul>
@@ -280,28 +328,25 @@ function resolveCardParts(input: ProposalCardInput): {
   if (proposal.state === "open") {
     return {
       className: "pair-proposal-card",
-      aside: "",
-      body: [
-        paragraph("pair-prop-origin", proposal.savedDraft ? "Draft" : ""),
-        delivers,
-        images,
-        steps,
-        renderProposalFooter(proposal),
-      ],
+      aside: proposal.savedDraft
+        ? '<span class="pair-status-pill pair-draft-pill">Draft</span>'
+        : "",
+      body: [delivers, images, steps, renderProposalFooter(proposal)],
     };
   }
   const resultText =
     proposal.state === "done" && proposal.result?.trim()
       ? `<p class="pair-card-sub pair-proposal-result" data-proposal-result="1">${escapeHtml(proposal.result.trim())}</p>`
       : "";
+  const hasActivitySteps = (live.liveRun?.steps.length ?? 0) > 0;
   return {
     className: "pair-work-card",
     aside: renderStatusBadge(live.statusKind),
     body: [
       resultText,
       delivers,
-      renderLiveStrip(live),
-      renderActivityLog(live.liveRun),
+      hasActivitySteps ? "" : renderLiveStrip(live),
+      renderActivityLog(live),
       images,
       steps,
     ],
@@ -447,31 +492,43 @@ function resolveProgressHeadState(
   return items.some((item) => item.state === "error") ? "error" : "done";
 }
 
+function renderProgressMeta(options: {
+  readonly itemCount: number;
+  readonly headState: "running" | "error" | "done";
+  readonly startedAt: string | undefined;
+  readonly nowMs: number;
+}): string {
+  const { itemCount, headState, startedAt, nowMs } = options;
+  const count =
+    itemCount > 1
+      ? `<span class="pair-round-progress-count">${itemCount} items</span>`
+      : "";
+  const elapsed =
+    headState === "running"
+      ? elapsedTime("pair-round-elapsed", startedAt, nowMs)
+      : "";
+  if (count && elapsed) {
+    return `${count}\n    <span class="pair-round-meta-sep" aria-hidden="true">·</span>\n    ${elapsed}`;
+  }
+  return `${count}${elapsed}`;
+}
+
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   const { items, roundNumber, nowMs = Date.now(), threadItems = [] } = input;
   const all = [...items, ...threadItems];
   const headState = resolveProgressHeadState(all);
-  const count =
-    all.length > 1
-      ? `<span class="pair-round-progress-count">${all.length} items</span>`
-      : "";
   const divider =
     items.length > 0 && threadItems.length > 0
       ? '<div class="pair-prog-divider"><span>Threads</span></div>'
       : "";
   const idAttr =
     roundNumber === undefined ? "" : ` id="round-progress-r${roundNumber}"`;
-  const elapsed =
-    headState === "running"
-      ? elapsedTime("pair-round-elapsed", input.startedAt, nowMs)
-      : "";
   const openAttr = headState === "done" ? "" : " open";
   return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active" data-key="active"${openAttr}>
   <summary class="pair-round-progress-head">
     ${statusDot("pair-prog-ic", headState)}
     <span class="pair-round-progress-title">${escapeHtml(resolveProgressTitle(input))}</span>
-    ${count}
-    ${elapsed}
+    ${renderProgressMeta({ itemCount: all.length, headState, startedAt: input.startedAt, nowMs })}
     ${CHEVRON}
   </summary>
   ${renderRows(items, nowMs)}${divider}${renderRows(threadItems, nowMs, " pair-prog-threads")}

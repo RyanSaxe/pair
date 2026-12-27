@@ -8,7 +8,12 @@
  */
 export const EXIT_ATTR = "data-morph-exit";
 
-const STATE_ATTRS = new Set(["data-state", "data-status", "data-work-status"]);
+const STATE_ATTRS = new Set([
+  "data-state",
+  "data-status",
+  "data-work-status",
+  "data-latest",
+]);
 
 export interface MorphHooks {
   /** Return true to keep the live attribute instead of the server's value. */
@@ -183,13 +188,14 @@ export function morphHtml(
 /* Motion shared by the sidebar, disclosures, and live server updates. */
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const NOTE_SELECTOR =
-  ".pair-prog-note, .pair-loading-note, .pair-work-live-text";
+  ".pair-prog-note, .pair-loading-note, .pair-work-live-text, .pair-work-activity-latest";
 
 type LayoutKind = "enter" | "settle" | "leave" | "other";
 
 interface LayoutAnimationEntry {
   readonly animation: Animation;
   readonly kind: LayoutKind;
+  readonly onCancel?: () => void;
 }
 
 interface LayoutOptions {
@@ -197,6 +203,7 @@ interface LayoutOptions {
   readonly fill?: FillMode;
   readonly kind?: LayoutKind;
   readonly onFinish?: () => void;
+  readonly onCancel?: () => void;
 }
 
 interface MotionBox {
@@ -233,6 +240,7 @@ function cancelLayout(el: HTMLElement): void {
   layoutAnimations.delete(el);
   running.animation.cancel();
   el.style.overflow = "";
+  running.onCancel?.();
 }
 
 /** Runs one layout animation per element. A new one replaces the last. */
@@ -255,13 +263,20 @@ function runLayout(
       ...(options.fill ? { fill: options.fill } : {}),
     },
   );
-  layoutAnimations.set(el, { animation, kind: options.kind ?? "other" });
-  animation.addEventListener("finish", () => {
+  layoutAnimations.set(el, {
+    animation,
+    kind: options.kind ?? "other",
+    onCancel: options.onCancel,
+  });
+  const finish = (cancelled: boolean): void => {
     if (layoutAnimations.get(el)?.animation !== animation) return;
     layoutAnimations.delete(el);
     el.style.overflow = "";
-    options.onFinish?.();
-  });
+    if (cancelled) options.onCancel?.();
+    else options.onFinish?.();
+  };
+  animation.addEventListener("finish", () => finish(false), { once: true });
+  animation.addEventListener("cancel", () => finish(true), { once: true });
 }
 
 function fullFrame(el: HTMLElement, height: number): Keyframe {
@@ -598,11 +613,13 @@ export function animateDetails(
   const to = open
     ? details.getBoundingClientRect().height
     : measureClosedDetailsHeight(details, summary);
+  const settleDetails = (): void => {
+    details.open = open;
+    delete details.dataset.animating;
+  };
   runLayout(details, [{ height: `${from}px` }, { height: `${to}px` }], {
-    onFinish() {
-      details.open = open;
-      delete details.dataset.animating;
-    },
+    onFinish: settleDetails,
+    onCancel: settleDetails,
   });
   return true;
 }

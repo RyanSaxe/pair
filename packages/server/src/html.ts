@@ -4,6 +4,7 @@ import {
   formatDesignScaleCssDecls,
   formatFullThemeCss,
   formatInlineStyleTag,
+  formatSemanticFgCssDecls,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
@@ -267,9 +268,12 @@ const FRAGMENT_BASE_CSS = `
 }
 `.trim();
 
-export function formatPageThemeCss(theme: ThemeConfig): string {
+export function formatPageThemeCss(
+  theme: ThemeConfig,
+  options?: { readonly surfaceToken?: "card" | "raise" },
+): string {
   return formatFullThemeCss(theme, {
-    surfaceToken: "card",
+    surfaceToken: options?.surfaceToken ?? "card",
     resolveKitTokens: true,
   });
 }
@@ -288,12 +292,14 @@ export function formatOverlayThemeCss(theme: ThemeConfig): string {
   const lightDecls = [
     ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.light[key]};`),
     scaleDecls,
+    formatSemanticFgCssDecls("light", "  "),
     `  --blue: ${palettes.light.accent};`,
     "  color-scheme: light;",
   ].join("\n");
   const darkDecls = [
     ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.dark[key]};`),
     scaleDecls,
+    formatSemanticFgCssDecls("dark", "  "),
     `  --blue: ${palettes.dark.accent};`,
     "  color-scheme: dark;",
   ].join("\n");

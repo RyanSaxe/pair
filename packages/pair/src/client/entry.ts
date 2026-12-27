@@ -12,7 +12,8 @@ import {
 } from "./dom.ts";
 import { rememberServerMarkup } from "./morph.ts";
 import { createNavigationController } from "./navigation.ts";
-import { createRailController, createSeenPages } from "./rail.ts";
+import { createRailController } from "./rail.ts";
+import { createSeenPages } from "./seen-pages.ts";
 import { primeVideos } from "./view-history.ts";
 import type { SeenPages } from "./types.ts";
 import { isRecord, parseSeenPagesPayload, parseShellBoot } from "./types.ts";
@@ -355,7 +356,7 @@ const PAGE_EDGE: EdgeConfig = {
 const SIDEBAR_EDGE: EdgeConfig = {
   key: "pair:sidebar-width",
   variable: "--sidebar-saved",
-  rest: 224,
+  rest: 248,
 };
 
 const SIDEBAR_WIDEST = 400;

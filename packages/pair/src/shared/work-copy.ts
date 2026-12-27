@@ -72,14 +72,13 @@ export function resolveWorkCardStatus(input: {
   readonly workRunState?: "running" | "done" | "error";
 }): WorkCardStatusKind {
   if (input.workRunState === "running") return "running";
-  if (input.state !== "here") {
-    return input.workRunState === "error" ? "error" : input.state;
-  }
+  if (input.workRunState === "error") return "error";
+  if (input.state !== "here") return input.state;
   if (input.hasRunningStep && input.hasAnySessionRunRunning) return "running";
   if (input.planItFirst && PLAN_PENDING_PHASES.has(input.sessionPhase)) {
     return "awaiting-plan";
   }
-  return input.workRunState === "error" ? "error" : "idle";
+  return "idle";
 }
 
 export function resolveWorkCardBadgeClass(status: WorkCardStatusKind): string {

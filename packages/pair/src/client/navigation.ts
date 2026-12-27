@@ -35,7 +35,8 @@ import {
   trackMotion,
 } from "./morph.ts";
 import type { MorphMotion } from "./morph.ts";
-import type { RailController, SeenPagesController } from "./rail.ts";
+import type { RailController } from "./rail.ts";
+import type { SeenPagesController } from "./seen-pages.ts";
 import { createTsxStage, loadTsxPage } from "./tsx-stage.ts";
 import type { LoadedTsxPage } from "./tsx-stage.ts";
 import type {
@@ -53,7 +54,7 @@ import {
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
-  ".pair-agreed-item, .pair-work-progress > *, .pair-prog-row, [data-proposal], .pair-prop-origin, [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity, .pair-work-activity-row, .pair-loading-log-row";
+  ".pair-agreed-item, .pair-work-progress > *, .pair-prog-row, [data-proposal], [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity-row, .pair-loading-log-row";
 
 export interface NavigationDeps {
   readonly boot: MutableShellBoot;
@@ -159,10 +160,11 @@ export function createNavigationController(deps: NavigationDeps) {
     if (data.seenPages) seen.applyFromHub(data.latestRound, data.seenPages);
     setText("pairRoundNum", `Round ${data.round}`);
     setText("pairRoundMeta", data.roundLabel ?? "");
-    setText("pairSnapshotBadge", data.isSnapshot ? "Snapshot" : "");
+    const isRoundSnapshot = data.round !== data.latestRound;
+    setText("pairSnapshotBadge", isRoundSnapshot ? "Snapshot" : "");
     document
       .getElementById("pairRoundBtn")
-      ?.classList.toggle("is-snapshot", data.isSnapshot);
+      ?.classList.toggle("is-snapshot", isRoundSnapshot);
     if (data.roundPopHtml) rail.patchRoundPop(data.roundPopHtml);
     if (data.navHtml) rail.patchNav(data.navHtml);
     seen.syncBadges();

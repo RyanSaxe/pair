@@ -1,6 +1,6 @@
 import {
   formatCompactRelativeTime,
-  formatElapsedMs,
+  formatDurationMs,
   formatRelativeAge,
 } from "../shared/work-copy.ts";
 import { morphHtml } from "./morph.ts";
@@ -194,7 +194,10 @@ export function keepOpenDetails(root: Element): () => void {
 }
 
 const LIVE_TIME_FORMATS = {
-  "data-started-at": (iso, now) => formatElapsedMs(now - Date.parse(iso)),
+  "data-started-at": (iso, now) => {
+    const parsed = Date.parse(iso);
+    return Number.isNaN(parsed) ? "" : formatDurationMs(now - parsed);
+  },
   "data-rel-at": formatRelativeAge,
   "data-rev-rel-at": formatCompactRelativeTime,
 } satisfies Record<string, (iso: string, nowMs: number) => string>;
