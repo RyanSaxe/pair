@@ -533,8 +533,6 @@ function buildRowMeta(
   const isResolved = item.kind === "thread" && item.resolved;
   return {
     isResolved,
-    tone:
-      item.typeLabel === "Ask" && !isResolved ? ("ask" as const) : undefined,
     dataAttrs: {
       "data-incoming": incoming ? "true" : undefined,
       "data-pinned": item.isPinned ? "" : undefined,
@@ -575,7 +573,6 @@ function WorkbenchRow(props: {
       dotTone={warning ? "warn" : undefined}
       updatedAt={item.updatedAt}
       icon={ROW_ICONS[item.typeLabel]}
-      tone={meta.tone}
       marks={
         <WorkbenchRowMarks resolved={meta.isResolved} pinned={item.isPinned} />
       }

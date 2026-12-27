@@ -94,8 +94,11 @@ export function SurfaceHeader(props: {
   );
 }
 
+type SurfaceSlideEdge = "left" | "right";
+
 interface SurfacePresence {
   readonly closing: boolean;
+  readonly slideEdge?: SurfaceSlideEdge;
   readonly onExited: () => void;
 }
 const OPEN_PRESENCE: SurfacePresence = { closing: false, onExited: () => {} };
@@ -103,6 +106,22 @@ const SurfacePresenceContext = createContext<SurfacePresence>(OPEN_PRESENCE);
 
 export const useSurfacePresence = (): SurfacePresence =>
   useContext(SurfacePresenceContext);
+
+function resolveHorizontalHandoff(
+  from: SurfaceKind,
+  to: SurfaceKind,
+): {
+  readonly exitEdge?: SurfaceSlideEdge;
+  readonly enterEdge?: SurfaceSlideEdge;
+} {
+  if (from === "popover" && to === "sheet") {
+    return { exitEdge: "right", enterEdge: "left" };
+  }
+  if (from === "sheet" && to === "popover") {
+    return { exitEdge: "left", enterEdge: "right" };
+  }
+  return {};
+}
 
 type SurfaceKind = OverlaySurfaceState["kind"];
 const EXIT_ANIMATED_SURFACES = new Set<SurfaceKind>([
@@ -140,30 +159,57 @@ function SurfaceLayerSlot(props: {
   );
 }
 
+interface LayerTransition {
+  readonly exiting: SurfaceKind | null;
+  readonly exitEdge?: SurfaceSlideEdge;
+  readonly enterEdge?: SurfaceSlideEdge;
+}
+
+const IDLE_TRANSITION: LayerTransition = { exiting: null };
+
 export function SurfaceLayers(props: {
   readonly kind: SurfaceKind;
   readonly children: ReactNode;
 }): ReactElement {
   const [prevKind, setPrevKind] = useState(props.kind);
-  const [exiting, setExiting] = useState<SurfaceKind | null>(null);
+  const [transition, setTransition] =
+    useState<LayerTransition>(IDLE_TRANSITION);
   if (prevKind !== props.kind) {
+    const handoff = resolveHorizontalHandoff(prevKind, props.kind);
+    let nextExiting: SurfaceKind | null =
+      transition.exiting === props.kind ? null : transition.exiting;
+    if (EXIT_ANIMATED_SURFACES.has(prevKind)) nextExiting = prevKind;
     setPrevKind(props.kind);
-    let next: SurfaceKind | null = exiting === props.kind ? null : exiting;
-    if (EXIT_ANIMATED_SURFACES.has(prevKind)) next = prevKind;
-    if (next !== exiting) setExiting(next);
+    setTransition({
+      exiting: nextExiting,
+      exitEdge: nextExiting === prevKind ? handoff.exitEdge : undefined,
+      enterEdge: handoff.enterEdge,
+    });
   }
-  const onExited = useCallback((): void => setExiting(null), []);
+  const onExited = useCallback((): void => setTransition(IDLE_TRANSITION), []);
   const closingPresence = useMemo<SurfacePresence>(
-    () => ({ closing: true, onExited }),
-    [onExited],
+    () => ({ closing: true, slideEdge: transition.exitEdge, onExited }),
+    [transition.exitEdge, onExited],
   );
-  const activeExit = exiting === props.kind ? null : exiting;
+  const openPresence = useMemo<SurfacePresence>(
+    () =>
+      transition.enterEdge
+        ? {
+            closing: false,
+            slideEdge: transition.enterEdge,
+            onExited: () => {},
+          }
+        : OPEN_PRESENCE,
+    [transition.enterEdge],
+  );
+  const activeExit =
+    transition.exiting === props.kind ? null : transition.exiting;
   return (
     <>
       {activeExit !== null && (
         <SurfaceLayerSlot key={activeExit} presence={closingPresence} />
       )}
-      <SurfaceLayerSlot key={props.kind} presence={OPEN_PRESENCE}>
+      <SurfaceLayerSlot key={props.kind} presence={openPresence}>
         {props.children}
       </SurfaceLayerSlot>
     </>
@@ -306,12 +352,14 @@ function buildDialogAttrs(opts: {
   readonly surfaceMode: SurfaceMode;
   readonly isFloating: boolean;
   readonly closing: boolean;
+  readonly slideEdge?: SurfaceSlideEdge;
 }): Record<string, string | undefined> {
   const ix = opts.surface.interaction;
   return {
     ...opts.surface.dialogAttrs,
     "data-surface-mode": opts.surfaceMode,
     "data-closing": opts.closing ? "true" : undefined,
+    "data-slide-edge": opts.slideEdge,
     "data-resizable":
       opts.isFloating && ix?.resizeHandles.enabled ? "true" : undefined,
     "data-resizing": ix?.resizing ? "true" : undefined,
@@ -325,6 +373,7 @@ function SurfaceDialog(opts: {
   readonly surfaceMode: SurfaceMode;
   readonly isFloating: boolean;
   readonly closing: boolean;
+  readonly slideEdge?: SurfaceSlideEdge;
 }): ReactElement {
   const { surface, dialogRef, surfaceMode, isFloating } = opts;
   const ix = surface.interaction;
@@ -396,7 +445,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const surfaceMode = useSurfaceMode();
   const isFloating = surfaceMode === "floating";
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const { closing, onExited } = useContext(SurfacePresenceContext);
+  const { closing, slideEdge, onExited } = useContext(SurfacePresenceContext);
 
   usePresencePhase({
     targets: [dialogRef, stageRef],
@@ -421,6 +470,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
       surfaceMode={surfaceMode}
       isFloating={isFloating}
       closing={closing}
+      slideEdge={slideEdge}
     />
   );
   if (shouldBypassStage(props.placement, isFloating, showScrim)) return dialog;
@@ -441,6 +491,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
       role="presentation"
       data-placement={stage.placement}
       data-scrim={showScrim ? "true" : "false"}
+      data-slide-edge={slideEdge}
       {...stage.closingAttrs}
       style={buildStageStyle(
         props.stageZIndex,

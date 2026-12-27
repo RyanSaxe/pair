@@ -132,6 +132,30 @@
     var(--ov-slide-ease);
   will-change: transform;
 }
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+  > .ov-surface[data-slide-edge="right"]:not([data-phase="open"]) {
+  transform: translateX(100%);
+}
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+  > .ov-surface[data-slide-edge="left"]:not([data-phase="open"]) {
+  transform: translateX(-28%);
+}
+.ov-root[data-surface-mode="sheet"] .ov-stage[data-slide-edge="right"] {
+  z-index: calc(var(--z-panel, 2147483024) + 2);
+}
+.ov-root[data-surface-mode="sheet"] .ov-stage[data-slide-edge="left"] {
+  z-index: calc(var(--z-panel, 2147483024) + 1);
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-slide-edge][data-closing="true"]::before {
+  opacity: 0;
+  transition: none;
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-slide-edge]:not([data-closing="true"])::before {
+  opacity: 1;
+  transition: none;
+}
 .ov-root[data-surface-mode="sheet"]
   .ov-stage
   > .ov-surface[data-closing="true"] {

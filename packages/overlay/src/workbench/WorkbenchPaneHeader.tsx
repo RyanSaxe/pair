@@ -67,7 +67,6 @@ export function ListRow(props: {
   readonly dotTone?: "warn";
   readonly updatedAt: string;
   readonly icon: ReactElement;
-  readonly tone?: "ask";
   readonly marks: ReactNode;
   readonly dataAttrs?: Readonly<Record<string, string | undefined>>;
   readonly onSelect: () => void;
@@ -113,7 +112,7 @@ export function ListRow(props: {
             data-tone={props.dotTone}
           />
         </span>
-        <span className="ic" data-tone={props.tone} aria-hidden="true">
+        <span className="ic" aria-hidden="true">
           {props.icon}
         </span>
         <span className="cw-row-t ov-truncate ov-fill ov-fg-2">{title}</span>

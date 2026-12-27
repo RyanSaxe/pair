@@ -298,10 +298,6 @@
   flex: none;
   color: var(--fg-3);
 }
-.cw-row .ic[data-tone="ask"],
-.cw-row .ic[data-tone="ask"] svg {
-  color: var(--accent);
-}
 .cw-row-t {
   font: 500 var(--cw-row-t-fs, 13px)/var(--cw-row-t-lh, 18px) var(--sans);
 }
