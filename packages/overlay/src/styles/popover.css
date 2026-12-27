@@ -621,6 +621,16 @@
     var(--ov-surface-shadow, var(--shadow-pop));
 }
 .ov-root[data-vv-narrow="true"]
+  .popover[data-has-thread="true"]
+  .composer-wrap {
+  padding-bottom: max(10px, var(--ov-safe-b));
+}
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
+  .popover[data-has-thread="true"]
+  .composer-wrap {
+  padding-bottom: 8px;
+}
+.ov-root[data-vv-narrow="true"]
   .popover:not([data-has-thread="true"])
   .pop-body {
   padding-bottom: 10px;

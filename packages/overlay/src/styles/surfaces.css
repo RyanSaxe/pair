@@ -268,6 +268,17 @@
   > .ov-surface[data-tray-tall="true"] {
   height: 100%;
   max-height: 100%;
+  border-radius: 0;
+  border-bottom: 0;
+}
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface.popover[data-has-thread="true"] {
+  height: 100%;
+  max-height: 100%;
+  padding-bottom: var(--vv-kb-inset, 0px);
+  border-radius: 0;
+  border-bottom: 0;
 }
 .ov-hd {
   position: relative;
