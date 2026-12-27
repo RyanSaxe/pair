@@ -235,6 +235,22 @@ function applyReaderHoldResize(
   else if (delta.shrank && near) state.mode = "following";
 }
 
+function syncPendingUserScroll(
+  el: HTMLElement,
+  state: ScrollMachineState,
+): void {
+  const userScrollDelta = el.scrollTop - state.prevScrollTop;
+  if (Math.abs(userScrollDelta) <= 0.5) return;
+  state.prevScrollTop = el.scrollTop;
+  if (userScrollDelta < -2 && state.mode === "following") {
+    state.mode = "reading";
+    state.smoothUntil = 0;
+  }
+  if (state.anchorEl?.isConnected) {
+    state.anchorTop -= userScrollDelta;
+  }
+}
+
 function handleTrackResize(opts: {
   readonly el: HTMLElement;
   readonly trackEl: Element | null;
@@ -242,6 +258,7 @@ function handleTrackResize(opts: {
   readonly writeBottom: () => void;
 }): void {
   const { el, trackEl, state, writeBottom } = opts;
+  syncPendingUserScroll(el, state);
   const nextTrackH = measureTrackHeight(el, trackEl);
   const nextClientH = el.clientHeight;
   const grew = nextTrackH > state.prevTrackH + 0.5;

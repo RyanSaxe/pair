@@ -330,6 +330,7 @@ interface DeliveryStageInput {
   readonly statusText?: string;
   readonly runError?: string;
   readonly runs?: FeedbackState["runs"];
+  readonly fallbackSteps?: LiveRun["steps"];
 }
 
 function resolveReviewerSinceMs(
@@ -374,11 +375,11 @@ function isSentDelivery(
 function resolveRunningRunSteps(
   runs: FeedbackState["runs"],
   threadId: string,
+  fallback?: LiveRun["steps"],
 ): LiveRun["steps"] | undefined {
   const run = findThreadRun(runs, threadId);
-  return run?.state === "running" && run.steps.length > 0
-    ? run.steps
-    : undefined;
+  if (run?.state === "running" && run.steps.length > 0) return run.steps;
+  return fallback?.length ? fallback : undefined;
 }
 
 export function resolveThreadDeliveryStage(
@@ -391,7 +392,11 @@ export function resolveThreadDeliveryStage(
     opts.messages,
     opts.statusText,
   );
-  const steps = resolveRunningRunSteps(opts.runs, opts.threadId);
+  const steps = resolveRunningRunSteps(
+    opts.runs,
+    opts.threadId,
+    opts.fallbackSteps,
+  );
   const sinceMs = resolveReviewerSinceMs(opts, lastMsg);
   if (visibleStatus && !DELIVERY_FALLBACK_STATUSES.has(visibleStatus)) {
     return { phase: "working", label: visibleStatus, sinceMs, steps };

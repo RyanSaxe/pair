@@ -1,6 +1,7 @@
 import type { SearchHit, NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
+  LiveRun,
   Note,
   NoteOutcome,
   Thread,
@@ -428,6 +429,7 @@ export interface RemoteEnrichedThread {
   readonly anchorLabel?: string;
   readonly anchorHref?: string;
   readonly activeStatusText?: string;
+  readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
@@ -466,6 +468,7 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly hasOlderMessages?: boolean;
   readonly resolved: boolean;
   readonly activeStatusText?: string;
+  readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
   /** Explicitly linked notifications about this thread, newest first. */
   readonly updates: readonly NotificationItem[];
@@ -652,48 +655,8 @@ export function summarizeUnifiedThreads(options: {
   return joined;
 }
 
-// ── One-line summaries ──
-
-function stripInlineMarkdown(text: string): string {
-  return text
-    .replaceAll(/`+([^`\n]*)`+/g, "$1")
-    .replaceAll(/!?\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
-    .replaceAll(/\*\*\*([^\s\n](?:[^\n]*?[^\s\n])?)\*\*\*/g, "$1")
-    .replaceAll(/\*\*([^\s\n](?:[^\n]*?[^\s\n])?)\*\*/g, "$1")
-    .replaceAll(
-      /(^|[^\w])__([^\s_\n](?:[^_\n]*[^\s_\n])?)__(?=$|[^\w])/g,
-      "$1$2",
-    )
-    .replaceAll(/~~([^\s~\n](?:[^~\n]*[^\s~\n])?)~~/g, "$1")
-    .replaceAll(/\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*/g, "$1")
-    .replaceAll(
-      /(^|[^\w])_([^\s_\n](?:[^_\n]*[^\s_\n])?)_(?=$|[^\w])/g,
-      "$1$2",
-    );
-}
-
-export function summarizeLine(text: string, fallback: string): string {
-  const firstLine = text.split(/\r?\n/).find((line) => line.trim()) ?? fallback;
-  const line = stripInlineMarkdown(firstLine.trim()).trim() || fallback;
-  return line.length > 88 ? `${line.slice(0, 87).trimEnd()}…` : line;
-}
-
-const normalizeCompare = (text: string): string =>
-  text.replaceAll(/\[|\]/g, "").replaceAll(/\s+/g, " ").trim().toLowerCase();
-
-export function isDuplicateText(candidate: string, title: string): boolean {
-  const normalized = normalizeCompare(candidate);
-  return !normalized || normalized === normalizeCompare(title);
-}
-
-export function stripLeadingTitle(candidate: string, title: string): string {
-  const text = candidate.trim();
-  const prefix = title.trim();
-  if (!prefix || !text.toLowerCase().startsWith(prefix.toLowerCase())) {
-    return text;
-  }
-  return text
-    .slice(prefix.length)
-    .replace(/^[\s:·—–-]+/, "")
-    .trim();
-}
+export {
+  isDuplicateText,
+  stripLeadingTitle,
+  summarizeLine,
+} from "./workbenchText.ts";

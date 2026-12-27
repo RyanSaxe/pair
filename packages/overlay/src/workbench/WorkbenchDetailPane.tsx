@@ -158,6 +158,7 @@ function deriveThreadLiveState(
     statusText,
     runError,
     runs,
+    fallbackSteps: item.activeRunSteps,
   });
   return {
     statusText: resolveVisibleStatusText(item.messages, statusText),

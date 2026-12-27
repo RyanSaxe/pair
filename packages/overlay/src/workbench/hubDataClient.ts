@@ -8,6 +8,7 @@ import {
 import type {
   ArtifactIndexEntry,
   DeliveryReceipt,
+  LiveRun,
   SnapshotSummary,
   Attachment,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -52,6 +53,7 @@ type EnrichedHubThread = Omit<HubThread, "messages"> & {
   readonly namespace: string;
   readonly href: string;
   readonly activeStatusText?: string;
+  readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
@@ -125,6 +127,9 @@ function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     anchorLabel: raw.anchor.label,
     anchorHref: raw.anchor.href,
     activeStatusText: raw.activeStatusText,
+    ...(Array.isArray(raw.activeRunSteps) && raw.activeRunSteps.length > 0
+      ? { activeRunSteps: raw.activeRunSteps }
+      : {}),
     acknowledgedMessageId: raw.acknowledgedMessageId,
     options: raw.options ?? [],
     messages: raw.messages.map(toMessage),

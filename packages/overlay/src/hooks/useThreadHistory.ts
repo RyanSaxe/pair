@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import type { ThreadMessage } from "@ryansaxe/pair-protocol/overlay-types";
+import { OPTIMISTIC_ID_PREFIX } from "../store/optimisticFeedback.ts";
 import { stableItemKey } from "../store/overlayStore.ts";
 import type { WorkbenchMessage } from "../workbench/workbenchModel.ts";
 
@@ -22,9 +23,11 @@ const HISTORY_PAGE_LIMIT = 15;
 const TOP_LOAD_THRESHOLD_PX = 280;
 const INITIAL_ARM_DELAY_MS = 320;
 const MAX_CACHED_THREADS = 24;
+const EMPTY_MESSAGES: readonly WorkbenchMessage[] = [];
 
 interface CachedThreadHistory {
   readonly older: readonly WorkbenchMessage[];
+  readonly retained: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
 }
 
@@ -80,22 +83,31 @@ async function fetchOlderOverlayMessages(opts: {
   };
 }
 
-function mergeDedupedMessages(
-  older: readonly WorkbenchMessage[],
-  tail: readonly WorkbenchMessage[],
-  excludeId?: string,
-): WorkbenchMessage[] {
-  const seen = new Set<string>();
-  if (excludeId) seen.add(excludeId);
+function mergeDedupedMessages(opts: {
+  readonly lists: readonly (readonly WorkbenchMessage[])[];
+  readonly excludeId?: string;
+}): WorkbenchMessage[] {
+  const excludeKey = opts.excludeId ? stableItemKey(opts.excludeId) : null;
+  const indexByKey = new Map<string, number>();
   const out: WorkbenchMessage[] = [];
-  for (const list of [older, tail]) {
+  for (const list of opts.lists) {
     for (const msg of list) {
-      if (seen.has(msg.id)) continue;
-      seen.add(msg.id);
+      const msgKey = stableItemKey(msg.id);
+      if (excludeKey && msgKey === excludeKey) continue;
+      const existingIdx = indexByKey.get(msgKey);
+      if (existingIdx !== undefined) {
+        out[existingIdx] = msg;
+        continue;
+      }
+      indexByKey.set(msgKey, out.length);
       out.push(msg);
     }
   }
   return out;
+}
+
+function isPersistedMessage(msg: WorkbenchMessage): boolean {
+  return !msg.id.startsWith(OPTIMISTIC_ID_PREFIX);
 }
 
 interface AnchorSnapshot {
@@ -165,13 +177,19 @@ function applyHistoryPage(
   },
 ): HistoryState {
   if (prev.key !== opts.key) return prev;
-  const nextOlder = mergeDedupedMessages(opts.page.messages, prev.older);
+  const nextOlder = mergeDedupedMessages({
+    lists: [opts.page.messages, prev.older],
+  });
   const hitExclude =
     opts.excludeMessageId !== undefined &&
     opts.page.messages.some((m) => m.id === opts.excludeMessageId);
   const nextHasOlder =
     opts.page.hasOlder && opts.page.messages.length > 0 && !hitExclude;
-  writeCachedHistory(opts.key, { older: nextOlder, hasOlder: nextHasOlder });
+  writeCachedHistory(opts.key, {
+    older: nextOlder,
+    retained: historyCache.get(opts.key)?.retained ?? [],
+    hasOlder: nextHasOlder,
+  });
   return {
     key: opts.key,
     older: nextOlder,
@@ -221,10 +239,32 @@ export function useThreadHistory(
     return baseMessages.slice(1);
   }, [baseMessages, hasOlderFromServer]);
 
+  const cachedRetained = historyCache.get(key)?.retained ?? EMPTY_MESSAGES;
   const combined = useMemo(
-    () => mergeDedupedMessages(effective.older, tailSlice, excludeMessageId),
-    [effective.older, tailSlice, excludeMessageId],
+    () =>
+      mergeDedupedMessages({
+        lists: [effective.older, cachedRetained, tailSlice],
+        excludeId: excludeMessageId,
+      }),
+    [effective.older, cachedRetained, tailSlice, excludeMessageId],
   );
+
+  // Sync observed tail messages into the LRU cache so a sliding server window
+  // never drops messages between older loaded pages and the newest tail.
+  useEffect(() => {
+    if (!hasOlderFromServer || tailSlice.length === 0) return;
+    const persisted = tailSlice.filter(isPersistedMessage);
+    if (persisted.length === 0) return;
+    const prev = historyCache.get(key);
+    const merged = mergeDedupedMessages({
+      lists: [prev?.retained ?? [], persisted],
+    });
+    writeCachedHistory(key, {
+      older: prev?.older ?? effective.older,
+      retained: merged,
+      hasOlder: prev ? prev.hasOlder : effective.hasOlder,
+    });
+  }, [effective.hasOlder, effective.older, hasOlderFromServer, key, tailSlice]);
 
   const hasOlder =
     hasOlderFromServer &&

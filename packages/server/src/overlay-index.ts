@@ -13,6 +13,7 @@ import type {
   ArtifactIndexEntry,
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
+  LiveRun,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   protocolMessageToOverlay,
@@ -288,10 +289,21 @@ export function buildArtifactIndexEntries(
 
 export type OverlayEnrichedThread = EnrichedThread & {
   readonly activeStatusText?: string;
+  readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
 };
+
+function resolveOverlayThreadActiveRunSteps(
+  threadId: string,
+  sidecar: OverlaySidecar,
+): LiveRun["steps"] | undefined {
+  const run = sidecar.runs?.[`thread:${threadId}`] ?? sidecar.runs?.[threadId];
+  return run?.state === "running" && run.steps.length > 0
+    ? run.steps
+    : undefined;
+}
 
 const THREAD_PAGE_DEFAULT_LIMIT = 15;
 const THREAD_PAGE_MAX_LIMIT = 50;
@@ -355,6 +367,7 @@ export function enrichOverlayThread(
   const base = enrichThread(store, thread, caches?.targets);
   const sidecar = readCachedSidecar(store, thread.targetId, caches?.sidecars);
   const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
+  const activeRunSteps = resolveOverlayThreadActiveRunSteps(thread.id, sidecar);
   const extra = sidecar.threadExtras[thread.id];
   const acknowledgedMessageId = resolveAckMessageId(thread, extra);
   const deliveries = extra?.messageDeliveries;
@@ -369,6 +382,7 @@ export function enrichOverlayThread(
       : { totalMessageCount: windowed.totalMessageCount }),
     ...(windowed.hasOlderMessages ? { hasOlderMessages: true } : {}),
     ...(activeStatusText ? { activeStatusText } : {}),
+    ...(activeRunSteps ? { activeRunSteps } : {}),
     ...(acknowledgedMessageId ? { acknowledgedMessageId } : {}),
   };
 }

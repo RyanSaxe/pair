@@ -105,6 +105,7 @@ function describeRemoteThread(remote: RemoteEnrichedThread) {
     totalMessageCount: remote.totalMessageCount,
     hasOlderMessages: remote.hasOlderMessages,
     activeStatusText: remote.activeStatusText,
+    activeRunSteps: remote.activeRunSteps,
     acknowledgedMessageId: remote.acknowledgedMessageId,
     updatedAt: remote.updatedAt,
     title: summarizeThread(remote, anchorQuote || anchorLabel || targetTitle),
