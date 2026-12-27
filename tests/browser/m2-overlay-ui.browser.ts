@@ -542,9 +542,10 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
     page,
     `.cw-row[data-flip-key="thread:${otherArt.id}:${activeThread.id}"]`,
   ).click();
-  const workingRow = overlay(page, '.cw-pane [data-working-row="true"]');
+  const workingRow = overlay(page, '.cw-pane .msg-stage[data-phase="working"]');
   await workingRow.waitFor({ state: "visible" });
   assert.match(await workingRow.innerText(), /Running cross-hub check/);
+  assert.equal(await workingRow.locator(".msg-stage-chev").count(), 1);
 
   const composer = overlay(page, ".cw-reply .composer");
   assert.equal(await composer.getAttribute("data-compact"), null);
@@ -571,12 +572,10 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
     (await otherHubRow.locator(".cw-hub-trail").textContent()) ?? "",
     /^[12] repl(?:y|ies)$/,
   );
-  const barStatus = overlay(page, ".cw-pane-bar .cw-pane-status");
-  assert.equal(await barStatus.textContent(), "Working");
-  assert.equal(
-    await barStatus.evaluate((el) => el.classList.contains("is-working")),
-    true,
-  );
+  const statusStrip = overlay(page, ".cw-pane .cw-hub-status-strip.is-working");
+  await statusStrip.waitFor({ state: "visible" });
+  assert.match(await statusStrip.innerText(), /Working/);
+  assert.match(await statusStrip.innerText(), /Running cross-hub check/);
 });
 
 void test("B45 Playwright: rapid typing in @/ui Input with 200ms delayed /inputs echoes preserves 100% of characters", async (t) => {
