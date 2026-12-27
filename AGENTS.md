@@ -100,6 +100,11 @@ and stalls `secd`).
 - **Real proof over prose or fake stubs:** Show real rendered screenshots or
   working prototypes for visual and interaction choices, and exercise real UI
   flows before calling work done.
+- **Anti-sprawl guardrails:** Name tests after behavior rather than round or
+  wave numbers, route all `.animate()` calls through the motion core modules,
+  keep every package and tracked directory under its ratcheted LOC ceiling in
+  `scripts/check-refactor-budget.mjs`, and avoid unused internal exports
+  (`scripts/check-unused-exports.mjs`).
 
 ## Checks, branches, and repository skills
 

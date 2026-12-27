@@ -51,7 +51,29 @@ repos:
         language: system
         files: \.[cm]?[jt]sx?$
       - id: pair-checks
-        name: pair-checks (all 12 UI & architecture guards)
+        name: pair-checks (all 13 UI & architecture guards)
         entry: node .byor/scripts/run-pair-checks.mjs
         language: system
         files: ^packages/[^/]+/src/.*\.(css|html|[cm]?[jt]sx?)$
+      - id: no-round-named-tests
+        name: no-round-named-tests
+        entry: >-
+          python3 -c 'import pathlib, re, sys;
+          pat = re.compile(r"^(?:round|wave)\d+", re.I);
+          bad = [p for p in sys.argv[1:] if pat.match(pathlib.Path(p).name)];
+          [print(f"{p}: name tests after behavior, not a round or wave number.", file=sys.stderr) for p in bad];
+          sys.exit(1 if bad else 0)'
+        language: python
+        files: ^(?:tests|packages/[^/]+/tests)/.*\.[cm]?[jt]sx?$
+      - id: refactor-budget
+        name: refactor-budget (package & directory LOC ceilings)
+        entry: node scripts/check-refactor-budget.mjs --all --quiet
+        language: system
+        pass_filenames: false
+        files: ^packages/[^/]+/src/.*\.(css|tsx?)$
+      - id: unused-exports
+        name: unused-exports
+        entry: node scripts/check-unused-exports.mjs
+        language: system
+        pass_filenames: false
+        files: ^packages/[^/]+/src/.*\.tsx?$

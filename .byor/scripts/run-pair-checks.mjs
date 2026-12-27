@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Unified single-process runner for all 12 Pair mechanical lint guards.
+ * Unified single-process runner for all 13 Pair mechanical lint guards.
  * Imports every guard module in-process and caches file reads so `byor` and
- * `prek` pay Node startup once instead of 8-12 times per edit/commit.
+ * `prek` pay Node startup once instead of 8-13 times per edit/commit.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -20,6 +20,7 @@ import { checkCssTextForIosZoom } from "./no-ios-input-zoom.mjs";
 import { checkOverlayCssClasses } from "./no-orphan-or-dead-css-classes.mjs";
 import { checkSourceForOverlayIsolation } from "./no-overlay-click-swallow-or-host-mutation.mjs";
 import { checkSourceForJargonOrCarets } from "./no-raw-jargon-or-unicode-carets.mjs";
+import { checkSourceForStrayWaapi } from "./no-stray-waapi.mjs";
 import { checkSourceForSyncResizeObserver } from "./no-sync-resize-observer-mutation.mjs";
 import {
   checkCssForUndefinedVars,
@@ -37,6 +38,7 @@ const PKG_TS_RE = /^packages\/[^/]+\/src\/.*\.tsx?$/;
 const PKG_SRC_RE = /^packages\/[^/]+\/src\/.*\.(css|tsx?)$/;
 const CORE_CODE_RE =
   /^packages\/(protocol|wake|overlay|ui|server|mcp)\/src\/.*\.[cm]?[jt]sx?$/;
+const MOTION_TS_RE = /^packages\/(overlay|pair|ui)\/src\/.*\.tsx?$/;
 
 function normalizeRepoPath(rootDir, filePath) {
   const rel = path.relative(rootDir, path.resolve(rootDir, filePath));
@@ -88,70 +90,67 @@ function isPerFileCandidate(norm) {
   return PER_FILE_PATTERNS.some((re) => re.test(norm));
 }
 
+const PER_FILE_RULES = [
+  {
+    re: PKG_CSS_RE,
+    rule: "no-ios-input-zoom",
+    check: (ctx) => checkCssTextForIosZoom(ctx.file, ctx.raw),
+  },
+  {
+    re: PKG_DIALOG_RE,
+    rule: "no-bespoke-dialogs",
+    check: (ctx) => checkSourceForBespokeDialogs(ctx.file, ctx.raw),
+  },
+  {
+    re: VIEWPORT_RE,
+    rule: "no-ad-hoc-viewport-breakpoints",
+    check: (ctx) =>
+      ctx.norm.endsWith(".css")
+        ? checkCssForViewportBreakpoints(ctx.file, ctx.raw)
+        : checkSourceForViewportReads(ctx.file, ctx.raw),
+  },
+  {
+    re: PKG_TS_RE,
+    rule: "no-sync-resize-observer-mutation",
+    check: (ctx) => checkSourceForSyncResizeObserver(ctx.file, ctx.raw),
+  },
+  {
+    re: PKG_SRC_RE,
+    rule: "no-bespoke-textarea-grips-and-composers",
+    check: (ctx) => checkSourceForTextareaGripsAndComposers(ctx.file, ctx.raw),
+  },
+  {
+    re: PKG_SRC_RE,
+    rule: "no-raw-jargon-or-unicode-carets",
+    check: (ctx) => checkSourceForJargonOrCarets(ctx.file, ctx.raw),
+  },
+  {
+    re: MOTION_TS_RE,
+    rule: "no-stray-waapi",
+    check: (ctx) => checkSourceForStrayWaapi(ctx.file, ctx.raw),
+  },
+  {
+    re: OVERLAY_TS_RE,
+    rule: "no-overlay-click-swallow-or-host-mutation",
+    check: (ctx) => checkSourceForOverlayIsolation(ctx.file, ctx.raw),
+  },
+  {
+    re: CORE_CODE_RE,
+    rule: "no-core-pair-concept-leaks",
+    check: (ctx) => checkSourceForCorePairConceptLeaks(ctx.file, ctx.raw),
+  },
+  {
+    re: OVERLAY_CSS_RE,
+    rule: "no-hardcoded-overlay-colors",
+    check: (ctx) => checkCssForHardcodedColors(ctx.file, ctx.raw),
+  },
+];
+
 function runPerFileChecks(ctx, violations) {
-  const { file, norm, raw } = ctx;
-  if (PKG_CSS_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-ios-input-zoom",
-      checkCssTextForIosZoom(file, raw),
-    );
-  }
-  if (PKG_DIALOG_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-bespoke-dialogs",
-      checkSourceForBespokeDialogs(file, raw),
-    );
-  }
-  if (VIEWPORT_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-ad-hoc-viewport-breakpoints",
-      norm.endsWith(".css")
-        ? checkCssForViewportBreakpoints(file, raw)
-        : checkSourceForViewportReads(file, raw),
-    );
-  }
-  if (PKG_TS_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-sync-resize-observer-mutation",
-      checkSourceForSyncResizeObserver(file, raw),
-    );
-  }
-  if (PKG_SRC_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-bespoke-textarea-grips-and-composers",
-      checkSourceForTextareaGripsAndComposers(file, raw),
-    );
-    pushTagged(
-      violations,
-      "no-raw-jargon-or-unicode-carets",
-      checkSourceForJargonOrCarets(file, raw),
-    );
-  }
-  if (OVERLAY_TS_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-overlay-click-swallow-or-host-mutation",
-      checkSourceForOverlayIsolation(file, raw),
-    );
-  }
-  if (CORE_CODE_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-core-pair-concept-leaks",
-      checkSourceForCorePairConceptLeaks(file, raw),
-    );
-  }
-  if (OVERLAY_CSS_RE.test(norm)) {
-    pushTagged(
-      violations,
-      "no-hardcoded-overlay-colors",
-      checkCssForHardcodedColors(file, raw),
-    );
+  for (const entry of PER_FILE_RULES) {
+    if (entry.re.test(ctx.norm)) {
+      pushTagged(violations, entry.rule, entry.check(ctx));
+    }
   }
 }
 
