@@ -8,6 +8,8 @@ import {
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { renderRoundProgressCard } from "../src/cards/pair-cards.ts";
+import { PairSessionSchema } from "../src/session-types.ts";
+import { renderWorkProgressSection } from "../src/shell-work.ts";
 import {
   PlanBundleSchema,
   countOpenDecisions,
@@ -701,6 +703,78 @@ void test("GET /api/pair/sessions/:id/export serves standalone round HTML and re
   assert.equal(guardedHtml.includes("javascript:"), false);
   assert.equal(guardedHtml.includes("<a "), false);
   assert.match(guardedHtml, /Unsafe JS link[\s\S]*Protocol relative/);
+
+  // Pending-only round must show queued (open), never a green done checkmark.
+  const queuedOnlyHtml = renderRoundProgressCard({
+    roundNumber: 8,
+    nowMs,
+    items: [
+      { id: "p1", title: "Published page", state: "done" },
+      { id: "p2", title: "Queued page", state: "queued" },
+    ],
+  });
+  assert.match(
+    queuedOnlyHtml,
+    /<details id="round-progress-r8"[^>]* open>\s*<summary[^>]*>\s*<span class="pair-prog-ic queued"/,
+  );
+  assert.doesNotMatch(
+    queuedOnlyHtml,
+    /<summary[^>]*>[\s\S]*pair-prog-ic done[\s\S]*<\/summary>/,
+  );
+
+  // Active non-page set_status runs keep the building card running and visible.
+  const workSession = PairSessionSchema.parse({
+    id: "ses-work-runs",
+    title: "Work Runs",
+    round: 8,
+    agreed: { items: [], updatedAt: "2026-04-12T10:00:00.000Z" },
+    rounds: [
+      {
+        number: 8,
+        createdAt: "2026-04-12T10:00:00.000Z",
+        updatedAt: "2026-04-12T10:01:00.000Z",
+        pages: [
+          {
+            id: "p1",
+            title: "Published page",
+            status: "published",
+            updatedAt: "2026-04-12T10:01:00.000Z",
+          },
+          {
+            id: "p2",
+            title: "Queued page",
+            status: "pending",
+            updatedAt: "2026-04-12T10:00:00.000Z",
+          },
+        ],
+      },
+    ],
+    createdAt: "2026-04-12T10:00:00.000Z",
+    updatedAt: "2026-04-12T10:01:00.000Z",
+  });
+  const round = workSession.rounds[0];
+  assert.ok(round);
+  const buildingWithRunsHtml = renderWorkProgressSection(workSession, round, {
+    liveRuns: {
+      "proto-slopes": {
+        runId: "proto-slopes",
+        label: "Slopes prototype",
+        state: "running",
+        startedAt: "2026-04-12T10:00:30.000Z",
+        updatedAt: "2026-04-12T10:01:10.000Z",
+        steps: [
+          {
+            text: "Sampling terrain normals",
+            at: "2026-04-12T10:01:10.000Z",
+            status: "running",
+          },
+        ],
+      },
+    },
+  });
+  assert.match(buildingWithRunsHtml, /<summary[^>]*>\s*<span class="pk-pulse"/);
+  assert.match(buildingWithRunsHtml, /Active runs/);
+  assert.match(buildingWithRunsHtml, /Slopes prototype/);
 });
 
 void test("FTS5 search and notifications index pair session pages with origin-relative /s/... hrefs", async (t) => {

@@ -366,6 +366,18 @@ function renderBuildingCard(
     Object.values(liveRuns),
     pendingFeedback?.at(-1),
   );
+  const pageIds = new Set(round.pages.map((page) => page.id));
+  const extraRuns = Object.values(liveRuns).filter(
+    (run) =>
+      !pageIds.has(run.runId) &&
+      (run.state === "running" || run.state === "error"),
+  );
+  const activityItems = extraRuns
+    .filter((run) => !isThreadRun(run))
+    .map((run) => toRunItem(run, session.proposals));
+  const threadItems = extraRuns
+    .filter(isThreadRun)
+    .map((run) => toRunItem(run, session.proposals));
   return renderRoundProgressCard({
     roundNumber: round.number,
     startedAt:
@@ -373,6 +385,9 @@ function renderBuildingCard(
     items: round.pages.map((page) =>
       buildPageItem(session, round, { page, run: pageRun(page, live) }),
     ),
+    activityItems,
+    threadItems,
+    hasActiveRuns: hasRunningRun(live),
   });
 }
 

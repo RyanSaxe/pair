@@ -383,7 +383,9 @@ export interface RoundProgressCardInput {
   readonly title?: string;
   readonly startedAt?: string;
   readonly items: readonly RoundProgressItem[];
+  readonly activityItems?: readonly RoundProgressItem[];
   readonly threadItems?: readonly RoundProgressItem[];
+  readonly hasActiveRuns?: boolean;
   readonly nowMs?: number;
 }
 
@@ -485,16 +487,22 @@ function resolveProgressTitle(input: RoundProgressCardInput): string {
     : `Building Round ${roundNumber}`;
 }
 
+type ProgressHeadState = "running" | "error" | "queued" | "done";
+
 function resolveProgressHeadState(
   items: readonly RoundProgressItem[],
-): "running" | "error" | "done" {
-  if (items.some((item) => item.state === "now")) return "running";
-  return items.some((item) => item.state === "error") ? "error" : "done";
+  hasActiveRuns = false,
+): ProgressHeadState {
+  if (hasActiveRuns || items.some((item) => item.state === "now")) {
+    return "running";
+  }
+  if (items.some((item) => item.state === "error")) return "error";
+  return items.some((item) => item.state === "queued") ? "queued" : "done";
 }
 
 function renderProgressMeta(options: {
   readonly itemCount: number;
-  readonly headState: "running" | "error" | "done";
+  readonly headState: ProgressHeadState;
   readonly startedAt: string | undefined;
   readonly nowMs: number;
 }): string {
@@ -513,14 +521,31 @@ function renderProgressMeta(options: {
   return `${count}${elapsed}`;
 }
 
+function renderProgressDivider(label: string, show: boolean): string {
+  return show
+    ? `<div class="pair-prog-divider"><span>${label}</span></div>`
+    : "";
+}
+
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
-  const { items, roundNumber, nowMs = Date.now(), threadItems = [] } = input;
-  const all = [...items, ...threadItems];
-  const headState = resolveProgressHeadState(all);
-  const divider =
-    items.length > 0 && threadItems.length > 0
-      ? '<div class="pair-prog-divider"><span>Threads</span></div>'
-      : "";
+  const {
+    items,
+    roundNumber,
+    nowMs = Date.now(),
+    activityItems = [],
+    threadItems = [],
+    hasActiveRuns = false,
+  } = input;
+  const all = [...items, ...activityItems, ...threadItems];
+  const headState = resolveProgressHeadState(all, hasActiveRuns);
+  const activityDivider = renderProgressDivider(
+    "Active runs",
+    items.length > 0 && activityItems.length > 0,
+  );
+  const threadDivider = renderProgressDivider(
+    "Threads",
+    (items.length > 0 || activityItems.length > 0) && threadItems.length > 0,
+  );
   const idAttr =
     roundNumber === undefined ? "" : ` id="round-progress-r${roundNumber}"`;
   const openAttr = headState === "done" ? "" : " open";
@@ -531,7 +556,7 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     ${renderProgressMeta({ itemCount: all.length, headState, startedAt: input.startedAt, nowMs })}
     ${CHEVRON}
   </summary>
-  ${renderRows(items, nowMs)}${divider}${renderRows(threadItems, nowMs, " pair-prog-threads")}
+  ${renderRows(items, nowMs)}${activityDivider}${renderRows(activityItems, nowMs, " pair-prog-runs")}${threadDivider}${renderRows(threadItems, nowMs, " pair-prog-threads")}
 </details>`;
 }
 
