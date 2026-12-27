@@ -355,7 +355,10 @@ export async function serveReplyView(
   sendHtmlWithCors(
     ctx.res,
     buildHtmlReplyShellHtml({
-      html: enhanceServedReplyHtml(externalized),
+      html: enhanceServedReplyHtml(externalized, {
+        store: ctx.store,
+        targetId,
+      }),
       theme,
       frameId,
       getAssetHash: getOverlayAssetHash,

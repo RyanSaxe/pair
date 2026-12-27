@@ -135,9 +135,13 @@ interface UseThreadMotionOptions {
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
   readonly statusText?: string;
-  readonly readyVersion?: number;
   readonly visible?: boolean;
   readonly scrollToBottomOnOpen?: boolean;
+  readonly hasOlder?: boolean;
+  readonly loadingOlder?: boolean;
+  readonly prependSeq?: number;
+  readonly onLoadOlder?: () => void;
+  readonly onBeforePrependRef?: RefObject<() => void>;
 }
 
 interface ThreadMotionResult {
@@ -145,29 +149,13 @@ interface ThreadMotionResult {
   readonly jumpToLatest: () => void;
 }
 
-interface TurnSnap {
-  readonly state: string;
-}
-
 interface ThreadSnap {
   threadKey: string | null;
   msgIds: Set<string>;
   pendingCount: number;
   workingVisible: boolean;
-  turns: Map<string, TurnSnap>;
 }
 
-function readTurnSnaps(container: HTMLElement): Map<string, TurnSnap> {
-  const out = new Map<string, TurnSnap>();
-  for (const el of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
-    const key = el.getAttribute("data-turn-key");
-    const state = el.getAttribute("data-turn-state") ?? "reply";
-    if (key) out.set(key, { state });
-  }
-  return out;
-}
-
-/** Compositor-only reveal: never animates layout height against ResizeObserver. */
 function animateMessageReveal(targetEl: HTMLElement): void {
   if (prefersReducedMotion() || typeof targetEl.animate !== "function") return;
   cancelElementAnimations(targetEl);
@@ -178,66 +166,6 @@ function animateMessageReveal(targetEl: HTMLElement): void {
     ],
     { duration: 240, easing: MOTION_EASE },
   );
-}
-
-function isPendingTurnState(state: string): boolean {
-  return state === "working" || state === "loading";
-}
-
-function isTailTurnElement(el: HTMLElement): boolean {
-  for (let next = el.nextElementSibling; next; next = next.nextElementSibling) {
-    if (
-      next.hasAttribute("data-msg-id") ||
-      next.hasAttribute("data-turn-key") ||
-      next.hasAttribute("data-working-row")
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-interface KeyedTurnDelta {
-  readonly tailEls: readonly HTMLElement[];
-  readonly morphedTurnKeys: ReadonlySet<string>;
-  readonly tailRevealed: boolean;
-  readonly historicalHydrated: boolean;
-}
-
-function classifyTurnTransition(
-  prev: TurnSnap | undefined,
-  nextState: string,
-): "revealed" | "pending" | null {
-  if (prev && isPendingTurnState(prev.state) && nextState === "reply") {
-    return "revealed";
-  }
-  if (!prev && isPendingTurnState(nextState)) return "pending";
-  return null;
-}
-
-function collectKeyedTurnDelta(
-  container: HTMLElement,
-  prevTurns: ReadonlyMap<string, TurnSnap>,
-): KeyedTurnDelta {
-  const tailEls: HTMLElement[] = [];
-  const morphedTurnKeys = new Set<string>();
-  let tailRevealed = false;
-  let historicalHydrated = false;
-  for (const el of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
-    const key = el.getAttribute("data-turn-key");
-    if (!key) continue;
-    const nextState = el.getAttribute("data-turn-state") ?? "reply";
-    const kind = classifyTurnTransition(prevTurns.get(key), nextState);
-    if (!kind) continue;
-    morphedTurnKeys.add(key);
-    if (isTailTurnElement(el)) {
-      tailEls.push(el);
-      if (kind === "revealed") tailRevealed = true;
-    } else if (kind === "revealed") {
-      historicalHydrated = true;
-    }
-  }
-  return { tailEls, morphedTurnKeys, tailRevealed, historicalHydrated };
 }
 
 function findMessageElement(
@@ -252,145 +180,83 @@ function findMessageElement(
   );
 }
 
-function resolveAddedRevealTarget(opts: {
-  readonly container: HTMLElement;
-  readonly lastAdded: ThreadMotionEntry | undefined;
-  readonly pendingDropped: boolean;
-  readonly morphedTurnKeys: ReadonlySet<string>;
-}): HTMLElement | null {
-  const { container, lastAdded, pendingDropped, morphedTurnKeys } = opts;
-  if (!lastAdded) return null;
-  if (pendingDropped && lastAdded.author === "reviewer") return null;
-  const targetEl = findMessageElement(container, lastAdded.id);
-  if (!targetEl) return null;
-  const turnKey = targetEl.getAttribute("data-turn-key") ?? "";
-  const turnState = targetEl.getAttribute("data-turn-state") ?? "reply";
-  if (morphedTurnKeys.has(turnKey) || isPendingTurnState(turnState)) {
-    return null;
-  }
-  return isTailTurnElement(targetEl) ? targetEl : null;
+function resolveTailAdded(
+  prevIds: ReadonlySet<string>,
+  messages: readonly ThreadMotionEntry[],
+): ThreadMotionEntry | null {
+  const lastMsg = messages.at(-1);
+  return lastMsg && !prevIds.has(stableItemKey(lastMsg.id)) ? lastMsg : null;
 }
 
-function updateThreadSnap(opts: {
+function updateSnap(opts: {
   readonly snap: ThreadSnap;
   readonly threadKey: string;
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
-  readonly container: HTMLElement;
   readonly workingVisible: boolean;
 }): void {
-  const { snap, threadKey, messages, pendingCount, container, workingVisible } =
-    opts;
-  snap.threadKey = threadKey;
-  snap.msgIds = new Set(messages.map((m) => stableItemKey(m.id)));
-  snap.pendingCount = pendingCount;
-  snap.workingVisible = workingVisible;
-  snap.turns = readTurnSnaps(container);
+  opts.snap.threadKey = opts.threadKey;
+  opts.snap.msgIds = new Set(opts.messages.map((m) => stableItemKey(m.id)));
+  opts.snap.pendingCount = opts.pendingCount;
+  opts.snap.workingVisible = opts.workingVisible;
 }
 
-interface ThreadScrollActions {
-  readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
-  readonly syncIfFollowing: () => void;
-  readonly resetForThread: (scrollToBottom: boolean) => void;
-}
-
-function collectRevealTargets(opts: {
+function revealArrivalElements(opts: {
   readonly el: HTMLElement;
-  readonly added: readonly ThreadMotionEntry[];
-  readonly workingEl: HTMLElement | null;
-  readonly workingAppeared: boolean;
+  readonly tailAdded: ThreadMotionEntry | null;
   readonly pendingDropped: boolean;
-  readonly keyed: KeyedTurnDelta;
-}): readonly HTMLElement[] {
-  const targets = [...opts.keyed.tailEls];
-  const addedEl = resolveAddedRevealTarget({
-    container: opts.el,
-    lastAdded: opts.added.at(-1),
-    pendingDropped: opts.pendingDropped,
-    morphedTurnKeys: opts.keyed.morphedTurnKeys,
-  });
-  if (addedEl) targets.push(addedEl);
-  if (
-    opts.workingAppeared &&
-    opts.workingEl &&
-    !opts.workingEl.hasAttribute("data-turn-key")
-  ) {
-    targets.push(opts.workingEl);
-  }
-  return targets;
-}
-
-function resolveTailAdded(
-  prevIds: ReadonlySet<string>,
-  messages: readonly ThreadMotionEntry[],
-): readonly ThreadMotionEntry[] {
-  const lastMsg = messages.at(-1);
-  return lastMsg && !prevIds.has(stableItemKey(lastMsg.id)) ? [lastMsg] : [];
-}
-
-function syncScrollAfterDelta(opts: {
-  readonly scroll: ThreadScrollActions;
-  readonly tailAdded: readonly ThreadMotionEntry[];
-  readonly pendingGrew: boolean;
   readonly workingAppeared: boolean;
-  readonly keyed: KeyedTurnDelta;
+  readonly workingEl: HTMLElement | null;
 }): void {
-  const { scroll, tailAdded, pendingGrew, workingAppeared, keyed } = opts;
-  if (tailAdded.length > 0 || pendingGrew || keyed.tailRevealed) {
-    scroll.notifyArrival({
-      fromReviewer: pendingGrew || tailAdded[0]?.author === "reviewer",
-    });
-  } else if (workingAppeared || keyed.historicalHydrated) {
-    scroll.syncIfFollowing();
+  const { el, tailAdded, pendingDropped, workingAppeared, workingEl } = opts;
+  const skipSettledUser = pendingDropped && tailAdded?.author === "reviewer";
+  if (tailAdded && !skipSettledUser) {
+    const targetEl = findMessageElement(el, tailAdded.id);
+    if (targetEl) animateMessageReveal(targetEl);
   }
+  if (workingAppeared && workingEl) animateMessageReveal(workingEl);
 }
 
-function commitThreadMotionStep(opts: {
+function commitThreadStep(opts: {
   readonly el: HTMLElement;
   readonly snap: ThreadSnap;
   readonly threadKey: string;
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
   readonly scrollToBottom: boolean;
-  readonly scroll: ThreadScrollActions;
+  readonly scroll: {
+    readonly notifyArrival: (a: { readonly fromReviewer: boolean }) => void;
+    readonly syncIfFollowing: () => void;
+    readonly resetForThread: (scrollToBottom: boolean) => void;
+  };
 }): void {
   const { el, snap, threadKey, messages, pendingCount, scroll } = opts;
   const workingEl = el.querySelector<HTMLElement>("[data-working-row]");
   const workingVisible = workingEl !== null;
-  const snapInput = {
-    snap,
-    threadKey,
-    messages,
-    pendingCount,
-    container: el,
-    workingVisible,
-  };
   if (snap.threadKey !== threadKey) {
-    updateThreadSnap(snapInput);
+    updateSnap({ snap, threadKey, messages, pendingCount, workingVisible });
     scroll.resetForThread(opts.scrollToBottom);
     return;
   }
   const tailAdded = resolveTailAdded(snap.msgIds, messages);
   const pendingGrew = pendingCount > snap.pendingCount;
+  const pendingDropped = pendingCount < snap.pendingCount;
   const workingAppeared = workingVisible && !snap.workingVisible;
-  const keyed = collectKeyedTurnDelta(el, snap.turns);
-  const targets = collectRevealTargets({
+  updateSnap({ snap, threadKey, messages, pendingCount, workingVisible });
+  if (tailAdded || pendingGrew) {
+    scroll.notifyArrival({
+      fromReviewer: pendingGrew || tailAdded?.author === "reviewer",
+    });
+  } else if (workingAppeared) {
+    scroll.syncIfFollowing();
+  }
+  revealArrivalElements({
     el,
-    added: tailAdded,
-    workingEl,
-    workingAppeared,
-    pendingDropped: pendingCount < snap.pendingCount,
-    keyed,
-  });
-  updateThreadSnap(snapInput);
-  syncScrollAfterDelta({
-    scroll,
     tailAdded,
-    pendingGrew,
+    pendingDropped,
     workingAppeared,
-    keyed,
+    workingEl,
   });
-  for (const targetEl of targets) animateMessageReveal(targetEl);
 }
 
 export function useThreadLiveMotion(
@@ -403,9 +269,13 @@ export function useThreadLiveMotion(
     messages,
     pendingCount,
     statusText,
-    readyVersion = 0,
     visible = true,
     scrollToBottomOnOpen = true,
+    hasOlder,
+    loadingOlder,
+    prependSeq,
+    onLoadOlder,
+    onBeforePrependRef,
   } = opts;
   const openScrollRef = useRef<{ key: string; scrollToBottom: boolean }>({
     key: threadKey,
@@ -417,7 +287,6 @@ export function useThreadLiveMotion(
     msgIds: new Set(),
     pendingCount,
     workingVisible: false,
-    turns: new Map(),
   });
 
   const scroll = useThreadScroll({
@@ -425,6 +294,11 @@ export function useThreadLiveMotion(
     trackRef,
     threadKey,
     initialFollow: scrollToBottomOnOpen,
+    hasOlder,
+    loadingOlder,
+    prependSeq,
+    onLoadOlder,
+    onBeforePrependRef,
   });
   const { notifyArrival, syncIfFollowing, resetForThread } = scroll;
 
@@ -442,11 +316,11 @@ export function useThreadLiveMotion(
     }
   }, [messages, threadKey, scrollToBottomOnOpen]);
 
-  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}:${readyVersion}`;
+  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}`;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey || !visible || !contentVersion) return;
-    commitThreadMotionStep({
+    commitThreadStep({
       el,
       snap: snapRef.current,
       threadKey,

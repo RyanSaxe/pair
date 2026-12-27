@@ -17,7 +17,6 @@
 .thread {
   margin: 0 calc(var(--ov-pad-x, 14px) * -1);
   padding: 2px var(--ov-pad-x, 14px) 6px;
-  overflow-anchor: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .thread {
@@ -399,11 +398,6 @@
   border-radius: 10px;
   opacity: 1;
   transition: opacity 160ms ease;
-}
-.reply-frame[data-animate-height="true"] {
-  transition:
-    height 180ms var(--ease),
-    opacity 160ms ease;
 }
 .reply-frame[data-revealed="false"] {
   opacity: 0;

@@ -44,7 +44,15 @@ export {
   type HubUnseenSummary,
 } from "./hubModel.ts";
 
-type HubMessage = HubThread["messages"][number] & {
+type HubAttachment = NonNullable<
+  HubThread["messages"][number]["attachments"]
+>[number] & {
+  readonly width?: number;
+  readonly height?: number;
+};
+
+type HubMessage = Omit<HubThread["messages"][number], "attachments"> & {
+  readonly attachments?: readonly HubAttachment[];
   readonly delivery?: DeliveryReceipt;
 };
 
@@ -105,8 +113,8 @@ const toMessage = (msg: HubMessage): WorkbenchMessage => ({
     fileName: att.name,
     filePath: att.path,
     bytes: att.bytes,
-    width: 0,
-    height: 0,
+    width: typeof att.width === "number" ? att.width : 0,
+    height: typeof att.height === "number" ? att.height : 0,
   })),
   createdAt: msg.createdAt,
 });

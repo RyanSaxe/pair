@@ -27,7 +27,11 @@ async function setupThreadWithLinks(
   });
   hub.store.addThreadMessage("reply-links", thread.id, {
     author: "agent",
-    html: '<a id="hub-link" href="/a/reply-links">Open in a new tab</a>',
+    html: '<a id="inline-hub-link" href="/a/reply-links">Open inline link</a>',
+  });
+  hub.store.addThreadMessage("reply-links", thread.id, {
+    author: "agent",
+    html: '<style>.l{color:inherit}</style><a id="hub-link" class="l" href="/a/reply-links">Open in a new tab</a>',
   });
   return {
     origin: new URL(hub.url).origin,
@@ -57,6 +61,16 @@ for (const [engineName, engine] of [
     await markdownLink.waitFor({ timeout: 10_000 });
     await waitForSurfaceSettled(overlay(page, ".popover"));
     assert.equal(await markdownLink.getAttribute("href"), "/a/reply-links");
+
+    const inlineLink = page.locator(".popover .reply-inline #inline-hub-link");
+    await inlineLink.waitFor({ state: "visible", timeout: 10_000 });
+    const [inlinePopup] = await Promise.all([
+      page.waitForEvent("popup"),
+      inlineLink.click(),
+    ]);
+    await inlinePopup.waitForLoadState("domcontentloaded");
+    assert.equal(await inlinePopup.evaluate(() => window.origin), origin);
+    await inlinePopup.close();
 
     const frameLink = page
       .frameLocator("iframe.reply-frame")

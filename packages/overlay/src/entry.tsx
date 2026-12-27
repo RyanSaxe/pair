@@ -46,6 +46,7 @@ import dockCss from "./styles/dock.css";
 import dockMenusCss from "./styles/dock-menus.css";
 import marksCss from "./styles/marks.css";
 import popoverCss from "./styles/popover.css";
+import replyInlineCss from "./styles/reply-inline.css";
 import sendCss from "./styles/send.css";
 import swipeActionsCss from "./styles/swipe-actions.css";
 import settingsCss from "./styles/settings.css";
@@ -191,6 +192,7 @@ const OVERLAY_STYLES = [
   consoleDrawerCss,
   popoverCss,
   threadCss,
+  replyInlineCss,
   composerCss,
   workbenchCss,
   workbenchPaneCss,

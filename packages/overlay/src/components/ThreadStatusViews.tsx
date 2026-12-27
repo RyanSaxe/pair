@@ -372,7 +372,6 @@ export function ThreadRunErrorRow(props: {
 export function ThreadWorkingRow(props: {
   readonly statusText: string;
   readonly sinceMs?: number | null;
-  readonly turnKey?: string;
   readonly rowClassName?: string;
   readonly whoClassName?: string;
   readonly iconClassName?: string;
@@ -383,8 +382,6 @@ export function ThreadWorkingRow(props: {
     <div
       className={props.rowClassName ?? "msg ov-msg agent"}
       data-working-row="true"
-      data-turn-key={props.turnKey}
-      data-turn-state={props.turnKey ? "working" : undefined}
     >
       <div className={props.whoClassName ?? "who ov-who"}>
         <Sparkles

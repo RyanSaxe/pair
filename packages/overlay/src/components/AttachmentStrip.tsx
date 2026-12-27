@@ -1,8 +1,5 @@
 import { type ReactElement, useRef, useState } from "react";
-import {
-  useReplyFrame,
-  useReplyFrameVisibility,
-} from "../hooks/useLivePagePreview.ts";
+import { useReplyFrame } from "../hooks/useLivePagePreview.ts";
 import { resolveReplyBase, attachmentUrl } from "../transport.ts";
 import { FileText, Pencil, X } from "lucide-react";
 import type {
@@ -11,6 +8,7 @@ import type {
   StepRef,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { isSafeLinkHref, renderInlineMarkdown } from "../lib/markdown.tsx";
+import { InlineHtmlReply, isWireIframeMarker } from "./InlineHtmlReply.tsx";
 
 function postReplyFrameInit(
   iframe: HTMLIFrameElement | null,
@@ -38,97 +36,52 @@ function buildReplyFrameSrc(props: {
   return `${resolveReplyBase(props.apiBase)}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}?${params.toString()}`;
 }
 
-function buildReplyFrameAttrs(opts: {
-  readonly frame: ReturnType<typeof useReplyFrame>;
-  readonly visible: boolean;
-  readonly hidden: boolean;
-  readonly theme: "light" | "dark";
-}) {
-  const { frame, visible, hidden, theme } = opts;
-  const inFlow = !hidden && frame.measured && frame.height > 0;
-  const style = inFlow
-    ? { height: `${frame.height}px`, touchAction: "pan-y", colorScheme: theme }
-    : { touchAction: "pan-y", colorScheme: theme };
-  return {
-    "data-measured": String(frame.measured),
-    "data-revealed": String(visible),
-    "data-loading": inFlow ? undefined : "true",
-    "data-animate-height": frame.animateHeight && visible ? "true" : undefined,
-    "aria-hidden": !visible || undefined,
-    tabIndex: visible ? undefined : -1,
-    style,
-  };
-}
-
-function resolveReplySlotStyle(
-  nearViewport: boolean,
-  measured: boolean,
-  height: number,
-): { readonly height?: string; readonly minHeight?: string } | undefined {
-  if (!nearViewport) {
-    return height > 0 ? { height: `${height}px` } : undefined;
-  }
-  if (!measured) {
-    return { minHeight: `${height > 0 ? height : 88}px` };
-  }
-  return undefined;
-}
-
 function ReplyFrame(props: {
   readonly apiBase: string;
   readonly threadId: string;
   readonly messageId: string;
   readonly kind: "html" | "tsx";
   readonly theme: "light" | "dark";
-  readonly hidden?: boolean;
 }): ReactElement {
-  const slotRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
-  const nearViewport = useReplyFrameVisibility(slotRef, frameId);
-  const frame = useReplyFrame(iframeRef, frameId, {
-    theme: props.theme,
-    active: nearViewport,
-  });
+  const frame = useReplyFrame(iframeRef, frameId, { theme: props.theme });
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyFrameSrc({ ...props, theme: initialTheme, frameId });
-  const visible = frame.revealed && !props.hidden;
+  const inFlow = frame.measured && frame.height > 0;
   const title =
     props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply";
-  const slotStyle = resolveReplySlotStyle(
-    nearViewport,
-    frame.measured,
-    frame.height,
-  );
   return (
-    <div ref={slotRef} className="reply-frame-slot ov-min0" style={slotStyle}>
-      {frame.failed && !props.hidden && (
+    <div className="reply-frame-slot ov-min0">
+      {frame.failed && (
         <output className="reply-frame-fallback ov-fg-2">
           Could not load rich reply.
         </output>
       )}
-      {nearViewport ? (
-        <iframe
-          ref={iframeRef}
-          className="reply-frame ov-min0"
-          data-reply-kind={props.kind}
-          {...buildReplyFrameAttrs({
-            frame,
-            visible,
-            hidden: Boolean(props.hidden),
-            theme: props.theme,
-          })}
-          src={src}
-          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-          scrolling="no"
-          title={title}
-          onLoad={() => postReplyFrameInit(iframeRef.current, props.theme)}
-        />
-      ) : (
-        !props.hidden && (
-          <div className="reply-frame-placeholder" aria-hidden="true" />
-        )
-      )}
+      <iframe
+        ref={iframeRef}
+        className="reply-frame ov-min0"
+        data-reply-kind={props.kind}
+        data-measured={String(frame.measured)}
+        data-revealed={String(inFlow)}
+        data-loading={inFlow ? undefined : "true"}
+        aria-hidden={!inFlow || undefined}
+        tabIndex={inFlow ? undefined : -1}
+        style={
+          inFlow
+            ? {
+                height: `${frame.height}px`,
+                touchAction: "pan-y",
+                colorScheme: props.theme,
+              }
+            : { touchAction: "pan-y", colorScheme: props.theme }
+        }
+        src={src}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        scrolling="no"
+        title={title}
+        onLoad={() => postReplyFrameInit(iframeRef.current, props.theme)}
+      />
     </div>
   );
 }
@@ -230,6 +183,19 @@ export function MessageSourcesAndSteps(props: {
   );
 }
 
+function collectRichFrameKinds(props: {
+  readonly threadId?: string;
+  readonly messageId?: string;
+  readonly html?: string;
+  readonly tsx?: string;
+}): Array<"tsx" | "html"> {
+  if (!props.threadId || !props.messageId) return [];
+  const kinds: Array<"tsx" | "html"> = [];
+  if (props.tsx?.trim()) kinds.push("tsx");
+  if (isWireIframeMarker(props.html)) kinds.push("html");
+  return kinds;
+}
+
 export function MessageRichFrames(props: {
   readonly apiBase: string;
   readonly threadId?: string;
@@ -237,26 +203,24 @@ export function MessageRichFrames(props: {
   readonly html?: string;
   readonly tsx?: string;
   readonly theme: "light" | "dark";
-  readonly hidden?: boolean;
 }): ReactElement | null {
-  const { apiBase, threadId, messageId, theme, hidden } = props;
-  if (!threadId || !messageId) return null;
-  const kinds = (["tsx", "html"] as const).filter((kind) =>
-    props[kind]?.trim(),
-  );
+  const trimmedHtml = props.html?.trim() ?? "";
+  const hasInlineHtml = trimmedHtml !== "" && !isWireIframeMarker(trimmedHtml);
+  const frameKinds = collectRichFrameKinds(props);
+  if (frameKinds.length === 0 && !hasInlineHtml) return null;
   return (
     <>
-      {kinds.map((kind) => (
+      {frameKinds.map((kind) => (
         <ReplyFrame
           key={kind}
-          apiBase={apiBase}
-          threadId={threadId}
-          messageId={messageId}
+          apiBase={props.apiBase}
+          threadId={props.threadId ?? ""}
+          messageId={props.messageId ?? ""}
           kind={kind}
-          theme={theme}
-          hidden={hidden}
+          theme={props.theme}
         />
       ))}
+      {hasInlineHtml && <InlineHtmlReply html={trimmedHtml} />}
     </>
   );
 }

@@ -380,20 +380,22 @@ export function protocolThreadToOverlay(
     | {
         readonly isCollection?: boolean;
         readonly legacyLastSentAt?: string;
+        readonly store?: PairStore;
       } = false,
 ): OverlayThread {
   const isCollection =
     typeof options === "boolean" ? options : (options.isCollection ?? false);
   const legacyLastSentAt =
     typeof options === "boolean" ? undefined : options.legacyLastSentAt;
+  const store = typeof options === "boolean" ? undefined : options.store;
   const extra = sidecar.threadExtras[thread.id];
   const windowed = windowThreadMessages(
     thread.messages.map((m) =>
-      protocolMessageToOverlay(
-        m,
-        sidecar.assetMeta,
-        extra?.messageDeliveries?.[m.id],
-      ),
+      protocolMessageToOverlay(m, sidecar.assetMeta, {
+        delivery: extra?.messageDeliveries?.[m.id],
+        store,
+        targetId: thread.targetId,
+      }),
     ),
   );
   const base: OverlayThread = {
@@ -501,6 +503,7 @@ function batchToSubmission(options: {
     attachments: batch.attachments.map((att) =>
       protocolAttachmentToOverlay(att, sidecar.assetMeta[att.id], {
         includeScene: false,
+        stateDir: store.stateDir,
       }),
     ),
     ...(extra?.delivery ? { delivery: extra.delivery } : {}),
@@ -554,6 +557,7 @@ export function buildFeedbackState(
     protocolThreadToOverlay(thread, sidecar, {
       isCollection,
       legacyLastSentAt: lastSent.get(thread.id),
+      store,
     }),
   );
   let lastInputs: Record<string, unknown> = {};

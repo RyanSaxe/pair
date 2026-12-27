@@ -46,6 +46,11 @@ import {
   wakeResultToDeliveryReceipt,
   wakeTargetWithMessage,
 } from "./thread-wake.ts";
+import {
+  readImageDimensions,
+  rememberImageDimensions,
+  resolveAttachmentImageDims,
+} from "./image-dims.ts";
 import { handleBinaryUpload, sanitizeFilename } from "./uploads.ts";
 
 const CreateNoteBodySchema = z.object({
@@ -388,6 +393,26 @@ export async function handleMergeInputs(
   });
 }
 
+function buildUploadedAssetMeta(opts: {
+  readonly input: ReturnType<typeof JsonAssetUploadBodySchema.parse>;
+  readonly fileName: string;
+  readonly absPath: string;
+  readonly buf: Buffer;
+}): AssetMeta {
+  const { input, fileName, absPath, buf } = opts;
+  const parsed = input.mimeType.startsWith("image/")
+    ? readImageDimensions(buf)
+    : null;
+  if (parsed) rememberImageDimensions(absPath, parsed);
+  return {
+    kind: input.kind,
+    fileName,
+    width: input.width > 0 ? input.width : (parsed?.width ?? 0),
+    height: input.height > 0 ? input.height : (parsed?.height ?? 0),
+    ...(input.scene === undefined ? {} : { scene: input.scene }),
+  };
+}
+
 async function handleJsonAssetUpload(
   ctx: ServerRouteContext,
   targetId: string,
@@ -418,13 +443,7 @@ async function handleJsonAssetUpload(
     kind: input.mimeType.startsWith("image/") ? "image" : "file",
     createdAt: new Date().toISOString(),
   });
-  const meta: AssetMeta = {
-    kind: input.kind,
-    fileName,
-    width: input.width,
-    height: input.height,
-    ...(input.scene === undefined ? {} : { scene: input.scene }),
-  };
+  const meta = buildUploadedAssetMeta({ input, fileName, absPath, buf });
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   writeOverlaySidecar(ctx.store, targetId, {
     ...sidecar,
@@ -454,8 +473,22 @@ export async function handleUploadAsset(
     maxBytes: ctx.maxUploadBytes,
   });
   const saved = ctx.store.saveAttachment(targetId, canonical);
+  const dims = resolveAttachmentImageDims(ctx.store.stateDir, saved);
+  if (dims) {
+    const sidecar = readOverlaySidecar(ctx.store, targetId);
+    const meta: AssetMeta = {
+      kind: saved.kind,
+      fileName: saved.name,
+      width: dims.width,
+      height: dims.height,
+    };
+    writeOverlaySidecar(ctx.store, targetId, {
+      ...sidecar,
+      assetMeta: { ...sidecar.assetMeta, [saved.id]: meta },
+    });
+  }
   sendJson(ctx.res, 201, {
-    ...protocolAttachmentToOverlay(saved),
+    ...protocolAttachmentToOverlay(saved, undefined, { dims }),
     url: `/api/uploads/${encodeURIComponent(targetId)}/${encodeURIComponent(saved.id)}`,
   });
 }

@@ -3,7 +3,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  useSyncExternalStore,
   type RefObject,
   useLayoutEffect,
 } from "react";
@@ -13,7 +12,6 @@ import {
   subscribeDocumentTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
 import { readFiniteNumber, readFiniteOr, toRecord } from "../lib/decode.ts";
-import { REPLY_READER_RESIZE_EVENT } from "./threadScroll.ts";
 import {
   PREVIEW_ESCAPE_MSG,
   PREVIEW_HIGHLIGHT_MSG,
@@ -366,100 +364,16 @@ export function usePageVersions(opts: {
 
 const REPLY_FALLBACK_TIMEOUT_MS = 12_000;
 
-interface CachedFrameEntry {
-  readonly status: "ready" | "fallback";
-  readonly height: number;
-  readonly width: number;
-}
-
-const frameHeightCache = new Map<string, CachedFrameEntry>();
-const replyFrameListeners = new Set<() => void>();
-let replyFrameReadinessVersion = 0;
-
-function notifyReplyFrameReadiness(): void {
-  replyFrameReadinessVersion += 1;
-  for (const listener of replyFrameListeners) listener();
-}
-
-function subscribeReplyFrameReadiness(listener: () => void): () => void {
-  replyFrameListeners.add(listener);
-  return (): void => {
-    replyFrameListeners.delete(listener);
-  };
-}
-
-function getReplyFrameReadinessVersion(): number {
-  return replyFrameReadinessVersion;
-}
-
-export function useReplyFrameReadinessVersion(): number {
-  return useSyncExternalStore(
-    subscribeReplyFrameReadiness,
-    getReplyFrameReadinessVersion,
-    getReplyFrameReadinessVersion,
-  );
-}
-
-function readCachedFrame(frameId: string): CachedFrameEntry | null {
-  const hit = frameHeightCache.get(frameId);
-  if (!hit) return null;
-  frameHeightCache.delete(frameId);
-  frameHeightCache.set(frameId, hit);
-  return hit;
-}
-
-function writeCachedFrame(frameId: string, entry: CachedFrameEntry): void {
-  const prev = frameHeightCache.get(frameId);
-  const becameReady = prev?.status !== entry.status;
-  frameHeightCache.delete(frameId);
-  frameHeightCache.set(frameId, entry);
-  if (frameHeightCache.size > 200) {
-    const oldest = frameHeightCache.keys().next().value;
-    if (typeof oldest === "string") frameHeightCache.delete(oldest);
-  }
-  if (becameReady) notifyReplyFrameReadiness();
-}
-
-export function messageRichFrameIds(
-  threadId: string | undefined,
-  msg: { readonly id?: string; readonly html?: string; readonly tsx?: string },
-): string[] {
-  if (!threadId || !msg.id) return [];
-  const ids: string[] = [];
-  if (msg.tsx?.trim()) ids.push(`${threadId}:${msg.id}:tsx`);
-  if (msg.html?.trim()) ids.push(`${threadId}:${msg.id}:html`);
-  return ids;
-}
-
-export function isReplyMessageReady(
-  threadId: string | undefined,
-  msg: { readonly id?: string; readonly html?: string; readonly tsx?: string },
-): boolean {
-  const ids = messageRichFrameIds(threadId, msg);
-  return ids.every((id) => frameHeightCache.has(id));
-}
-
 export function isReplyEscapeMessage(data: unknown): boolean {
   return toRecord(data)?.type === "pair-reply-escape";
 }
 
-interface ParsedReplyHeight {
-  readonly height: number;
-  readonly cause: "reader" | "layout";
-}
-
-function parseReplyHeightMessage(
-  data: unknown,
-  frameId: string,
-): ParsedReplyHeight | null {
+function parseReplyHeight(data: unknown, frameId: string): number | null {
   const rec = toRecord(data);
   if (rec?.type !== "pair-reply-height" || rec.frameId !== frameId) return null;
   const h = readFiniteNumber(rec.height);
   if (h === null || h <= 0) return null;
-  return {
-    height: Math.min(2400, Math.max(24, Math.ceil(h))),
-    cause: rec.cause === "reader" ? "reader" : "layout",
-  };
+  return Math.min(2400, Math.max(24, Math.ceil(h)));
 }
 
 type ReplyFramePhase = "loading" | "ready" | "fallback";
@@ -468,106 +382,22 @@ interface ReplyFrameState {
   readonly frameId: string;
   readonly phase: ReplyFramePhase;
   readonly height: number;
-  readonly painted: boolean;
-  readonly animateHeight: boolean;
 }
 
 function initialFrameState(frameId: string): ReplyFrameState {
-  const cached = readCachedFrame(frameId);
-  if (cached?.status === "ready") {
-    return {
-      frameId,
-      phase: "ready",
-      height: cached.height,
-      painted: false,
-      animateHeight: false,
-    };
-  }
-  if (cached?.status === "fallback") {
-    return {
-      frameId,
-      phase: "fallback",
-      height: 0,
-      painted: false,
-      animateHeight: false,
-    };
-  }
-  return {
-    frameId,
-    phase: "loading",
-    height: 0,
-    painted: false,
-    animateHeight: false,
-  };
-}
-
-function nextReadyFrameState(
-  prev: ReplyFrameState,
-  frameId: string,
-  height: number,
-): ReplyFrameState {
-  const wasPainted =
-    prev.frameId === frameId && prev.phase === "ready" && prev.painted;
-  if (wasPainted && prev.height === height && prev.animateHeight) return prev;
-  return {
-    frameId,
-    phase: "ready",
-    height,
-    painted: true,
-    animateHeight: wasPainted,
-  };
-}
-
-export function useReplyFrameVisibility(
-  slotRef: RefObject<HTMLDivElement | null>,
-  frameId: string,
-): boolean {
-  const [visible, setVisible] = useState(
-    () => typeof IntersectionObserver === "undefined",
-  );
-  useEffect(() => {
-    const el = slotRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return undefined;
-    }
-    const mountObs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
-      },
-      { rootMargin: "550px 0px" },
-    );
-    const keepAliveObs = new IntersectionObserver(
-      (entries) => {
-        const cachedH = frameHeightCache.get(frameId)?.height ?? 0;
-        if (cachedH > 0 && entries.every((entry) => !entry.isIntersecting)) {
-          setVisible(false);
-        }
-      },
-      { rootMargin: "1800px 0px" },
-    );
-    mountObs.observe(el);
-    keepAliveObs.observe(el);
-    return (): void => {
-      mountObs.disconnect();
-      keepAliveObs.disconnect();
-    };
-  }, [slotRef, frameId]);
-  return visible;
+  return { frameId, phase: "loading", height: 0 };
 }
 
 export function useReplyFrame(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   frameId: string,
-  opts: { readonly theme: "light" | "dark"; readonly active?: boolean },
+  opts: { readonly theme: "light" | "dark" },
 ): {
   readonly height: number;
   readonly measured: boolean;
-  readonly revealed: boolean;
   readonly failed: boolean;
-  readonly animateHeight: boolean;
 } {
-  const { theme, active = true } = opts;
+  const { theme } = opts;
   const [state, setState] = useState(() => initialFrameState(frameId));
   const effective =
     state.frameId === frameId ? state : initialFrameState(frameId);
@@ -575,42 +405,31 @@ export function useReplyFrame(
 
   useLayoutEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const parsed = parseReplyHeightMessage(event.data, frameId);
-      if (parsed === null) return;
-      if (parsed.cause === "reader") {
-        iframeRef.current?.dispatchEvent(
-          new CustomEvent(REPLY_READER_RESIZE_EVENT, { bubbles: true }),
-        );
-      }
-      writeCachedFrame(frameId, {
-        status: "ready",
-        height: parsed.height,
-        width: Math.round(iframeRef.current?.clientWidth ?? 0),
-      });
-      setState((prev) => nextReadyFrameState(prev, frameId, parsed.height));
+      const height = parseReplyHeight(event.data, frameId);
+      if (height === null) return;
+      setState((prev) =>
+        prev.frameId === frameId &&
+        prev.phase === "ready" &&
+        prev.height === height
+          ? prev
+          : { frameId, phase: "ready", height },
+      );
     };
     window.addEventListener("message", onMessage);
     return (): void => window.removeEventListener("message", onMessage);
-  }, [frameId, iframeRef]);
+  }, [frameId]);
 
   useEffect(() => {
-    if (!active || effective.phase !== "loading") return undefined;
+    if (effective.phase !== "loading") return undefined;
     const timer = window.setTimeout(() => {
-      if (frameHeightCache.get(frameId)?.status === "ready") return;
       setState((prev) =>
         prev.frameId === frameId && prev.phase === "loading"
-          ? {
-              frameId,
-              phase: "fallback",
-              height: 0,
-              painted: false,
-              animateHeight: false,
-            }
+          ? { frameId, phase: "fallback", height: 0 }
           : prev,
       );
     }, REPLY_FALLBACK_TIMEOUT_MS);
     return (): void => window.clearTimeout(timer);
-  }, [active, effective.phase, frameId]);
+  }, [effective.phase, frameId]);
 
   useEffect(() => {
     iframeRef.current?.contentWindow?.postMessage(
@@ -634,8 +453,6 @@ export function useReplyFrame(
   return {
     height: effective.height,
     measured: effective.phase === "ready",
-    revealed: effective.phase === "ready" && effective.painted,
     failed: effective.phase === "fallback",
-    animateHeight: effective.animateHeight,
   };
 }

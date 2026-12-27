@@ -58,7 +58,6 @@ import {
 } from "./OverlaySurface.tsx";
 import { SubmittedNoteView } from "./SubmittedNoteView.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
-import { useReplyFrameReadinessVersion } from "../hooks/useLivePagePreview.ts";
 import {
   captureExternalFocus,
   usePopoverLifecycle,
@@ -90,7 +89,6 @@ function needsOfflineAskNotice(
 }
 
 function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
-  useReplyFrameReadinessVersion();
   const ctx = useOverlayContext();
   const { actions, commands, config, runtime, state, store } = ctx;
   const { readOnlyNotes } = ctx.route;

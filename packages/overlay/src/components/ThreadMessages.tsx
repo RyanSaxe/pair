@@ -24,10 +24,6 @@ import { MessageReactions } from "./MessageReactions.tsx";
 import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
 import { useThreadHistory } from "../hooks/useThreadHistory.ts";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
-import {
-  isReplyMessageReady,
-  useReplyFrameReadinessVersion,
-} from "../hooks/useLivePagePreview.ts";
 import { useThreadSearchHighlight } from "../hooks/usePinLifecycle.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import {
@@ -263,21 +259,19 @@ function MessageRowBody(props: {
   readonly msg: ThreadMessageModel;
   readonly apiBase: string;
   readonly theme: "light" | "dark";
-  readonly pendingFrame?: boolean;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
-  const { msg, pendingFrame } = props;
+  const { msg } = props;
   const isWorkbench = props.variant === "workbench";
   const inner = (
     <>
-      {!pendingFrame &&
-        (isWorkbench ? (
-          <EditorialProse text={msg.markdown} />
-        ) : (
-          msg.markdown.trim().length > 0 && (
-            <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
-          )
-        ))}
+      {isWorkbench ? (
+        <EditorialProse text={msg.markdown} />
+      ) : (
+        msg.markdown.trim().length > 0 && (
+          <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
+        )
+      )}
       <MessageRichFrames
         apiBase={props.apiBase}
         threadId={props.threadId}
@@ -285,23 +279,16 @@ function MessageRowBody(props: {
         html={msg.html}
         tsx={msg.tsx}
         theme={props.theme}
-        hidden={pendingFrame}
       />
-      {!pendingFrame && (
-        <AttachmentStrip
-          attachments={msg.attachments}
-          apiBase={props.apiBase}
-          className={
-            isWorkbench ? "atts ov-row ov-gap-8 cw-msg-atts" : undefined
-          }
-          itemClassName={isWorkbench ? "att ov-fixed att-open" : undefined}
-          fileIconSize={isWorkbench ? 12 : undefined}
-          onPreviewAttachment={props.onPreviewAttachment}
-        />
-      )}
-      {!pendingFrame && (
-        <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
-      )}
+      <AttachmentStrip
+        attachments={msg.attachments}
+        apiBase={props.apiBase}
+        className={isWorkbench ? "atts ov-row ov-gap-8 cw-msg-atts" : undefined}
+        itemClassName={isWorkbench ? "att ov-fixed att-open" : undefined}
+        fileIconSize={isWorkbench ? 12 : undefined}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
     </>
   );
   return isWorkbench ? <div className="cw-msg-body">{inner}</div> : inner;
@@ -321,37 +308,12 @@ function resolveMessageRowClass(
   return author === "reviewer" ? "msg ov-msg you" : "msg ov-msg agent";
 }
 
-function PendingTurnHeader(props: {
-  readonly statusText: string;
-}): ReactElement {
-  return (
-    <>
-      <div className="who ov-who">
-        <Sparkles size={13} aria-hidden="true" />
-        <b>Agent</b>
-      </div>
-      <div className="working">{props.statusText}</div>
-    </>
-  );
-}
-
-function resolveTurnState(
-  turnKey: string | undefined,
-  pendingFrame: boolean | undefined,
-): string | undefined {
-  if (!turnKey) return undefined;
-  return pendingFrame ? "loading" : "reply";
-}
-
 export function ThreadMessageRow(props: {
   readonly variant: "popover" | "workbench";
   readonly threadId?: string;
   readonly msg: ThreadMessageModel;
   readonly apiBase: string;
   readonly theme: "light" | "dark";
-  readonly turnKey?: string;
-  readonly pendingFrame?: boolean;
-  readonly pendingStatusText?: string;
   readonly opening?: boolean;
   readonly pending?: boolean;
   readonly acknowledged?: boolean;
@@ -363,35 +325,27 @@ export function ThreadMessageRow(props: {
   readonly onPingRun?: (runId: string) => Promise<void> | void;
   readonly onRetrySend?: () => void;
 }): ReactElement {
-  const { msg, variant, pendingFrame } = props;
+  const { msg, variant } = props;
   return (
     <div
       className={resolveMessageRowClass(variant, msg.author, props.opening)}
       data-msg-id={msg.id ? stableItemKey(msg.id) : undefined}
-      data-turn-key={props.turnKey}
-      data-turn-state={resolveTurnState(props.turnKey, pendingFrame)}
-      data-working-row={pendingFrame ? "true" : undefined}
       data-pending={props.pending ? "" : undefined}
     >
-      {pendingFrame ? (
-        <PendingTurnHeader statusText={props.pendingStatusText ?? "Working…"} />
-      ) : (
-        <MessageRowHeader
-          variant={variant}
-          msg={msg}
-          onReaction={props.onReaction}
-        />
-      )}
+      <MessageRowHeader
+        variant={variant}
+        msg={msg}
+        onReaction={props.onReaction}
+      />
       <MessageRowBody
         variant={variant}
         threadId={props.threadId}
         msg={msg}
         apiBase={props.apiBase}
         theme={props.theme}
-        pendingFrame={pendingFrame}
         onPreviewAttachment={props.onPreviewAttachment}
       />
-      {!pendingFrame && variant === "popover" && props.threadId && (
+      {variant === "popover" && props.threadId && (
         <PopoverMessageFooter
           threadId={props.threadId}
           msg={msg}
@@ -517,12 +471,6 @@ function ThreadOptionsBlock(props: {
   );
 }
 
-function agentTurnKeyAfter(
-  prevMsg: { readonly id: string } | undefined,
-): string {
-  return `turn:${prevMsg ? stableItemKey(prevMsg.id) : "start"}`;
-}
-
 function resolveReviewerDeliveryFlags(opts: {
   readonly msg: ThreadMessage;
   readonly isLast: boolean;
@@ -550,12 +498,7 @@ function renderPopoverMessageItem(opts: {
   const { props, msg, idx, visibleStatusText, deliveryStage } = opts;
   const msgKey = stableItemKey(msg.id);
   if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
-  const isAgent = msg.author === "agent";
   const isLast = idx === props.messages.length - 1;
-  const turnKey = isAgent
-    ? agentTurnKeyAfter(props.messages[idx - 1])
-    : undefined;
-  const pendingFrame = isAgent && !isReplyMessageReady(props.threadId, msg);
   const delivery = resolveReviewerDeliveryFlags({
     msg,
     isLast,
@@ -568,10 +511,7 @@ function renderPopoverMessageItem(opts: {
       : undefined;
   return (
     <ThreadMessageRow
-      key={turnKey ?? msgKey}
-      turnKey={turnKey}
-      pendingFrame={pendingFrame}
-      pendingStatusText={visibleStatusText || "Working…"}
+      key={msgKey}
       variant="popover"
       threadId={props.threadId}
       msg={msg}
@@ -589,28 +529,22 @@ function renderPopoverMessageItem(opts: {
 }
 
 function shouldShowSeparateWorkingRow(
-  threadId: string,
   lastMsg: ThreadMessage | undefined,
   stage: ThreadDeliveryStage | null,
 ): stage is ThreadDeliveryStage {
-  if (stage?.phase !== "working" || lastMsg?.author === "reviewer") {
-    return false;
-  }
-  return !(
-    lastMsg?.author === "agent" && !isReplyMessageReady(threadId, lastMsg)
-  );
+  return stage?.phase === "working" && lastMsg?.author !== "reviewer";
 }
 
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
-  const readyVersion = useReplyFrameReadinessVersion();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const beforePrependRef = useRef<() => void>(() => {});
   const history = useThreadHistory({
-    scrollRef,
     apiBase: props.apiBase,
     threadId: props.threadId,
     baseMessages: props.messages,
     hasOlderFromServer: Boolean(props.hasOlderMessages),
+    onBeforePrepend: () => beforePrependRef.current(),
   });
   const displayed = history.messages;
   const visibleStatusText = resolveVisibleStatusText(
@@ -633,18 +567,17 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     messages: displayed,
     pendingCount: 0,
     statusText: visibleStatusText,
-    readyVersion,
     scrollToBottomOnOpen: highlightQuery.length === 0,
+    hasOlder: history.hasOlder,
+    loadingOlder: history.loadingOlder,
+    prependSeq: history.prependSeq,
+    onLoadOlder: history.loadOlder,
+    onBeforePrependRef: beforePrependRef,
   });
   useThreadSearchHighlight(scrollRef, highlightQuery, displayed.length);
 
   const lastMsg = displayed.at(-1);
-  const workingTurnKey = agentTurnKeyAfter(lastMsg);
-  const separateWorking = shouldShowSeparateWorkingRow(
-    props.threadId,
-    lastMsg,
-    deliveryStage,
-  );
+  const separateWorking = shouldShowSeparateWorkingRow(lastMsg, deliveryStage);
   const itemProps = { ...props, messages: [...displayed] };
 
   return (
@@ -668,8 +601,6 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
         {props.runError && <ThreadRunErrorRow message={props.runError} />}
         {separateWorking && (
           <ThreadWorkingRow
-            key={workingTurnKey}
-            turnKey={workingTurnKey}
             statusText={deliveryStage.label}
             sinceMs={deliveryStage.sinceMs}
           />

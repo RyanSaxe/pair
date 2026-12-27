@@ -21,7 +21,9 @@ import {
   toWireHtmlMarker,
   toWireTsxMarker,
 } from "./target-state.ts";
+import { resolveAttachmentImageDims } from "./image-dims.ts";
 import { windowThreadMessages } from "./overlay-wire.ts";
+import { prepareOverlayReplyHtml } from "./reply-media.ts";
 import { parsePositiveInt, sendError, sendJson } from "./http-utils.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
@@ -344,6 +346,44 @@ export interface OverlayThreadEnrichCaches {
   readonly targets: ThreadTargetCache;
 }
 
+function prepareOverlayEnrichedMessage(
+  msg: Thread["messages"][number],
+  options: {
+    readonly store: PairStore;
+    readonly targetId: string;
+    readonly sidecar: OverlaySidecar;
+    readonly delivery?: DeliveryReceipt;
+  },
+): Thread["messages"][number] & { readonly delivery?: DeliveryReceipt } {
+  const htmlWire = prepareOverlayReplyHtml(
+    options.store,
+    options.targetId,
+    msg.html,
+  );
+  const tsxMarker = toWireTsxMarker(msg.tsx);
+  const attachments = [];
+  for (const att of msg.attachments ?? []) {
+    const dims = resolveAttachmentImageDims(
+      options.store.stateDir,
+      att,
+      options.sidecar.assetMeta[att.id],
+    );
+    attachments.push(
+      dims
+        ? Object.assign({}, att, { width: dims.width, height: dims.height })
+        : att,
+    );
+  }
+  const { html: _h, tsx: _t, ...rest } = msg;
+  return {
+    ...rest,
+    attachments,
+    ...(htmlWire ? { html: htmlWire } : {}),
+    ...(tsxMarker ? { tsx: tsxMarker } : {}),
+    ...(options.delivery ? { delivery: options.delivery } : {}),
+  };
+}
+
 function stripWireMessageBody(
   msg: Thread["messages"][number],
   delivery?: DeliveryReceipt,
@@ -372,7 +412,14 @@ export function enrichOverlayThread(
   const acknowledgedMessageId = resolveAckMessageId(thread, extra);
   const deliveries = extra?.messageDeliveries;
   const windowed = windowThreadMessages(
-    base.messages.map((msg) => stripWireMessageBody(msg, deliveries?.[msg.id])),
+    base.messages.map((msg) =>
+      prepareOverlayEnrichedMessage(msg, {
+        store,
+        targetId: thread.targetId,
+        sidecar,
+        delivery: deliveries?.[msg.id],
+      }),
+    ),
   );
   return {
     ...base,
@@ -463,7 +510,11 @@ export function handleGetThreadMessages(
   const isOverlay = ctx.url.searchParams.get("format") === "overlay";
   const messages = slice.map((msg) =>
     isOverlay
-      ? protocolMessageToOverlay(msg, sidecar.assetMeta, deliveries?.[msg.id])
+      ? protocolMessageToOverlay(msg, sidecar.assetMeta, {
+          delivery: deliveries?.[msg.id],
+          store: ctx.store,
+          targetId,
+        })
       : stripWireMessageBody(msg, deliveries?.[msg.id]),
   );
   sendJson(ctx.res, 200, {

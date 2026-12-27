@@ -23,7 +23,6 @@ import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
-  useReplyFrameReadinessVersion,
 } from "../hooks/useWorkbenchLifecycle.ts";
 import {
   activeThreadError,
@@ -464,18 +463,18 @@ function derivePane({ props, model }: WorkbenchContextValue) {
 }
 
 function usePaneThreadHistory(
-  scrollRef: RefObject<HTMLDivElement | null>,
   pane: ReturnType<typeof derivePane>,
+  onBeforePrepend: () => void,
 ) {
   const { thread, apiBase } = pane;
   const opening = thread ? findOpening(thread) : null;
   const history = useThreadHistory({
-    scrollRef,
     apiBase,
     threadId: thread?.threadId ?? "",
     baseMessages: thread?.messages ?? [],
     hasOlderFromServer: Boolean(thread?.hasOlderMessages),
     excludeMessageId: opening?.id,
+    onBeforePrepend,
   });
   const motionMessages = thread
     ? [
@@ -496,11 +495,13 @@ export function WorkbenchDetailPaneContent(refs: {
   const { searchText } = model.data.parsedQuery;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const readyVersion = useReplyFrameReadinessVersion();
+  const beforePrependRef = useRef<() => void>(() => {});
   const theme = useDocumentThemeState();
   const pane = derivePane(ctx);
   const { itemKey, isPreview, thread, live, apiBase } = pane;
-  const { history, motionMessages } = usePaneThreadHistory(scrollRef, pane);
+  const { history, motionMessages } = usePaneThreadHistory(pane, () =>
+    beforePrependRef.current(),
+  );
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
@@ -509,9 +510,13 @@ export function WorkbenchDetailPaneContent(refs: {
     messages: motionMessages,
     pendingCount: pane.unsentCount,
     statusText: live?.statusText,
-    readyVersion,
     visible: ctx.paneVisible,
     scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
+    hasOlder: history.hasOlder,
+    loadingOlder: history.loadingOlder,
+    prependSeq: history.prependSeq,
+    onLoadOlder: history.loadOlder,
+    onBeforePrependRef: beforePrependRef,
   });
   useDomSearchMatchStepper({
     scrollRef,

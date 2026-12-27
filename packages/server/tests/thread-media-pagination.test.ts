@@ -132,3 +132,83 @@ void test("long threads window list payloads, paginate via cursor endpoint, exte
   });
   assert.equal(badRangeRes.status, 416);
 });
+
+function buildTinyPng(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write("IHDR", 12, "ascii");
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return buf;
+}
+
+void test("binary image uploads store natural dimensions and overlay wires inline static HTML with img width/height while keeping scripted HTML framed", async (t) => {
+  const env = await startHub(t, {
+    prefix: "pair-inline-dims-",
+    env: { PAIR_WAKE: "off" },
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+  });
+  env.server.store.createArtifact({
+    id: "dims-art",
+    title: "Dims Art",
+    kind: "html",
+    content: "<p>Canvas</p>",
+  });
+  const uploadRes = await fetch(
+    `${env.url}/__pair/api/artifacts/dims-art/assets?filename=shot.png`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "image/png" },
+      body: new Uint8Array(buildTinyPng(780, 1688)),
+    },
+  );
+  assert.equal(uploadRes.status, 201);
+  const uploaded = z
+    .object({
+      id: z.string(),
+      width: z.number(),
+      height: z.number(),
+      url: z.string(),
+    })
+    .parse(await uploadRes.json());
+  assert.equal(uploaded.width, 780);
+  assert.equal(uploaded.height, 1688);
+
+  const thread = env.server.store.createThread("dims-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Show screenshots",
+  });
+  env.server.store.addThreadMessage("dims-art", thread.id, {
+    author: "agent",
+    html: `<p>Static capture</p><img src="${uploaded.url}" alt="shot" style="width:100%;display:block;" />`,
+  });
+  env.server.store.addThreadMessage("dims-art", thread.id, {
+    author: "agent",
+    html: `<style>.x{color:red}</style><div class="x">Interactive</div>`,
+  });
+
+  const fbRes = await fetch(
+    `${env.url}/__pair/api/artifacts/dims-art/feedback`,
+  );
+  assert.equal(fbRes.status, 200);
+  const fb = z
+    .object({
+      threads: z.array(
+        z.object({
+          id: z.string(),
+          messages: z.array(z.object({ html: z.string().optional() })),
+        }),
+      ),
+    })
+    .parse(await fbRes.json());
+  const overlayThread = fb.threads.find((item) => item.id === thread.id);
+  assert.ok(overlayThread);
+  const staticHtml = overlayThread.messages[1]?.html ?? "";
+  assert.match(staticHtml, /width="780"/);
+  assert.match(staticHtml, /height="1688"/);
+  assert.equal(staticHtml.includes('loading="lazy"'), false);
+  assert.equal(overlayThread.messages[2]?.html, "1");
+});

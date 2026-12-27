@@ -3,12 +3,23 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { AttachmentSchema, type Thread } from "@ryansaxe/pair-protocol";
 import { assertSafeId, ensureDir } from "./fs-utils.ts";
+import {
+  readImageDimensions,
+  rememberImageDimensions,
+  resolveUploadImageDims,
+} from "./image-dims.ts";
 import type { PairStore } from "./storage.ts";
 
 const MIN_EXTERNALIZE_BASE64_CHARS = 4096;
+const MAX_INLINE_STATIC_HTML_CHARS = 24_000;
 
 const DATA_MEDIA_URI_RE =
   /data:((?:image|video)\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]{4096,})/gi;
+
+const INTERACTIVE_HTML_RE =
+  /<(?:script|style|iframe|object|embed|form|html|head|body|link|meta)\b|<!doctype\b|\son[a-z]+\s*=/i;
+
+const WIDE_HTML_RE = /<(?:table|pre)\b/i;
 
 const MEDIA_EXT_BY_MIME: Readonly<Record<string, string>> = {
   "image/png": "png",
@@ -51,6 +62,9 @@ function persistInlineMediaBlob(opts: {
   if (!existsSync(absPath)) {
     ensureDir(path.dirname(absPath));
     writeFileSync(absPath, buf);
+  }
+  if (normalizedMime.startsWith("image/")) {
+    rememberImageDimensions(absPath, readImageDimensions(buf));
   }
   if (!store.getAttachment(safeTarget, id)) {
     const record = AttachmentSchema.parse({
@@ -98,21 +112,55 @@ export function externalizeInlineReplyMedia(
 
 const VIDEO_OPEN_TAG_RE = /<video\b([^>]*)>/gi;
 const IMG_OPEN_TAG_RE = /<img\b([^>]*)>/gi;
+const UPLOAD_SRC_RE = /\bsrc=["']\/api\/uploads\/([^/"']+)\/([^/"'?#]+)["']/i;
+const HAS_WIDTH_RE = /\bwidth\s*=/i;
+const HAS_HEIGHT_RE = /\bheight\s*=/i;
 
 function ensureTagAttribute(
   attrs: string,
   name: string,
   fragment: string,
 ): string {
-  const re = new RegExp(`\\b${name}\\b`, "i");
-  return re.test(attrs) ? attrs : `${attrs} ${fragment}`;
+  const re = new RegExp(`(?:^|\\s)${name}(?:\\s*=|\\s|$)`, "i");
+  if (re.test(attrs)) return attrs;
+  const selfClose = /\/\s*$/.test(attrs);
+  const body = selfClose ? attrs.replace(/\/\s*$/, "").trimEnd() : attrs;
+  return selfClose ? `${body} ${fragment} /` : `${body} ${fragment}`;
+}
+
+function injectUploadImgDims(
+  attrs: string,
+  ctx?: { readonly store: PairStore; readonly targetId: string },
+): string {
+  if (!ctx || (HAS_WIDTH_RE.test(attrs) && HAS_HEIGHT_RE.test(attrs))) {
+    return attrs;
+  }
+  const match = UPLOAD_SRC_RE.exec(attrs);
+  if (!match?.[1] || !match[2]) return attrs;
+  let targetId = ctx.targetId;
+  let attId = match[2];
+  try {
+    targetId = decodeURIComponent(match[1]);
+    attId = decodeURIComponent(match[2]);
+  } catch {
+    return attrs;
+  }
+  const dims = resolveUploadImageDims(ctx.store, targetId, attId);
+  if (!dims) return attrs;
+  let next = ensureTagAttribute(attrs, "width", `width="${dims.width}"`);
+  next = ensureTagAttribute(next, "height", `height="${dims.height}"`);
+  return next;
 }
 
 /**
  * Ensures served reply `<video>` tags paint posters cleanly on iOS WebKit and
- * `<img>` tags decode asynchronously without blocking frame reveal.
+ * `<img>` tags include intrinsic dimensions and async decoding (without
+ * forcing lazy loading that causes late scroll jumps).
  */
-export function enhanceServedReplyHtml(html: string): string {
+export function enhanceServedReplyHtml(
+  html: string,
+  ctx?: { readonly store: PairStore; readonly targetId: string },
+): string {
   let next = html;
   if (next.includes("<video") || next.includes("<VIDEO")) {
     next = next.replace(VIDEO_OPEN_TAG_RE, (_m, attrs: string) => {
@@ -124,11 +172,36 @@ export function enhanceServedReplyHtml(html: string): string {
   if (next.includes("<img") || next.includes("<IMG")) {
     next = next.replace(IMG_OPEN_TAG_RE, (_m, attrs: string) => {
       let updated = ensureTagAttribute(attrs, "decoding", 'decoding="async"');
-      updated = ensureTagAttribute(updated, "loading", 'loading="lazy"');
+      updated = injectUploadImgDims(updated, ctx);
       return `<img${updated}>`;
     });
   }
   return next;
+}
+
+export function isInteractiveHtmlReply(html: string): boolean {
+  return (
+    html.length > MAX_INLINE_STATIC_HTML_CHARS || INTERACTIVE_HTML_RE.test(html)
+  );
+}
+
+/**
+ * Prepares HTML for overlay wire responses: static HTML renders directly in
+ * Shadow DOM with real image dimensions (zero iframe), while scripted, styled,
+ * or oversized HTML keeps a compact marker so ReplyFrame loads it in an iframe.
+ */
+export function prepareOverlayReplyHtml(
+  store: PairStore,
+  targetId: string,
+  html: string | undefined,
+): string | undefined {
+  if (!html?.trim()) return undefined;
+  const externalized =
+    externalizeInlineReplyMedia(store, targetId, html) ?? html;
+  if (isInteractiveHtmlReply(externalized)) {
+    return WIDE_HTML_RE.test(externalized) ? "<table>" : "1";
+  }
+  return enhanceServedReplyHtml(externalized, { store, targetId });
 }
 
 /** Rewrites legacy inline base64 media in thread HTML before returning over MCP. */

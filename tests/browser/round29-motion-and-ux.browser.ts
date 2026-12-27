@@ -503,10 +503,7 @@ void test("Foldable WebKit touch (860x540 & 377x534): Inbox reply over 20-messag
     await show(overlay(page, ".sheet.cw"));
     await settleFiniteOverlay(page);
     await overlay(page, ".cw-row").filter({ hasText: c.title }).tap();
-    await show(
-      overlay(page, 'iframe.reply-frame[data-revealed="true"]'),
-      15_000,
-    );
+    await show(overlay(page, ".cw .reply-inline"), 15_000);
     await settleFiniteOverlay(page);
     await tapWithJitterAndSubmit(page, {
       label: `${c.width}x${c.height}`,
@@ -552,19 +549,17 @@ void test("Desktop Chromium (1280x800): ReplyFrame details scroll hold + Escape 
   if (!opened) return;
   const { page } = opened;
 
-  // Audit 4: Thread Popover ReplyFrame <details> scroll hold + Escape forwarding
+  // Audit 4: Thread Popover inline HTML <details> scroll hold + Escape close
   await show(overlay(page, ".popover"), 15_000);
-  await show(
-    overlay(page, '.popover iframe.reply-frame[data-revealed="true"]'),
-    15_000,
-  );
+  await show(overlay(page, ".popover .reply-inline"), 15_000);
   await settleFiniteOverlay(page);
 
-  const summary = page
-    .frameLocator(
-      '#__pair_overlay_host__ .popover iframe.reply-frame[data-revealed="true"]',
-    )
-    .locator("details summary", { hasText: "Inspect" });
+  const summary = overlay(
+    page,
+    ".popover .reply-inline details summary",
+  ).filter({
+    hasText: "Inspect",
+  });
   await show(summary);
   await summary.scrollIntoViewIfNeeded();
   await waitForFrames(page, 3);

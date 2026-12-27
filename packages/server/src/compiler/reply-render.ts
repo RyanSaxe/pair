@@ -378,30 +378,6 @@ function buildResizeAndThemeScript(
       if (!initialReported) return;
       reportHeight(false);
     }
-    function waitForImages(capMs) {
-      if (!root) return Promise.resolve();
-      const pending = [];
-      for (const img of root.querySelectorAll("img")) {
-        if (img.complete && img.naturalWidth > 0) continue;
-        if (typeof img.decode === "function") {
-          pending.push(img.decode().catch(function () {}));
-        } else {
-          pending.push(
-            new Promise(function (resolve) {
-              img.addEventListener("load", resolve, { once: true });
-              img.addEventListener("error", resolve, { once: true });
-            }),
-          );
-        }
-      }
-      if (pending.length === 0) return Promise.resolve();
-      return Promise.race([
-        Promise.all(pending),
-        new Promise(function (resolve) {
-          setTimeout(resolve, capMs);
-        }),
-      ]);
-    }
     function revealInitial() {
       if (initialReported) return;
       initialReported = true;
@@ -519,11 +495,7 @@ function buildResizeAndThemeScript(
       revealInitial();
       measureChange();
     });
-    waitForImages(220).then(function () {
-      requestAnimationFrame(revealInitial);
-    });
-    setTimeout(revealInitial, 240);
-    setTimeout(measureChange, 360);
+    requestAnimationFrame(revealInitial);
   })();
   </script>`;
 }

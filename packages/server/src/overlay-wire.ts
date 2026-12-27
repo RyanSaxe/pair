@@ -8,6 +8,10 @@ import type {
   SearchHit,
   ThreadMessage as ProtocolThreadMessage,
 } from "@ryansaxe/pair-protocol";
+import type { ImageDimensions } from "./image-dims.ts";
+import { resolveAttachmentImageDims } from "./image-dims.ts";
+import { prepareOverlayReplyHtml } from "./reply-media.ts";
+import type { PairStore } from "./storage.ts";
 
 const WIDE_HTML_RE = /<(?:table|pre)\b/i;
 const MAX_NOTIFICATION_SUMMARY_CHARS = 240;
@@ -68,12 +72,36 @@ export function stripAttachmentScenes(
   return out;
 }
 
+function resolveWireAttachmentDims(
+  att: ProtocolAttachment,
+  meta: AssetMeta | undefined,
+  options?: {
+    readonly stateDir?: string;
+    readonly dims?: ImageDimensions | null;
+  },
+): { readonly width: number; readonly height: number } {
+  const detected =
+    options?.dims ??
+    (options?.stateDir
+      ? resolveAttachmentImageDims(options.stateDir, att, meta)
+      : null);
+  if (detected) return detected;
+  return { width: meta?.width ?? 0, height: meta?.height ?? 0 };
+}
+
 export function protocolAttachmentToOverlay(
   att: ProtocolAttachment,
   meta?: AssetMeta,
-  options?: { readonly includeScene?: boolean },
+  options?: {
+    readonly includeScene?: boolean;
+    readonly stateDir?: string;
+    readonly dims?: ImageDimensions | null;
+  },
 ): OverlayAttachment {
   const includeScene = options?.includeScene ?? true;
+  const dims = resolveWireAttachmentDims(att, meta, options);
+  const scene =
+    includeScene && meta?.scene !== undefined ? { scene: meta.scene } : {};
   return {
     id: att.id,
     kind: meta ? meta.kind : att.kind,
@@ -81,11 +109,9 @@ export function protocolAttachmentToOverlay(
     fileName: meta ? meta.fileName : att.name,
     filePath: att.path,
     bytes: att.bytes,
-    width: meta ? meta.width : 0,
-    height: meta ? meta.height : 0,
-    ...(includeScene && meta && meta.scene !== undefined
-      ? { scene: meta.scene }
-      : {}),
+    width: dims.width,
+    height: dims.height,
+    ...scene,
   };
 }
 
@@ -111,27 +137,44 @@ export function windowThreadMessages<T>(
   };
 }
 
+function resolveOverlayHtmlWire(
+  html: string | undefined,
+  options?: { readonly store?: PairStore; readonly targetId?: string },
+): string | undefined {
+  if (options?.store && options.targetId) {
+    return prepareOverlayReplyHtml(options.store, options.targetId, html);
+  }
+  return toWireHtmlMarker(html);
+}
+
 export function protocolMessageToOverlay(
   msg: ProtocolThreadMessage,
   assetMeta: Readonly<Record<string, AssetMeta>>,
-  delivery?: DeliveryReceipt,
+  options?: {
+    readonly delivery?: DeliveryReceipt;
+    readonly store?: PairStore;
+    readonly targetId?: string;
+  },
 ): OverlayThreadMessage {
-  const htmlMarker = toWireHtmlMarker(msg.html);
+  const htmlWire = resolveOverlayHtmlWire(msg.html, options);
   const tsxMarker = toWireTsxMarker(msg.tsx);
+  const stateDir = options?.store?.stateDir;
+  const attachments = (msg.attachments ?? []).map((att) =>
+    protocolAttachmentToOverlay(att, assetMeta[att.id], {
+      includeScene: false,
+      stateDir,
+    }),
+  );
   return {
     id: msg.id,
     author: msg.author,
     markdown: msg.text ?? "",
     reactions: msg.reactions,
-    ...(htmlMarker ? { html: htmlMarker } : {}),
+    ...(htmlWire ? { html: htmlWire } : {}),
     ...(tsxMarker ? { tsx: tsxMarker } : {}),
     ...(msg.selectedOptionId ? { selectedOptionId: msg.selectedOptionId } : {}),
-    ...(delivery ? { delivery } : {}),
-    attachments: (msg.attachments ?? []).map((att) =>
-      protocolAttachmentToOverlay(att, assetMeta[att.id], {
-        includeScene: false,
-      }),
-    ),
+    ...(options?.delivery ? { delivery: options.delivery } : {}),
+    attachments,
     createdAt: msg.createdAt,
   };
 }
