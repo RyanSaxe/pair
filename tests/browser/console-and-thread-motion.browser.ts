@@ -19,7 +19,7 @@ import {
   seedPairSession,
   settleFiniteOverlay,
   show,
-} from "./round30-motion-helpers.ts";
+} from "./motion-helpers.ts";
 
 function seedActiveRuns(hub: PairServerHandle, targetId: string): void {
   const runs = [
@@ -276,7 +276,7 @@ async function openAndSettleConsoleForBrowser(opts: {
   return opened.page;
 }
 
-void test("Test 1: Working Status Console smooth close, retract/expand morph, and mobile outside-click guard", async (t) => {
+void test("Working Status Console smooth close, retract/expand morph, and mobile outside-click guard", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r30-console-",
     withPairPlugin: true,
@@ -466,7 +466,7 @@ async function stopPopoverBodyTracker(page: Page): Promise<BodyTrackReport> {
   return analyzeBodySamples(parsed);
 }
 
-void test("Test 2: Sticky attention:review removal clears unread on Inbox click and thread popover has zero text shake", async (t) => {
+void test("Sticky attention:review removal clears unread on Inbox click and thread popover has zero text shake", async (t) => {
   const { hub, sessions } = await startTestHub({
     prefix: "pair-r30-review-",
     withPairPlugin: true,
@@ -704,7 +704,7 @@ function recordMobileNavSync(
   );
 }
 
-void test("Test 3: Mobile 390x844 WebKit keeps dock hidden until TSX page commits and never uses Top-Layer view transitions", async (t) => {
+void test("Mobile 390x844 WebKit keeps dock hidden until TSX page commits and never uses Top-Layer view transitions", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r30-nav-sync-",
     withPairPlugin: true,

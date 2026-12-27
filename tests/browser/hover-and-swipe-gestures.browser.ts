@@ -13,7 +13,7 @@ import {
   seedPairSession,
   settleFiniteOverlay,
   show,
-} from "./round30-motion-helpers.ts";
+} from "./motion-helpers.ts";
 
 const CODEVIEW_TSX = `import { CodeView, Page, Section } from "@/ui";
 export default function OverviewPage() {
@@ -67,7 +67,7 @@ async function isSearchInputFocused(page: Page): Promise<boolean> {
   }, SEARCH_INPUT);
 }
 
-void test("Test 3: Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width lock, and persistent nav indicator", async (t) => {
+void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width lock, and persistent nav indicator", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r30-desktop-",
     withPairPlugin: true,
@@ -438,7 +438,7 @@ async function dispatchTouchPointerDrag(
   }, payload);
 }
 
-void test("Test 4: Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe-zone detail back-swipe", async (t) => {
+void test("Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe-zone detail back-swipe", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r30-mobile-",
     withPairPlugin: true,

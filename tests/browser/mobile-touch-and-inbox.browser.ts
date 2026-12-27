@@ -216,7 +216,7 @@ function assertMultiFrameExpand(
   );
 }
 
-void test("390x844 WebKit touch: mobile rail dock slide + heading stability (Audit 2) and mobile keyboard sheet + dock survival (Audit 3)", async (t) => {
+void test("390x844 WebKit touch: mobile rail dock slide, heading stability, and keyboard sheet dock survival", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r29-mobile-",
     withPairPlugin: true,
@@ -449,7 +449,7 @@ async function tapWithJitterAndSubmit(
   );
 }
 
-void test("Foldable WebKit touch (860x540 & 377x534): Inbox reply over 20-message multi-video ReplyFrame (gaia-09)", async (t) => {
+void test("Foldable WebKit touch (860x540 & 377x534): Inbox reply over 20-message multi-video ReplyFrame", async (t) => {
   const { hub } = await startTestHub({
     prefix: "pair-r29-fold-",
     withPairPlugin: true,
@@ -666,7 +666,7 @@ void test("Desktop Chromium (1280x800): ReplyFrame details scroll hold + Escape 
   );
 });
 
-void test("Desktop Chromium (1280x800): Workstreams 2 & 3 (Action-Only Bell, Round Ready, Proposal dwell, Scratch/Attached/Bulk Archive + Undo)", async (t) => {
+void test("Desktop Chromium (1280x800): Action-Only Bell, Round Ready, Proposal dwell, and Scratch/Attached/Bulk Archive + Undo", async (t) => {
   const { hub, sessions } = await startTestHub({
     prefix: "pair-r29-ws23-",
     withPairPlugin: true,

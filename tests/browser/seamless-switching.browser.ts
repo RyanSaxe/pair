@@ -8,7 +8,7 @@ import {
   seedPairSession,
   settleFiniteOverlay,
   show,
-} from "./round30-motion-helpers.ts";
+} from "./motion-helpers.ts";
 
 void test("Pressing u on Agreed opens a root-anchored thread without redirect loop or doc flicker", async (t) => {
   const { hub } = await startTestHub({
