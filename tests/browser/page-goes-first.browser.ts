@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { waitForFrames } from "./surface-settled.ts";
 import { openOverlayPage, overlay, startTestHub } from "./test-hub.ts";
@@ -110,6 +110,35 @@ async function dismissPopover(page: Page): Promise<void> {
   await overlay(page, ".popover").waitFor({ state: "detached" });
 }
 
+async function stableBoundingBox(
+  page: Page,
+  locator: Locator,
+): Promise<{
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}> {
+  let prev = await locator.boundingBox();
+  for (let i = 0; i < 15; i += 1) {
+    await waitForFrames(page, 2);
+    const next = await locator.boundingBox();
+    if (
+      prev &&
+      next &&
+      Math.abs(prev.x - next.x) < 0.5 &&
+      Math.abs(prev.y - next.y) < 0.5 &&
+      Math.abs(prev.width - next.width) < 0.5 &&
+      Math.abs(prev.height - next.height) < 0.5
+    ) {
+      return next;
+    }
+    prev = next;
+  }
+  assert.ok(prev, "Expected element to have a visible bounding box");
+  return prev;
+}
+
 void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radix Select Rose Pine, Option+Click, disabled button, Radix Dialog focus & Escape)", async (t) => {
   const url = await setupHarness(t);
   const opened = await openOverlayPage(t, {
@@ -162,8 +191,7 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   await waitForFrames(page, 2);
   const roseOption = page.locator('[role="option"]', { hasText: "Rose Pine" });
   assert.equal(await roseOption.isVisible(), true);
-  const roseBox = await roseOption.boundingBox();
-  assert.ok(roseBox);
+  const roseBox = await stableBoundingBox(page, roseOption);
   await page.mouse.click(
     roseBox.x + roseBox.width / 2,
     roseBox.y + roseBox.height / 2,
@@ -177,10 +205,11 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   assert.equal(await roseOption.isVisible(), true);
 
   // 5. Desktop Option+Click directly on Rose Pine opens composer without selecting it
+  const altRoseBox = await stableBoundingBox(page, roseOption);
   await page.keyboard.down("Alt");
   await page.mouse.click(
-    roseBox.x + roseBox.width / 2,
-    roseBox.y + roseBox.height / 2,
+    altRoseBox.x + altRoseBox.width / 2,
+    altRoseBox.y + altRoseBox.height / 2,
   );
   await page.keyboard.up("Alt");
   await overlay(page, ".popover").waitFor({ timeout: 3_000 });
@@ -262,8 +291,7 @@ void test("Playwright WebKit (375px touch): <div onClick>, <p>, and open Radix S
   await waitForFrames(page, 2);
   const roseOption = page.locator('[role="option"]', { hasText: "Rose Pine" });
   assert.equal(await roseOption.isVisible(), true);
-  const roseBox = await roseOption.boundingBox();
-  assert.ok(roseBox);
+  const roseBox = await stableBoundingBox(page, roseOption);
   await page.touchscreen.tap(
     roseBox.x + roseBox.width / 2,
     roseBox.y + roseBox.height / 2,
