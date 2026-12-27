@@ -7,6 +7,7 @@ import {
   dispatchOverlayEvent,
   isMobileViewport,
   sendOverlayStatus,
+  setOverlayDockActionActive,
   setOverlayDockHidden,
 } from "./dom.ts";
 import {
@@ -262,6 +263,7 @@ export function createRailController(deps: RailControllerDeps) {
     syncScrollLock(open);
     syncHostDrawerPins();
     dispatchOverlayEvent("pair-overlay:sidebar-toggled", { open });
+    setOverlayDockActionActive("pair-sidebar", !isCollapsed());
     setOverlayDockHidden(open);
     syncCollapsedProgress();
   }
@@ -428,6 +430,9 @@ export function createRailController(deps: RailControllerDeps) {
       syncPastRoundStatus();
     },
     syncPastRoundStatus,
+    syncDockActionState(): void {
+      setOverlayDockActionActive("pair-sidebar", !isCollapsed());
+    },
     patchNav(html: string): void {
       if (!navEl) return;
       const motion = trackMotion(navEl, ".pair-nav-group");

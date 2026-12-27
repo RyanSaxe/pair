@@ -41,12 +41,12 @@ export function captureExternalFocus(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || !active.isConnected) return null;
-  if (
-    active === document.body ||
-    active === document.documentElement ||
-    active.id === OVERLAY_HOST_ID
-  ) {
+  if (active === document.body || active === document.documentElement) {
     return null;
+  }
+  if (active.id === OVERLAY_HOST_ID) {
+    const inner = active.shadowRoot?.activeElement;
+    return inner instanceof HTMLElement && inner.isConnected ? inner : null;
   }
   return active;
 }

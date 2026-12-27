@@ -178,6 +178,7 @@ export function createNavigationController(deps: NavigationDeps) {
     const rail = deps.getRail();
     boot.latestRound = data.latestRound;
     if (data.seenPages) seen.applyFromHub(data.latestRound, data.seenPages);
+    setText("pairRoundMeta", "");
     setText("pairSnapshotBadge", "Snapshot");
     document.getElementById("pairRoundBtn")?.classList.add("is-snapshot");
     if (data.roundPopHtml) {

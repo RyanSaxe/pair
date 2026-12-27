@@ -320,6 +320,15 @@ export function pushOverlayStatus(
   sendOverlayStatus({ key, kind: "event", tone, text });
 }
 
+export function setOverlayDockActionActive(id: string, active: boolean): void {
+  const api = getOverlayApi();
+  if (typeof api?.setDockActionActive === "function") {
+    api.setDockActionActive(id, active);
+    return;
+  }
+  dispatchOverlayEvent("pair-overlay:set-dock-action", { id, active });
+}
+
 export function setOverlayDockActionBadge(
   id: string,
   badge: number | null,

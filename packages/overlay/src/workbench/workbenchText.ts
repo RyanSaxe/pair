@@ -1,3 +1,7 @@
+import {
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
+} from "@ryansaxe/pair-protocol";
 import type { ThreadOption } from "@ryansaxe/pair-protocol/overlay-types";
 
 export function resolveActiveThreadOptions(thread: {
@@ -49,7 +53,12 @@ export function summarizeLine(text: string, fallback: string): string {
 }
 
 const normalizeCompare = (text: string): string =>
-  text.replaceAll(/\[|\]/g, "").replaceAll(/\s+/g, " ").trim().toLowerCase();
+  text
+    .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+    .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 
 export function isDuplicateText(candidate: string, title: string): boolean {
   const normalized = normalizeCompare(candidate);

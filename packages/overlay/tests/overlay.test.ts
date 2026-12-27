@@ -112,6 +112,16 @@ void test("parseSnippetHighlights uses FTS sentinels without corrupting literal 
     { text: "config", match: true },
   ]);
 
+  // Stray unmatched sentinel characters are stripped on both matched and fallback paths
+  const strayFallback = parseSnippetHighlights(
+    "Stray \uE000mark in config",
+    "config",
+  );
+  assert.deepEqual(strayFallback, [
+    { text: "Stray mark in ", match: false },
+    { text: "config", match: true },
+  ]);
+
   const namespaces = collectNamespaces({
     hits: [makeSearchHit("d1", "docs")],
     activeNamespace: "empty-ns",

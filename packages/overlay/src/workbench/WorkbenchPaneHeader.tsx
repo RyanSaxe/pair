@@ -23,6 +23,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import {
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
+} from "@ryansaxe/pair-protocol";
 import { HighlightedText } from "../components/OverlayControls.tsx";
 import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
@@ -52,7 +56,10 @@ export function cleanPagePreviewSnippet(
   snippet: string,
   title: string,
 ): string {
-  const cleaned = stripLeadingTitle(snippet, title)
+  const plain = snippet
+    .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+    .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "");
+  const cleaned = stripLeadingTitle(plain, title)
     .replace(/\s+\.{3}$/, "…")
     .trim();
   return isDuplicateText(cleaned, title) ? "" : cleaned;

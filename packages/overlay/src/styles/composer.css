@@ -399,19 +399,19 @@
   min-height: 38px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer {
   margin-top: 0;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf)) {
   flex-direction: row;
   align-items: flex-end;
   border-radius: 12px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-scroll {
   min-width: 0;
@@ -419,7 +419,7 @@
   max-height: 76px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   textarea {
   min-height: 44px;
@@ -427,21 +427,21 @@
   padding: 10px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-footer {
   border-top: 0;
   background: transparent;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar {
   padding: 2px 3px 2px 2px;
   gap: 2px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  :is(.cw-reply, .popover .composer-wrap)
   .composer:not(:has(.composer-atts-shelf))
   .composer-bar
   .grow {

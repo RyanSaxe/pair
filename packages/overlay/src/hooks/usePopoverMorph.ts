@@ -17,6 +17,7 @@ import {
   resolveTargetLineRects,
   type LockedDesktopLayout,
 } from "../popoverLayout.ts";
+import { readVisualViewport } from "../viewport.ts";
 import {
   useSurfaceInteraction,
   type SurfaceInteraction,
@@ -158,17 +159,21 @@ function resolvePinOriginVars(opts: {
   };
 }
 
+const TIGHT_SHEET_MAX_HEIGHT_PX = 260;
+
 function resolveSheetClear(
   dockSlot: DockSlot,
   dockFolded: boolean,
 ): { readonly topClear: number; readonly bottomClear: number } {
   const side = edgeOfSlot(dockSlot);
-  const statusTop = Math.max(0, readTopConsoleClearance() - 12);
+  const tight = readVisualViewport().height <= TIGHT_SHEET_MAX_HEIGHT_PX;
+  const statusTop = tight ? 0 : Math.max(0, readTopConsoleClearance() - 12);
   if (side === "top") {
-    return { topClear: Math.max(58, statusTop), bottomClear: 0 };
+    return { topClear: tight ? 48 : Math.max(58, statusTop), bottomClear: 0 };
   }
   if (side !== "bottom") return { topClear: statusTop, bottomClear: 0 };
-  return { topClear: statusTop, bottomClear: dockFolded ? 56 : 64 };
+  const normalBottom = dockFolded ? 56 : 64;
+  return { topClear: statusTop, bottomClear: tight ? 48 : normalBottom };
 }
 
 interface PopoverPlacementInput {

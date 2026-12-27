@@ -197,11 +197,14 @@
   > .ov-surface[data-closing="true"] {
   --vv-kb-ms: 0ms;
 }
-.ov-root[data-surface-mode="sheet"]
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
   .ov-stage
   > .ov-surface[data-tray-tall="true"] {
   padding-bottom: var(--vv-kb-inset, 0px);
 }
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage
+  > .ov-surface[data-tray-tall="true"],
 .ov-root[data-surface-mode="sheet"]
   .ov-stage
   > .ov-surface:not([data-tray-tall="true"]) {

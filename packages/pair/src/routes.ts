@@ -538,7 +538,7 @@ async function handlePlan(
     return true;
   }
   const sources = plan.bundle.pages
-    .filter((p) => p.kind === "html")
+    .filter((p) => p.kind === "html" || p.kind === "tsx")
     .map((p) => p.content)
     .join("\n");
   const html = renderPlanSnapshotHtml({

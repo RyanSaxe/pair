@@ -137,6 +137,7 @@ function bootPairShell(): void {
   const syncOverlay = (): void => {
     seen.syncBadges();
     rail.syncPastRoundStatus();
+    rail.syncDockActionState();
   };
   syncOverlay();
   window.addEventListener("pair-overlay:ready", syncOverlay);

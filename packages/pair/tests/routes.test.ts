@@ -131,4 +131,27 @@ export default function Metrics() {
   assert.equal(exportRes.status, 200);
   const exportHtml = await exportRes.text();
   assert.match(exportHtml, /http:\/\/127\.0\.0\.1:4321\/app/);
+
+  // /s/:id/plan renders TSX pages (not raw <pre><code> source) with kit, Agreed, and Tailwind CSS
+  h.sessions.updatePhase("dash-ses", { phase: "plan" });
+  h.sessions.updateAgreed("dash-ses", {
+    items: [
+      {
+        id: "keep-metrics",
+        title: "Keep live metrics",
+        detail: "Serve fresh JSON on every update.",
+        sourceLabel: "Thread 1",
+        sourceQuote: "Let's keep live metrics",
+      },
+    ],
+  });
+  const planRes = await fetch(`${h.url}/s/dash-ses/plan`);
+  assert.equal(planRes.status, 200);
+  const planHtml = await planRes.text();
+  assert.match(planHtml, /id="__pair_kit__"/);
+  assert.match(planHtml, /\.pair-agreed-list/);
+  assert.doesNotMatch(
+    planHtml,
+    /<pre[^>]*><code>import \{ Page, useArtifactData \}/,
+  );
 });

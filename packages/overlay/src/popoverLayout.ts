@@ -367,6 +367,15 @@ function clampSurfaceHeight(
   return height === undefined ? undefined : Math.min(height, maxVpHeight);
 }
 
+function resolveAnchoredMaxHeight(
+  available: number,
+  maxHCap: number,
+  height: number | undefined,
+): number {
+  const defaultMaxH = Math.min(maxHCap, Math.max(160, Math.round(available)));
+  return height === undefined ? defaultMaxH : Math.max(height, defaultMaxH);
+}
+
 function desktopAnchoredStyle(
   target: PopoverTarget,
   rawRect: BoxRect,
@@ -397,11 +406,15 @@ function desktopAnchoredStyle(
     width: `${width}px`,
     ...(height === undefined ? {} : { height: `${height}px` }),
   };
+  const bottomMargin = height === undefined ? 76 : VIEWPORT_PAD;
   if (placement.side === "above") {
-    const availAbove = Math.round(rawRect.top - (topClear + 10));
-    const maxHeight = Math.min(maxHCap, Math.max(160, availAbove));
+    const maxHeight = resolveAnchoredMaxHeight(
+      rawRect.top - (topClear + 10),
+      maxHCap,
+      height,
+    );
     const minBottomVp = Math.min(
-      vp.height - (height === undefined ? 76 : VIEWPORT_PAD),
+      vp.height - bottomMargin,
       topClear + maxHeight,
     );
     const docBottomY = Math.round(
@@ -414,13 +427,17 @@ function desktopAnchoredStyle(
       maxHeight: `${maxHeight}px`,
     };
   }
-  const maxBottom = Math.max(220, vp.height - 76);
+  const maxBottom = Math.max(220, vp.height - bottomMargin);
   const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH, topClear });
+  const maxHeight = Math.min(
+    maxHCap,
+    Math.max(160, Math.round(maxBottom - vpTop)),
+  );
   return {
     ...base,
     top: `${Math.round(vpTop + window.scrollY)}px`,
     bottom: "auto",
-    maxHeight: `${Math.min(maxHCap, Math.max(160, Math.round(maxBottom - vpTop)))}px`,
+    maxHeight: `${maxHeight}px`,
   };
 }
 

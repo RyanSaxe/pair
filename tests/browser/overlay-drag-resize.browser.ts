@@ -431,4 +431,42 @@ void test("Desktop Chromium: east handle overlaps border, spotlight modal resize
     afterLost.width >= beforeLost.width + 50,
     `Expected lostpointercapture to commit resize (before=${beforeLost.width}, after=${afterLost.width})`,
   );
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+
+  // Dock-anchored popover resizes vertically (north edge) and Escape restores focus
+  // to the shadow-DOM dock button that opened it.
+  const generalBtn = page.locator('[data-act="general"]');
+  await generalBtn.focus();
+  await generalBtn.click();
+  const pop = page.locator(".popover");
+  await pop.waitFor({ state: "visible" });
+  const popBefore = await settledBox(pop);
+  await dragEdge(pop, "n", { x: 0, y: -180 });
+  const popAfter = await settledBox(pop);
+  assert.ok(
+    popAfter.height >= popBefore.height + 100,
+    `Expected popover vertical resize to grow height (before=${popBefore.height}, after=${popAfter.height})`,
+  );
+  await page.keyboard.press("Escape");
+  await pop.waitFor({ state: "detached" });
+  const restoredAct = await page.evaluate(() => {
+    const host = document.getElementById("__pair_overlay_host__");
+    const inner = host?.shadowRoot?.activeElement;
+    return inner instanceof HTMLElement ? inner.getAttribute("data-act") : null;
+  });
+  assert.equal(restoredAct, "general");
+
+  // Element-anchored popover expands vertically past initial inline maxHeight
+  await page.locator("#prose-a").click();
+  await pop.waitFor({ state: "visible" });
+  const anchoredBefore = await settledBox(pop);
+  await dragEdge(pop, "s", { x: 0, y: 200 });
+  const anchoredAfter = await settledBox(pop);
+  assert.ok(
+    anchoredAfter.height >= anchoredBefore.height + 120,
+    `Expected anchored popover vertical resize to grow height (before=${anchoredBefore.height}, after=${anchoredAfter.height})`,
+  );
+  await page.keyboard.press("Escape");
+  await pop.waitFor({ state: "detached" });
 });

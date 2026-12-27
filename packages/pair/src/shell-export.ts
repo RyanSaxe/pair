@@ -196,6 +196,88 @@ ${tailwindCss ? renderTailwindTag(tailwindCss) : ""}
 </html>`;
 }
 
+const PLAN_AGREED_CSS = `
+@layer base {
+.pair-agreed-list {
+  padding: 6px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.pair-agreed-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pair-agreed-item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pair-agreed-item:last-child {
+  border-bottom: 0;
+}
+.pair-agreed-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+.pair-agreed-title {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.pair-agreed-detail {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.pair-agreed-source {
+  margin-top: 8px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--line-2);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pair-source-label {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.pair-source-quote {
+  font-style: italic;
+  color: var(--fg-3);
+}
+.pk-sig {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font: 600 11px/1.2 var(--sans);
+  background: var(--accent-soft);
+  color: var(--accent-fg, var(--accent));
+}
+.pair-plan-panel {
+  margin: 24px 0;
+  padding: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.pair-plan-handoff {
+  background: var(--raise);
+}
+.pair-plan-handoff pre {
+  white-space: pre-wrap;
+  margin: 0;
+  font: 400 13px/1.55 var(--mono);
+}
+}
+`;
+
 export function renderPlanSnapshotHtml(options: {
   readonly session: PairSession;
   readonly plan: PlanBundleResult;
@@ -204,40 +286,48 @@ export function renderPlanSnapshotHtml(options: {
 }): string {
   const { plan, theme, tailwindCss } = options;
   const title = escapeHtml(options.session.title);
-  const panel =
-    "margin:24px 0;padding:18px;border-radius:10px;border:1px solid var(--line)";
-  const pages = plan.bundle.pages.map(({ title: name, kind, content }) => {
+  const hasTsx = plan.bundle.pages.some((p) => p.kind === "tsx");
+  const pages = plan.bundle.pages.map((page) => {
     let body: string;
-    if (kind === "tsx") {
-      body = `<pre style="overflow-x:auto;padding:12px;border-radius:8px;background:var(--raise)"><code>${escapeHtml(content)}</code></pre>`;
-    } else if (kind === "url") {
-      body = renderUrlMarkup(content);
+    if (page.kind === "tsx") {
+      body = renderTsxPageForExport({
+        id: page.id,
+        title: page.title,
+        source: page.content,
+      });
+    } else if (page.kind === "url") {
+      body = renderUrlMarkup(page.content);
     } else {
-      body = content;
+      body = page.content;
     }
-    return `<section style="${panel};background:var(--card)">
-<h2>${escapeHtml(name)}</h2>
+    return `<section class="pair-plan-panel" data-page-id="${escapeHtml(page.id)}">
+<h2>${escapeHtml(page.title)}</h2>
 ${body}
 </section>`;
   });
   return `<!doctype html>
-<html lang="en">
+<html lang="en" ${buildHtmlThemeAttrs(theme)} data-pair-readonly="1">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Plan · ${title}</title>
 ${formatInlineStyleTag(buildPairThemeCss(theme))}
+${hasTsx ? `<style id="__pair_kit__">${escapeInlineStyleCss(readExportKitCss())}</style>` : ""}
+${formatInlineStyleTag(EXPORT_DOC_CSS)}
+${formatInlineStyleTag(PLAN_AGREED_CSS)}
 ${tailwindCss?.trim() ? renderTailwindTag(tailwindCss) : ""}
 </head>
-<body style="background:var(--page);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;margin:0;padding:32px 20px">
-<main style="max-width:860px;margin:0 auto">
-  <p style="color:var(--fg-3);margin:0 0 6px;font-size:13px">Plan · Round ${plan.bundle.round}</p>
-  <h1 style="margin:0 0 20px">${title}</h1>
+<body>${hasTsx ? renderSnapshotInputsTag(undefined) : ""}
+<main class="pair-export-wrap">
+  <header class="pair-export-header">
+    <p class="pair-export-eyebrow">Plan · Round ${plan.bundle.round}</p>
+    <h1>${title}</h1>
+  </header>
   <section style="margin:0 0 24px">${plan.bundle.agreedHtml}</section>
   ${pages.join("\n")}
-  <section style="${panel};background:var(--raise)">
+  <section class="pair-plan-panel pair-plan-handoff">
     <h2 style="margin-top:0">Handoff Prompt</h2>
-    <pre style="white-space:pre-wrap;margin:0">${escapeHtml(plan.handoffPrompt)}</pre>
+    <pre>${escapeHtml(plan.handoffPrompt)}</pre>
   </section>
 </main>
 </body>

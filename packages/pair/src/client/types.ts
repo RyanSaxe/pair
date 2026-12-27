@@ -94,6 +94,7 @@ export interface OverlayModalSubmitResult {
 
 export interface OverlayApi {
   readonly pushStatus?: (detail: OverlayStatusPayload) => void;
+  readonly setDockActionActive?: (id: string, active: boolean) => void;
   readonly setDockActionBadge?: (id: string, badge: number | null) => void;
   readonly setDockHidden?: (hidden: boolean) => void;
   readonly openModal?: (spec: Record<string, unknown>) => void;

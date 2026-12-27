@@ -25,6 +25,9 @@
   max-height: min(560px, calc(var(--vv-h, 100dvh) - 120px));
   font: 400 var(--outline-popover-fs, 13.5px)/1.4 var(--sans);
 }
+.outline-popover:is([data-resized="true"], [data-resizing="true"]) {
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+}
 .outline-title-text {
   display: block;
 }
@@ -268,6 +271,9 @@
   max-width: calc(var(--vv-w, 100vw) - 24px);
   max-height: min(480px, calc(var(--vv-h, 100dvh) - 116px));
   font: 400 var(--comments-drawer-fs, 13px)/1.4 var(--sans);
+}
+.comments-drawer:is([data-resized="true"], [data-resizing="true"]) {
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
 }
 .cd-hd-filter {
   gap: 7px;

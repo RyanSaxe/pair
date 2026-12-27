@@ -176,12 +176,18 @@ export function subscribeFrameSeam(
   });
   sync();
   window.addEventListener("resize", schedule, { passive: true });
+  const darkQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
+  darkQuery?.addEventListener("change", schedule);
   return (): void => {
     cancel();
     resizeObserver.disconnect();
     unsubRoot();
     unsubBody();
     window.removeEventListener("resize", schedule);
+    darkQuery?.removeEventListener("change", schedule);
   };
 }
 

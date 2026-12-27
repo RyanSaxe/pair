@@ -21,6 +21,11 @@ const SNIPPET_MARK_RE = new RegExp(
   `${SEARCH_SNIPPET_MARK_OPEN}([^${SEARCH_SNIPPET_MARK_CLOSE}]*)${SEARCH_SNIPPET_MARK_CLOSE}`,
 );
 
+const stripSnippetMarks = (text: string): string =>
+  text
+    .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+    .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "");
+
 /** Uses the server's sentinel match marks, or finds the query when there are none. */
 export function parseSnippetHighlights(
   snippet: string,
@@ -29,14 +34,10 @@ export function parseSnippetHighlights(
   const marked = splitMatches(snippet, SNIPPET_MARK_RE);
   const pattern = buildSearchPattern(query);
   if (pattern && !marked.some((seg) => seg.match)) {
-    return splitMatches(snippet, pattern);
+    return splitMatches(stripSnippetMarks(snippet), pattern);
   }
   return marked.map(({ text, match }) => ({
-    text: match
-      ? text
-      : text
-          .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
-          .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, ""),
+    text: stripSnippetMarks(text),
     match,
   }));
 }
@@ -159,7 +160,7 @@ export function resolveSearchMatchSnippet(
 ): string {
   for (const raw of searchSnippetSources(item)) {
     if (!raw || !textMatchesSearchQuery(raw, searchText)) continue;
-    const isFts = raw.includes("[");
+    const isFts = raw.includes(SEARCH_SNIPPET_MARK_OPEN);
     const plain = isFts ? raw : stripInlineMarkdown(raw);
     const cleaned = cleanSnippetCandidate(plain, item.title, searchText);
     if (!cleaned) continue;
