@@ -504,7 +504,7 @@ function renderProgressMeta(options: {
       ? `<span class="pair-round-progress-count">${itemCount} items</span>`
       : "";
   const elapsed =
-    headState === "running"
+    headState === "running" && itemCount !== 1
       ? elapsedTime("pair-round-elapsed", startedAt, nowMs)
       : "";
   if (count && elapsed) {

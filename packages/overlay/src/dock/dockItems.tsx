@@ -23,7 +23,6 @@ import {
   DOCK_ICON_PRIORITIES,
   formatActionTip,
   HIGH_PRIORITY_HOST_THRESHOLD,
-  resolveDockIconPriorities,
 } from "./dockGeometry.ts";
 
 const NAMED_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -196,9 +195,7 @@ function formatBellAriaLabel(
 function buildCoreItems(
   props: DockItemsSource,
   overlay: OverlayState,
-  compact: boolean,
 ): DockOverflowItem[] {
-  const priorities = resolveDockIconPriorities(compact);
   const updates = props.hubsUpdateCount ?? 0;
   const pageCount = props.pageCommentCount ?? 0;
   const bellTitle = "Inbox, hubs & search";
@@ -209,7 +206,7 @@ function buildCoreItems(
     makeItem({
       id: "switcher",
       group: "nav",
-      priority: priorities.switcher,
+      priority: DOCK_ICON_PRIORITIES.switcher,
       label: "Hubs",
       tip: updates > 0 ? `Hubs (${updates} updates) · J` : "Hubs · J",
       ariaLabel: updates > 0 ? `Hubs (${updates} updates)` : "Hubs",
@@ -226,7 +223,7 @@ function buildCoreItems(
     makeItem({
       id: "comment",
       group: "tools",
-      priority: priorities.comment,
+      priority: DOCK_ICON_PRIORITIES.comment,
       label: "Pick element",
       tip: "Pick element · C (or ⌥+Click)",
       ariaLabel: "Pick element to comment",
@@ -240,7 +237,7 @@ function buildCoreItems(
     makeItem({
       id: "comments",
       group: "tools",
-      priority: priorities.comments,
+      priority: DOCK_ICON_PRIORITIES.comments,
       label: "Comments on this page",
       tip: "Page comments · M",
       ariaLabel:
@@ -258,7 +255,7 @@ function buildCoreItems(
     makeItem({
       id: "capture",
       group: "tools",
-      priority: priorities.capture,
+      priority: DOCK_ICON_PRIORITIES.capture,
       label: "Screenshot",
       ariaLabel: "Capture screenshot",
       btnClass: "capture-btn",
@@ -271,7 +268,7 @@ function buildCoreItems(
     makeItem({
       id: "general",
       group: "tools",
-      priority: priorities.general,
+      priority: DOCK_ICON_PRIORITIES.general,
       label: generalLabel,
       ariaLabel: `${generalLabel} · G`,
       btnClass: "general-btn",
@@ -282,7 +279,7 @@ function buildCoreItems(
     makeItem({
       id: "bell",
       group: "meta",
-      priority: priorities.bell,
+      priority: DOCK_ICON_PRIORITIES.bell,
       neverOverflow: true,
       label: bellTitle,
       ariaLabel: formatBellAriaLabel(
@@ -300,7 +297,7 @@ function buildCoreItems(
     makeItem({
       id: "settings",
       group: "meta",
-      priority: priorities.settings,
+      priority: DOCK_ICON_PRIORITIES.settings,
       label: "Settings",
       btnClass: "settings-btn",
       active: overlay.surface.kind === "settings",
@@ -315,7 +312,6 @@ function buildCoreItems(
 export function buildDockIconItems(
   props: DockItemsSource,
   overlay: OverlayState,
-  compact = false,
 ): DockOverflowItem[] {
   const actions = props.dockActions ?? [];
   const startItems = actions
@@ -349,11 +345,7 @@ export function buildDockIconItems(
   const endItems = actions
     .filter((a) => a.position === "end")
     .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
-  return [
-    ...startItems,
-    ...buildCoreItems(props, overlay, compact),
-    ...endItems,
-  ];
+  return [...startItems, ...buildCoreItems(props, overlay), ...endItems];
 }
 
 function DockIconButton(props: {

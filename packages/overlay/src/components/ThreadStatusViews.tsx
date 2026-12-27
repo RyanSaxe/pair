@@ -49,7 +49,6 @@ export function MessageAckBadge(props: {
 function StageGlyph(props: {
   readonly phase: ThreadDeliveryStage["phase"];
 }): ReactElement {
-  if (props.phase === "sent") return <Check size={12} aria-hidden="true" />;
   if (props.phase === "working") {
     return (
       <Sparkles size={12} className="msg-stage-spark" aria-hidden="true" />
@@ -184,18 +183,13 @@ function SentStageContent(props: {
   return (
     <span className="msg-stage-row">
       <span className="msg-stage-icon" aria-hidden="true">
-        {delayed ? (
-          <span className="status-dot is-warn" />
-        ) : (
-          <Check size={12} className="msg-stage-check" />
-        )}
+        <span
+          className={
+            delayed ? "status-dot is-warn" : "status-dot is-accent is-pulse"
+          }
+        />
       </span>
       <span className="msg-stage-main">
-        <span className="ov-fixed">Sent</span>
-        <span aria-hidden="true">·</span>
-        {!delayed && (
-          <span className="status-dot is-accent is-pulse" aria-hidden="true" />
-        )}
         <span className={delayed ? "msg-stage-text" : "msg-stage-text working"}>
           Waiting for agent
         </span>

@@ -9,13 +9,16 @@
   .pair-round-progress-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-height: 44px;
     padding: 10px 14px;
     box-sizing: border-box;
     cursor: pointer;
     list-style: none;
     min-width: 0;
+  }
+  .pair-round-progress-head > .pk-pulse {
+    margin: 0 4px;
   }
   .pair-round-progress-head.is-idle {
     cursor: default;
@@ -144,7 +147,7 @@
   .pair-prog-row {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 2px 12px;
+    gap: 2px 10px;
     align-items: center;
     padding: 9px 0;
     border-top: 1px solid var(--line);
@@ -159,6 +162,9 @@
     padding-bottom: 0;
   }
   .pair-prog-row .pk-pulse {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
     justify-self: center;
   }
   .pair-prog-title {
@@ -198,7 +204,7 @@
   .pair-round-summary-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-height: 44px;
     padding: 10px 14px;
     box-sizing: border-box;
@@ -207,6 +213,10 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--fg-2);
+  }
+  .pair-round-summary-head > .pair-step-ic,
+  .pair-round-summary-row > .pair-step-ic {
+    width: 16px;
   }
   .pair-round-summary-label {
     flex: 1;

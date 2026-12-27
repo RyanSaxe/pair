@@ -402,10 +402,10 @@ export function resolveThreadDeliveryStage(
     return { phase: "working", label: visibleStatus, sinceMs, steps };
   }
   if (isWakingDelivery(opts, lastMsg)) {
-    return { phase: "waking", label: "Saved · Waking agent", sinceMs };
+    return { phase: "waking", label: "Sending…", sinceMs };
   }
   if (isSentDelivery(opts, lastMsg, visibleStatus)) {
-    return { phase: "sent", label: "Sent to agent", sinceMs, steps };
+    return { phase: "sent", label: "Waiting for agent", sinceMs, steps };
   }
   return null;
 }

@@ -103,7 +103,7 @@ void test("Work SSR renders tabs, default Proposed tab, live Round progress abov
   const html = await (await fetch(`${h.url}/s/tabs-ses/work`)).text();
   assert.match(
     html,
-    /data-work-new-toggle="1"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>New work item<\/span><\/button>/,
+    /data-work-new-toggle="1"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>New item<\/span><\/button>/,
   );
   assert.match(html, /data-work-active-tab="proposed"/);
   assert.match(

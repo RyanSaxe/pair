@@ -272,8 +272,7 @@
   display: flex;
   align-items: center;
 }
-.msg-stage-spark,
-.msg-stage-check {
+.msg-stage-spark {
   color: var(--accent);
   flex: none;
 }

@@ -498,7 +498,7 @@ export function renderWorkPageContent(options: {
 
   return `<div class="pair-work-head">
   <h1>Work</h1>
-  <button type="button" class="pair-work-new-btn" data-work-new-toggle="1" aria-expanded="false">${PLUS_ICON_SVG}<span>New work item</span></button>
+  <button type="button" class="pair-work-new-btn" data-work-new-toggle="1" aria-expanded="false">${PLUS_ICON_SVG}<span>New item</span></button>
 </div>
 <div class="pk-stack pair-work-progress">${progressSection}</div>
 <div class="pair-work-tabs-wrap" data-work-tabs-wrap="1" data-work-active-tab="${activeTab}">
