@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ThreadSchema, transitionThread } from "@ryansaxe/pair-protocol";
+import {
+  resolveThreadIncludeInReview,
+  ThreadSchema,
+  transitionThread,
+} from "@ryansaxe/pair-protocol";
 import type { Thread } from "@ryansaxe/pair-protocol";
 import { resolveThreadActiveStatus } from "../src/format.ts";
 
@@ -186,5 +190,58 @@ void test("resolveThreadActiveStatus surfaces thread error runs and ignores stal
       },
     }),
     undefined,
+  );
+});
+
+void test("resolveThreadIncludeInReview requires reviewer messages and newer reviewer replies after sentAt", () => {
+  const agentOnly = makeThread({
+    state: "unread",
+    messages: [{ id: "m1", author: "agent", text: "Question?", createdAt: T0 }],
+  });
+  assert.equal(resolveThreadIncludeInReview(agentOnly, undefined), false);
+
+  const agentOnlyAfterSent = makeThread({
+    state: "unread",
+    messages: [
+      { id: "m1", author: "agent", text: "Question?", createdAt: T0 },
+      { id: "m2", author: "agent", text: "Follow-up", createdAt: T1 },
+    ],
+  });
+  assert.equal(
+    resolveThreadIncludeInReview(agentOnlyAfterSent, { lastSentAt: T0 }),
+    false,
+  );
+
+  const reviewerAnswered = makeThread({
+    state: "waiting",
+    messages: [
+      { id: "m1", author: "agent", text: "Question?", createdAt: T0 },
+      { id: "m2", author: "reviewer", text: "Use Postgres", createdAt: T1 },
+    ],
+  });
+  assert.equal(resolveThreadIncludeInReview(reviewerAnswered, undefined), true);
+
+  const sentWithOnlyAgentReply = makeThread({
+    state: "unread",
+    messages: [
+      { id: "m1", author: "reviewer", text: "Initial", createdAt: T0 },
+      { id: "m2", author: "agent", text: "Replied", createdAt: T2 },
+    ],
+  });
+  assert.equal(
+    resolveThreadIncludeInReview(sentWithOnlyAgentReply, { lastSentAt: T1 }),
+    false,
+  );
+
+  const sentWithNewReviewerReply = makeThread({
+    state: "waiting",
+    messages: [
+      { id: "m1", author: "reviewer", text: "Initial", createdAt: T0 },
+      { id: "m2", author: "reviewer", text: "One more tweak", createdAt: T2 },
+    ],
+  });
+  assert.equal(
+    resolveThreadIncludeInReview(sentWithNewReviewerReply, { lastSentAt: T1 }),
+    true,
   );
 });

@@ -138,7 +138,9 @@ export interface McpSettingsPathOptions {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-function resolveMcpSettingsPath(options: McpSettingsPathOptions = {}): string {
+export function resolveMcpSettingsPath(
+  options: McpSettingsPathOptions = {},
+): string {
   if (options.configDir?.trim()) {
     return path.join(path.resolve(options.configDir.trim()), "settings.json");
   }

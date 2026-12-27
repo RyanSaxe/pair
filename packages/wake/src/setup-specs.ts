@@ -57,12 +57,21 @@ export async function readJsonConfig(
   }
 }
 
-async function checkReadonlySymlink(
-  targetPath: string,
-): Promise<{ readonly isSymlink: boolean; readonly readonly: boolean }> {
+export async function checkReadonlySymlink(targetPath: string): Promise<{
+  readonly isSymlink: boolean;
+  readonly readonly: boolean;
+  readonly dangling?: boolean;
+}> {
+  let stat: Awaited<ReturnType<typeof fs.lstat>>;
   try {
-    const stat = await fs.lstat(targetPath);
-    if (!stat.isSymbolicLink()) return { isSymlink: false, readonly: false };
+    stat = await fs.lstat(targetPath);
+  } catch (err) {
+    return getErrorCode(err) === "ENOENT"
+      ? { isSymlink: false, readonly: false }
+      : { isSymlink: true, readonly: true };
+  }
+  if (!stat.isSymbolicLink()) return { isSymlink: false, readonly: false };
+  try {
     const targetStat = await fs.stat(targetPath);
     if ((targetStat.mode & 0o222) === 0) {
       return { isSymlink: true, readonly: true };
@@ -70,31 +79,31 @@ async function checkReadonlySymlink(
     await fs.access(targetPath, fsConstants.W_OK);
     return { isSymlink: true, readonly: false };
   } catch (err) {
-    return getErrorCode(err) === "ENOENT"
-      ? { isSymlink: false, readonly: false }
-      : { isSymlink: true, readonly: true };
+    // Dangling or inaccessible symlink: never follow or overwrite it.
+    return {
+      isSymlink: true,
+      readonly: true,
+      dangling: getErrorCode(err) === "ENOENT",
+    };
   }
 }
 
-export async function writeJsonConfigSafe(
+export async function writeTextConfigSafe(
   configPath: string,
-  data: JsonObject,
+  text: string,
 ): Promise<
   { readonly ok: true } | { readonly ok: false; readonly detail: string }
 > {
   const linkInfo = await checkReadonlySymlink(configPath);
-  const readonlyMsg = `${configPath} is a read-only symlink (for example, managed by Nix). Configure it manually using the snippet.`;
+  const kind = linkInfo.dangling ? "dangling symlink" : "read-only symlink";
+  const readonlyMsg = `${configPath} is a ${kind} (for example, managed by Nix). Configure it manually using the snippet.`;
   if (linkInfo.readonly) return { ok: false, detail: readonlyMsg };
   try {
     const writeTarget = linkInfo.isSymlink
       ? await fs.realpath(configPath)
       : configPath;
     await fs.mkdir(path.dirname(writeTarget), { recursive: true });
-    await fs.writeFile(
-      writeTarget,
-      `${JSON.stringify(data, null, 2)}\n`,
-      "utf8",
-    );
+    await fs.writeFile(writeTarget, text, "utf8");
     return { ok: true };
   } catch (err) {
     const code = getErrorCode(err);
@@ -108,6 +117,15 @@ export async function writeJsonConfigSafe(
     }
     throw err;
   }
+}
+
+export async function writeJsonConfigSafe(
+  configPath: string,
+  data: JsonObject,
+): Promise<
+  { readonly ok: true } | { readonly ok: false; readonly detail: string }
+> {
+  return writeTextConfigSafe(configPath, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 export const DEFAULT_PAIR_CODEX_RULE =

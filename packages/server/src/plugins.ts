@@ -109,23 +109,54 @@ function formatRemovalHint(specifier: string | undefined): string {
     : "";
 }
 
-const SEMVER_CORE_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+const SEMVER_RE =
+  /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+const NUMERIC_IDENT_RE = /^\d+$/;
 
-function parseSemverCore(
-  version: string,
-): readonly [number, number, number] | null {
-  const match = SEMVER_CORE_RE.exec(version.trim());
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+interface ParsedSemver {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly string[];
 }
 
-function compareSemverTuple(
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-): number {
-  if (a[0] !== b[0]) return a[0] - b[0];
-  if (a[1] !== b[1]) return a[1] - b[1];
-  return a[2] - b[2];
+function parseSemver(version: string): ParsedSemver | null {
+  const match = SEMVER_RE.exec(version.trim());
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+function compareSemverIdentifier(a: string, b: string): number {
+  if (a === b) return 0;
+  const aNum = NUMERIC_IDENT_RE.test(a);
+  const bNum = NUMERIC_IDENT_RE.test(b);
+  if (aNum && bNum) return Number(a) - Number(b);
+  if (aNum !== bNum) return aNum ? -1 : 1;
+  return a < b ? -1 : 1;
+}
+
+function comparePrerelease(a: readonly string[], b: readonly string[]): number {
+  if (a.length === 0 && b.length === 0) return 0;
+  if (a.length === 0) return 1;
+  if (b.length === 0) return -1;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = compareSemverIdentifier(a[i] ?? "", b[i] ?? "");
+    if (diff !== 0) return diff;
+  }
+  return a.length - b.length;
+}
+
+function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  return comparePrerelease(a.prerelease, b.prerelease);
 }
 
 function assertPluginMinHubVersion(
@@ -133,19 +164,25 @@ function assertPluginMinHubVersion(
   hubVersion: string,
   hint: string,
 ): void {
-  const requiredRaw = plugin.minHubVersion?.trim();
+  if (plugin.minHubVersion === undefined) return;
+  if (typeof plugin.minHubVersion !== "string") {
+    throw new Error(
+      `Plugin "${plugin.id}" declares invalid minHubVersion "${String(plugin.minHubVersion)}". Expected semver like "1.0.0".${hint}`,
+    );
+  }
+  const requiredRaw = plugin.minHubVersion.trim();
   if (!requiredRaw) return;
-  const required = parseSemverCore(requiredRaw);
+  const required = parseSemver(requiredRaw);
   if (!required) {
     throw new Error(
       `Plugin "${plugin.id}" declares invalid minHubVersion "${plugin.minHubVersion}". Expected semver like "1.0.0".${hint}`,
     );
   }
   const normalizedHub = hubVersion.trim();
-  if (normalizedHub.startsWith("0.0.0")) return;
-  const current = parseSemverCore(normalizedHub);
+  const current = parseSemver(normalizedHub);
   if (!current) return;
-  if (compareSemverTuple(current, required) < 0) {
+  if (current.major === 0 && current.minor === 0 && current.patch === 0) return;
+  if (compareSemver(current, required) < 0) {
     throw new Error(
       `Plugin "${plugin.id}" requires pair-mcp hub >= ${requiredRaw}, but hub is ${normalizedHub}. Update @ryansaxe/pair-mcp to >= ${requiredRaw}.${hint}`,
     );

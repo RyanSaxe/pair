@@ -320,6 +320,24 @@ function resolveArtifactDataUrl(options: {
     : `/a/${encodedId}/rev/${options.revisionNumber}/data.json`;
 }
 
+function redirectUrlArtifactRootIfNeeded(options: {
+  readonly ctx: ServerRouteContext;
+  readonly artifactId: string;
+  readonly mountBase?: string;
+  readonly subPath?: string;
+}): boolean {
+  const { ctx, subPath } = options;
+  if (subPath || (ctx.method !== "GET" && ctx.method !== "HEAD")) {
+    return false;
+  }
+  const targetBase =
+    options.mountBase ?? `/a/${encodeURIComponent(options.artifactId)}`;
+  const location = `${targetBase.replace(/\/+$/, "")}/${ctx.url.search}`;
+  ctx.res.writeHead(307, { Location: location, "Cache-Control": "no-store" });
+  ctx.res.end();
+  return true;
+}
+
 export async function renderStoredArtifactResponse(options: {
   ctx: ServerRouteContext;
   artifactId: string;
@@ -347,6 +365,16 @@ export async function renderStoredArtifactResponse(options: {
     );
   }
   if (result.artifact.kind === "url") {
+    if (
+      redirectUrlArtifactRootIfNeeded({
+        ctx,
+        artifactId: result.artifact.id,
+        mountBase: options.mountBase,
+        subPath,
+      })
+    ) {
+      return true;
+    }
     await proxyStoredUrlArtifact({
       ctx,
       result,

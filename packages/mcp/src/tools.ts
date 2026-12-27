@@ -1,4 +1,8 @@
-import { resolveNamespace } from "@ryansaxe/pair-protocol";
+import {
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
+  resolveNamespace,
+} from "@ryansaxe/pair-protocol";
 import {
   checkUpstreamReachable,
   computeArtifactLiveness,
@@ -364,12 +368,19 @@ function buildSearchAllHandler(
     const input = SearchAllToolInputSchema.parse(rawInput);
     hub.indexDb.upsertDocuments(await hub.plugins.collectSearchDocuments());
     const parsed = parseInlineNamespaceQuery(input.text, input.namespace);
-    const hits = hub.indexDb.search({
+    const rawHits = hub.indexDb.search({
       text: parsed.text,
       namespace: parsed.namespace,
       includeExcluded: input.includeExcluded,
       limit: input.limit,
     });
+    const hits = rawHits.map((hit) =>
+      Object.assign({}, hit, {
+        snippet: hit.snippet
+          .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+          .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, ""),
+      }),
+    );
     return {
       query: parsed.text,
       ...(parsed.namespace ? { namespace: parsed.namespace } : {}),

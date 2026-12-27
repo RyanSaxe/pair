@@ -379,7 +379,7 @@ void test("server contracts: revision-data order, viewport meta, system dark mod
     .object({ hits: z.array(z.object({ snippet: z.string() })) })
     .parse(await searchRes.json());
   assert.ok(searchJson.hits.length >= 1);
-  assert.match(searchJson.hits[0]?.snippet ?? "", /\[nebula\]/i);
+  assert.match(searchJson.hits[0]?.snippet ?? "", /\uE000nebula\uE001/i);
 
   assert.throws(() =>
     CreateFeedbackInputSchema.parse({ comment: "wrong key name" }),
@@ -485,7 +485,7 @@ void test("TSX eager compile validation and FTS5 readable text extraction", asyn
     .parse(await tsxSearch.json());
   assert.equal(tsxSearchJson.hits.length, 1);
   assert.equal(tsxSearchJson.hits[0]?.document.targetId, "theme-tsx");
-  assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
+  assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\uE000Catppuccin\uE001/);
   assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
 
   await assert.rejects(

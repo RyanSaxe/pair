@@ -7,10 +7,11 @@ import { parseArgs } from "node:util";
 import {
   addPluginToSettings,
   loadMcpSettings,
-  resolveConfigDir,
+  resolveMcpSettingsPath,
 } from "@ryansaxe/pair-server";
 import {
   SUPPORTED_SETUP_CLIS,
+  checkReadonlySymlink,
   formatWakeSetupReport,
   getErrorCode,
   normalizeSetupClis,
@@ -168,22 +169,33 @@ function resolveHomeDir(io: PairSetupCliIo): string {
   return explicit ? path.resolve(explicit) : os.homedir();
 }
 
-function ensureHubPluginConfigured(options: {
+async function ensureHubPluginConfigured(options: {
   readonly specifier: string;
   readonly configDir?: string;
   readonly env: NodeJS.ProcessEnv;
   readonly checkOnly: boolean;
-}): {
+}): Promise<{
   readonly status: WakeSetupStatus;
   readonly settingsPath: string;
   readonly detail?: string;
-} {
-  const settings = loadMcpSettings({
+}> {
+  const settingsPath = resolveMcpSettingsPath({
     configDir: options.configDir,
     env: options.env,
   });
-  const settingsDir = options.configDir ?? resolveConfigDir(options.env);
-  const settingsPath = path.join(settingsDir, "settings.json");
+  let settings: ReturnType<typeof loadMcpSettings>;
+  try {
+    settings = loadMcpSettings({
+      configDir: options.configDir,
+      env: options.env,
+    });
+  } catch (err) {
+    return {
+      status: "skipped",
+      settingsPath,
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
   const alreadyPresent =
     settings.plugins.includes(options.specifier) ||
     settings.plugins.includes("@ryansaxe/pair");
@@ -197,11 +209,31 @@ function ensureHubPluginConfigured(options: {
       detail: `Missing "${options.specifier}" in hub plugins settings.`,
     };
   }
-  addPluginToSettings(options.specifier, {
-    configDir: options.configDir,
-    env: options.env,
-  });
-  return { status: "installed", settingsPath };
+  const linkInfo = await checkReadonlySymlink(settingsPath);
+  if (linkInfo.readonly) {
+    return {
+      status: "skipped",
+      settingsPath,
+      detail: `${settingsPath} is a read-only or dangling symlink. Add "${options.specifier}" to its "plugins" array manually.`,
+    };
+  }
+  try {
+    addPluginToSettings(options.specifier, {
+      configDir: options.configDir,
+      env: options.env,
+    });
+    return { status: "installed", settingsPath };
+  } catch (err) {
+    const code = getErrorCode(err);
+    if (code && READONLY_ERR_CODES.has(code)) {
+      return {
+        status: "skipped",
+        settingsPath,
+        detail: `Cannot write ${settingsPath} (${code}). Add "${options.specifier}" to its "plugins" array manually.`,
+      };
+    }
+    throw err;
+  }
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -269,6 +301,19 @@ async function copySkillTree(
   sourceDir: string,
   targetDir: string,
 ): Promise<void> {
+  const srcStat = await fs.stat(sourceDir);
+  if (!srcStat.isDirectory()) {
+    throw new Error(
+      `Bundled /pair skill source is not a directory: ${sourceDir}`,
+    );
+  }
+  const realSrc = await fs.realpath(sourceDir);
+  if (await pathExists(targetDir)) {
+    const realDst = await fs
+      .realpath(targetDir)
+      .catch(() => path.resolve(targetDir));
+    if (realSrc === realDst) return;
+  }
   await fs.mkdir(path.dirname(targetDir), { recursive: true });
   await fs.rm(targetDir, { recursive: true, force: true });
   await fs.cp(sourceDir, targetDir, { recursive: true });
@@ -446,7 +491,7 @@ async function executePairSetup(
     clis: explicit ? list : undefined,
     checkOnly: parsed.checkOnly,
   });
-  const pluginResult = ensureHubPluginConfigured({
+  const pluginResult = await ensureHubPluginConfigured({
     specifier: io.pluginSpecifier ?? resolveDefaultPluginSpecifier(),
     configDir: io.configDir,
     env: io.env,

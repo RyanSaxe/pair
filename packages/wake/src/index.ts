@@ -117,6 +117,7 @@ export {
 export {
   DEFAULT_PAIR_CODEX_RULE,
   checkCodexRules,
+  checkReadonlySymlink,
   installCodexRules,
   resolveCodexHome,
   resolveCodexRulesPath,

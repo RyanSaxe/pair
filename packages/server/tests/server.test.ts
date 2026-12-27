@@ -636,6 +636,12 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
   });
   assert.equal(await computeArtifactLiveness(devArt, 500), "live");
 
+  const rootRedirectRes = await fetch(`${env.url}/a/dev-app?tab=logs`, {
+    redirect: "manual",
+  });
+  assert.equal(rootRedirectRes.status, 307);
+  assert.equal(rootRedirectRes.headers.get("location"), "/a/dev-app/?tab=logs");
+
   const proxiedHtml = await (await fetch(`${env.url}/a/dev-app`)).text();
   assert.match(proxiedHtml, /<h1>Upstream App<\/h1>/);
   assert.match(proxiedHtml, /id="__pair_config__"/);
@@ -869,6 +875,35 @@ void test("PluginHost validates pluginApiVersion and minHubVersion at registrati
       }),
     /invalid minHubVersion/i,
   );
+
+  // SemVer 2.0.0 prerelease precedence: 1.0.0-alpha.1 < 1.0.0 and 1.2.0-rc.1 < 1.2.0-rc.2
+  const preHost = new PluginHost();
+  preHost.setHubVersion("1.0.0-alpha.1");
+  await assert.rejects(
+    () =>
+      preHost.registerPlugin({
+        id: "needs-stable-1",
+        minHubVersion: "1.0.0",
+        register() {},
+      }),
+    /requires pair-mcp hub >= 1\.0\.0/i,
+  );
+  preHost.setHubVersion("1.2.0-rc.1");
+  await assert.rejects(
+    () =>
+      preHost.registerPlugin({
+        id: "needs-rc-2",
+        minHubVersion: "1.2.0-rc.2",
+        register() {},
+      }),
+    /requires pair-mcp hub >= 1\.2\.0-rc\.2/i,
+  );
+  await preHost.registerPlugin({
+    id: "rc-1-ok",
+    minHubVersion: "1.2.0-rc.1",
+    register() {},
+  });
+  assert.equal(preHost.hasPlugin("rc-1-ok"), true);
 
   // Dev workspace version (0.0.0-v1) skips the minHubVersion floor
   const devHost = new PluginHost();

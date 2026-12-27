@@ -15,6 +15,7 @@ export {
   resolveConfigDir,
   resolveHubHost,
   resolveHubPort,
+  resolveMcpSettingsPath,
   resolveStateDir,
   saveConfig,
   saveMcpSettings,

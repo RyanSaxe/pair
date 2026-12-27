@@ -530,6 +530,13 @@ function isDirectExecution(): boolean {
 }
 
 if (isDirectExecution()) {
-  const exitCode = await runPairCli(process.argv.slice(2));
-  process.exitCode = exitCode;
+  void runPairCli(process.argv.slice(2))
+    .then((exitCode) => {
+      if (exitCode !== 0) process.exit(exitCode);
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`@ryansaxe/pair failed to start: ${message}\n`);
+      process.exit(1);
+    });
 }

@@ -423,3 +423,70 @@ void test("setupMcpConfigs configures all 6 CLIs idempotently without clobbering
   assert.equal(await runSetupCli(["--check", "--cli", "claude"], io), 0);
   assert.ok(lines.some((line) => line.includes("MCP server (pair):")));
 });
+
+void test("setupMcpConfigs patches quoted Codex TOML sections in place, preserves siblings, rejects newline server names, and skips dangling symlinks", async (t) => {
+  const homeDir = createTempDir(t, "pair-wake-codex-toml-");
+  await fs.mkdir(path.join(homeDir, ".codex"), { recursive: true });
+  const codexPath = path.join(homeDir, ".codex", "config.toml");
+  await fs.writeFile(
+    codexPath,
+    [
+      '[mcp_servers."pair"] # "keep header"',
+      'command = "old-pair" # inline comment with "quotes"',
+      'args = ["old"]',
+      "startup_timeout_sec = 30",
+      "# custom sibling comment",
+      "",
+      "[mcp_servers.other]",
+      'command = "other"',
+      "args = []",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const server = { name: "pair", command: "pair", args: ["mcp"] };
+  const updated = await setupMcpConfigs({
+    homeDir,
+    clis: ["codex"],
+    server,
+  });
+  assert.equal(updated[0]?.status, "updated");
+
+  const nextToml = await fs.readFile(codexPath, "utf8");
+  assert.equal(nextToml.match(/mcp_servers\./g)?.length, 2);
+  assert.match(nextToml, /startup_timeout_sec = 30/);
+  assert.match(nextToml, /# custom sibling comment/);
+  assert.match(nextToml, /command = "pair"/);
+  assert.match(nextToml, /args = \["mcp"\]/);
+
+  const recheck = await setupMcpConfigs({
+    homeDir,
+    clis: ["codex"],
+    server,
+    checkOnly: true,
+  });
+  assert.equal(recheck[0]?.status, "already-configured");
+
+  await assert.rejects(
+    () =>
+      setupMcpConfigs({
+        homeDir,
+        clis: ["codex"],
+        server: { name: "bad\n[injected]", command: "pair", args: [] },
+      }),
+    /Invalid MCP server name/i,
+  );
+
+  const symHome = createTempDir(t, "pair-wake-dangling-sym-");
+  await fs.mkdir(path.join(symHome, ".codex"), { recursive: true });
+  const danglingPath = path.join(symHome, ".codex", "config.toml");
+  await fs.symlink(path.join(symHome, "does-not-exist.toml"), danglingPath);
+  const symResult = await setupMcpConfigs({
+    homeDir: symHome,
+    clis: ["codex"],
+    server,
+  });
+  assert.equal(symResult[0]?.status, "skipped");
+  assert.match(symResult[0]?.detail ?? "", /symlink/i);
+});

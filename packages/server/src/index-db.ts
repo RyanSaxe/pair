@@ -182,6 +182,12 @@ const FTS_SEARCH_SQL = `
   ORDER BY tier_rank ASC, title_rank ASC, bm25_score ASC, d.updated_at DESC
   LIMIT ?`;
 
+function stripSearchSentinels(text: string): string {
+  return text
+    .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+    .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "");
+}
+
 function extractQueryTokens(text: string): string[] {
   return text
     .trim()
@@ -471,7 +477,13 @@ export class PairIndexDb {
         `INSERT INTO search_fts (id, title, subtitle, body, tags)
          VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(doc.id, doc.title, doc.subtitle ?? "", doc.body, doc.tags.join(" "));
+      .run(
+        doc.id,
+        stripSearchSentinels(doc.title),
+        stripSearchSentinels(doc.subtitle ?? ""),
+        stripSearchSentinels(doc.body),
+        stripSearchSentinels(doc.tags.join(" ")),
+      );
     return doc;
   }
 

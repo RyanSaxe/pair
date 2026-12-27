@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { loadMcpSettings } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { createTempDir } from "../../../tests/helpers/hub.ts";
 import { runPairCli } from "../src/cli.ts";
+
+const execFileAsync = promisify(execFile);
 
 void test("pair setup configures wake hooks, settings.json plugin, MCP server, and bundled /pair skill idempotently", async (t) => {
   const rootDir = createTempDir(t, "pair-setup-e2e-");
@@ -101,4 +105,73 @@ void test("pair mcp delegates MCP CLI subcommands including --help and hub --che
     stderr: (line) => err.push(line),
   });
   assert.equal(checkCode, 0, err.join("\n"));
+});
+
+void test("pair mcp hub --check exits cleanly as a child process when settings.json loads @ryansaxe/pair and setup skips readonly symlinked settings.json", async (t) => {
+  const rootDir = createTempDir(t, "pair-mcp-child-");
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const pluginEntry = path.resolve(
+    import.meta.dirname,
+    "..",
+    "src",
+    "index.ts",
+  );
+  const cliEntry = path.resolve(import.meta.dirname, "..", "src", "cli.ts");
+  await fs.mkdir(configDir, { recursive: true });
+  await fs.writeFile(
+    path.join(configDir, "settings.json"),
+    `${JSON.stringify({ plugins: [pluginEntry] }, null, 2)}\n`,
+    "utf8",
+  );
+
+  // Regression: top-level await in cli.ts caused Node exit 13 when hub loaded @ryansaxe/pair
+  const { stderr } = await execFileAsync(
+    process.execPath,
+    [cliEntry, "mcp", "hub", "--check"],
+    {
+      env: {
+        ...process.env,
+        PAIR_STATE_DIR: stateDir,
+        PAIR_CONFIG_DIR: configDir,
+        PAIR_HUB_PORT: "0",
+        PAIR_HUB_HOST: "127.0.0.1",
+        PAIR_WAKE: "off",
+      },
+      timeout: 20_000,
+    },
+  );
+  assert.equal(stderr, "");
+
+  // Regression: pair setup skips a read-only symlinked settings.json instead of crashing or clobbering
+  const symRoot = createTempDir(t, "pair-setup-ro-settings-");
+  const symHome = path.join(symRoot, "home");
+  const symCfg = path.join(symRoot, "xdg", "pair-mcp");
+  const targetFile = path.join(symRoot, "nix-settings.json");
+  await fs.mkdir(symCfg, { recursive: true });
+  await fs.writeFile(targetFile, '{"plugins":[]}\n', { mode: 0o444 });
+  await fs.symlink(targetFile, path.join(symCfg, "settings.json"));
+  const lines: string[] = [];
+  const errs: string[] = [];
+  const code = await runPairCli(["setup"], {
+    homeDir: symHome,
+    env: {
+      HOME: symHome,
+      XDG_CONFIG_HOME: path.join(symRoot, "xdg"),
+      PATH: "",
+    },
+    pluginSpecifier: "@ryansaxe/pair",
+    stdout: (line) => lines.push(line),
+    stderr: (line) => errs.push(line),
+  });
+  assert.equal(code, 0, errs.join("\n"));
+  assert.ok(
+    lines.some(
+      (line) =>
+        line.includes(path.join(symCfg, "settings.json")) &&
+        line.includes("skipped"),
+    ),
+    lines.join("\n"),
+  );
+  assert.equal(await fs.readFile(targetFile, "utf8"), '{"plugins":[]}\n');
 });

@@ -179,7 +179,13 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
     content: upstream.url,
   });
 
-  const redirRes = await fetch(`${url}/a/proxy-app`, {
+  const slashRes = await fetch(`${url}/a/proxy-app`, {
+    redirect: "manual",
+  });
+  assert.equal(slashRes.status, 307);
+  assert.equal(slashRes.headers.get("location"), "/a/proxy-app/");
+
+  const redirRes = await fetch(`${url}/a/proxy-app/`, {
     redirect: "manual",
   });
   assert.equal(redirRes.status, 302);

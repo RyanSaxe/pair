@@ -194,6 +194,8 @@ void test("plugin baseHref persists across list/search/switcher, getOverlayConfi
     await handlers.search_all({ text: "PR 900 Custom Route" })
   ).hits.find((h) => h.document.targetId === "pr-900");
   assert.equal(searchMatch?.document.href, "/r/pr-900");
+  assert.equal(searchMatch?.snippet.includes("\uE000"), false);
+  assert.equal(searchMatch?.snippet.includes("\uE001"), false);
 
   const indexParsed = z
     .object({
