@@ -435,7 +435,6 @@ export function countSendItems(
   return (
     q.pending.length +
     includedThreads +
-    q.resolvedThreads.length +
     listChangedFilledInputs(feedback).length +
     attachedFileCount
   );

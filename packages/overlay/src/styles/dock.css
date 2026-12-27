@@ -5,6 +5,7 @@
   --dock-btn: 32px;
   --dock-btn-r: 9px;
   --dock-r: calc(var(--dock-btn-r) + var(--dock-pad));
+  --dock-ring: var(--ink);
   position: fixed;
   top: 0;
   left: 0;
@@ -70,6 +71,7 @@
 .dock[data-frame-seam]:not(.dragging) {
   --dock-seam-r: var(--dock-r);
   --dock-seam-b: var(--ov-frame-border, var(--line));
+  --dock-ring: var(--ov-frame-bg, var(--page));
   background-color: var(--ov-frame-bg, var(--page));
   border-color: var(--dock-seam-b);
   backdrop-filter: none;
@@ -356,7 +358,7 @@
 }
 .dock.folding .dock-items .pill.primary,
 .dock.folding .dock-items .pill.primary:hover {
-  background: var(--accent);
+  background: transparent;
   transition: none;
 }
 .dock .pill {
@@ -446,8 +448,8 @@
     color: var(--fg-2);
   }
   .dock [data-act="send"]:hover {
-    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-    color: var(--on-accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
   }
 }
 .dock:not(.dragging) .pill:active {
@@ -538,7 +540,7 @@
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 0 0 2px var(--ink);
+  box-shadow: 0 0 0 2px var(--dock-ring);
   font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -547,10 +549,6 @@
   background: var(--warn);
   color: var(--on-warn);
 }
-.dock [data-act="send"] .send-cnt {
-  background: var(--fg);
-  color: var(--ink);
-}
 .dock .pill .bell-cnt[data-wide="true"],
 .dock [data-act="send"] .send-cnt[data-wide="true"] {
   top: -6px;
@@ -558,17 +556,17 @@
   min-width: 14px;
   height: 14px;
   font-size: 8.5px;
-  box-shadow: 0 0 0 1.5px var(--ink);
+  box-shadow: 0 0 0 1.5px var(--dock-ring);
 }
 .dock [data-act="comments"] .bell-cnt {
   background: var(--fg-2);
   color: var(--ink);
-  box-shadow: 0 0 0 1.5px var(--ink);
+  box-shadow: 0 0 0 1.5px var(--dock-ring);
 }
 .dock [data-act="comments"].on .bell-cnt {
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 0 0 2px var(--ink);
+  box-shadow: 0 0 0 2px var(--dock-ring);
 }
 .dock [data-act="send"] {
   position: relative;
@@ -579,10 +577,11 @@
   min-height: var(--dock-btn);
   justify-content: center;
   padding: 0;
+  border: 0;
   border-radius: var(--dock-btn-r);
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: inset 0 1px 0 var(--specular-hi);
+  background: transparent;
+  color: var(--accent);
+  box-shadow: none;
   font-weight: 600;
 }
 .dock [data-act="send"] .ic,
@@ -621,20 +620,4 @@
   .dock:not(.rail):not(.min)
   :is(.dock-cap-sep, .dock-sep) {
   margin-inline: 2px;
-}
-.ov-root[data-vv-narrow="true"]
-  .dock:not(.rail):not(.min)
-  [data-act="send"]:is(*, .has-drafts) {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--accent);
-}
-.ov-root[data-vv-narrow="true"]
-  .dock:not(.rail):not(.min)
-  [data-act="send"]
-  .send-cnt {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 0 0 1.5px var(--ink);
 }

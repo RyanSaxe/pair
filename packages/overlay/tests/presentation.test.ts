@@ -18,7 +18,7 @@ function makeBaseFeedback(): FeedbackState {
   };
 }
 
-void test("countSendItems matches partitionReviewQueue across notes, included threads, resolved threads, inputs, and attachments", () => {
+void test("countSendItems counts pending notes, included threads, inputs, and attachments without resolved threads", () => {
   const feedback: FeedbackState = {
     ...makeBaseFeedback(),
     notes: [
@@ -123,7 +123,6 @@ void test("countSendItems matches partitionReviewQueue across notes, included th
   const expectedCount =
     q.pending.length +
     q.threads.filter(({ thread }) => thread.includeInReview).length +
-    q.resolvedThreads.length +
     listChangedFilledInputs(feedback).length +
     attachmentCount;
 
@@ -134,6 +133,6 @@ void test("countSendItems matches partitionReviewQueue across notes, included th
   );
   assert.equal(q.resolvedThreads.length, 1);
   assert.equal(countSendItems(feedback, attachmentCount), expectedCount);
-  assert.equal(countSendItems(feedback, attachmentCount), 6);
+  assert.equal(countSendItems(feedback, attachmentCount), 5);
   assert.equal(q.canSend, true);
 });
