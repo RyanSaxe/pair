@@ -407,7 +407,6 @@ export function useListSelectionSync(opts: {
   const prevPulseRef = useRef(incomingPulseSeq);
   const prevResetRef = useRef(resetScrollKey);
   const prevRevealRef = useRef(revealSeq);
-  const notifyReset = useEffectEvent(() => opts.onResetScroll?.());
 
   useLayoutEffect(() => {
     if (resetScrollKey === prevResetRef.current) return;
@@ -415,7 +414,6 @@ export function useListSelectionSync(opts: {
     const container = scrollContainerRef?.current;
     if (!container) return;
     container.scrollTo(0, 0);
-    notifyReset();
   }, [scrollContainerRef, resetScrollKey]);
 
   useEffect(() => {

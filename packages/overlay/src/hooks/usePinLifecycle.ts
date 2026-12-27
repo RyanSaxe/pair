@@ -272,24 +272,42 @@ export function useEmojiPickerPosition(
 }
 
 const readHostDrawerOpen = (): boolean =>
+  typeof document !== "undefined" &&
   document.documentElement.dataset.pairHostDrawerOpen === "true";
+
+let hostDrawerOverride: boolean | null = null;
+
+function getHostDrawerOpenSnapshot(): boolean {
+  return hostDrawerOverride ?? readHostDrawerOpen();
+}
+
+function subscribeHostDrawerOpen(onStoreChange: () => void): () => void {
+  const onEvent = (event: Event): void => {
+    hostDrawerOverride =
+      readBool(readEventDetail(event) ?? {}, "open") ?? readHostDrawerOpen();
+    onStoreChange();
+  };
+  window.addEventListener("pair:host-drawer", onEvent);
+  const unsubAttr = subscribeDocumentAttributes(
+    ["data-pair-host-drawer-open"],
+    () => {
+      hostDrawerOverride = null;
+      onStoreChange();
+    },
+  );
+  return (): void => {
+    window.removeEventListener("pair:host-drawer", onEvent);
+    unsubAttr();
+  };
+}
 
 /** The host reports its drawer by attribute, or by an event that carries it. */
 export function useHostDrawerOpen(): boolean {
-  const [open, setOpen] = useState(readHostDrawerOpen);
-  useWindowEvents(["pair:host-drawer"], (event) =>
-    setOpen(
-      readBool(readEventDetail(event) ?? {}, "open") ?? readHostDrawerOpen(),
-    ),
+  return useSyncExternalStore(
+    subscribeHostDrawerOpen,
+    getHostDrawerOpenSnapshot,
+    () => false,
   );
-  useEffect(
-    () =>
-      subscribeDocumentAttributes(["data-pair-host-drawer-open"], () =>
-        setOpen(readHostDrawerOpen()),
-      ),
-    [],
-  );
-  return open;
 }
 
 // ── Shared body-child ResizeObserver + host mutation watcher ──

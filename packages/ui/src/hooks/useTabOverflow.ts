@@ -3,7 +3,13 @@
  * overflow via ResizeObserver, maps vertical mouse wheel deltas to horizontal
  * scrolling when overflowing, and scrolls the newly active tab into view.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 export interface TabsOverflowState {
   readonly isOverflowing: boolean;
@@ -74,16 +80,22 @@ export function useTabOverflow(options: {
 
   useEffect(() => {
     if (tabCount < 0) return undefined;
-    syncOverflow();
     const bar = barRef.current;
     const scroller = scrollerRef.current;
-    if (!bar || !scroller || typeof ResizeObserver === "undefined") {
-      return undefined;
+    if (!bar || !scroller) return undefined;
+    const rafId = requestAnimationFrame(syncOverflow);
+    if (typeof ResizeObserver === "undefined") {
+      return (): void => {
+        cancelAnimationFrame(rafId);
+      };
     }
     const ro = new ResizeObserver(syncOverflow);
     ro.observe(bar);
     ro.observe(scroller);
-    return () => ro.disconnect();
+    return (): void => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [barRef, scrollerRef, syncOverflow, tabCount]);
 
   useEffect(() => {
@@ -177,20 +189,15 @@ export function useTabReveal(
   validIds: readonly string[],
   onSelect: (id: string) => void,
 ): void {
-  const stateRef = useRef({ validIds, onSelect });
-
-  useEffect(() => {
-    stateRef.current = { validIds, onSelect };
-  }, [validIds, onSelect]);
+  const onReveal = useEffectEvent((event: Event): void => {
+    const detail = extractRevealDetail(event);
+    if (!detail) return;
+    const targetId = resolveTargetTabId(detail, validIds);
+    if (targetId) onSelect(targetId);
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    const onReveal = (event: Event): void => {
-      const detail = extractRevealDetail(event);
-      if (!detail) return;
-      const targetId = resolveTargetTabId(detail, stateRef.current.validIds);
-      if (targetId) stateRef.current.onSelect(targetId);
-    };
     window.addEventListener("pair:reveal-anchor", onReveal);
     return (): void => {
       window.removeEventListener("pair:reveal-anchor", onReveal);

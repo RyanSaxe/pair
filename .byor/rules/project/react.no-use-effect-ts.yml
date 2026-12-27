@@ -1,9 +1,34 @@
 id: react.no-use-effect-ts
 language: TypeScript
 severity: error
-message: Avoid `useEffect` and `useLayoutEffect` directly in product UI; encapsulate real external synchronization in `hooks/`.
+message: Avoid `useEffect` and `useLayoutEffect` outside the explicit external DOM/browser primitive allowlist.
 ignores:
-  - "**/hooks/**"
+  - "packages/ui/src/hooks/useArtifactBridge.ts"
+  - "packages/ui/src/hooks/useCopyFeedback.ts"
+  - "packages/ui/src/hooks/useTabMotion.ts"
+  - "packages/ui/src/hooks/useTabOverflow.ts"
+  - "packages/ui/src/hooks/useVisualMounts.ts"
+  - "packages/overlay/src/hooks/listMotion.ts"
+  - "packages/overlay/src/hooks/surfaceDragResize.ts"
+  - "packages/overlay/src/hooks/surfaceMotion.ts"
+  - "packages/overlay/src/hooks/threadMotion.ts"
+  - "packages/overlay/src/hooks/threadScroll.ts"
+  - "packages/overlay/src/hooks/useConsoleLifecycle.ts"
+  - "packages/overlay/src/hooks/useDockDrag.ts"
+  - "packages/overlay/src/hooks/useDockLifecycle.ts"
+  - "packages/overlay/src/hooks/useDomPrimitives.ts"
+  - "packages/overlay/src/hooks/useInboxIncoming.ts"
+  - "packages/overlay/src/hooks/useInlineHtmlReply.ts"
+  - "packages/overlay/src/hooks/useLivePagePreview.ts"
+  - "packages/overlay/src/hooks/useMobileEdgeSwipeBack.ts"
+  - "packages/overlay/src/hooks/useModalFocus.ts"
+  - "packages/overlay/src/hooks/useOverlayEffects.ts"
+  - "packages/overlay/src/hooks/usePinLifecycle.ts"
+  - "packages/overlay/src/hooks/usePointerLifecycle.ts"
+  - "packages/overlay/src/hooks/usePopoverMorph.ts"
+  - "packages/overlay/src/hooks/useSurfaceLifecycle.ts"
+  - "packages/overlay/src/hooks/useSwipeRow.ts"
+  - "packages/overlay/src/hooks/useWorkbenchLifecycle.ts"
 rule:
   any:
     - pattern: useEffect($$$ARGS)
@@ -13,16 +38,15 @@ rule:
 metadata:
   byor:
     rationale: >
-      Direct effects in product UI modules cause extra render passes,
-      stale-closure bugs, and cascading state updates when state should be
-      derived during render or handled in user events.
+      A blanket `**/hooks/**` ignore lets new effect-driven state machines slip
+      into the codebase unchecked. Only explicitly allowlisted low-level
+      DOM/browser primitive modules may call `useEffect` or `useLayoutEffect`.
     agent_prompt: >
-      Remove the direct `useEffect` / `useLayoutEffect` call from product UI:
-      derive state during render, run side effects in event handlers, or use
-      `useSyncExternalStore` / `useEffectEvent` (React 19.2). When
-      synchronizing with a genuine external system (DOM observer, socket,
-      subscription, timer), encapsulate it in a dedicated custom hook under
-      `hooks/`.
+      Remove the `useEffect` / `useLayoutEffect` call: derive state during
+      render, run side effects in event handlers, or subscribe to an explicit
+      store with `useSyncExternalStore`. Do not add new files to the allowlist
+      for stateful logic; reuse an existing DOM primitive helper under
+      `useDomPrimitives.ts` when interacting with browser APIs.
     tags:
       - react
       - web

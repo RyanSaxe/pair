@@ -5,6 +5,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -461,7 +462,6 @@ export function useFeedbackState<T>(
   const scopedKey = scopeInputKey(key, pageId);
   const readOnly = isReadOnlyDocument();
   const initialRef = useRef(initialValue);
-  const optionsRef = useRef(hookOptions);
 
   const [value, setValue] = useState<T>(() => {
     const raw = readInitialRawInput(key, scopedKey, readOnly);
@@ -473,8 +473,12 @@ export function useFeedbackState<T>(
     createInputSyncController(value),
   );
 
-  useEffect(() => {
-    optionsRef.current = hookOptions;
+  const onInputs = useEffectEvent((): void => {
+    const raw = getBridge()?.getInput(scopedKey);
+    const hydrated = hydrateInput(raw, initialRef.current, hookOptions.hydrate);
+    if (hydrated === undefined) return;
+    if (!controller.shouldApplyRemote(hydrated)) return;
+    setValue((prev) => (valuesEqual(prev, hydrated) ? prev : hydrated));
   });
 
   useEffect(() => {
@@ -483,23 +487,12 @@ export function useFeedbackState<T>(
         controller.dispose();
       };
     }
-    const onInputs = (): void => {
-      const raw = getBridge()?.getInput(scopedKey);
-      const hydrated = hydrateInput(
-        raw,
-        initialRef.current,
-        optionsRef.current.hydrate,
-      );
-      if (hydrated === undefined) return;
-      if (!controller.shouldApplyRemote(hydrated)) return;
-      setValue((prev) => (valuesEqual(prev, hydrated) ? prev : hydrated));
-    };
     window.addEventListener("__pair_inputs__", onInputs);
     return (): void => {
       window.removeEventListener("__pair_inputs__", onInputs);
       controller.dispose();
     };
-  }, [scopedKey, readOnly, controller]);
+  }, [readOnly, controller]);
 
   const update = useCallback(
     (next: T, callMeta?: FeedbackInputMeta): void => {
@@ -509,13 +502,13 @@ export function useFeedbackState<T>(
       if (!bridge) return;
       const writeMeta = resolveWriteMeta(next, scopedKey, {
         pageId,
-        hookOptions: optionsRef.current,
+        hookOptions,
         callMeta,
       });
       const payload = buildPersistedInput(next, writeMeta);
       controller.write(next, payload, (p) => bridge.setInput(scopedKey, p));
     },
-    [scopedKey, pageId, controller],
+    [scopedKey, pageId, controller, hookOptions],
   );
 
   return [value, update];

@@ -4,7 +4,7 @@
  * pieces link bidirectionally with their explanation rows via CSS :has().
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   resolveFormulaParts,
   rewritePartsToTemmlData,
@@ -15,7 +15,7 @@ import {
 } from "../formulaTex.ts";
 import { useCopyFeedback } from "../hooks/useCopyFeedback.ts";
 import {
-  useFormulaStageHover,
+  parseToneAttr,
   useTemml,
   type TemmlRenderer,
 } from "../hooks/useTemml.ts";
@@ -155,6 +155,45 @@ function FormulaFooter(props: {
   );
 }
 
+function FormulaStage(props: {
+  rendered: RenderedFormula | null;
+  cleanTex: string;
+  annotated: boolean;
+  onHoverTone: (tone: FormulaTone | null) => void;
+}): ReactElement {
+  const { rendered, cleanTex, annotated, onHoverTone } = props;
+  const handleInspect = annotated
+    ? (event: { target: EventTarget | null }): void => {
+        onHoverTone(parseToneAttr(event.target));
+      }
+    : undefined;
+  const handleLeave = annotated ? (): void => onHoverTone(null) : undefined;
+  if (rendered) {
+    return (
+      <div
+        className="pk-formula-stage"
+        onMouseOver={handleInspect}
+        onFocus={handleInspect}
+        onMouseLeave={handleLeave}
+        onBlur={handleLeave}
+        // Safe: HTML comes solely from Temml with trust restricted to \data
+        dangerouslySetInnerHTML={{ __html: rendered.mainHtml }}
+      />
+    );
+  }
+  return (
+    <div
+      className="pk-formula-stage"
+      onMouseOver={handleInspect}
+      onFocus={handleInspect}
+      onMouseLeave={handleLeave}
+      onBlur={handleLeave}
+    >
+      <code>{cleanTex}</code>
+    </div>
+  );
+}
+
 function FormulaDisplay(props: {
   id?: string;
   tex: string;
@@ -165,15 +204,12 @@ function FormulaDisplay(props: {
   className?: string;
   style?: CSSProperties;
 }): ReactElement {
-  const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredTone, setHoveredTone] = useState<FormulaTone | null>(null);
   const [pinnedTone, setPinnedTone] = useState<FormulaTone | null>(null);
   const parts = props.rendered?.parts ?? [];
   const annotated = parts.length > 0 || props.hasPartsProp;
   const activeTone = hoveredTone ?? pinnedTone;
   const cleanTex = stripPartWrappers(props.tex);
-
-  useFormulaStageHover(stageRef, annotated, setHoveredTone);
 
   return (
     <figure
@@ -184,18 +220,12 @@ function FormulaDisplay(props: {
       data-active-tone={activeTone ?? undefined}
       style={props.style}
     >
-      {props.rendered ? (
-        <div
-          ref={stageRef}
-          className="pk-formula-stage"
-          // Safe: HTML comes solely from Temml with trust restricted to \data
-          dangerouslySetInnerHTML={{ __html: props.rendered.mainHtml }}
-        />
-      ) : (
-        <div ref={stageRef} className="pk-formula-stage">
-          <code>{cleanTex}</code>
-        </div>
-      )}
+      <FormulaStage
+        rendered={props.rendered}
+        cleanTex={cleanTex}
+        annotated={annotated}
+        onHoverTone={setHoveredTone}
+      />
       {parts.length > 0 && (
         <ul className="pk-formula-parts">
           {parts.map((part) => (

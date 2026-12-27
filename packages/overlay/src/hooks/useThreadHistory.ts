@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { ThreadMessage } from "@ryansaxe/pair-protocol/overlay-types";
 import { OPTIMISTIC_ID_PREFIX } from "../store/optimisticFeedback.ts";
 import { stableItemKey } from "../store/overlayStore.ts";
@@ -13,7 +6,6 @@ import type { WorkbenchMessage } from "../workbench/workbenchModel.ts";
 
 const HISTORY_PAGE_LIMIT = 15;
 const MAX_CACHED_THREADS = 24;
-const EMPTY_MESSAGES: readonly WorkbenchMessage[] = [];
 
 function toRecord(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -110,6 +102,7 @@ function isPersistedMessage(msg: WorkbenchMessage): boolean {
 interface HistoryState {
   readonly key: string;
   readonly older: readonly WorkbenchMessage[];
+  readonly retained: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loading: boolean;
   readonly prependSeq: number;
@@ -123,10 +116,27 @@ function initialHistoryState(
   return {
     key,
     older: cached?.older ?? [],
+    retained: cached?.retained ?? [],
     hasOlder: cached ? cached.hasOlder : hasOlderFromServer,
     loading: false,
     prependSeq: 0,
   };
+}
+
+function mergeRetainedTail(
+  prev: readonly WorkbenchMessage[],
+  tailSlice: readonly WorkbenchMessage[],
+): readonly WorkbenchMessage[] {
+  const persisted = tailSlice.filter(isPersistedMessage);
+  if (persisted.length === 0) return prev;
+  const merged = mergeDedupedMessages({ lists: [prev, persisted] });
+  if (
+    merged.length === prev.length &&
+    merged.every((m, idx) => m === prev[idx])
+  ) {
+    return prev;
+  }
+  return merged;
 }
 
 function applyHistoryPage(
@@ -151,12 +161,13 @@ function applyHistoryPage(
     opts.page.hasOlder && opts.page.messages.length > 0 && !hitExclude;
   writeCachedHistory(opts.key, {
     older: nextOlder,
-    retained: historyCache.get(opts.key)?.retained ?? [],
+    retained: prev.retained,
     hasOlder: nextHasOlder,
   });
   return {
     key: opts.key,
     older: nextOlder,
+    retained: prev.retained,
     hasOlder: nextHasOlder,
     loading: false,
     prependSeq: prev.prependSeq + 1,
@@ -197,38 +208,30 @@ export function useThreadHistory(
   const [state, setState] = useState<HistoryState>(() =>
     initialHistoryState(key, hasOlderFromServer),
   );
-  const effective =
+  const base =
     state.key === key ? state : initialHistoryState(key, hasOlderFromServer);
-  if (state.key !== key) setState(effective);
 
   const tailSlice = useMemo(() => {
     if (!hasOlderFromServer || baseMessages.length <= 1) return baseMessages;
     return baseMessages.slice(1);
   }, [baseMessages, hasOlderFromServer]);
 
-  const cachedRetained = historyCache.get(key)?.retained ?? EMPTY_MESSAGES;
+  const nextRetained =
+    hasOlderFromServer && tailSlice.length > 0
+      ? mergeRetainedTail(base.retained, tailSlice)
+      : base.retained;
+  const effective =
+    nextRetained === base.retained ? base : { ...base, retained: nextRetained };
+  if (effective !== state) setState(effective);
+
   const combined = useMemo(
     () =>
       mergeDedupedMessages({
-        lists: [effective.older, cachedRetained, tailSlice],
+        lists: [effective.older, effective.retained, tailSlice],
         excludeId: excludeMessageId,
       }),
-    [effective.older, cachedRetained, tailSlice, excludeMessageId],
+    [effective.older, effective.retained, tailSlice, excludeMessageId],
   );
-
-  useEffect(() => {
-    if (!hasOlderFromServer || tailSlice.length === 0) return;
-    const persisted = tailSlice.filter(isPersistedMessage);
-    if (persisted.length === 0) return;
-    const prev = historyCache.get(key);
-    writeCachedHistory(key, {
-      older: prev?.older ?? effective.older,
-      retained: mergeDedupedMessages({
-        lists: [prev?.retained ?? [], persisted],
-      }),
-      hasOlder: prev ? prev.hasOlder : effective.hasOlder,
-    });
-  }, [effective.hasOlder, effective.older, hasOlderFromServer, key, tailSlice]);
 
   const hasOlder =
     hasOlderFromServer &&
@@ -237,16 +240,6 @@ export function useThreadHistory(
     !combined.some((m) => m.id === baseMessages[0]?.id);
 
   const inflightKeyRef = useRef<string | null>(null);
-  const beforePrependRef = useRef(onBeforePrepend);
-  useLayoutEffect(() => {
-    beforePrependRef.current = onBeforePrepend;
-  }, [onBeforePrepend]);
-
-  useEffect(() => {
-    if (inflightKeyRef.current && inflightKeyRef.current !== key) {
-      inflightKeyRef.current = null;
-    }
-  }, [key]);
 
   const loadOlder = useCallback(() => {
     if (!hasOlder || effective.loading || inflightKeyRef.current === key) {
@@ -260,7 +253,7 @@ export function useThreadHistory(
       .then((page) => {
         if (inflightKeyRef.current !== key) return;
         inflightKeyRef.current = null;
-        beforePrependRef.current?.();
+        onBeforePrepend?.();
         setState((prev) =>
           applyHistoryPage(prev, { key, page, excludeMessageId }),
         );
@@ -278,6 +271,7 @@ export function useThreadHistory(
     excludeMessageId,
     hasOlder,
     key,
+    onBeforePrepend,
     threadId,
   ]);
 

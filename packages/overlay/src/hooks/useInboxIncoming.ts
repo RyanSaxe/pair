@@ -356,7 +356,6 @@ export function useInboxIncomingSections(opts: {
   readonly trackIncomingUnread: boolean;
 }) {
   const listScrollRef = useRef<HTMLElement | null>(null);
-  const rawSectionsRef = useRef(opts.rawSections);
   const [orderState, setOrderState] = useState<InboxOrderState>(() =>
     createInboxOrderState(opts.epochKey, opts.rawSections),
   );
@@ -370,10 +369,6 @@ export function useInboxIncomingSections(opts: {
     trackIncomingUnread: opts.trackIncomingUnread,
   });
   if (settled !== orderState) setOrderState(settled);
-
-  useEffect(() => {
-    rawSectionsRef.current = opts.rawSections;
-  }, [opts.rawSections]);
 
   useEffect(
     () => () => {
@@ -402,23 +397,26 @@ export function useInboxIncomingSections(opts: {
     listScrollRef.current = el;
   }, []);
 
-  const onListScrollTop = useCallback((scrollTop: number) => {
-    const nowDown = scrollTop > TOP_SCROLL_THRESHOLD_PX;
-    setOrderState((prev) => {
-      if (prev.scrolledDown === nowDown) return prev;
-      const next: InboxOrderState = { ...prev, scrolledDown: nowDown };
-      if (!nowDown && prev.deferredUnreadKeys.size > 0) {
-        return flushDeferredInboxUnread(next, rawSectionsRef.current, {
-          fromRevealPill: false,
-        });
-      }
-      return next;
-    });
-  }, []);
+  const onListScrollTop = useCallback(
+    (scrollTop: number) => {
+      const nowDown = scrollTop > TOP_SCROLL_THRESHOLD_PX;
+      setOrderState((prev) => {
+        if (prev.scrolledDown === nowDown) return prev;
+        const next: InboxOrderState = { ...prev, scrolledDown: nowDown };
+        if (!nowDown && prev.deferredUnreadKeys.size > 0) {
+          return flushDeferredInboxUnread(next, opts.rawSections, {
+            fromRevealPill: false,
+          });
+        }
+        return next;
+      });
+    },
+    [opts.rawSections],
+  );
 
   const onRevealIncoming = useCallback(() => {
     setOrderState((prev) =>
-      flushDeferredInboxUnread(prev, rawSectionsRef.current, {
+      flushDeferredInboxUnread(prev, opts.rawSections, {
         fromRevealPill: true,
       }),
     );
@@ -430,7 +428,7 @@ export function useInboxIncomingSections(opts: {
         behavior: prefersReducedMotion() ? "auto" : "smooth",
       });
     });
-  }, []);
+  }, [opts.rawSections]);
 
   const sections = useMemo(
     () => projectInboxOrderSections(opts.rawSections, settled),

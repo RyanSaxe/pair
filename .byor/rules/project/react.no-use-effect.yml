@@ -1,9 +1,7 @@
 id: react.no-use-effect
 language: Tsx
 severity: error
-message: Avoid `useEffect` and `useLayoutEffect` directly in product UI; encapsulate real external synchronization in `hooks/`.
-ignores:
-  - "**/hooks/**"
+message: Avoid `useEffect` and `useLayoutEffect` in product UI components; derive state during render, handle side effects in events, or use `useSyncExternalStore`.
 rule:
   any:
     - pattern: useEffect($$$ARGS)
@@ -15,14 +13,14 @@ metadata:
     rationale: >
       Direct effects in product UI components cause extra render passes,
       stale-closure bugs, and cascading state updates when state should be
-      derived during render or handled in user events.
+      derived during render or handled in user events. No `.tsx` file is
+      exempted.
     agent_prompt: >
-      Remove the direct `useEffect` / `useLayoutEffect` call from product UI:
+      Remove the direct `useEffect` / `useLayoutEffect` call from `.tsx` code:
       derive state during render, run side effects in event handlers, or use
-      `useSyncExternalStore` / `useEffectEvent` (React 19.2). When
-      synchronizing with a genuine external system (DOM observer, socket,
-      subscription, timer), encapsulate it in a dedicated custom hook under
-      `hooks/`.
+      `useSyncExternalStore` / `useEffectEvent` (React 19.2). True low-level
+      DOM/browser synchronization belongs only in an existing allowlisted
+      primitive module.
     tags:
       - react
       - web

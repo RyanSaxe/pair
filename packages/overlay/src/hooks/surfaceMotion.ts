@@ -147,17 +147,13 @@ export function usePresencePhase(options: {
   readonly onBeforePhase?: () => void;
   readonly onExited: () => void;
 }): void {
-  const optionsRef = useRef(options);
   const openedRef = useRef<HTMLElement | null>(null);
   const initialConsumedRef = useRef(false);
   const { present, closing } = options;
+  const readOptions = useEffectEvent(() => options);
 
   useLayoutEffect(() => {
-    optionsRef.current = options;
-  });
-
-  useLayoutEffect(() => {
-    const cur = optionsRef.current;
+    const cur = readOptions();
     const els = cur.targets.flatMap((r) => (r.current ? [r.current] : []));
     const lead = els[0];
     if (!present || !lead) {
@@ -185,12 +181,12 @@ export function usePresencePhase(options: {
     }
     if (!cur.deferExitToFirstPaint) {
       setPhaseOpen(els, false);
-      return waitPresenceExit(lead, () => optionsRef.current.onExited());
+      return waitPresenceExit(lead, () => readOptions().onExited());
     }
     let cancelWait: (() => void) | null = null;
     const cancelPaint = afterFirstPaint(() => {
       setPhaseOpen(els, false);
-      cancelWait = waitPresenceExit(lead, () => optionsRef.current.onExited());
+      cancelWait = waitPresenceExit(lead, () => readOptions().onExited());
     });
     return (): void => {
       cancelPaint();
@@ -628,10 +624,10 @@ export function useBoxMorph<T extends HTMLElement>(
   const prevRectRef = useRef<MorphRect | null>(null);
   const prevResetRef = useRef(resetKey);
   const activeAnimRef = useRef<(() => void) | null>(null);
-  const cbRef = useRef({ resolveTargetPosition, onMorphEnd });
-  useLayoutEffect(() => {
-    cbRef.current = { resolveTargetPosition, onMorphEnd };
-  });
+  const readCallbacks = useEffectEvent(() => ({
+    resolveTargetPosition,
+    onMorphEnd,
+  }));
 
   const captureRect = useCallback((): void => {
     const el = ref.current;
@@ -658,14 +654,16 @@ export function useBoxMorph<T extends HTMLElement>(
       prevRectRef.current = null;
       return;
     }
+    const { resolveTargetPosition: resolveTarget, onMorphEnd: onEnd } =
+      readCallbacks();
     prevRectRef.current = runMorphStep({
       el,
       prev: didReset ? null : prevRectRef.current,
       axis,
       positionFlip,
       requireOpenPhase,
-      resolveTarget: cbRef.current.resolveTargetPosition,
-      onMorphEnd: cbRef.current.onMorphEnd,
+      resolveTarget,
+      onMorphEnd: onEnd,
       activeAnimRef,
     });
   }, [

@@ -411,8 +411,12 @@ export function useOverflowMenuLifecycle(opts: {
       );
       setMeasured((prev) => (sameMeasurement(prev, next) ? prev : next));
     };
-    sync();
-    return subscribeVisualViewport(sync);
+    const rafId = requestAnimationFrame(sync);
+    const unsub = subscribeVisualViewport(sync);
+    return (): void => {
+      cancelAnimationFrame(rafId);
+      unsub();
+    };
   }, [active, itemCount, menuRef, triggerRef]);
   useDismissOnOutsideOrEscape({
     active,

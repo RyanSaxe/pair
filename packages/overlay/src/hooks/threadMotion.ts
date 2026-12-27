@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import {
   cancelElementAnimations,
   MOTION_EASE,
@@ -281,7 +281,6 @@ export function useThreadLiveMotion(
     key: threadKey,
     scrollToBottom: scrollToBottomOnOpen,
   });
-  const messagesRef = useRef(messages);
   const snapRef = useRef<ThreadSnap>({
     threadKey: null,
     msgIds: new Set(),
@@ -305,26 +304,28 @@ export function useThreadLiveMotion(
   const msgCount = messages.length;
   const lastMsgId = messages.at(-1)?.id ?? "";
   const workingVisible = Boolean(statusText);
-
-  useLayoutEffect(() => {
-    messagesRef.current = messages;
-    if (openScrollRef.current.key !== threadKey) {
-      openScrollRef.current = {
-        key: threadKey,
-        scrollToBottom: scrollToBottomOnOpen,
-      };
-    }
-  }, [messages, threadKey, scrollToBottomOnOpen]);
+  const readCommitInputs = useEffectEvent(() => ({
+    messages,
+    scrollToBottomOnOpen,
+  }));
 
   const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}`;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey || !visible || !contentVersion) return;
+    const { messages: curMessages, scrollToBottomOnOpen: openAtBottom } =
+      readCommitInputs();
+    if (openScrollRef.current.key !== threadKey) {
+      openScrollRef.current = {
+        key: threadKey,
+        scrollToBottom: openAtBottom,
+      };
+    }
     commitThreadStep({
       el,
       snap: snapRef.current,
       threadKey,
-      messages: messagesRef.current,
+      messages: curMessages,
       pendingCount,
       scrollToBottom: openScrollRef.current.scrollToBottom,
       scroll: { notifyArrival, syncIfFollowing, resetForThread },

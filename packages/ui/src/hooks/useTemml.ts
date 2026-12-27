@@ -3,15 +3,19 @@
  * `vendor/kit.js` stays well under its 12 KB gzip budget while <Formula>
  * renders MathML with zero external requests.
  */
-import type { RefObject } from "react";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import type TemmlNamespace from "temml";
 import type { FormulaTone } from "../formulaTex.ts";
 import { trackSettling } from "../settling.ts";
 
 export type TemmlRenderer = Pick<typeof TemmlNamespace, "renderToString">;
 
-function parseToneAttr(target: EventTarget | null): FormulaTone | null {
+export interface TemmlState {
+  readonly temml: TemmlRenderer | null;
+  readonly loadError: string | null;
+}
+
+export function parseToneAttr(target: EventTarget | null): FormulaTone | null {
   if (!(target instanceof Element)) return null;
   const raw = target.closest("[data-tone]")?.getAttribute("data-tone");
   if (
@@ -27,73 +31,56 @@ function parseToneAttr(target: EventTarget | null): FormulaTone | null {
   return null;
 }
 
-export function useFormulaStageHover(
-  stageRef: RefObject<HTMLDivElement | null>,
-  enabled: boolean,
-  onHoverTone: (tone: FormulaTone | null) => void,
-): void {
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!enabled || !el) return undefined;
-    const controller = new AbortController();
-    el.addEventListener(
-      "mouseover",
-      (event: MouseEvent): void => {
-        onHoverTone(parseToneAttr(event.target));
-      },
-      { signal: controller.signal },
-    );
-    el.addEventListener(
-      "mouseleave",
-      (): void => {
-        onHoverTone(null);
-      },
-      { signal: controller.signal },
-    );
-    return (): void => {
-      controller.abort();
-    };
-  }, [stageRef, enabled, onHoverTone]);
-}
-
-let cachedTemml: TemmlRenderer | null = null;
+const INITIAL_TEMML_STATE: TemmlState = { temml: null, loadError: null };
+let temmlState: TemmlState = INITIAL_TEMML_STATE;
 let temmlLoadPromise: Promise<TemmlRenderer> | null = null;
+const temmlListeners = new Set<() => void>();
 
-function loadTemml(): Promise<TemmlRenderer> {
-  if (cachedTemml) return Promise.resolve(cachedTemml);
-  temmlLoadPromise ??= import("temml").then((mod) => {
-    const renderer: TemmlRenderer = mod.default;
-    cachedTemml = renderer;
-    return renderer;
-  });
-  return temmlLoadPromise;
+function emitTemmlState(next: TemmlState): void {
+  temmlState = next;
+  for (const listener of temmlListeners) listener();
 }
 
-export function useTemml(): {
-  temml: TemmlRenderer | null;
-  loadError: string | null;
-} {
-  const [temml, setTemml] = useState<TemmlRenderer | null>(() => cachedTemml);
-  const [loadError, setLoadError] = useState<string | null>(null);
+function ensureTemmlLoading(): void {
+  if (temmlState.temml || temmlLoadPromise) return;
+  const pending = import("temml")
+    .then((mod) => {
+      const renderer: TemmlRenderer = mod.default;
+      emitTemmlState({ temml: renderer, loadError: null });
+      return renderer;
+    })
+    .catch((err: unknown) => {
+      temmlLoadPromise = null;
+      emitTemmlState({
+        temml: null,
+        loadError: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    });
+  temmlLoadPromise = pending;
+  void trackSettling(pending.catch(() => null));
+}
 
-  useEffect(() => {
-    if (temml) return undefined;
-    let active = true;
-    void trackSettling(
-      loadTemml()
-        .then((loaded) => {
-          if (active) setTemml(loaded);
-        })
-        .catch((err: unknown) => {
-          if (active) {
-            setLoadError(err instanceof Error ? err.message : String(err));
-          }
-        }),
-    );
-    return (): void => {
-      active = false;
-    };
-  }, [temml]);
+function subscribeTemml(onStoreChange: () => void): () => void {
+  temmlListeners.add(onStoreChange);
+  ensureTemmlLoading();
+  return (): void => {
+    temmlListeners.delete(onStoreChange);
+  };
+}
 
-  return { temml, loadError };
+function getTemmlSnapshot(): TemmlState {
+  return temmlState;
+}
+
+function getTemmlServerSnapshot(): TemmlState {
+  return INITIAL_TEMML_STATE;
+}
+
+export function useTemml(): TemmlState {
+  return useSyncExternalStore(
+    subscribeTemml,
+    getTemmlSnapshot,
+    getTemmlServerSnapshot,
+  );
 }

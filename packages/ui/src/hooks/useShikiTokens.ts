@@ -4,7 +4,7 @@
  * microtask-batches requests into POST /__pair/api/highlight-batch (chunked at
  * 64 items) without blocking initial DOM rendering.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { trackSettling } from "../settling.ts";
 import { usePageTheme } from "./useArtifactBridge.ts";
 
@@ -35,10 +35,18 @@ interface PendingBatchItem {
 
 const MAX_BATCH_SIZE = 64;
 const EMPTY_HIGHLIGHT: ShikiHighlightState = { lines: [] };
+const PENDING_HIGHLIGHT: ShikiHighlightState = { lines: null };
 const TOKEN_CACHE = new Map<string, ShikiHighlightState>();
 const IN_FLIGHT = new Map<string, Promise<ShikiHighlightState | null>>();
+const LISTENERS = new Map<string, Set<() => void>>();
 const pendingQueue: PendingBatchItem[] = [];
 let flushScheduled = false;
+
+function notifyKeyListeners(key: string): void {
+  const listeners = LISTENERS.get(key);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
 
 function parseToken(item: unknown): CodeToken | null {
   if (typeof item !== "object" || item === null) return null;
@@ -109,6 +117,7 @@ async function sendHighlightBatch(
       if (parsed) TOKEN_CACHE.set(entry.key, parsed);
       IN_FLIGHT.delete(entry.key);
       entry.resolve(parsed);
+      if (parsed) notifyKeyListeners(entry.key);
     }
   } catch {
     for (const entry of entries) {
@@ -153,29 +162,39 @@ export function useShikiTokens(
   const theme = usePageTheme();
   const isEmpty = !code || code.trim().length === 0;
   const cacheKey = `${theme}:${language ?? "text"}:${code}`;
-  const [loaded, setLoaded] = useState<{
-    key: string;
-    state: ShikiHighlightState;
-  } | null>(null);
 
-  const cached = isEmpty ? EMPTY_HIGHLIGHT : TOKEN_CACHE.get(cacheKey);
+  const subscribe = useCallback(
+    (onStoreChange: () => void): (() => void) => {
+      if (isEmpty || TOKEN_CACHE.has(cacheKey)) return (): void => {};
+      let listeners = LISTENERS.get(cacheKey);
+      if (!listeners) {
+        listeners = new Set();
+        LISTENERS.set(cacheKey, listeners);
+      }
+      listeners.add(onStoreChange);
+      void trackSettling(requestHighlight(cacheKey, { code, language, theme }));
+      return (): void => {
+        const current = LISTENERS.get(cacheKey);
+        if (!current) return;
+        current.delete(onStoreChange);
+        if (current.size === 0) LISTENERS.delete(cacheKey);
+      };
+    },
+    [cacheKey, code, isEmpty, language, theme],
+  );
 
-  useEffect(() => {
-    if (isEmpty || TOKEN_CACHE.has(cacheKey)) return undefined;
-    let active = true;
-    void trackSettling(
-      requestHighlight(cacheKey, { code, language, theme }).then((parsed) => {
-        if (active && parsed) {
-          setLoaded({ key: cacheKey, state: parsed });
-        }
-      }),
-    );
-    return (): void => {
-      active = false;
-    };
-  }, [cacheKey, code, isEmpty, language, theme]);
+  const getSnapshot = useCallback(
+    (): ShikiHighlightState =>
+      isEmpty
+        ? EMPTY_HIGHLIGHT
+        : (TOKEN_CACHE.get(cacheKey) ?? PENDING_HIGHLIGHT),
+    [cacheKey, isEmpty],
+  );
 
-  if (cached) return cached;
-  if (loaded?.key === cacheKey) return loaded.state;
-  return { lines: null };
+  const getServerSnapshot = useCallback(
+    (): ShikiHighlightState => (isEmpty ? EMPTY_HIGHLIGHT : PENDING_HIGHLIGHT),
+    [isEmpty],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

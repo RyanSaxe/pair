@@ -25,6 +25,9 @@
     "no-console": "off",
     "no-await-in-loop": "off",
     "react/react-in-jsx-scope": "off",
+    "react/set-state-in-effect": "error",
+    "react/no-deriving-state-in-effects": "error",
+    "react/exhaustive-effect-dependencies": "error",
     "typescript/consistent-type-assertions": [
       "error",
       { "assertionStyle": "never" }

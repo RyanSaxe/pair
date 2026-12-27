@@ -3,6 +3,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
   useLayoutEffect,
 } from "react";
@@ -249,10 +250,16 @@ export function useLivePagePreview(opts: {
   };
 }
 
+function subscribeDocumentThemeStore(onStoreChange: () => void): () => void {
+  return subscribeDocumentTheme(() => onStoreChange());
+}
+
 export function useDocumentThemeState(): PageTheme {
-  const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
-  useEffect(() => subscribeDocumentTheme(setTheme), []);
-  return theme;
+  return useSyncExternalStore(
+    subscribeDocumentThemeStore,
+    detectDocumentTheme,
+    () => "light",
+  );
 }
 
 export function usePaneReturnKey(

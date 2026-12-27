@@ -5,7 +5,7 @@
  */
 import type * as PlotModule from "@observablehq/plot";
 import type * as EChartsModule from "echarts";
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { trackSettling } from "../settling.ts";
 import { usePageTheme } from "./useArtifactBridge.ts";
 
@@ -142,11 +142,7 @@ export function useECharts(
 ): void {
   const theme = usePageTheme();
   const chartRef = useRef<EChartsModule.ECharts | null>(null);
-  const optionRef = useRef(option);
-
-  useLayoutEffect(() => {
-    optionRef.current = option;
-  }, [option]);
+  const readOption = useEffectEvent(() => option);
 
   useEffect(() => {
     const el = ref.current;
@@ -169,7 +165,7 @@ export function useECharts(
               applyChartOption({
                 el,
                 chart,
-                option: optionRef.current,
+                option: readOption(),
                 theme,
                 initial: true,
               });

@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -341,40 +341,42 @@ export function useThreadScroll(
     onBeforePrependRef,
   } = opts;
   const controllerRef = useRef<ThreadScrollController | null>(null);
-  const initialFollowRef = useRef(initialFollow);
-  const topLoadRef = useRef<TopLoadBridge>({
+  const [hasNewBelow, setHasNewBelow] = useState(false);
+  const readInitialFollow = useEffectEvent(() => initialFollow);
+  const readTopLoad = useEffectEvent((): TopLoadBridge => ({
     hasOlder,
     loadingOlder,
     onLoadOlder,
-  });
-  const [hasNewBelow, setHasNewBelow] = useState(false);
-
-  useLayoutEffect(() => {
-    initialFollowRef.current = initialFollow;
-  }, [initialFollow]);
-
-  useEffect(() => {
-    topLoadRef.current.hasOlder = hasOlder;
-    topLoadRef.current.loadingOlder = loadingOlder;
-    topLoadRef.current.onLoadOlder = onLoadOlder;
-  }, [hasOlder, loadingOlder, onLoadOlder]);
+  }));
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey) return undefined;
     const trackEl = trackRef?.current ?? el.firstElementChild;
+    const follow = readInitialFollow();
+    const topLoadBridge: TopLoadBridge = {
+      get hasOlder() {
+        return readTopLoad().hasOlder;
+      },
+      get loadingOlder() {
+        return readTopLoad().loadingOlder;
+      },
+      get onLoadOlder() {
+        return readTopLoad().onLoadOlder;
+      },
+    };
     const ctrl = createThreadScrollController({
       el,
       trackEl,
-      initialFollow: initialFollowRef.current,
-      topLoad: topLoadRef.current,
+      initialFollow: follow,
+      topLoad: topLoadBridge,
       onHasNewBelow: setHasNewBelow,
     });
     controllerRef.current = ctrl;
     if (onBeforePrependRef) {
       onBeforePrependRef.current = ctrl.captureBeforePrepend;
     }
-    ctrl.resetForThread(initialFollowRef.current);
+    ctrl.resetForThread(follow);
     return (): void => {
       ctrl.destroy();
       if (controllerRef.current === ctrl) controllerRef.current = null;
