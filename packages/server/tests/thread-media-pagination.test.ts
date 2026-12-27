@@ -339,3 +339,70 @@ void test("video uploads extract MP4 (including 90-degree rotation) and WebM dim
   assert.match(html, /width="1080" height="1920"/);
   assert.match(html, /width="1280" height="720"/);
 });
+
+void test("/__pair/api/threads keeps full tails for recent threads, summarizes older threads beyond 20, and honors If-None-Match ETag 304", async (t) => {
+  const env = await startHub(t, {
+    prefix: "pair-threads-etag-",
+    env: { PAIR_WAKE: "off" },
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+  });
+  env.server.store.createArtifact({
+    id: "bulk-art",
+    title: "Bulk Threads",
+    kind: "html",
+    content: "<p>Canvas</p>",
+  });
+  for (let i = 0; i < 25; i += 1) {
+    const th = env.server.store.createThread("bulk-art", {
+      revision: 1,
+      anchor: { type: "page" },
+      author: "reviewer",
+      text: `Thread ${i}`,
+    });
+    for (let m = 1; m <= 4; m += 1) {
+      env.server.store.addThreadMessage("bulk-art", th.id, {
+        author: m % 2 === 0 ? "reviewer" : "agent",
+        text: `Turn ${m} of thread ${i}`,
+      });
+    }
+    // Leave every thread unread to verify the hot-unread cap still summarizes threads past 20.
+    env.server.store.addThreadMessage("bulk-art", th.id, {
+      author: "agent",
+      text: `Agent unread turn on thread ${i}`,
+    });
+  }
+
+  const firstRes = await fetch(`${env.url}/__pair/api/threads`);
+  assert.equal(firstRes.status, 200);
+  const etag = firstRes.headers.get("etag");
+  assert.ok(etag, "expected weak ETag on /__pair/api/threads");
+  assert.equal(firstRes.headers.get("cache-control"), "no-cache");
+
+  const payload = z
+    .object({
+      threads: z.array(
+        z.object({
+          id: z.string(),
+          messages: z.array(z.object({ id: z.string() })),
+          hasOlderMessages: z.boolean().optional(),
+          totalMessageCount: z.number().optional(),
+        }),
+      ),
+    })
+    .parse(await firstRes.json());
+  assert.equal(payload.threads.length, 25);
+
+  const hotThread = payload.threads[0];
+  const coldThread = payload.threads[24];
+  assert.ok(hotThread && coldThread);
+  assert.equal(hotThread.messages.length, 6);
+  assert.equal(hotThread.hasOlderMessages, undefined);
+  assert.equal(coldThread.messages.length, 2);
+  assert.equal(coldThread.hasOlderMessages, true);
+  assert.equal(coldThread.totalMessageCount, 6);
+
+  const notModRes = await fetch(`${env.url}/__pair/api/threads`, {
+    headers: { "If-None-Match": etag },
+  });
+  assert.equal(notModRes.status, 304);
+});

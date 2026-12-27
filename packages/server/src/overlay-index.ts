@@ -8,6 +8,7 @@ import {
   type Thread,
 } from "@ryansaxe/pair-protocol";
 import { resolveThreadActiveStatus } from "@ryansaxe/pair-protocol/format";
+import { createHash } from "node:crypto";
 import type {
   ArtifactIndexDraftSummary,
   ArtifactIndexEntry,
@@ -455,10 +456,13 @@ function stripWireMessageBody(
   };
 }
 
+const OVERLAY_FULL_TAIL_THREAD_LIMIT = 20;
+const OVERLAY_SUMMARY_TAIL_LIMIT = 1;
+
 export function enrichOverlayThread(
   store: PairStore,
   thread: Thread,
-  caches?: OverlayThreadEnrichCaches,
+  caches?: OverlayThreadEnrichCaches & { readonly tailLimit?: number },
 ): OverlayEnrichedThread {
   const base = enrichThread(store, thread, caches?.targets);
   const sidecar = readCachedSidecar(store, thread.targetId, caches?.sidecars);
@@ -467,8 +471,10 @@ export function enrichOverlayThread(
   const extra = sidecar.threadExtras[thread.id];
   const acknowledgedMessageId = resolveAckMessageId(thread, extra);
   const deliveries = extra?.messageDeliveries;
-  const windowed = windowThreadMessages(
-    base.messages.map((msg) =>
+  const windowed = windowThreadMessages(base.messages, caches?.tailLimit);
+  return {
+    ...base,
+    messages: windowed.messages.map((msg) =>
       prepareOverlayEnrichedMessage(msg, {
         store,
         targetId: thread.targetId,
@@ -476,10 +482,6 @@ export function enrichOverlayThread(
         delivery: deliveries?.[msg.id],
       }),
     ),
-  );
-  return {
-    ...base,
-    messages: windowed.messages,
     ...(windowed.totalMessageCount === undefined
       ? {}
       : { totalMessageCount: windowed.totalMessageCount }),
@@ -497,9 +499,25 @@ export function listEnrichedOverlayThreads(
     sidecars: new Map<string, OverlaySidecar>(),
     targets: createThreadTargetCache(),
   };
-  return store
+  const threads = store
     .listAllThreads()
-    .map((thread) => enrichOverlayThread(store, thread, caches));
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  let unreadFullCount = 0;
+  return threads.map((thread, idx) => {
+    const sidecar = readCachedSidecar(store, thread.targetId, caches.sidecars);
+    const isUnreadHot =
+      thread.state === "unread" &&
+      unreadFullCount < OVERLAY_FULL_TAIL_THREAD_LIMIT;
+    if (isUnreadHot) unreadFullCount += 1;
+    const isHot =
+      idx < OVERLAY_FULL_TAIL_THREAD_LIMIT ||
+      isUnreadHot ||
+      Boolean(resolveOverlayThreadActiveStatus(thread, sidecar));
+    return enrichOverlayThread(store, thread, {
+      ...caches,
+      ...(isHot ? {} : { tailLimit: OVERLAY_SUMMARY_TAIL_LIMIT }),
+    });
+  });
 }
 
 export interface CompactEnrichedThread extends EnrichedThread {
@@ -514,12 +532,10 @@ export function listCompactEnrichedThreads(
   const out: CompactEnrichedThread[] = [];
   for (const thread of store.listAllThreads()) {
     const enriched = enrichThread(store, thread, cache);
-    const windowed = windowThreadMessages(
-      enriched.messages.map((msg) => stripWireMessageBody(msg)),
-    );
+    const windowed = windowThreadMessages(enriched.messages);
     out.push({
       ...enriched,
-      messages: windowed.messages,
+      messages: windowed.messages.map((msg) => stripWireMessageBody(msg)),
       ...(windowed.totalMessageCount === undefined
         ? {}
         : { totalMessageCount: windowed.totalMessageCount }),
@@ -592,7 +608,20 @@ export function handleGlobalOverlayGet(ctx: ServerRouteContext): boolean {
     return true;
   }
   if (ctx.pathname === "/__pair/api/threads") {
-    sendJson(ctx.res, 200, { threads: listEnrichedOverlayThreads(ctx.store) });
+    const body = Buffer.from(
+      JSON.stringify({ threads: listEnrichedOverlayThreads(ctx.store) }),
+    );
+    const etag = `W/"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+    ctx.res.setHeader("Cache-Control", "no-cache");
+    ctx.res.setHeader("ETag", etag);
+    if (ctx.req.headers["if-none-match"] === etag) {
+      ctx.res.statusCode = 304;
+      ctx.res.end();
+      return true;
+    }
+    ctx.res.statusCode = 200;
+    ctx.res.setHeader("Content-Type", "application/json; charset=utf-8");
+    ctx.res.end(body);
     return true;
   }
   return false;

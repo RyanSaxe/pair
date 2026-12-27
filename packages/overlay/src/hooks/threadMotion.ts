@@ -138,6 +138,7 @@ interface UseThreadMotionOptions {
   readonly scrollToBottomOnOpen?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
+  readonly loadFailed?: boolean;
   readonly onLoadOlder?: () => void;
 }
 
@@ -305,6 +306,7 @@ export function useThreadLiveMotion(
     scrollToBottomOnOpen = true,
     hasOlder,
     loadingOlder,
+    loadFailed,
     onLoadOlder,
   } = opts;
   const openScrollRef = useRef<{ key: string; scrollToBottom: boolean }>({
@@ -326,6 +328,7 @@ export function useThreadLiveMotion(
     initialFollow: scrollToBottomOnOpen,
     hasOlder,
     loadingOlder,
+    loadFailed,
     onLoadOlder,
   });
   const { notifyArrival, syncIfFollowing, preservePrepend, resetForThread } =

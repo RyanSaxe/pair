@@ -415,3 +415,98 @@ void test("Mobile 390x844 Inbox detail slides smoothly open and back on an unrea
   );
   assert.deepEqual(errors, []);
 });
+
+void test("Inbox mounts initial 40-row window on Bell open, expands seamlessly on scroll, and reveals deep rows on ArrowUp wrap", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-inbox-window-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "bulk-inbox",
+    title: "Bulk Inbox",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<article><h1>Bulk Inbox</h1></article>",
+      },
+    ],
+  });
+  for (let i = 1; i <= 85; i += 1) {
+    const th = hub.store.createThread("bulk-inbox", {
+      anchor: { type: "page" },
+      text: `Bulk thread #${String(i).padStart(3, "0")}`,
+    });
+    hub.store.addThreadMessage("bulk-inbox", th.id, {
+      author: "agent",
+      text: `Reply for #${i}`,
+    });
+  }
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/bulk-inbox/p/overview`,
+    contextOptions: DESKTOP_CHROMIUM_OPTS,
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  await overlay(page, '.dock button[data-act="bell"]').click();
+  await overlay(page, ".sheet.cw").waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 40;
+  });
+
+  const initialCount = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return sr?.querySelectorAll(".cw-row").length ?? 0;
+  });
+  assert.equal(
+    initialCount,
+    40,
+    `expected initial Bell open to cap DOM at 40 rows, got ${initialCount}`,
+  );
+
+  // Scroll near bottom of list -> should seamlessly append the next chunk
+  await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const nav = sr?.querySelector<HTMLElement>(".cw-list");
+    if (nav) nav.scrollTop = nav.scrollHeight;
+  });
+  await page.waitForFunction(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 80;
+  });
+
+  // Reopen Bell (resets to 40, revalidates /__pair/api/threads with 304) and press ArrowUp to wrap to the 85th item
+  const reopenStatuses: number[] = [];
+  page.on("response", (res) => {
+    if (new URL(res.url()).pathname === "/__pair/api/threads") {
+      reopenStatuses.push(res.status());
+    }
+  });
+  await page.keyboard.press("Escape");
+  await overlay(page, ".sheet.cw").waitFor({ state: "hidden" });
+  await overlay(page, '.dock button[data-act="bell"]').click();
+  await overlay(page, ".sheet.cw").waitFor({ state: "visible" });
+  await page.waitForFunction(() => true);
+  await page.keyboard.press("ArrowUp");
+  await page.waitForFunction(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 85;
+  });
+  assert.ok(
+    reopenStatuses.includes(304),
+    `expected 304 Not Modified on /__pair/api/threads reopen, got [${reopenStatuses.join(", ")}]`,
+  );
+  const selectedText = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return (
+      sr?.querySelector('.cw-row[aria-selected="true"]')?.textContent ?? ""
+    );
+  });
+  assert.match(selectedText, /Bulk thread #001/);
+});

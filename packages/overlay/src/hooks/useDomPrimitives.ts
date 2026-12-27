@@ -30,6 +30,33 @@ export function useWindowEvents(
   }, [typesKey]);
 }
 
+/** Keeps a ref synced to the latest value after commit without mutating during render. */
+export function useLatestRef<T>(value: T): RefObject<T> {
+  const ref = useRef(value);
+  useLayoutEffect(() => {
+    ref.current = value;
+  });
+  return ref;
+}
+
+/** Subscribes to a single passive DOM event on a ref element while enabled. */
+export function useElementEvent(opts: {
+  readonly ref: RefObject<HTMLElement | null>;
+  readonly type: string;
+  readonly handler: (event: Event) => void;
+  readonly enabled?: boolean;
+}): void {
+  const { ref, type, handler, enabled = true } = opts;
+  const latest = useEffectEvent(handler);
+  useEffect(() => {
+    const el = enabled ? ref.current : null;
+    if (!el) return undefined;
+    const listener = (event: Event): void => latest(event);
+    el.addEventListener(type, listener, { passive: true });
+    return (): void => el.removeEventListener(type, listener);
+  }, [ref, type, enabled]);
+}
+
 interface FrameTask {
   readonly schedule: () => void;
   readonly cancel: () => void;

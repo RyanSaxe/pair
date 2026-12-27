@@ -26,7 +26,7 @@ import {
   collectNamespaces,
   patchWhere,
 } from "./workbenchModel.ts";
-import { resolveTargetApiBase } from "../transport.ts";
+import { fetchConditionalJson, resolveTargetApiBase } from "../transport.ts";
 import {
   createCoalescedPoll,
   createTopic,
@@ -431,6 +431,7 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
     remoteThreads: [],
   });
   const markedReadIds = new Set<string>();
+  let threadsEtag: string | undefined;
   const poll = createCoalescedPoll({
     coalesceMs: 200,
     shouldRun: topic.hasListeners,
@@ -439,19 +440,22 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
         requestHub(
           `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}&compact=1`,
         ),
-        requestHub(`${hubBase}/__pair/api/threads`),
+        fetchConditionalJson(`${hubBase}/__pair/api/threads`, threadsEtag),
       ]);
+      if (threads.etag) threadsEtag = threads.etag;
       const items = notifs.ok
         ? parseNotificationListPayload(notifs.body)
         : null;
-      if (!items && !threads.ok) return;
+      const nextThreads =
+        threads.ok && threads.status !== 304
+          ? parseEnrichedThreads(threads.body)
+          : null;
+      if (!items && !nextThreads) return;
       topic.patch({
         ...(items && {
           notifications: reconcileMarkedReadNotifications(items, markedReadIds),
         }),
-        ...(threads.ok && {
-          remoteThreads: parseEnrichedThreads(threads.body),
-        }),
+        ...(nextThreads && { remoteThreads: nextThreads }),
       });
     },
   });

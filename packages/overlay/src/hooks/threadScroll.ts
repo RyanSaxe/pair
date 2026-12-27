@@ -29,6 +29,7 @@ export interface UseThreadScrollOptions {
   readonly initialFollow: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
+  readonly loadFailed?: boolean;
   readonly onLoadOlder?: () => void;
 }
 
@@ -117,6 +118,7 @@ interface ScrollState {
 interface TopLoadBridge {
   hasOlder: boolean;
   loadingOlder: boolean;
+  loadFailed: boolean;
   onLoadOlder?: () => void;
 }
 
@@ -197,15 +199,20 @@ function createThreadScrollController(opts: {
     state.prevScrollTop = el.scrollTop;
   };
 
-  const maybeLoadOlder = (): void => {
-    if (
-      state.pinnedToBottom ||
-      !state.armedTopLoad ||
-      !topLoad.hasOlder ||
-      topLoad.loadingOlder
-    ) {
+  const isReadyToLoadOlder = (allowRetry: boolean): boolean =>
+    topLoad.hasOlder &&
+    !topLoad.loadingOlder &&
+    (allowRetry || !topLoad.loadFailed);
+
+  const maybeLoadOlder = (allowRetry = false): void => {
+    if (!isReadyToLoadOlder(allowRetry)) return;
+    const needsInitialFill =
+      el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 80;
+    if (needsInitialFill) {
+      topLoad.onLoadOlder?.();
       return;
     }
+    if (state.pinnedToBottom || !state.armedTopLoad) return;
     if (distanceFromThreadTop(el) <= prefetchThresholdPx(el)) {
       topLoad.onLoadOlder?.();
     }
@@ -243,7 +250,7 @@ function createThreadScrollController(opts: {
         return;
       }
       state.pinnedToBottom = false;
-      maybeLoadOlder();
+      maybeLoadOlder(true);
     },
     { passive: true, signal },
   );
@@ -303,6 +310,7 @@ function createThreadScrollController(opts: {
       setHasNew(false);
       if (scrollToBottom) writeBottom();
       else writeTop();
+      maybeLoadOlder();
       state.armTimerId = window.setTimeout(() => {
         state.armedTopLoad = true;
         maybeLoadOlder();
@@ -328,6 +336,7 @@ export function useThreadScroll(
     initialFollow,
     hasOlder = false,
     loadingOlder = false,
+    loadFailed = false,
     onLoadOlder,
   } = opts;
   const controllerRef = useRef<ThreadScrollController | null>(null);
@@ -336,6 +345,7 @@ export function useThreadScroll(
   const readTopLoad = useEffectEvent((): TopLoadBridge => ({
     hasOlder,
     loadingOlder,
+    loadFailed,
     onLoadOlder,
   }));
 
@@ -349,6 +359,9 @@ export function useThreadScroll(
       },
       get loadingOlder() {
         return readTopLoad().loadingOlder;
+      },
+      get loadFailed() {
+        return readTopLoad().loadFailed;
       },
       get onLoadOlder() {
         return readTopLoad().onLoadOlder;
@@ -369,8 +382,10 @@ export function useThreadScroll(
   }, [scrollRef, threadKey]);
 
   useLayoutEffect(() => {
-    if (!loadingOlder && hasOlder) controllerRef.current?.checkPrefetch();
-  }, [loadingOlder, hasOlder]);
+    if (!loadingOlder && hasOlder && !loadFailed) {
+      controllerRef.current?.checkPrefetch();
+    }
+  }, [loadingOlder, hasOlder, loadFailed]);
 
   const followNow = useCallback((): void => {
     controllerRef.current?.followNow();

@@ -533,6 +533,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     scrollToBottomOnOpen: highlightQuery.length === 0,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
+    loadFailed: history.loadFailed,
     onLoadOlder: history.loadOlder,
   });
   useThreadSearchHighlight(scrollRef, highlightQuery, displayed.length);

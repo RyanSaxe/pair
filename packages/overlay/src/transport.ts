@@ -673,3 +673,28 @@ export function resolveTargetApiBase(
   );
   return replaced === trimmed ? `/__pair/api/artifacts/${encoded}` : replaced;
 }
+
+export async function fetchConditionalJson(
+  url: string,
+  etag?: string,
+): Promise<{
+  readonly ok: boolean;
+  readonly status: number;
+  readonly body: unknown;
+  readonly etag?: string;
+}> {
+  try {
+    const res = await fetch(url, {
+      cache: "no-store",
+      ...(etag ? { headers: { "if-none-match": etag } } : {}),
+    });
+    const nextEtag = res.headers.get("etag") ?? undefined;
+    if (res.status === 304) {
+      return { ok: true, status: 304, body: null, etag: nextEtag ?? etag };
+    }
+    const body: unknown = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, body, etag: nextEtag };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}

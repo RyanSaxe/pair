@@ -14,11 +14,27 @@ import {
 
 const SCROLL_ANCHOR_THRESHOLD_PX = 8;
 const EXIT_GHOST_MS = 110;
+const VIEWPORT_BUFFER_PX = 180;
+const FALLBACK_VIEWPORT_BAND_PX = 1400;
 
 interface RowSnap {
   readonly top: number;
   readonly height: number;
-  readonly clone: HTMLElement;
+  readonly clone: HTMLElement | null;
+}
+
+function isInViewportBand(
+  top: number,
+  height: number,
+  scrollEl: HTMLElement | null,
+): boolean {
+  if (!scrollEl || scrollEl.clientHeight <= 0) {
+    return top < FALLBACK_VIEWPORT_BAND_PX;
+  }
+  const minTop = scrollEl.scrollTop - VIEWPORT_BUFFER_PX;
+  const maxTop =
+    scrollEl.scrollTop + scrollEl.clientHeight + VIEWPORT_BUFFER_PX;
+  return top + height >= minTop && top <= maxTop;
 }
 
 export interface ListMotionOptions {
@@ -116,7 +132,7 @@ function spawnExitGhost(opts: {
 }): void {
   const { container, snap, scrollDelta, ghosts } = opts;
   const { clone } = snap;
-  if (typeof clone.animate !== "function") return;
+  if (!clone || typeof clone.animate !== "function") return;
   clone.style.position = "absolute";
   clone.style.left = "0";
   clone.style.right = "0";
@@ -150,13 +166,18 @@ function clearGhosts(ghosts: Set<HTMLElement>): void {
 
 function captureNextSnaps(
   rows: ReadonlyMap<string, HTMLElement>,
+  scrollEl: HTMLElement | null,
 ): Map<string, RowSnap> {
   const snaps = new Map<string, RowSnap>();
   for (const [key, el] of rows.entries()) {
+    const top = el.offsetTop;
+    const height = el.offsetHeight;
     snaps.set(key, {
-      top: el.offsetTop,
-      height: el.offsetHeight,
-      clone: cloneExitGhost(el),
+      top,
+      height,
+      clone: isInViewportBand(top, height, scrollEl)
+        ? cloneExitGhost(el)
+        : null,
     });
   }
   return snaps;
@@ -177,8 +198,49 @@ function captureLiveOffsetsAndCancelOwned(
   return liveOffsets;
 }
 
+function animateRowEntryOrMove(opts: {
+  readonly el: HTMLElement;
+  readonly prev: RowSnap | undefined;
+  readonly liveOffset: number;
+  readonly scrollEl: HTMLElement | null;
+  readonly scrollDelta: number;
+  readonly suppressed: boolean;
+  readonly anims: Map<Element, Animation>;
+}): void {
+  const { el, prev, liveOffset, scrollEl, scrollDelta, suppressed, anims } =
+    opts;
+  const nextTop = el.offsetTop;
+  const nextVisible = isInViewportBand(nextTop, el.offsetHeight, scrollEl);
+  if (!prev) {
+    if (nextVisible) {
+      runOwnedAnimation({
+        anims,
+        el,
+        keyframes: [{ opacity: 0 }, { opacity: 1 }],
+        duration: 180,
+      });
+    }
+    return;
+  }
+  if (suppressed) return;
+  const dy = prev.top + liveOffset - nextTop + scrollDelta;
+  const wasVisible = isInViewportBand(prev.top, prev.height, scrollEl);
+  if (Math.abs(dy) > 1 && (nextVisible || wasVisible)) {
+    runOwnedAnimation({
+      anims,
+      el,
+      keyframes: [
+        { transform: `translateY(${dy}px)` },
+        { transform: "translateY(0)" },
+      ],
+      duration: MOTION_ENTER_MS,
+    });
+  }
+}
+
 function animateListDiff(opts: {
   readonly container: HTMLElement;
+  readonly scrollEl: HTMLElement | null;
   readonly prevSnaps: ReadonlyMap<string, RowSnap>;
   readonly nextRows: ReadonlyMap<string, HTMLElement>;
   readonly liveOffsets: ReadonlyMap<string, number>;
@@ -187,37 +249,23 @@ function animateListDiff(opts: {
   readonly anims: Map<Element, Animation>;
   readonly ghosts: Set<HTMLElement>;
 }): void {
-  const { container, prevSnaps, nextRows, liveOffsets, scrollDelta } = opts;
+  const { container, scrollEl, prevSnaps, nextRows, liveOffsets, scrollDelta } =
+    opts;
   const { suppressed, anims, ghosts } = opts;
   for (const [key, el] of nextRows.entries()) {
-    const prev = prevSnaps.get(key);
-    if (!prev) {
-      runOwnedAnimation({
-        anims,
-        el,
-        keyframes: [{ opacity: 0 }, { opacity: 1 }],
-        duration: 180,
-      });
-      continue;
-    }
-    if (suppressed) continue;
-    const visualPrevTop = prev.top + (liveOffsets.get(key) ?? 0);
-    const dy = visualPrevTop - el.offsetTop + scrollDelta;
-    if (Math.abs(dy) > 1) {
-      runOwnedAnimation({
-        anims,
-        el,
-        keyframes: [
-          { transform: `translateY(${dy}px)` },
-          { transform: "translateY(0)" },
-        ],
-        duration: MOTION_ENTER_MS,
-      });
-    }
+    animateRowEntryOrMove({
+      el,
+      prev: prevSnaps.get(key),
+      liveOffset: liveOffsets.get(key) ?? 0,
+      scrollEl,
+      scrollDelta,
+      suppressed,
+      anims,
+    });
   }
   if (suppressed) return;
   for (const [key, snap] of prevSnaps.entries()) {
-    if (!nextRows.has(key)) {
+    if (!nextRows.has(key) && snap.clone) {
       spawnExitGhost({ container, snap, scrollDelta, ghosts });
     }
   }
@@ -248,6 +296,7 @@ function stepListMotion(opts: {
   if (sameEpoch && prevSnaps.size > 0 && !prefersReducedMotion()) {
     animateListDiff({
       container,
+      scrollEl,
       prevSnaps,
       nextRows,
       liveOffsets,
@@ -257,7 +306,7 @@ function stepListMotion(opts: {
       ghosts,
     });
   }
-  return captureNextSnaps(nextRows);
+  return captureNextSnaps(nextRows, scrollEl);
 }
 
 export function useListMotion(opts: ListMotionOptions): void {

@@ -1,12 +1,25 @@
 import { type ReactElement, useState } from "react";
-import { Check, Pin, Radio, RotateCw } from "lucide-react";
+import {
+  ArrowUpRight,
+  Check,
+  MailOpen,
+  Pin,
+  Radio,
+  RotateCw,
+} from "lucide-react";
+import {
+  HoverActionButton,
+  type SwipeActionItem,
+} from "../components/SwipeRow.tsx";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import type { SheetHandlers } from "./useSheetHandlers.ts";
 import {
   isStalledWaitingItem,
   resolveWaitingLastActivityMs,
 } from "./workbenchItems.ts";
 import { isDeliveryFailedItem, type WorkbenchItem } from "./workbenchModel.ts";
+import { isAnswerOnlyItem } from "./WorkbenchPaneHeader.tsx";
 
 export interface RowDeliveryWarning {
   readonly label: string;
@@ -142,4 +155,101 @@ export function useRowWarningTrigger(
       );
     },
   };
+}
+
+export type WorkbenchRowHandlers = Pick<
+  SheetHandlers,
+  "selectRow" | "activateItem" | "markItemRead" | "resolveThread" | "openItem"
+>;
+
+export function buildWorkbenchSwipeActions(
+  item: WorkbenchItem,
+  handlers: WorkbenchRowHandlers,
+  warningTrigger: RowWarningTrigger | null,
+): readonly SwipeActionItem[] {
+  const actions: SwipeActionItem[] = [];
+  if (warningTrigger) {
+    actions.push({
+      key: warningTrigger.kind,
+      label: warningTrigger.label,
+      ariaLabel: `${warningTrigger.label} ${item.title}`,
+      tone: "warn",
+      icon: warningTrigger.icon(15),
+      disabled: warningTrigger.disabled,
+      onAction: warningTrigger.trigger,
+    });
+  }
+  if (item.unread) {
+    actions.push({
+      key: "read",
+      label: "Mark read",
+      ariaLabel: `Mark ${item.title} read`,
+      tone: "accent",
+      icon: <MailOpen size={15} />,
+      onAction: () => handlers.markItemRead(item, { explicit: true }),
+    });
+  }
+  if (item.kind === "thread" && !item.resolved) {
+    actions.push({
+      key: "resolve",
+      label: "Resolve",
+      ariaLabel: `Resolve ${item.title}`,
+      tone: "ok",
+      icon: <Check size={15} />,
+      onAction: () => handlers.resolveThread(item),
+    });
+  }
+  return actions;
+}
+
+export function renderWorkbenchHoverActions(
+  item: WorkbenchItem,
+  handlers: WorkbenchRowHandlers,
+  warningTrigger: RowWarningTrigger | null,
+): ReactElement | null {
+  const canRead = item.unread;
+  const canResolve = item.kind === "thread" && !item.resolved;
+  const canOpen = !isAnswerOnlyItem(item);
+  if (!warningTrigger && !canRead && !canResolve && !canOpen) return null;
+  return (
+    <>
+      {warningTrigger && (
+        <HoverActionButton
+          label={`${warningTrigger.label} ${item.title}`}
+          tip={warningTrigger.label}
+          icon={warningTrigger.icon(13)}
+          disabled={warningTrigger.disabled}
+          preventFocusSteal
+          onClick={warningTrigger.trigger}
+        />
+      )}
+      {canRead && (
+        <HoverActionButton
+          label={`Mark ${item.title} read`}
+          tip="Mark read"
+          icon={<MailOpen size={13} />}
+          preventFocusSteal
+          onClick={() => handlers.markItemRead(item, { explicit: true })}
+        />
+      )}
+      {canResolve && (
+        <HoverActionButton
+          label={`Resolve ${item.title}`}
+          tip="Resolve"
+          icon={<Check size={14} />}
+          preventFocusSteal
+          onClick={() => handlers.resolveThread(item)}
+        />
+      )}
+      {canOpen && (
+        <HoverActionButton
+          label={`Open ${item.title}`}
+          tip="Open"
+          icon={<ArrowUpRight size={13} />}
+          preventFocusSteal
+          onClick={() => handlers.openItem(item)}
+        />
+      )}
+    </>
+  );
 }

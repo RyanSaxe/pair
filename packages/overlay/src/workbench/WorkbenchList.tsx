@@ -1,13 +1,17 @@
-import { type ReactElement, type RefObject, Fragment, useRef } from "react";
+import {
+  type ReactElement,
+  type RefObject,
+  Fragment,
+  memo,
+  useMemo,
+  useRef,
+} from "react";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   ArrowUp,
-  ArrowUpRight,
   Bell,
-  Check,
   CircleHelp,
   FileText,
-  MailOpen,
   MessageSquare,
   StickyNote,
 } from "lucide-react";
@@ -17,19 +21,23 @@ import {
   type DropdownMenuProps,
   HighlightedText,
 } from "../components/OverlayControls.tsx";
-import {
-  HoverActionButton,
-  type SwipeActionItem,
-} from "../components/SwipeRow.tsx";
 import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import { useListMotion } from "../hooks/listMotion.ts";
+import { useLatestRef } from "../hooks/useDomPrimitives.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import {
   activeThreadStatus,
   resolveVisibleStatusText,
 } from "../store/optimisticFeedback.ts";
 import { markAllHubsSeen } from "./hubModel.ts";
-import { useWorkbenchContext } from "./useCommandSheet.ts";
+import {
+  type CommandSheetProps,
+  useWorkbenchContext,
+} from "./useCommandSheet.ts";
+import {
+  sliceSectionsToLimit,
+  useProgressiveRowWindow,
+} from "./workbenchWindowing.ts";
 import { pluralizeKind } from "./workbenchItems.ts";
 import {
   type OpenFilterMenu,
@@ -43,14 +51,15 @@ import {
   resolveSearchMatchSnippet,
 } from "./workbenchSnippets.ts";
 import { keepSearchFocus, type WorkbenchState } from "./workbenchStore.ts";
-import { isAnswerOnlyItem, ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
+import { ListRow, RowList } from "./WorkbenchPaneHeader.tsx";
 import {
+  buildWorkbenchSwipeActions,
+  renderWorkbenchHoverActions,
   resolveRowWarningAction,
-  type RowWarningTrigger,
   useRowWarningTrigger,
+  type WorkbenchRowHandlers,
   WorkbenchRowMarks,
 } from "./workbenchRowActions.tsx";
-import type { SheetHandlers } from "./useSheetHandlers.ts";
 
 function FilterMenu(
   props: Omit<DropdownMenuProps, "open" | "onToggle" | "onDismiss"> & {
@@ -362,98 +371,6 @@ function RowStatus({
   );
 }
 
-function buildWorkbenchSwipeActions(
-  item: WorkbenchItem,
-  handlers: SheetHandlers,
-  warningTrigger: RowWarningTrigger | null,
-): readonly SwipeActionItem[] {
-  const actions: SwipeActionItem[] = [];
-  if (warningTrigger) {
-    actions.push({
-      key: warningTrigger.kind,
-      label: warningTrigger.label,
-      ariaLabel: `${warningTrigger.label} ${item.title}`,
-      tone: "warn",
-      icon: warningTrigger.icon(15),
-      disabled: warningTrigger.disabled,
-      onAction: warningTrigger.trigger,
-    });
-  }
-  if (item.unread) {
-    actions.push({
-      key: "read",
-      label: "Mark read",
-      ariaLabel: `Mark ${item.title} read`,
-      tone: "accent",
-      icon: <MailOpen size={15} />,
-      onAction: () => handlers.markItemRead(item, { explicit: true }),
-    });
-  }
-  if (item.kind === "thread" && !item.resolved) {
-    actions.push({
-      key: "resolve",
-      label: "Resolve",
-      ariaLabel: `Resolve ${item.title}`,
-      tone: "ok",
-      icon: <Check size={15} />,
-      onAction: () => handlers.resolveThread(item),
-    });
-  }
-  return actions;
-}
-
-function renderWorkbenchHoverActions(
-  item: WorkbenchItem,
-  handlers: SheetHandlers,
-  warningTrigger: RowWarningTrigger | null,
-): ReactElement | null {
-  const canRead = item.unread;
-  const canResolve = item.kind === "thread" && !item.resolved;
-  const canOpen = !isAnswerOnlyItem(item);
-  if (!warningTrigger && !canRead && !canResolve && !canOpen) return null;
-  return (
-    <>
-      {warningTrigger && (
-        <HoverActionButton
-          label={`${warningTrigger.label} ${item.title}`}
-          tip={warningTrigger.label}
-          icon={warningTrigger.icon(13)}
-          disabled={warningTrigger.disabled}
-          preventFocusSteal
-          onClick={warningTrigger.trigger}
-        />
-      )}
-      {canRead && (
-        <HoverActionButton
-          label={`Mark ${item.title} read`}
-          tip="Mark read"
-          icon={<MailOpen size={13} />}
-          preventFocusSteal
-          onClick={() => handlers.markItemRead(item, { explicit: true })}
-        />
-      )}
-      {canResolve && (
-        <HoverActionButton
-          label={`Resolve ${item.title}`}
-          tip="Resolve"
-          icon={<Check size={14} />}
-          preventFocusSteal
-          onClick={() => handlers.resolveThread(item)}
-        />
-      )}
-      {canOpen && (
-        <HoverActionButton
-          label={`Open ${item.title}`}
-          tip="Open"
-          icon={<ArrowUpRight size={13} />}
-          preventFocusSteal
-          onClick={() => handlers.openItem(item)}
-        />
-      )}
-    </>
-  );
-}
-
 function renderSublineLead(
   warning?: string,
   activeStatus?: string,
@@ -537,30 +454,39 @@ function deriveRowPresentation(opts: {
   };
 }
 
-function WorkbenchRow(props: {
+interface WorkbenchRowProps {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
   readonly incoming: boolean;
-}): ReactElement {
-  const { item, incoming } = props;
-  const { props: sheet, model, handlers } = useWorkbenchContext();
-  const { staleRunMinutes } = useOverlayPrefsLive();
+  readonly view: WorkbenchState["view"];
+  readonly searchText: string;
+  readonly artifactId: string;
+  readonly feedback: FeedbackState;
+  readonly staleRunMinutes: number;
+  readonly onRetryWake?: CommandSheetProps["onRetryWake"];
+  readonly onPingRun?: CommandSheetProps["onPingRun"];
+  readonly handlers: WorkbenchRowHandlers;
+}
+
+const WorkbenchRow = memo(function WorkbenchRow(
+  props: WorkbenchRowProps,
+): ReactElement {
+  const { item, incoming, handlers } = props;
   const warning = resolveRowWarningAction({
     item,
-    view: model.state.view,
-    feedback: sheet.feedback,
-    staleRunMinutes: sheet.suppressStaleWarnings ? 0 : staleRunMinutes,
-    onRetryWake: sheet.onRetryWake,
-    onPingRun: sheet.onPingRun,
+    view: props.view,
+    feedback: props.feedback,
+    staleRunMinutes: props.staleRunMinutes,
+    onRetryWake: props.onRetryWake,
+    onPingRun: props.onPingRun,
   });
   const meta = buildRowMeta(item, incoming, warning !== null);
-  const searchText = model.data.parsedQuery.searchText;
   const rowSub = deriveRowPresentation({
     item,
-    view: model.state.view,
-    searchText,
-    artifactId: sheet.artifactId,
-    feedback: sheet.feedback,
+    view: props.view,
+    searchText: props.searchText,
+    artifactId: props.artifactId,
+    feedback: props.feedback,
     warningLabel: warning?.label,
   });
   const warningTrigger = useRowWarningTrigger(warning);
@@ -568,7 +494,7 @@ function WorkbenchRow(props: {
     <ListRow
       rowKey={item.key}
       title={item.title}
-      titleQuery={searchText}
+      titleQuery={props.searchText}
       selected={props.selected}
       unread={item.unread}
       dotTone={warning ? "warn" : undefined}
@@ -588,33 +514,63 @@ function WorkbenchRow(props: {
         activeStatus={rowSub.activeStatus}
         origin={rowSub.origin}
         preview={rowSub.preview}
-        searchText={searchText}
+        searchText={props.searchText}
       />
       {!rowSub.isSearchResults && <RowStatus item={item} />}
     </ListRow>
   );
-}
+});
 
 export function WorkbenchListContent(props: {
   readonly navRef: RefObject<HTMLElement | null>;
 }): ReactElement {
-  const { props: sheet, model } = useWorkbenchContext();
+  const { props: sheet, model, handlers } = useWorkbenchContext();
+  const { staleRunMinutes } = useOverlayPrefsLive();
+  const effectiveStaleMinutes = sheet.suppressStaleWarnings
+    ? 0
+    : staleRunMinutes;
   const { state, data, inboxOrder, visibleItems, selected } = model;
   const { parsedQuery, isFiltered } = data;
   const { searchText, activeNamespace, unknownNamespace } = parsedQuery;
   const listRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLButtonElement | null>(null);
+  const handlersRef = useLatestRef(handlers);
+  const stableRowHandlers = useMemo<WorkbenchRowHandlers>(
+    () => ({
+      selectRow: (item) => handlersRef.current.selectRow(item),
+      activateItem: (item) => handlersRef.current.activateItem(item),
+      markItemRead: (item, opts) =>
+        handlersRef.current.markItemRead(item, opts),
+      resolveThread: (item) => handlersRef.current.resolveThread(item),
+      openItem: (item) => handlersRef.current.openItem(item),
+    }),
+    [handlersRef],
+  );
   const incomingCount = inboxOrder.deferredUnreadCount;
   const listKey = `${state.view}:${isFiltered ? 1 : 0}`;
-  const orderSignature = inboxOrder.sections
+  const filterKey = `${state.localOnly ? 1 : 0}:${activeNamespace ?? ""}:${state.selectedKinds.join(",")}`;
+  const epochKey = `${sheet.openKey}:${listKey}:${filterKey}:${searchText}`;
+  const selectedIndex = selected
+    ? visibleItems.findIndex((item) => item.key === selected.key)
+    : -1;
+  const visibleLimit = useProgressiveRowWindow({
+    scrollRef: props.navRef,
+    resetKey: epochKey,
+    totalCount: visibleItems.length,
+    selectedIndex,
+  });
+  const renderedSections = sliceSectionsToLimit(
+    inboxOrder.sections,
+    visibleLimit,
+  );
+  const orderSignature = renderedSections
     .map((sec) => [sec.title ?? "", ...sec.items.map((i) => i.key)].join("\0"))
     .join("\x1e");
 
-  const filterKey = `${state.localOnly ? 1 : 0}:${activeNamespace ?? ""}:${state.selectedKinds.join(",")}`;
   useListMotion({
     containerRef: listRef,
     scrollContainerRef: props.navRef,
-    epochKey: `${sheet.openKey}:${listKey}:${filterKey}:${searchText}`,
+    epochKey,
     orderSignature,
     suppressFlipSeq: inboxOrder.revealSeq,
     anchorScrollWhenScrolledDown: true,
@@ -657,7 +613,7 @@ export function WorkbenchListContent(props: {
         emptyLabel={emptyLabel}
         isEmpty={visibleItems.length === 0}
       >
-        {inboxOrder.sections.map((section) => (
+        {renderedSections.map((section) => (
           <Fragment key={section.title ?? "__all__"}>
             {section.title && (
               <div
@@ -674,6 +630,14 @@ export function WorkbenchListContent(props: {
                 item={item}
                 selected={item.key === selected?.key}
                 incoming={inboxOrder.incomingAnimKeys.has(item.key)}
+                view={state.view}
+                searchText={searchText}
+                artifactId={sheet.artifactId}
+                feedback={sheet.feedback}
+                staleRunMinutes={effectiveStaleMinutes}
+                onRetryWake={sheet.onRetryWake}
+                onPingRun={sheet.onPingRun}
+                handlers={stableRowHandlers}
               />
             ))}
           </Fragment>

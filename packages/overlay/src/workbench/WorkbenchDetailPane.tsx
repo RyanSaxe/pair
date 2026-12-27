@@ -545,6 +545,7 @@ export function WorkbenchDetailPaneContent(refs: {
     scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
+    loadFailed: history.loadFailed,
     onLoadOlder: history.loadOlder,
   });
   useDomSearchMatchStepper({

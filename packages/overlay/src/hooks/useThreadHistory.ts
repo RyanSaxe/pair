@@ -105,6 +105,7 @@ interface HistoryState {
   readonly retained: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loading: boolean;
+  readonly failed: boolean;
 }
 
 function initialHistoryState(
@@ -118,6 +119,7 @@ function initialHistoryState(
     retained: cached?.retained ?? [],
     hasOlder: cached ? cached.hasOlder : hasOlderFromServer,
     loading: false,
+    failed: false,
   };
 }
 
@@ -168,6 +170,7 @@ function applyHistoryPage(
     retained: prev.retained,
     hasOlder: nextHasOlder,
     loading: false,
+    failed: false,
   };
 }
 
@@ -184,6 +187,7 @@ export interface UseThreadHistoryResult {
   readonly messages: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loadingOlder: boolean;
+  readonly loadFailed: boolean;
   readonly loadOlder: () => void;
 }
 
@@ -257,7 +261,9 @@ export function useThreadHistory(
     const oldestId = combined[0]?.id;
     if (!oldestId) return;
     inflightKeyRef.current = key;
-    setState((prev) => (prev.key === key ? { ...prev, loading: true } : prev));
+    setState((prev) =>
+      prev.key === key ? { ...prev, loading: true, failed: false } : prev,
+    );
     void fetchOlderOverlayMessages({ apiBase, threadId, beforeId: oldestId })
       .then((page) => {
         if (inflightKeyRef.current !== key) return;
@@ -269,7 +275,7 @@ export function useThreadHistory(
       .catch(() => {
         if (inflightKeyRef.current === key) inflightKeyRef.current = null;
         setState((prev) =>
-          prev.key === key ? { ...prev, loading: false } : prev,
+          prev.key === key ? { ...prev, loading: false, failed: true } : prev,
         );
       });
   }, [
@@ -286,6 +292,7 @@ export function useThreadHistory(
     messages: combined,
     hasOlder,
     loadingOlder: effective.loading,
+    loadFailed: effective.failed,
     loadOlder,
   };
 }
