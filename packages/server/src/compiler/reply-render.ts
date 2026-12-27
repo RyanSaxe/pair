@@ -17,7 +17,7 @@ import {
   renderHtmlDocument,
 } from "../http-utils.ts";
 
-export function vendorAssetUrl(
+function vendorAssetUrl(
   fileName: string,
   getAssetHash?: (relPath: string) => string | undefined,
 ): string {
@@ -27,7 +27,7 @@ export function vendorAssetUrl(
     : `/__pair/vendor/${fileName}`;
 }
 
-export function buildImportMap(
+function buildImportMap(
   vendorEntries: ReadonlyArray<readonly [string, string]>,
   getAssetHash?: (relPath: string) => string | undefined,
 ): { imports: Record<string, string> } {

@@ -111,7 +111,7 @@ export const PROPOSAL_PRIMARY_LABELS: Readonly<
   agent: ["Start new agent", "Plan with new agent"],
 };
 
-export interface ProposalMenuOption {
+interface ProposalMenuOption {
   readonly action: ProposalPrimaryAction;
   readonly title: string;
   readonly description: string;
@@ -179,15 +179,6 @@ export function formatDurationMs(durationMs: number): string {
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
   return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
-}
-
-export function formatElapsedMs(ms: number): string {
-  const mins = Math.floor(Math.max(0, ms) / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins === 0 ? `${hours} h` : `${hours} h ${remMins} min`;
 }
 
 export function formatRelativeAge(iso: string, nowMs = Date.now()): string {

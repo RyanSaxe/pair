@@ -14,7 +14,7 @@ import type {
 } from "./workbenchModel.ts";
 import { cleanPagePreviewSnippet } from "./WorkbenchPaneHeader.tsx";
 
-export const StatusChip = ({
+const StatusChip = ({
   label,
   review,
 }: {

@@ -90,21 +90,6 @@ export function listDirNames(dirPath: string): string[] {
   }
 }
 
-export function readJsonRecords<T>(
-  dirPath: string,
-  selectPath: (entry: string) => string | null,
-  parse: (raw: unknown) => T,
-): T[] {
-  const items: T[] = [];
-  for (const entry of listDirNames(dirPath)) {
-    const filePath = selectPath(entry);
-    if (filePath === null) continue;
-    const raw = readJsonIfExists(filePath);
-    if (raw !== null) items.push(parse(raw));
-  }
-  return items;
-}
-
 const DEFAULT_JSON_CACHE_MAX = 1024;
 
 interface FileStamp {

@@ -21,12 +21,12 @@ import {
 import { isDeliveryFailedItem, type WorkbenchItem } from "./workbenchModel.ts";
 import { isAnswerOnlyItem } from "./WorkbenchPaneHeader.tsx";
 
-export interface RowDeliveryWarning {
+interface RowDeliveryWarning {
   readonly label: string;
   readonly retryTarget: WakeRetryRequest;
 }
 
-export function resolveDeliveryWarning(
+function resolveDeliveryWarning(
   item: WorkbenchItem,
 ): RowDeliveryWarning | null {
   if (!isDeliveryFailedItem(item) || item.kind !== "thread") return null;
@@ -62,7 +62,7 @@ export function WorkbenchRowMarks(props: {
   );
 }
 
-export interface RowWarningAction {
+interface RowWarningAction {
   readonly kind: "ping" | "retry";
   readonly label: string;
   readonly buttonIdle: string;
@@ -118,7 +118,7 @@ export function resolveRowWarningAction(opts: {
 
 type ActionButtonPhase = "idle" | "busy" | "done";
 
-export interface RowWarningTrigger {
+interface RowWarningTrigger {
   readonly kind: "ping" | "retry";
   readonly label: string;
   readonly disabled: boolean;

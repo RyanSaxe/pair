@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-export interface TabsOverflowState {
+interface TabsOverflowState {
   readonly isOverflowing: boolean;
   readonly canScrollLeft: boolean;
   readonly canScrollRight: boolean;

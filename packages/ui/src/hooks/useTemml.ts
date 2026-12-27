@@ -10,7 +10,7 @@ import { trackSettling } from "../settling.ts";
 
 export type TemmlRenderer = Pick<typeof TemmlNamespace, "renderToString">;
 
-export interface TemmlState {
+interface TemmlState {
   readonly temml: TemmlRenderer | null;
   readonly loadError: string | null;
 }

@@ -10,7 +10,7 @@ const MAX_ANCESTOR_DEPTH = 8;
 const PS_TIMEOUT_MS = 1000;
 const WIN_PS_TIMEOUT_MS = 8000;
 
-export function readErrorProp(err: unknown, key: string): unknown {
+function readErrorProp(err: unknown, key: string): unknown {
   if (typeof err === "object" && err !== null && key in err) {
     return Reflect.get(err, key);
   }

@@ -86,7 +86,7 @@ export function countLabel(count: number, noun: string): string {
 const MAX_ACTIVITY_ROWS = 20;
 const MAX_LOG_ROWS = 8;
 
-export interface AgreedCardInput {
+interface AgreedCardInput {
   readonly task?: PairAgreedTask;
   readonly items: readonly PairAgreedItem[];
 }
@@ -98,7 +98,7 @@ export interface WorkCardLive {
   readonly liveRun?: LiveRun;
 }
 
-export interface ProposalCardInput {
+interface ProposalCardInput {
   readonly proposal: PairProposal;
   readonly tab: WorkTabId;
   readonly hidden: boolean;
@@ -378,7 +378,7 @@ export interface RoundProgressItem {
   readonly updatedAt?: string;
 }
 
-export interface RoundProgressCardInput {
+interface RoundProgressCardInput {
   readonly roundNumber?: number;
   readonly title?: string;
   readonly startedAt?: string;
@@ -389,7 +389,7 @@ export interface RoundProgressCardInput {
   readonly nowMs?: number;
 }
 
-export interface RoundTimingSummaryInput {
+interface RoundTimingSummaryInput {
   readonly roundNumber: number;
   readonly startedAt: string;
   readonly completedAt: string;

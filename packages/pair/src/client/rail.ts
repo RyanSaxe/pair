@@ -25,7 +25,7 @@ const SIDEBAR_STORAGE_KEY = "pair:sidebar";
 
 export type RailController = ReturnType<typeof createRailController>;
 
-export interface RailControllerDeps {
+interface RailControllerDeps {
   readonly boot: MutableShellBoot;
   readonly app: HTMLElement | null;
   readonly navEl: HTMLElement | null;

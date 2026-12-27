@@ -197,7 +197,7 @@ export function isLeaseOnlyArtifactPatch(
   );
 }
 
-export function isLeaseOnlyCollectionPatch(
+function isLeaseOnlyCollectionPatch(
   patch: z.output<typeof UpdateCollectionInputSchema>,
 ): boolean {
   return (

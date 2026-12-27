@@ -44,12 +44,6 @@ import {
 import type { PairStore } from "./storage.ts";
 import { listCompactEnrichedThreads } from "./overlay-index.ts";
 
-export {
-  createTargetNotification,
-  type CreateTargetNotificationOptions,
-  type TargetNotificationHub,
-} from "./stopped-run-notifications.ts";
-
 export interface HubRpcRequest {
   readonly method: string;
   readonly params?: unknown;
@@ -160,9 +154,7 @@ function isPluginSyncStale(dirty: boolean, syncedAtMs: number): boolean {
   return dirty || Date.now() - syncedAtMs >= PLUGIN_SYNC_MAX_AGE_MS;
 }
 
-export async function syncPluginNotifications(
-  ctx: ServerRouteContext,
-): Promise<void> {
+async function syncPluginNotifications(ctx: ServerRouteContext): Promise<void> {
   if (ctx.plugins.listNotificationProviders().length === 0) return;
   const sync = ctx.pluginSync;
   if (

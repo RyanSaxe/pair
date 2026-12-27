@@ -180,7 +180,7 @@ export function enhanceServedReplyHtml(
   return next;
 }
 
-export function isInteractiveHtmlReply(html: string): boolean {
+function isInteractiveHtmlReply(html: string): boolean {
   return (
     html.length > MAX_INLINE_STATIC_HTML_CHARS || INTERACTIVE_HTML_RE.test(html)
   );

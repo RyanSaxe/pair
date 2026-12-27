@@ -34,7 +34,7 @@ export interface MutableShellBoot {
   readonly shellVersion: string;
 }
 
-export interface OverlayOutlinePayload {
+interface OverlayOutlinePayload {
   readonly currentRevision?: number;
   readonly latestRevision?: number;
   readonly [key: string]: unknown;
@@ -122,17 +122,12 @@ export function optStr(
   return typeof val === "string" ? val : undefined;
 }
 
-export function nullStr(
-  rec: Record<string, unknown>,
-  key: string,
-): string | null {
+function nullStr(rec: Record<string, unknown>, key: string): string | null {
   const val = rec[key];
   return typeof val === "string" ? val : null;
 }
 
-export function isRoundProgressSummary(
-  value: unknown,
-): value is RoundProgressSummary {
+function isRoundProgressSummary(value: unknown): value is RoundProgressSummary {
   return (
     isRecord(value) &&
     typeof value.active === "boolean" &&

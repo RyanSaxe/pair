@@ -318,7 +318,7 @@ async function handleReplyModule(
   });
 }
 
-export async function serveReplyView(
+async function serveReplyView(
   ctx: ServerRouteContext,
   params: { targetId: string; threadId: string; messageId: string },
 ): Promise<void> {

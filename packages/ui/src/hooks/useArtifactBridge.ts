@@ -47,7 +47,7 @@ export interface UseFeedbackStateOptions<T> {
   formatValueLabel?: (value: T) => string;
 }
 
-export interface ArtifactBridgeGlobal {
+interface ArtifactBridgeGlobal {
   setInput(key: string, value: unknown, meta?: InputDescriptor): Promise<void>;
   getInput(key: string): unknown;
   annotate(selector: string, label?: string): void;

@@ -35,11 +35,8 @@ import type {
   ResolveToast,
   WorkbenchStore,
 } from "../workbench/workbenchStore.ts";
-import {
-  afterFirstPaint,
-  MOTION_EASE,
-  prefersReducedMotion,
-} from "./surfaceMotion.ts";
+import { pulseElementScale } from "./foldMotion.ts";
+import { afterFirstPaint, prefersReducedMotion } from "./surfaceMotion.ts";
 import { useHandlerRef } from "./useSurfaceLifecycle.ts";
 
 export * from "./useLivePagePreview.ts";
@@ -423,16 +420,8 @@ export function useListSelectionSync(opts: {
   useEffect(() => {
     if (incomingPulseSeq === prevPulseRef.current) return;
     prevPulseRef.current = incomingPulseSeq;
-    const btn = pillRef?.current;
-    if (incomingCount <= 0 || !btn || prefersReducedMotion()) return;
-    btn.animate(
-      [
-        { transform: "translateY(0) scale(1)" },
-        { transform: "translateY(0) scale(1.06)" },
-        { transform: "translateY(0) scale(1)" },
-      ],
-      { duration: 180, easing: MOTION_EASE },
-    );
+    if (incomingCount <= 0) return;
+    pulseElementScale(pillRef?.current ?? null);
   }, [pillRef, incomingPulseSeq, incomingCount]);
 
   useEffect(() => {

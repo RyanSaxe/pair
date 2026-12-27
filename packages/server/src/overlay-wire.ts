@@ -17,7 +17,7 @@ const WIDE_HTML_RE = /<(?:table|pre)\b/i;
 const MAX_NOTIFICATION_SUMMARY_CHARS = 240;
 const MAX_HTTP_SEARCH_BODY_CHARS = 300;
 
-export function truncateWireText(text: string, maxChars: number): string {
+function truncateWireText(text: string, maxChars: number): string {
   return text.length <= maxChars
     ? text
     : `${text.slice(0, maxChars - 1).trimEnd()}…`;

@@ -56,7 +56,7 @@ import type { WorkController } from "./work.ts";
 const LIVE_ITEMS =
   ".pair-agreed-item, .pair-work-progress > *, .pair-prog-row, [data-proposal], [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity-row, .pair-loading-log-row";
 
-export interface NavigationDeps {
+interface NavigationDeps {
   readonly boot: MutableShellBoot;
   readonly seen: SeenPagesController;
   readonly getRail: () => RailController;

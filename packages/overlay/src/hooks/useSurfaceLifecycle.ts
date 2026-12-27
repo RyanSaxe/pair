@@ -19,6 +19,7 @@ import { isEditableNode } from "../overlayShortcuts.ts";
 import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
 import type { HostModalSurface } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
+import { fadeOutNavProgress } from "./foldMotion.ts";
 import { prefersReducedMotion } from "./surfaceMotion.ts";
 import {
   readEventDetail,
@@ -372,32 +373,16 @@ export function useNavProgressState(
       );
     const el = barRef.current;
     const timer = window.setTimeout(finish, NAV_COMPLETE_MS + 40);
-    if (!el || typeof el.animate !== "function") {
-      return (): void => window.clearTimeout(timer);
-    }
-    const parseScaleX = (raw: string): number => {
-      const m = /matrix\(\s*([0-9.eE+-]+)/.exec(raw);
-      if (m?.[1]) return Number.parseFloat(m[1]) || 0.15;
-      const s = /scaleX\(\s*([0-9.eE+-]+)/.exec(raw);
-      if (s?.[1]) return Number.parseFloat(s[1]) || 0.15;
-      return 0.15;
-    };
-    const startScale = Math.max(
-      0.08,
-      Math.min(1, parseScaleX(fromTransformRef.current)),
-    );
-    const endScale = Math.min(1, startScale + 0.14);
-    const anim = el.animate(
-      [
-        { transform: `scaleX(${startScale})`, opacity: 1 },
-        { transform: `scaleX(${endScale})`, opacity: 0 },
-      ],
-      { duration: NAV_COMPLETE_MS, easing: "ease-out", fill: "forwards" },
-    );
-    anim.addEventListener("finish", finish, { once: true });
+    const cancelAnim = el
+      ? fadeOutNavProgress(el, {
+          fromTransform: fromTransformRef.current,
+          durationMs: NAV_COMPLETE_MS,
+          onFinish: finish,
+        })
+      : null;
     return (): void => {
       window.clearTimeout(timer);
-      anim.cancel();
+      cancelAnim?.();
     };
   }, [barRef, state.phase, state.seq]);
 

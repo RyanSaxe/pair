@@ -165,7 +165,7 @@ export function includeInitialThread(options: {
 
 // ── Store ──
 
-export interface WorkbenchOpenOptions {
+interface WorkbenchOpenOptions {
   readonly openKey?: string;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;

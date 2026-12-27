@@ -104,7 +104,7 @@ function StageStepDot(props: {
   );
 }
 
-export function StageStepsDrawer(props: {
+function StageStepsDrawer(props: {
   readonly open: boolean;
   readonly steps?: LiveRun["steps"];
 }): ReactElement | null {

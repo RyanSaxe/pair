@@ -61,7 +61,7 @@ function sidecarPath(stateDir: string, targetId: string): string {
 
 const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/?#]+)/;
 
-export function extractCollectionRoutePageId(
+function extractCollectionRoutePageId(
   route: string | undefined,
 ): string | undefined {
   if (!route) return undefined;
@@ -300,7 +300,7 @@ export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
   return protocolizeOverlayAnchor(anchor, normalizeAnchorRoute);
 }
 
-export function protocolAnchorToOverlay(
+function protocolAnchorToOverlay(
   anchor: ProtocolAnchor,
   fallback?: { route?: string; pageId?: string },
 ): OverlayAnchor {
@@ -372,7 +372,7 @@ function applyThreadMarkerIds(
   return result;
 }
 
-export function protocolThreadToOverlay(
+function protocolThreadToOverlay(
   thread: ProtocolThread,
   sidecar: OverlaySidecar,
   options:

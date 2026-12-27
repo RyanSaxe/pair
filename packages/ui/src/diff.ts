@@ -11,7 +11,7 @@ export interface DiffRow {
   emphasis?: { start: number; end: number };
 }
 
-export interface SplitRow {
+interface SplitRow {
   left?: DiffRow;
   right?: DiffRow;
 }

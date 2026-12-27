@@ -13,7 +13,7 @@ import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 
 export type CdnMode = "esm.sh" | "off";
 
-export const UserConfigSchema = z.object({
+const UserConfigSchema = z.object({
   codeTheme: z
     .object({
       light: z.string().optional(),
@@ -24,9 +24,9 @@ export const UserConfigSchema = z.object({
   cdn: z.enum(["esm.sh", "off"]).optional(),
   componentsDir: z.string().optional(),
 });
-export type UserConfig = z.infer<typeof UserConfigSchema>;
+type UserConfig = z.infer<typeof UserConfigSchema>;
 
-export interface ConfigSnapshot {
+interface ConfigSnapshot {
   readonly config: UserConfig;
   readonly componentsDir: string;
 }
@@ -238,7 +238,7 @@ export const WakeConfigSchema = z.object({
 });
 export type WakeConfig = z.infer<typeof WakeConfigSchema>;
 
-export const OverlayDockSlotSchema = z.enum([
+const OverlayDockSlotSchema = z.enum([
   "tl",
   "tc",
   "tr",
@@ -253,34 +253,22 @@ export const OverlayDockSlotSchema = z.enum([
   "br",
 ]);
 
-export const OverlayStatusSlotSchema = z.enum([
-  "tl",
-  "tc",
-  "tr",
-  "bl",
-  "bc",
-  "br",
-]);
+const OverlayStatusSlotSchema = z.enum(["tl", "tc", "tr", "bl", "bc", "br"]);
 
-export const OverlayCompactSlotSchema = z.enum(["tc", "bc"]);
+const OverlayCompactSlotSchema = z.enum(["tc", "bc"]);
 
-export const OverlayActivityBarModeSchema = z.enum([
-  "sweep",
-  "pulse",
-  "calm",
-  "off",
-]);
+const OverlayActivityBarModeSchema = z.enum(["sweep", "pulse", "calm", "off"]);
 
-export const OverlayStatusVisibilitySchema = z.enum([
+const OverlayStatusVisibilitySchema = z.enum([
   "visible",
   "active",
   "tucked",
   "hidden",
 ]);
 
-export const OverlayCommentModeSchema = z.enum(["note", "ask"]);
+const OverlayCommentModeSchema = z.enum(["note", "ask"]);
 
-export const OverlayPreferencesSchema = z.object({
+const OverlayPreferencesSchema = z.object({
   desktop: z
     .object({
       dockSlot: OverlayDockSlotSchema.optional(),
@@ -302,7 +290,7 @@ export const OverlayPreferencesSchema = z.object({
   staleRunMinutes: z.number().int().min(0).max(120).optional(),
 });
 
-export type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;
+type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;
 
 export const ServerConfigSchema = UserConfigSchema.extend({
   theme: ThemeConfigSchema.default({}),

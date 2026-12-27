@@ -85,7 +85,7 @@ export interface ParsedTag {
 
 export type AddFinding = (key: string, msg: string) => void;
 
-export interface PropRule {
+interface PropRule {
   readonly badProps?: Readonly<Record<string, string>>;
   readonly allowedTones?: ReadonlySet<string>;
   readonly allowedVariants?: ReadonlySet<string>;

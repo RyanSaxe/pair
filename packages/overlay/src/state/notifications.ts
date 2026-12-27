@@ -170,14 +170,6 @@ const ATTENTION_VALUES: ReadonlySet<NotificationAttention> = new Set([
   "quiet",
 ]);
 
-export const isNotificationReview = (
-  item: Pick<NotificationItem, "attention">,
-): boolean => item.attention === "review";
-
-export const isNotificationQuiet = (
-  item: Pick<NotificationItem, "attention">,
-): boolean => item.attention === "quiet";
-
 /** Quiet never rings; all other notifications are actionable while unread. */
 export function isNotificationActionable(
   item: Pick<NotificationItem, "attention" | "unread">,

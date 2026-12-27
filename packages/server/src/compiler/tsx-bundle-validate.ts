@@ -86,7 +86,7 @@ export function scanTemplateLiteral(
   return source.length;
 }
 
-export function skipJsTokenAt(source: string, i: number): number | null {
+function skipJsTokenAt(source: string, i: number): number | null {
   const commentEnd = skipJsComment(source, i);
   if (commentEnd !== null) return commentEnd;
   const ch = source[i];

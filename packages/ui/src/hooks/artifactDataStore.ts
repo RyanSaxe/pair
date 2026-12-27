@@ -5,12 +5,12 @@
  * `useSyncExternalStore` without component effects or page reloads.
  */
 
-export interface LiveArtifactDataStoreOptions {
+interface LiveArtifactDataStoreOptions {
   readonly readPageId: () => string | undefined;
   readonly isReadOnly: () => boolean;
 }
 
-export interface LiveArtifactDataStore {
+interface LiveArtifactDataStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => Record<string, unknown>;
   readonly getServerSnapshot: () => Record<string, unknown>;

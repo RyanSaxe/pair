@@ -12,9 +12,9 @@ import type {
 } from "./types.ts";
 import { isRecord } from "./types.ts";
 
-export const MOBILE_BREAKPOINT = 820;
+const MOBILE_BREAKPOINT = 820;
 
-export interface ShellViewportBox {
+interface ShellViewportBox {
   readonly width: number;
   readonly height: number;
   readonly left: number;
@@ -71,7 +71,7 @@ export function isEditableElement(el: unknown): boolean {
   );
 }
 
-export function isInteractivePopupTarget(el: unknown): boolean {
+function isInteractivePopupTarget(el: unknown): boolean {
   if (!(el instanceof Element)) return false;
   return Boolean(
     el.closest(
@@ -135,7 +135,7 @@ export function isEventInsideOverlayHost(evt: Event): boolean {
   return evt.target instanceof Node && host.contains(evt.target);
 }
 
-export function syncPairJsonScript(
+function syncPairJsonScript(
   id: string,
   value: unknown,
   dataUrl?: string | null,
@@ -171,7 +171,7 @@ export function syncTailwindCss(css: string): void {
   el.textContent = css;
 }
 
-export function syncReadonlyState(isReadOnly: boolean): void {
+function syncReadonlyState(isReadOnly: boolean): void {
   const root = document.documentElement;
   const mainEl = document.querySelector(".pair-main");
   if (isReadOnly) {
@@ -294,7 +294,7 @@ export function getOverlayApi(): OverlayApi | null {
   return isRecord(raw) ? raw : null;
 }
 
-export function getOverlayConfig(): OverlayRuntimeConfig | null {
+function getOverlayConfig(): OverlayRuntimeConfig | null {
   const raw: unknown = Reflect.get(window, "__PAIR_OVERLAY_CONFIG__");
   return isRecord(raw) ? raw : null;
 }

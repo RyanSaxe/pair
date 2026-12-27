@@ -2,7 +2,7 @@ import { type ReactElement, type ReactNode, useRef } from "react";
 import { closeOpenSwipeRow, useSwipeRow } from "../hooks/useSwipeRow.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 
-export type SwipeActionTone = "accent" | "ok" | "warn" | "neutral" | "danger";
+type SwipeActionTone = "accent" | "ok" | "warn" | "neutral" | "danger";
 
 export interface SwipeActionItem {
   readonly key: string;
@@ -14,7 +14,7 @@ export interface SwipeActionItem {
   readonly onAction: () => void;
 }
 
-export interface SwipeRowProps {
+interface SwipeRowProps {
   readonly rowId: string;
   readonly className?: string;
   readonly layout?: "stack" | "inline";
@@ -32,7 +32,7 @@ function estimateTrayWidth(count: number, layout: "stack" | "inline"): number {
   return count * itemW + (count - 1) * 6 + 16;
 }
 
-export interface HoverActionButtonProps {
+interface HoverActionButtonProps {
   readonly label: string;
   readonly tip?: string;
   readonly icon: ReactElement;

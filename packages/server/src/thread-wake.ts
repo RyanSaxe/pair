@@ -26,7 +26,7 @@ export interface TargetWakeContext {
   readonly env: NodeJS.ProcessEnv;
 }
 
-export interface ThreadWakeContext extends TargetWakeContext {
+interface ThreadWakeContext extends TargetWakeContext {
   readonly indexDb: PairIndexDb;
   readonly markedReadIds: Set<string>;
   readonly sse?: SseBroker;
@@ -287,7 +287,7 @@ export async function wakeTargetWithMessage(
   }
 }
 
-export function findThreadDeliveryMessageId(
+function findThreadDeliveryMessageId(
   thread: Thread | null | undefined,
   requestedId?: string,
 ): string | undefined {
@@ -401,7 +401,7 @@ function wasWakeResultDelivered(result: WakeResult | null): boolean {
   return result?.ok === true && result.mode === "delivered";
 }
 
-export interface FastWakeDispatchResult {
+interface FastWakeDispatchResult {
   readonly immediateReceipt: DeliveryReceipt;
   readonly woke: boolean;
 }
@@ -497,23 +497,6 @@ export function indexAndMarkReplyRead(
     );
   }
   markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
-}
-
-export async function handleReviewerThreadReplyEffects(
-  ctx: ThreadWakeContext,
-  options: {
-    readonly targetId: string;
-    readonly thread: Thread;
-    readonly text: string;
-    readonly selectedOptionId?: string;
-  },
-): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
-  indexAndMarkReplyRead(ctx, options);
-  return wakeTargetWithMessage(ctx, {
-    targetId: options.targetId,
-    thread: options.thread,
-    message: formatThreadReplyWakeMessage(options),
-  });
 }
 
 const MAX_CLIENT_REQUEST_KEYS = 500;

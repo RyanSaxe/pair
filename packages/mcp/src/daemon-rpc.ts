@@ -74,19 +74,19 @@ interface DaemonRpcSession {
   readonly handlers: PairToolHandlers;
 }
 
-export interface DaemonMcpRpcController {
+interface DaemonMcpRpcController {
   readonly rpcHandler: HubRpcHandler;
   readonly stop: () => void;
 }
 
-export interface CreateDaemonMcpRpcOptions {
+interface CreateDaemonMcpRpcOptions {
   readonly hub: PairServerHandle;
   readonly referencesDir?: string;
   readonly upstreamTimeoutMs?: number;
   readonly unconfiguredWakeHint?: string;
 }
 
-export interface CreateDaemonProxyOptions {
+interface CreateDaemonProxyOptions {
   readonly baseUrl: string;
   readonly phoneBaseUrl?: string;
   readonly env: NodeJS.ProcessEnv;

@@ -64,7 +64,7 @@ export function parseSameSessionRoute(
   return parseSessionSubroute(parts);
 }
 
-export interface ParsedAnySessionRoute {
+interface ParsedAnySessionRoute {
   readonly sessionId: string;
   readonly route: ParsedSessionRoute;
 }

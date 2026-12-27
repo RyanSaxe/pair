@@ -39,7 +39,6 @@ export {
   type StatusBanner,
   type StatusPillAction,
   type StatusPillModel,
-  type StatusShelfItem,
   type UndoDeleteToast,
 } from "./statusTypes.ts";
 

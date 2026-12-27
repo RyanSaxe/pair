@@ -19,9 +19,9 @@ import {
 } from "../config.ts";
 import { LruCache } from "./lru.ts";
 
-export const DEFAULT_LIGHT_THEME = "catppuccin-latte";
-export const DEFAULT_DARK_THEME = "catppuccin-mocha";
-export const MAX_HIGHLIGHT_BATCH = 64;
+const DEFAULT_LIGHT_THEME = "catppuccin-latte";
+const DEFAULT_DARK_THEME = "catppuccin-mocha";
+const MAX_HIGHLIGHT_BATCH = 64;
 const RESULT_CACHE_MAX = 256;
 
 type ShikiModule = typeof import("shiki");

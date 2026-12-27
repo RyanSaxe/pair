@@ -21,7 +21,7 @@ import { createNewWorkModalController } from "./work-modal.ts";
 
 export type WorkController = ReturnType<typeof createWorkController>;
 
-export interface WorkControllerDeps {
+interface WorkControllerDeps {
   readonly boot: MutableShellBoot;
   readonly closeRailPop: () => void;
   readonly closeAllPops: () => void;

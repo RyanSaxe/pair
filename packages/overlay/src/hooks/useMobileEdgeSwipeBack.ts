@@ -16,7 +16,7 @@ const CLICK_SUPPRESS_MS = 320;
 const EDITABLE_SELECTOR =
   'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
 
-export interface MobileEdgeSwipeBackOptions {
+interface MobileEdgeSwipeBackOptions {
   readonly enabled: boolean;
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly listStageRef: RefObject<HTMLElement | null>;

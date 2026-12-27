@@ -17,7 +17,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
   computeHubFingerprint,
-  formatHostForUrl,
   getHubPackageVersion,
   loadConfiguredPlugins,
   loadMcpSettings,
@@ -31,14 +30,12 @@ import type {
 import { getErrorCode, isProcessAlive } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 
-export { formatHostForUrl };
-
 export const POLL_INTERVAL_MS = 50;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 const LOCK_STALE_MS = 35_000;
 const LOCK_WAIT_MS = 36_000;
 
-export const HealthResponseSchema = z.object({
+const HealthResponseSchema = z.object({
   ok: z.literal(true),
   status: z.string().optional(),
   pid: z.number().int().positive().optional(),
@@ -52,7 +49,7 @@ export const HealthResponseSchema = z.object({
 
 export type HubHealthInfo = z.infer<typeof HealthResponseSchema>;
 
-export const HubStateFileSchema = z.object({
+const HubStateFileSchema = z.object({
   pid: z.number().int().positive(),
   port: z.number().int().nonnegative(),
   host: z.string(),
@@ -286,7 +283,7 @@ export async function waitForHubDown(
   return isDown();
 }
 
-export interface DaemonStatusOptions {
+interface DaemonStatusOptions {
   readonly baseUrl: string;
   readonly stateDir?: string;
   readonly timeoutMs?: number;
@@ -306,13 +303,13 @@ export interface DaemonStatus {
   readonly stateFile: HubStateFile | null;
 }
 
-export interface StopDaemonHubOptions {
+interface StopDaemonHubOptions {
   readonly baseUrl: string;
   readonly stateDir?: string;
   readonly timeoutMs?: number;
 }
 
-export interface StopDaemonHubResult {
+interface StopDaemonHubResult {
   readonly stopped: boolean;
   readonly wasRunning: boolean;
   readonly pid?: number;
@@ -387,7 +384,7 @@ export async function stopDaemonHub(
   };
 }
 
-export interface DaemonFingerprintContext {
+interface DaemonFingerprintContext {
   readonly expectedFingerprint: string;
   readonly initialBuildHash: string;
   readonly computeForBuildHash: (nextHash: string) => string;
@@ -510,7 +507,7 @@ const MAX_EXCERPT_LINES = 10;
 const MAX_EXCERPT_CHARS = 900;
 const DEFAULT_PREFLIGHT_TIMEOUT_MS = 10_000;
 
-export function formatStartupErrorExcerpt(raw: string): string {
+function formatStartupErrorExcerpt(raw: string): string {
   const lines = raw
     .replaceAll("\r\n", "\n")
     .split("\n")

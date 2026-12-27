@@ -15,7 +15,7 @@ const STATE_ATTRS = new Set([
   "data-latest",
 ]);
 
-export interface MorphHooks {
+interface MorphHooks {
   /** Return true to keep the live attribute instead of the server's value. */
   readonly keepAttribute?: (name: string, next: string | null) => boolean;
   /** Return true to take over removing the element, such as to animate it. */

@@ -14,7 +14,7 @@ export interface CodeToken {
   fontStyle?: number;
 }
 
-export interface ShikiHighlightState {
+interface ShikiHighlightState {
   lines: CodeToken[][] | null;
   bg?: string;
   fg?: string;

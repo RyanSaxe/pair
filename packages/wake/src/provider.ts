@@ -291,7 +291,7 @@ export function invokeWakeProvider(
   });
 }
 
-export interface TryWakeProviderInput<T> extends ResolveWakeProviderOptions {
+interface TryWakeProviderInput<T> extends ResolveWakeProviderOptions {
   readonly verb: WakeProviderVerb;
   readonly schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   readonly payload: Readonly<Record<string, unknown>>;

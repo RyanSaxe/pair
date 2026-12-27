@@ -61,7 +61,7 @@ export const COMPACT_WIDTH_MAX_PX = 768;
 
 export const MEDIUM_WIDTH_MAX_PX = 840;
 
-export const SHORT_VIEWPORT_MAX_PX = 460;
+const SHORT_VIEWPORT_MAX_PX = 460;
 
 export const COMPACT_HEIGHT_MAX_PX = 620;
 
@@ -70,9 +70,9 @@ const KEYBOARD_SINGLE_JUMP_PX = 80;
 export const KEYBOARD_INSET_ANIM_MS = 280;
 
 export type SurfaceMode = "floating" | "sheet";
-export type KeyboardPhase = "closed" | "opening" | "open" | "closing";
+type KeyboardPhase = "closed" | "opening" | "open" | "closing";
 
-export interface KeyboardState {
+interface KeyboardState {
   readonly phase: KeyboardPhase;
   readonly inset: number;
   readonly transitionMs: number;
@@ -86,7 +86,7 @@ export const INITIAL_KEYBOARD_STATE: KeyboardState = {
   stepping: false,
 };
 
-export type KeyboardAction =
+type KeyboardAction =
   | {
       readonly type: "sample";
       readonly keyboardOpen: boolean;

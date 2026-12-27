@@ -467,9 +467,9 @@ export function usePinEngineTick(engine: PinEngine): number {
   return useSyncExternalStore(engine.subscribe, engine.getTick, engine.getTick);
 }
 
-export type PinPresencePhase = "entering" | "open" | "exiting";
+type PinPresencePhase = "entering" | "open" | "exiting";
 
-export interface PinPresenceEntry {
+interface PinPresenceEntry {
   readonly key: string;
   readonly cluster: MarkCluster;
   readonly phase: PinPresencePhase;

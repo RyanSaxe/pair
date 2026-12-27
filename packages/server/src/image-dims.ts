@@ -254,9 +254,7 @@ export function rememberImageDimensions(
   }
 }
 
-export function readFileImageDimensions(
-  absPath: string,
-): ImageDimensions | null {
+function readFileImageDimensions(absPath: string): ImageDimensions | null {
   if (dimsByPath.has(absPath)) return dimsByPath.get(absPath) ?? null;
   const slices = readFileHeaderAndTail(absPath);
   const dims = slices

@@ -15,7 +15,7 @@ import {
   type UnifiedInboxThreadInput,
 } from "./notifications.ts";
 
-export interface ThreadActivity<T extends UnifiedInboxThreadInput> {
+interface ThreadActivity<T extends UnifiedInboxThreadInput> {
   readonly thread: T;
   readonly updates: readonly NotificationItem[];
 }
@@ -25,7 +25,7 @@ export interface UpdateActivity {
   readonly updates: readonly NotificationItem[];
 }
 
-export interface CoalescedActivity<T extends UnifiedInboxThreadInput> {
+interface CoalescedActivity<T extends UnifiedInboxThreadInput> {
   readonly threads: readonly ThreadActivity<T>[];
   readonly standalone: readonly UpdateActivity[];
 }

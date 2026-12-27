@@ -57,7 +57,7 @@ function copyWithTextareaFallback(text: string): boolean {
   return ok || copyWithRangeSelection(text);
 }
 
-export async function copyTextToClipboard(text: string): Promise<boolean> {
+async function copyTextToClipboard(text: string): Promise<boolean> {
   if (text.length === 0) return false;
   const canUseAsyncClipboard =
     typeof window !== "undefined" &&

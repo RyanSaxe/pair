@@ -37,7 +37,7 @@ function isInViewportBand(
   return top + height >= minTop && top <= maxTop;
 }
 
-export interface ListMotionOptions {
+interface ListMotionOptions {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly scrollContainerRef?: RefObject<HTMLElement | null>;
   readonly epochKey: string;

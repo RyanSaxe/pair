@@ -6,7 +6,7 @@
  */
 import type { ParsedAttr } from "./tsx-ui-manifest.ts";
 
-export interface StaticPropValue {
+interface StaticPropValue {
   readonly staticString: string | null;
   readonly isExplicitlyEmpty: boolean;
   readonly raw: string;
@@ -17,7 +17,7 @@ export interface StaticObjectItem {
   readonly hasSpread: boolean;
 }
 
-export interface StaticObjectArray {
+interface StaticObjectArray {
   readonly items: ReadonlyArray<StaticObjectItem | null>;
   readonly hasSpread: boolean;
 }
@@ -133,7 +133,7 @@ function decodeStringRaw(raw: string): string | null {
   return inner;
 }
 
-export function decodeJsStringLiteral(expr: string): string | null {
+function decodeJsStringLiteral(expr: string): string | null {
   const trimmed = expr.trim();
   if (trimmed.length < 2) return null;
   if (trimmed.startsWith("String.raw`")) return decodeStringRaw(trimmed);

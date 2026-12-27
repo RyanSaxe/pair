@@ -324,7 +324,7 @@ const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
 const BUNDLED_SUMMARY =
   "react, lucide-react, echarts, @observablehq/plot, pele, temml, @/ui, @/ui/radix, @pair-mcp/sdk, @/components/<name>";
 
-export type TsxModuleKind = "artifact" | "reply";
+type TsxModuleKind = "artifact" | "reply";
 
 export interface TsxCompilerOptions {
   getAssetHash?: (relPath: string) => string | undefined;
@@ -340,7 +340,7 @@ export interface CompiledTsxModule {
   warnings?: string[];
 }
 
-export interface RenderTsxDocumentOptions {
+interface RenderTsxDocumentOptions {
   readonly data: Record<string, unknown>;
   readonly revision?: number;
   readonly hasData?: boolean;

@@ -185,7 +185,7 @@ async function setSingleCollectionArchived(
   return true;
 }
 
-export async function setSingleTargetArchived(
+async function setSingleTargetArchived(
   hub: ArchiveTargetHub,
   targetId: string,
   archived: boolean,

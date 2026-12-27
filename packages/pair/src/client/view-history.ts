@@ -26,7 +26,7 @@ export function buildViewUrl(options: {
   return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
 }
 
-export interface HistoryUpdateOptions {
+interface HistoryUpdateOptions {
   readonly href: string;
   readonly history: "push" | "replace" | "keep";
   readonly inPlace?: boolean;

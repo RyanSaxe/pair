@@ -16,11 +16,11 @@ function notifySwipeListeners(): void {
   for (const listener of swipeListeners) listener();
 }
 
-export function getOpenSwipeRowId(): string | null {
+function getOpenSwipeRowId(): string | null {
   return openSwipeRowId;
 }
 
-export function setOpenSwipeRowId(id: string | null): void {
+function setOpenSwipeRowId(id: string | null): void {
   if (openSwipeRowId === id) return;
   openSwipeRowId = id;
   notifySwipeListeners();
@@ -37,7 +37,7 @@ function subscribeOpenSwipeRow(listener: () => void): () => void {
   };
 }
 
-export function useOpenSwipeRowId(): string | null {
+function useOpenSwipeRowId(): string | null {
   return useSyncExternalStore(
     subscribeOpenSwipeRow,
     getOpenSwipeRowId,
@@ -45,7 +45,7 @@ export function useOpenSwipeRowId(): string | null {
   );
 }
 
-export interface UseSwipeRowOptions {
+interface UseSwipeRowOptions {
   readonly rowId: string;
   readonly enabled: boolean;
   readonly fallbackTrayWidth: number;

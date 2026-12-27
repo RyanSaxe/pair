@@ -9,7 +9,7 @@ import {
 } from "react";
 import { prefersReducedMotion } from "./surfaceMotion.ts";
 
-export interface ThreadScrollController {
+interface ThreadScrollController {
   readonly followNow: () => void;
   readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
   readonly syncIfFollowing: () => void;
@@ -23,7 +23,7 @@ export interface ThreadScrollController {
   readonly destroy: () => void;
 }
 
-export interface UseThreadScrollOptions {
+interface UseThreadScrollOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly threadKey: string;
   readonly initialFollow: boolean;
@@ -33,7 +33,7 @@ export interface UseThreadScrollOptions {
   readonly onLoadOlder?: () => void;
 }
 
-export interface ThreadScrollHandle {
+interface ThreadScrollHandle {
   readonly hasNewBelow: boolean;
   readonly followNow: () => void;
   readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;

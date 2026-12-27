@@ -283,7 +283,7 @@ export type PairSessionNotification = z.infer<
   typeof PairSessionNotificationSchema
 >;
 
-export const RoundSeenPagesSchema = z.preprocess(
+const RoundSeenPagesSchema = z.preprocess(
   (raw) => {
     if (Array.isArray(raw)) {
       const migrated: Record<string, number> = {};
@@ -298,10 +298,9 @@ export const RoundSeenPagesSchema = z.preprocess(
   },
   z.record(z.string(), z.number().int().positive()),
 );
-export type RoundSeenPages = z.infer<typeof RoundSeenPagesSchema>;
 
 /** Highest page revision the reviewer has seen, by page ID, for each round. */
-export const SeenPagesMapSchema = z
+const SeenPagesMapSchema = z
   .record(z.string(), RoundSeenPagesSchema)
   .default({});
 

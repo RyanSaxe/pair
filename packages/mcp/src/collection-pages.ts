@@ -92,7 +92,7 @@ export function findCollectionForArtifact(options: {
   return null;
 }
 
-export interface UpsertCollectionPageOptions {
+interface UpsertCollectionPageOptions {
   readonly hub: PairServerHandle;
   readonly leases: LeaseSessionManager;
   readonly collection: Collection;
@@ -109,7 +109,7 @@ export interface UpsertCollectionPageOptions {
   readonly writeArtifact: (activeCollection: Collection) => Artifact;
 }
 
-export interface UpsertCollectionPageResult {
+interface UpsertCollectionPageResult {
   readonly artifact: Artifact | null;
   readonly artifactId: string;
   readonly collection: Collection;

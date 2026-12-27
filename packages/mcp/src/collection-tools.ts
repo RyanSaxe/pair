@@ -49,10 +49,6 @@ export {
   findCollectionForArtifact,
   upsertCollectionPage,
 } from "./collection-pages.ts";
-export type {
-  UpsertCollectionPageOptions,
-  UpsertCollectionPageResult,
-} from "./collection-pages.ts";
 
 function expandPluginExtras(
   options: CreateToolHandlersOptions,

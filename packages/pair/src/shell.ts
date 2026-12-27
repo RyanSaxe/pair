@@ -67,7 +67,7 @@ import type { ShellLiveContext } from "./shell-work.ts";
 
 export type { ShellView };
 
-export interface SessionSwitchFragmentContext {
+interface SessionSwitchFragmentContext {
   readonly allSessions: readonly PairSessionSummary[];
   readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
 }

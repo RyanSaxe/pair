@@ -50,7 +50,7 @@ export function defaultReferencesDir(): string {
   return path.resolve(currentDir, "..", "references");
 }
 
-export function toJsonToolResult(value: unknown): CallToolResult {
+function toJsonToolResult(value: unknown): CallToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
   };
@@ -68,9 +68,9 @@ export function toErrorToolResult(error: unknown): CallToolResult {
   };
 }
 
-export type ToolLeaseMode = "register" | "refresh" | "none";
+type ToolLeaseMode = "register" | "refresh" | "none";
 
-export interface ToolAfterHookMeta<TInput, TResult> {
+interface ToolAfterHookMeta<TInput, TResult> {
   readonly tool: PluginAfterToolName;
   readonly targetId: (input: TInput, result: TResult) => string;
   readonly providerId?: (input: TInput, result: TResult) => string | undefined;
@@ -111,7 +111,7 @@ export function withToolLifecycle<
   };
 }
 
-export interface ToolSpecBase {
+interface ToolSpecBase {
   readonly name: string;
   readonly title: string;
   readonly description: string;
@@ -119,7 +119,7 @@ export interface ToolSpecBase {
   readonly inputSchema: z.AnyZodObject;
 }
 
-export interface RegisteredHandlerToolSpec extends ToolSpecBase {
+interface RegisteredHandlerToolSpec extends ToolSpecBase {
   readonly invoke: (
     handlers: PairToolHandlers,
     rawArgs: unknown,
@@ -321,11 +321,6 @@ export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
     optionalInput: true,
     run: (h, input) => h.list_collections(input),
   }),
-];
-
-export const TOOL_REGISTRY: readonly ToolSpecBase[] = [
-  ...HANDLER_TOOL_SPECS,
-  GET_COMPONENT_REFERENCE_SPEC,
 ];
 
 export const HANDLER_TOOL_SPECS_BY_NAME: ReadonlyMap<

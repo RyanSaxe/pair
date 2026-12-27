@@ -50,7 +50,7 @@ export function renderSnapshotInputsTag(
   return `<script id="__pair_snapshot_inputs__" type="application/json">${escapeJsonForScript(inputs ?? {})}</script>`;
 }
 
-export const EXPORT_DOC_CSS = `
+const EXPORT_DOC_CSS = `
 @layer base {
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -246,7 +246,7 @@ ${tailwindCss?.trim() ? renderTailwindTag(tailwindCss) : ""}
 
 export type AssetHashLookup = (relPath: string) => string | undefined;
 
-export interface TsxMountOptions {
+interface TsxMountOptions {
   readonly pageId?: string;
   readonly data?: unknown;
   readonly dataUrl?: string;

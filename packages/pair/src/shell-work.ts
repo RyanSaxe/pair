@@ -43,7 +43,7 @@ export interface ShellLiveContext {
   readonly pendingFeedback?: readonly FeedbackBatch[];
 }
 
-export function latestStepText(run: LiveRun | undefined): string | undefined {
+function latestStepText(run: LiveRun | undefined): string | undefined {
   return run?.steps.at(-1)?.text.trim() || undefined;
 }
 
@@ -101,7 +101,7 @@ export function resolveLivePageCardInput(
   };
 }
 
-export function hasRunningRun({
+function hasRunningRun({
   liveRuns = {},
   liveStatus,
 }: ShellLiveContext): boolean {

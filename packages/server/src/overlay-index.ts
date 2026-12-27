@@ -346,7 +346,7 @@ export function buildArtifactIndexEntries(
   return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export type OverlayEnrichedThread = EnrichedThread & {
+type OverlayEnrichedThread = EnrichedThread & {
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
@@ -398,7 +398,7 @@ function readCachedSidecar(
   return loaded;
 }
 
-export interface OverlayThreadEnrichCaches {
+interface OverlayThreadEnrichCaches {
   readonly sidecars: Map<string, OverlaySidecar>;
   readonly targets: ThreadTargetCache;
 }
@@ -492,9 +492,7 @@ export function enrichOverlayThread(
   };
 }
 
-export function listEnrichedOverlayThreads(
-  store: PairStore,
-): OverlayEnrichedThread[] {
+function listEnrichedOverlayThreads(store: PairStore): OverlayEnrichedThread[] {
   const caches: OverlayThreadEnrichCaches = {
     sidecars: new Map<string, OverlaySidecar>(),
     targets: createThreadTargetCache(),
@@ -520,7 +518,7 @@ export function listEnrichedOverlayThreads(
   });
 }
 
-export interface CompactEnrichedThread extends EnrichedThread {
+interface CompactEnrichedThread extends EnrichedThread {
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
 }

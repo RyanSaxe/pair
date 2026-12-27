@@ -27,7 +27,7 @@ import type {
 const PAIR_WAKE_HOOK_COMMAND = "pair register --hook";
 const READONLY_ERR_CODES = new Set(["EACCES", "EROFS", "EPERM"]);
 
-export interface PairSetupCliIo {
+interface PairSetupCliIo {
   readonly stdout: (line: string) => void;
   readonly stderr: (line: string) => void;
   readonly env: NodeJS.ProcessEnv;

@@ -34,11 +34,11 @@ export function isTestProcess(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
-export interface ClaimTargetOptions {
+interface ClaimTargetOptions {
   readonly onlyIfDeadOrUnowned?: boolean;
 }
 
-export interface ClaimTargetResult {
+interface ClaimTargetResult {
   readonly lease: AgentLease | null;
   readonly takenOverFrom?: string;
 }
@@ -298,7 +298,7 @@ export function renewRunningAgentLeases(hub: PairServerHandle): void {
 const DEFAULT_UNCONFIGURED_WAKE_HINT =
   'CLI wake is not configured for this process. Run "pair-mcp setup" or configure a wake provider so the hub can wake this agent on browser feedback and thread replies.';
 
-export interface WakeDiagnostics {
+interface WakeDiagnostics {
   readonly wakeStatus: "ready" | "unconfigured";
   readonly holderId: string;
   readonly cli: string;

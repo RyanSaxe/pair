@@ -50,7 +50,7 @@ import {
   type WorkbenchStore,
 } from "./workbenchStore.ts";
 
-export interface SheetLightboxRequest {
+interface SheetLightboxRequest {
   readonly attachment: Attachment;
   readonly editable: boolean;
   readonly initialTab: SheetInitialTab;

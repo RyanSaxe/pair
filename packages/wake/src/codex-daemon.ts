@@ -27,7 +27,7 @@ interface Daemon {
   notify(method: string): void;
   close(): void;
 }
-export interface WakeCodexDaemonOptions {
+interface WakeCodexDaemonOptions {
   readonly threadId: string;
   readonly socketPath: string;
   readonly message: string;

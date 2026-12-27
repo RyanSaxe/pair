@@ -40,10 +40,7 @@ import type { HubHealthInfo, HubStateFile } from "./daemon-health.ts";
 import { createDaemonMcpRpcHandler } from "./daemon-rpc.ts";
 
 export {
-  HealthResponseSchema,
-  HubStateFileSchema,
   computeDaemonFingerprintContext,
-  formatHostForUrl,
   getDaemonStatus,
   instantiatePlugins,
   preflightDaemonEntrypoint,
@@ -54,17 +51,9 @@ export {
   resolveRealPath,
   stopDaemonHub,
 } from "./daemon-health.ts";
-export type {
-  DaemonFingerprintContext,
-  DaemonStatus,
-  DaemonStatusOptions,
-  HubHealthInfo,
-  HubStateFile,
-  StopDaemonHubOptions,
-  StopDaemonHubResult,
-} from "./daemon-health.ts";
+export type { DaemonStatus } from "./daemon-health.ts";
 
-export interface RunHubDaemonOptions {
+interface RunHubDaemonOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly port?: number;
   readonly host?: string;
@@ -263,7 +252,7 @@ export async function runHubDaemon(
 const DEFAULT_START_TIMEOUT_MS = 15_000;
 const DEFAULT_FRESH_CHECK_INTERVAL_MS = 2_000;
 
-export interface EnsureDaemonHubOptions {
+interface EnsureDaemonHubOptions {
   readonly baseUrl: string;
   readonly expectedFingerprint: string;
   readonly stateDir: string;
@@ -275,14 +264,14 @@ export interface EnsureDaemonHubOptions {
   readonly startTimeoutMs?: number;
 }
 
-export interface EnsureDaemonHubResult {
+interface EnsureDaemonHubResult {
   readonly baseUrl: string;
   readonly attached: true;
   readonly restarted: boolean;
   readonly pid?: number;
 }
 
-export interface EnsureFreshDaemonOptions {
+interface EnsureFreshDaemonOptions {
   readonly baseUrl: string;
   readonly stateDir: string;
   readonly configDir?: string;

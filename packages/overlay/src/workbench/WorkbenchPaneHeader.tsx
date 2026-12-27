@@ -174,7 +174,7 @@ export function RowList(props: {
   );
 }
 
-export interface UndoToastSpec {
+interface UndoToastSpec {
   readonly label: string;
   readonly onUndo: () => void;
 }
@@ -399,7 +399,7 @@ function PageVersionPicker(props: {
   );
 }
 
-export function PaneOpenTitle(props: {
+function PaneOpenTitle(props: {
   readonly title: string;
   readonly onOpen: () => void;
 }): ReactElement {

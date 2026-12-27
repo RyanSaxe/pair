@@ -23,7 +23,7 @@ import {
 } from "./surfaceInteraction.ts";
 import { useBoxMorph } from "./surfaceMotion.ts";
 
-export interface UsePopoverMorphOptions {
+interface UsePopoverMorphOptions {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly idKey: string;
   readonly targetKind: "new" | "note" | "thread";
@@ -64,7 +64,7 @@ function buildLiveRectKey(opts: UsePopoverMorphOptions): string {
  * resolve/reopen composer fold, dragging, and manual resizing excluded from
  * `morphKey`.
  */
-export function usePopoverMorph(opts: UsePopoverMorphOptions): void {
+function usePopoverMorph(opts: UsePopoverMorphOptions): void {
   const { interaction } = opts;
   useBoxMorph(opts.dialogRef, {
     morphKey: buildMorphKey(opts),
@@ -171,7 +171,7 @@ function resolveSheetClear(
   return { topClear: statusTop, bottomClear: dockFolded ? 56 : 64 };
 }
 
-export interface PopoverPlacementInput {
+interface PopoverPlacementInput {
   readonly target: PopoverTarget;
   readonly idKey: string;
   readonly mode?: "note" | "ask";

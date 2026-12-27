@@ -174,7 +174,7 @@ function applyHistoryPage(
   };
 }
 
-export interface UseThreadHistoryOptions {
+interface UseThreadHistoryOptions {
   readonly apiBase: string;
   readonly threadId: string;
   readonly baseMessages: readonly WorkbenchMessage[];
@@ -183,7 +183,7 @@ export interface UseThreadHistoryOptions {
   readonly excludeMessageId?: string;
 }
 
-export interface UseThreadHistoryResult {
+interface UseThreadHistoryResult {
   readonly messages: readonly WorkbenchMessage[];
   readonly hasOlder: boolean;
   readonly loadingOlder: boolean;

@@ -34,12 +34,7 @@ export {
   formatWakeResultFields,
   renewRunningAgentLeases,
 } from "./lease-manager.ts";
-export type {
-  ClaimTargetOptions,
-  ClaimTargetResult,
-  LeaseSessionManager,
-  WakeDiagnostics,
-} from "./lease-manager.ts";
+export type { LeaseSessionManager } from "./lease-manager.ts";
 
 function stripTrailingSlash(rawUrl: string): string {
   return rawUrl.replace(/\/+$/, "");
@@ -171,7 +166,7 @@ export async function validateArtifactContent(options: {
 const MAX_REPLY_TITLE_CHARS = 60;
 
 /** Extracts a concise leading sentence/line for feedback-reply notification titles. */
-export function deriveReplyNotificationTitle(
+function deriveReplyNotificationTitle(
   rawText: string | undefined,
   fallback = "Feedback replied",
 ): string {
@@ -277,7 +272,7 @@ export async function announceFeedbackReply(options: {
   });
 }
 
-export function resolveContainedPath(
+function resolveContainedPath(
   rootDir: string,
   targetPath: string,
   label = "Path",

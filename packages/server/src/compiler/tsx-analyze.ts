@@ -32,9 +32,7 @@ export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS };
 export {
   isIdentChar,
   readQuotedSpan,
-  skipBracedSpan,
   skipJsComment,
-  skipJsTokenAt,
   skipSpaces,
 } from "./tsx-bundle-validate.ts";
 
@@ -559,7 +557,7 @@ function scanSourceOnce(
   return { tags, classGroups };
 }
 
-export function analyzeTsxSource(source: string): {
+function analyzeTsxSource(source: string): {
   readonly errors: string[];
   readonly warnings: string[];
   readonly diagramSources: string[];

@@ -326,7 +326,7 @@ export interface PageRevisionHistory {
   readonly entries: readonly OverlayRevisionEntry[];
 }
 
-export interface ResolvedPairPageRevision {
+interface ResolvedPairPageRevision {
   readonly page: PairPage;
   readonly revision: number | undefined;
   readonly outline?: OverlayOutlineConfig;

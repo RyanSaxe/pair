@@ -325,7 +325,7 @@ interface MorphRect {
   readonly radii: BorderRadii;
 }
 
-export interface BoxMorphOptions<T extends HTMLElement> {
+interface BoxMorphOptions<T extends HTMLElement> {
   readonly morphKey: string;
   readonly resetKey?: string;
   readonly liveRectKey?: string;

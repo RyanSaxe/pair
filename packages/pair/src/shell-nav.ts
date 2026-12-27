@@ -54,7 +54,7 @@ interface PageTimeline {
   readonly entries: readonly TimelineEntry[];
 }
 
-export function renderIcon(name: IconName, extraClass = ""): string {
+function renderIcon(name: IconName, extraClass = ""): string {
   const cls = extraClass ? `pair-ic ${extraClass}` : "pair-ic";
   return `<span class="${cls}" aria-hidden="true">${iconSvg(name)}</span>`;
 }
@@ -205,7 +205,7 @@ function isUnseen(context: NavContext, page: PairPage): boolean {
   });
 }
 
-export function countUnseenPages(context: NavContext): number {
+function countUnseenPages(context: NavContext): number {
   return context.round.pages.filter((page) => isUnseen(context, page)).length;
 }
 

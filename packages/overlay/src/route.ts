@@ -27,7 +27,7 @@ function notifyOverlayNavPending(pending: boolean, immediate = false): void {
   );
 }
 
-export function markCrossDocNavPending(): void {
+function markCrossDocNavPending(): void {
   try {
     window.sessionStorage.setItem(NAV_PENDING_STORAGE_KEY, String(Date.now()));
   } catch {

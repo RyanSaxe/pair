@@ -369,7 +369,7 @@ function resolvePageData(
   return undefined;
 }
 
-export function buildPageFromInput(options: {
+function buildPageFromInput(options: {
   readonly input: UpsertPageInput;
   readonly safeId: string;
   readonly timestamp: string;
@@ -415,9 +415,7 @@ export function buildRoundTimestamps(
   return { startedAt, completedAt: timestamp };
 }
 
-export function normalizeLatestRoundLabels(
-  rounds: readonly PairRound[],
-): PairRound[] {
+function normalizeLatestRoundLabels(rounds: readonly PairRound[]): PairRound[] {
   const sorted = rounds.toSorted((a, b) => a.number - b.number);
   const highest = sorted[sorted.length - 1]?.number ?? 0;
   const out: PairRound[] = [];

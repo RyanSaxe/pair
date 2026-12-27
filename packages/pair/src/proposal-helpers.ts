@@ -32,9 +32,7 @@ export class ReviewerProposalError extends Error {
   }
 }
 
-export function recommendFromWorkPlace(
-  place: WorkItemPlace,
-): PairProposalRecommend {
+function recommendFromWorkPlace(place: WorkItemPlace): PairProposalRecommend {
   if (place === "sub") return "sub-session";
   if (place === "agent") return "new-agent";
   return "here";
@@ -83,7 +81,7 @@ function changesReviewerOwnedFields(
   );
 }
 
-export function assertAgentProposalMutationAllowed(
+function assertAgentProposalMutationAllowed(
   existing: PairProposal,
   rawInput: UpsertProposalInput,
 ): void {
@@ -228,11 +226,11 @@ export function proposalGroupKey(proposalId: string): string {
   return `proposal:${proposalId}`;
 }
 
-export function roundReadyGroupKey(roundNumber: number): string {
+function roundReadyGroupKey(roundNumber: number): string {
   return `round:${roundNumber}`;
 }
 
-export function roundReadyNotificationId(
+function roundReadyNotificationId(
   sessionId: string,
   roundNumber: number,
 ): string {

@@ -21,7 +21,7 @@ export function buildGenericPageHref(
   return `${base}/p/${encodeURIComponent(pageId)}`;
 }
 
-export function resolveCollectionPageUrl(
+function resolveCollectionPageUrl(
   page: Pick<PluginCollectionPageInput, "id" | "url" | "content">,
 ): string {
   const raw = (page.url ?? page.content ?? "").trim();

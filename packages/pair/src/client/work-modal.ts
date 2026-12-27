@@ -4,7 +4,7 @@ import { closeOverlayModal, openOverlayModal } from "./dom.ts";
 import type { OverlayModalState, OverlayModalSubmitResult } from "./types.ts";
 import { isRecord } from "./types.ts";
 
-export interface DraftImage {
+interface DraftImage {
   readonly id: string;
   readonly name: string;
   readonly mimeType: string;
@@ -13,7 +13,7 @@ export interface DraftImage {
   readonly scene?: unknown;
 }
 
-export interface NewWorkDraft {
+interface NewWorkDraft {
   readonly title: string;
   readonly delivers: string;
   readonly place: ProposalPrimaryAction;
@@ -21,7 +21,7 @@ export interface NewWorkDraft {
   readonly images: readonly DraftImage[];
 }
 
-export interface NewWorkModalController {
+interface NewWorkModalController {
   readonly isOpen: () => boolean;
   readonly setOpen: (open: boolean) => void;
   readonly syncToggleExpanded: () => void;

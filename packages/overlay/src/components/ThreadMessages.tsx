@@ -43,13 +43,7 @@ import {
 } from "./ThreadStatusViews.tsx";
 
 export { WakeDeliveryBanner } from "./OverlayControls.tsx";
-export {
-  MessageAckBadge,
-  MessageDeliveryStage,
-  ThreadNewReplyPill,
-  ThreadRunErrorRow,
-  ThreadWorkingRow,
-} from "./ThreadStatusViews.tsx";
+export { MessageAckBadge, ThreadNewReplyPill } from "./ThreadStatusViews.tsx";
 
 interface ThreadMessageModel {
   readonly id?: string;

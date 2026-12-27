@@ -14,7 +14,6 @@ import { isWakeDeliveryFailed } from "../store/optimisticFeedback.ts";
 export {
   formatFullTimestamp,
   formatMessageTimestamp,
-  formatShortAge,
 } from "../state/storeUtils.ts";
 
 interface TokenMatch {

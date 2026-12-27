@@ -21,7 +21,7 @@ import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 
 export const MAX_COLLECTION_PAGE_TITLE_CHARS = 40;
-export const MAX_TARGET_TITLE_CHARS = 60;
+const MAX_TARGET_TITLE_CHARS = 60;
 
 const PAGE_TITLE_TOO_LONG_MSG = `Collection page title must be at most ${MAX_COLLECTION_PAGE_TITLE_CHARS} characters. Keep sidebar/outline titles short and subject-first; put the full headline inside <Page title="...">.`;
 const TARGET_TITLE_TOO_LONG_MSG = `Title must be at most ${MAX_TARGET_TITLE_CHARS} characters. Keep hub/outline titles concise; put the full headline inside <Page title="...">.`;
@@ -592,7 +592,7 @@ export interface ListArtifactsResult {
   readonly total: number;
 }
 
-export interface ListedCollectionPageSummary {
+interface ListedCollectionPageSummary {
   readonly id: string;
   readonly artifactId: string;
   readonly title: string;
