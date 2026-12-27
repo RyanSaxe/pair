@@ -136,7 +136,6 @@ interface UseThreadMotionOptions {
   readonly statusText?: string;
   readonly visible?: boolean;
   readonly scrollToBottomOnOpen?: boolean;
-  readonly bottomAnchored?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
@@ -150,6 +149,8 @@ interface ThreadMotionResult {
 interface ThreadSnap {
   threadKey: string | null;
   msgIds: Set<string>;
+  firstMsgId: string | null;
+  firstMsgOffsetTop: number | null;
   pendingCount: number;
   workingVisible: boolean;
 }
@@ -187,14 +188,19 @@ function resolveTailAdded(
 }
 
 function updateSnap(opts: {
+  readonly el: HTMLElement;
   readonly snap: ThreadSnap;
   readonly threadKey: string;
   readonly messages: readonly ThreadMotionEntry[];
   readonly pendingCount: number;
   readonly workingVisible: boolean;
 }): void {
+  const firstId = opts.messages[0]?.id ?? null;
+  const firstEl = firstId ? findMessageElement(opts.el, firstId) : null;
   opts.snap.threadKey = opts.threadKey;
   opts.snap.msgIds = new Set(opts.messages.map((m) => stableItemKey(m.id)));
+  opts.snap.firstMsgId = firstId;
+  opts.snap.firstMsgOffsetTop = firstEl ? firstEl.offsetTop : null;
   opts.snap.pendingCount = opts.pendingCount;
   opts.snap.workingVisible = opts.workingVisible;
 }
@@ -215,6 +221,25 @@ function revealArrivalElements(opts: {
   if (workingAppeared && workingEl) animateMessageReveal(workingEl);
 }
 
+function maybePreservePrepend(opts: {
+  readonly el: HTMLElement;
+  readonly snap: ThreadSnap;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly preservePrepend: (
+    prevFirstEl: HTMLElement | null,
+    prevOffsetTop: number | null,
+  ) => void;
+}): void {
+  const prevFirstId = opts.snap.firstMsgId;
+  const curFirstId = opts.messages[0]?.id ?? null;
+  if (!prevFirstId || !curFirstId) return;
+  if (stableItemKey(prevFirstId) === stableItemKey(curFirstId)) return;
+  opts.preservePrepend(
+    findMessageElement(opts.el, prevFirstId),
+    opts.snap.firstMsgOffsetTop,
+  );
+}
+
 function commitThreadStep(opts: {
   readonly el: HTMLElement;
   readonly snap: ThreadSnap;
@@ -225,6 +250,10 @@ function commitThreadStep(opts: {
   readonly scroll: {
     readonly notifyArrival: (a: { readonly fromReviewer: boolean }) => void;
     readonly syncIfFollowing: () => void;
+    readonly preservePrepend: (
+      prevFirstEl: HTMLElement | null,
+      prevOffsetTop: number | null,
+    ) => void;
     readonly resetForThread: (scrollToBottom: boolean) => void;
   };
 }): void {
@@ -232,15 +261,21 @@ function commitThreadStep(opts: {
   const workingEl = el.querySelector<HTMLElement>("[data-working-row]");
   const workingVisible = workingEl !== null;
   if (snap.threadKey !== threadKey) {
-    updateSnap({ snap, threadKey, messages, pendingCount, workingVisible });
+    updateSnap({ el, snap, threadKey, messages, pendingCount, workingVisible });
     scroll.resetForThread(opts.scrollToBottom);
     return;
   }
+  maybePreservePrepend({
+    el,
+    snap,
+    messages,
+    preservePrepend: scroll.preservePrepend,
+  });
   const tailAdded = resolveTailAdded(snap.msgIds, messages);
   const pendingGrew = pendingCount > snap.pendingCount;
   const pendingDropped = pendingCount < snap.pendingCount;
   const workingAppeared = workingVisible && !snap.workingVisible;
-  updateSnap({ snap, threadKey, messages, pendingCount, workingVisible });
+  updateSnap({ el, snap, threadKey, messages, pendingCount, workingVisible });
   if (tailAdded || pendingGrew) {
     scroll.notifyArrival({
       fromReviewer: pendingGrew || tailAdded?.author === "reviewer",
@@ -268,7 +303,6 @@ export function useThreadLiveMotion(
     statusText,
     visible = true,
     scrollToBottomOnOpen = true,
-    bottomAnchored = true,
     hasOlder,
     loadingOlder,
     onLoadOlder,
@@ -280,6 +314,8 @@ export function useThreadLiveMotion(
   const snapRef = useRef<ThreadSnap>({
     threadKey: null,
     msgIds: new Set(),
+    firstMsgId: null,
+    firstMsgOffsetTop: null,
     pendingCount,
     workingVisible: false,
   });
@@ -288,14 +324,15 @@ export function useThreadLiveMotion(
     scrollRef,
     threadKey,
     initialFollow: scrollToBottomOnOpen,
-    bottomAnchored,
     hasOlder,
     loadingOlder,
     onLoadOlder,
   });
-  const { notifyArrival, syncIfFollowing, resetForThread } = scroll;
+  const { notifyArrival, syncIfFollowing, preservePrepend, resetForThread } =
+    scroll;
 
   const msgCount = messages.length;
+  const firstMsgId = messages[0]?.id ?? "";
   const lastMsgId = messages.at(-1)?.id ?? "";
   const workingVisible = Boolean(statusText);
   const readCommitInputs = useEffectEvent(() => ({
@@ -303,7 +340,7 @@ export function useThreadLiveMotion(
     scrollToBottomOnOpen,
   }));
 
-  const contentVersion = `${msgCount}:${lastMsgId}:${workingVisible ? 1 : 0}`;
+  const contentVersion = `${msgCount}:${firstMsgId}:${lastMsgId}:${workingVisible ? 1 : 0}`;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey || !visible || !contentVersion) return;
@@ -322,7 +359,12 @@ export function useThreadLiveMotion(
       messages: curMessages,
       pendingCount,
       scrollToBottom: openScrollRef.current.scrollToBottom,
-      scroll: { notifyArrival, syncIfFollowing, resetForThread },
+      scroll: {
+        notifyArrival,
+        syncIfFollowing,
+        preservePrepend,
+        resetForThread,
+      },
     });
   }, [
     scrollRef,
@@ -332,6 +374,7 @@ export function useThreadLiveMotion(
     visible,
     notifyArrival,
     syncIfFollowing,
+    preservePrepend,
     resetForThread,
   ]);
 

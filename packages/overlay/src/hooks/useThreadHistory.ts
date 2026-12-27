@@ -4,7 +4,7 @@ import { OPTIMISTIC_ID_PREFIX } from "../store/optimisticFeedback.ts";
 import { stableItemKey } from "../store/overlayStore.ts";
 import type { WorkbenchMessage } from "../workbench/workbenchModel.ts";
 
-const HISTORY_PAGE_LIMIT = 15;
+const HISTORY_PAGE_LIMIT = 30;
 const MAX_CACHED_THREADS = 24;
 
 function toRecord(raw: unknown): Record<string, unknown> | null {
@@ -221,10 +221,25 @@ export function useThreadHistory(
   const combined = useMemo(
     () =>
       mergeDedupedMessages({
-        lists: [effective.older, effective.retained, tailSlice],
+        lists: [
+          ...(effective.hasOlder || !hasOlderFromServer || !baseMessages[0]
+            ? []
+            : [[baseMessages[0]]]),
+          effective.older,
+          effective.retained,
+          tailSlice,
+        ],
         excludeId: excludeMessageId,
       }),
-    [effective.older, effective.retained, tailSlice, excludeMessageId],
+    [
+      baseMessages,
+      effective.hasOlder,
+      effective.older,
+      effective.retained,
+      excludeMessageId,
+      hasOlderFromServer,
+      tailSlice,
+    ],
   );
 
   const hasOlder =

@@ -13,8 +13,13 @@ export interface ThreadScrollController {
   readonly followNow: () => void;
   readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
   readonly syncIfFollowing: () => void;
+  readonly preservePrepend: (
+    prevFirstEl: HTMLElement | null,
+    prevOffsetTop: number | null,
+  ) => void;
   readonly jumpToLatest: () => void;
   readonly resetForThread: (scrollToBottom: boolean) => void;
+  readonly checkPrefetch: () => void;
   readonly destroy: () => void;
 }
 
@@ -22,8 +27,6 @@ export interface UseThreadScrollOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly threadKey: string;
   readonly initialFollow: boolean;
-  /** True for bottom-anchored flex-direction: column-reverse thread scrollers. */
-  readonly bottomAnchored?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
@@ -34,35 +37,53 @@ export interface ThreadScrollHandle {
   readonly followNow: () => void;
   readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
   readonly syncIfFollowing: () => void;
+  readonly preservePrepend: (
+    prevFirstEl: HTMLElement | null,
+    prevOffsetTop: number | null,
+  ) => void;
   readonly jumpToLatest: () => void;
   readonly resetForThread: (scrollToBottom: boolean) => void;
 }
 
-const TOP_LOAD_THRESHOLD_PX = 260;
+const MIN_PREFETCH_THRESHOLD_PX = 1600;
+const PREFETCH_VIEWPORT_MULTIPLIER = 2.5;
 const INITIAL_ARM_DELAY_MS = 260;
 
 function maxScrollOffset(el: HTMLElement): number {
   return Math.max(0, el.scrollHeight - el.clientHeight);
 }
 
-function distanceFromBottom(el: HTMLElement, bottomAnchored: boolean): number {
-  if (bottomAnchored) return Math.abs(el.scrollTop);
+function prefetchThresholdPx(el: HTMLElement): number {
+  return Math.max(
+    MIN_PREFETCH_THRESHOLD_PX,
+    Math.round(el.clientHeight * PREFETCH_VIEWPORT_MULTIPLIER),
+  );
+}
+
+function distanceFromBottom(el: HTMLElement): number {
   return Math.max(0, maxScrollOffset(el) - el.scrollTop);
 }
 
-function distanceFromTop(el: HTMLElement, bottomAnchored: boolean): number {
-  if (bottomAnchored) {
-    return Math.max(0, maxScrollOffset(el) - Math.abs(el.scrollTop));
-  }
-  return Math.max(0, el.scrollTop);
+function distanceFromThreadTop(el: HTMLElement): number {
+  const threadList = el.querySelector<HTMLElement>(".cw-thread");
+  const headerOffset = threadList ? Math.max(0, threadList.offsetTop) : 0;
+  return Math.max(0, el.scrollTop - headerOffset);
 }
 
-function isNearBottom(el: HTMLElement, bottomAnchored: boolean): boolean {
+function isNearBottom(el: HTMLElement): boolean {
   const threshold = Math.min(
     24,
     Math.max(12, Math.floor(el.clientHeight * 0.2)),
   );
-  return distanceFromBottom(el, bottomAnchored) <= threshold;
+  return distanceFromBottom(el) <= threshold;
+}
+
+function supportsOverflowAnchor(): boolean {
+  return (
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("overflow-anchor", "auto")
+  );
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -89,7 +110,6 @@ interface ScrollState {
   hasNewBelow: boolean;
   armedTopLoad: boolean;
   armTimerId: number;
-  summaryRafId: number;
   prevScrollTop: number;
   touchStartY: number | null;
 }
@@ -130,62 +150,33 @@ function attachTouchSwipeDismiss(
   el.addEventListener("touchcancel", clearTouch, { passive: true, signal });
 }
 
-function attachSummaryHoldListener(opts: {
-  readonly el: HTMLElement;
-  readonly state: ScrollState;
-  readonly bottomAnchored: boolean;
-  readonly signal: AbortSignal;
-}): void {
-  const { el, state, bottomAnchored, signal } = opts;
-  el.addEventListener(
-    "click",
-    (ev) => {
-      const summary =
-        ev.target instanceof Element ? ev.target.closest("summary") : null;
-      if (!summary) return;
-      state.pinnedToBottom = false;
-      if (!bottomAnchored) return;
-      // In column-reverse, expanding a <details> below its <summary> pushes the
-      // summary upward; one post-click adjustment keeps the clicked row steady.
-      const beforeTop = summary.getBoundingClientRect().top;
-      window.cancelAnimationFrame(state.summaryRafId);
-      state.summaryRafId = window.requestAnimationFrame(() => {
-        state.summaryRafId = 0;
-        const shift = summary.getBoundingClientRect().top - beforeTop;
-        if (Math.abs(shift) > 0.5) {
-          el.scrollTop += shift;
-          state.prevScrollTop = el.scrollTop;
-        }
-      });
-    },
-    { capture: true, signal },
-  );
-}
-
-function didScrollTowardTop(
-  prevTop: number,
-  curTop: number,
-  bottomAnchored: boolean,
-): boolean {
-  return bottomAnchored
-    ? Math.abs(curTop) > Math.abs(prevTop) + 2
-    : curTop < prevTop - 2;
+function observeTrackWhilePinned(
+  el: HTMLElement,
+  isPinned: () => boolean,
+  onResize: () => void,
+): ResizeObserver | null {
+  const track = el.firstElementChild;
+  if (!track || typeof ResizeObserver !== "function") return null;
+  const ro = new ResizeObserver(() => {
+    if (isPinned()) onResize();
+  });
+  ro.observe(track);
+  return ro;
 }
 
 function createThreadScrollController(opts: {
   readonly el: HTMLElement;
   readonly initialFollow: boolean;
-  readonly bottomAnchored: boolean;
   readonly topLoad: TopLoadBridge;
   readonly onHasNewBelow: (next: boolean) => void;
 }): ThreadScrollController {
-  const { el, bottomAnchored, topLoad, onHasNewBelow } = opts;
+  const { el, topLoad, onHasNewBelow } = opts;
+  const nativeAnchor = supportsOverflowAnchor();
   const state: ScrollState = {
     pinnedToBottom: opts.initialFollow,
     hasNewBelow: false,
     armedTopLoad: false,
     armTimerId: 0,
-    summaryRafId: 0,
     prevScrollTop: el.scrollTop,
     touchStartY: null,
   };
@@ -197,12 +188,12 @@ function createThreadScrollController(opts: {
   };
 
   const writeBottom = (): void => {
-    el.scrollTop = bottomAnchored ? 0 : el.scrollHeight;
+    el.scrollTop = el.scrollHeight;
     state.prevScrollTop = el.scrollTop;
   };
 
   const writeTop = (): void => {
-    el.scrollTop = bottomAnchored ? -maxScrollOffset(el) : 0;
+    el.scrollTop = 0;
     state.prevScrollTop = el.scrollTop;
   };
 
@@ -215,7 +206,7 @@ function createThreadScrollController(opts: {
     ) {
       return;
     }
-    if (distanceFromTop(el, bottomAnchored) <= TOP_LOAD_THRESHOLD_PX) {
+    if (distanceFromThreadTop(el) <= prefetchThresholdPx(el)) {
       topLoad.onLoadOlder?.();
     }
   };
@@ -223,17 +214,30 @@ function createThreadScrollController(opts: {
   const listeners = new AbortController();
   const { signal } = listeners;
   attachTouchSwipeDismiss(el, state, signal);
-  attachSummaryHoldListener({ el, state, bottomAnchored, signal });
+  el.addEventListener(
+    "click",
+    (ev) => {
+      if (ev.target instanceof Element && ev.target.closest("summary")) {
+        state.pinnedToBottom = false;
+      }
+    },
+    { capture: true, signal },
+  );
+  const trackObserver = observeTrackWhilePinned(
+    el,
+    () => state.pinnedToBottom,
+    writeBottom,
+  );
 
   el.addEventListener(
     "scroll",
     () => {
       const curTop = el.scrollTop;
-      if (didScrollTowardTop(state.prevScrollTop, curTop, bottomAnchored)) {
+      if (curTop < state.prevScrollTop - 2) {
         state.armedTopLoad = true;
       }
       state.prevScrollTop = curTop;
-      if (isNearBottom(el, bottomAnchored)) {
+      if (isNearBottom(el)) {
         state.pinnedToBottom = true;
         setHasNew(false);
         return;
@@ -259,19 +263,33 @@ function createThreadScrollController(opts: {
       }
       if (state.pinnedToBottom) {
         writeBottom();
-      } else if (!isNearBottom(el, bottomAnchored)) {
+      } else if (!isNearBottom(el)) {
         setHasNew(true);
       }
     },
     syncIfFollowing: (): void => {
       if (state.pinnedToBottom) writeBottom();
     },
+    preservePrepend: (prevFirstEl, prevOffsetTop): void => {
+      if (state.pinnedToBottom || !prevFirstEl || prevOffsetTop === null) {
+        return;
+      }
+      const inserted = prevFirstEl.offsetTop - prevOffsetTop;
+      // Native CSS overflow-anchor preserves scroll position inside layout for
+      // scrollTop > 0 without touching the compositor. Only adjust manually
+      // when scrollTop hit 0 (where the spec suppresses anchoring) or when the
+      // engine does not support overflow-anchor.
+      if (inserted > 0 && (!nativeAnchor || el.scrollTop <= 2)) {
+        el.scrollTop += inserted;
+        state.prevScrollTop = el.scrollTop;
+      }
+    },
     jumpToLatest: (): void => {
       state.pinnedToBottom = true;
       setHasNew(false);
       if (!prefersReducedMotion() && typeof el.scrollTo === "function") {
         el.scrollTo({
-          top: bottomAnchored ? 0 : el.scrollHeight,
+          top: el.scrollHeight,
           behavior: "smooth",
         });
       } else {
@@ -280,7 +298,6 @@ function createThreadScrollController(opts: {
     },
     resetForThread: (scrollToBottom): void => {
       window.clearTimeout(state.armTimerId);
-      window.cancelAnimationFrame(state.summaryRafId);
       state.pinnedToBottom = scrollToBottom;
       state.armedTopLoad = false;
       setHasNew(false);
@@ -288,11 +305,15 @@ function createThreadScrollController(opts: {
       else writeTop();
       state.armTimerId = window.setTimeout(() => {
         state.armedTopLoad = true;
+        maybeLoadOlder();
       }, INITIAL_ARM_DELAY_MS);
+    },
+    checkPrefetch: (): void => {
+      maybeLoadOlder();
     },
     destroy: (): void => {
       window.clearTimeout(state.armTimerId);
-      window.cancelAnimationFrame(state.summaryRafId);
+      trackObserver?.disconnect();
       listeners.abort();
     },
   };
@@ -305,7 +326,6 @@ export function useThreadScroll(
     scrollRef,
     threadKey,
     initialFollow,
-    bottomAnchored = true,
     hasOlder = false,
     loadingOlder = false,
     onLoadOlder,
@@ -337,7 +357,6 @@ export function useThreadScroll(
     const ctrl = createThreadScrollController({
       el,
       initialFollow: follow,
-      bottomAnchored,
       topLoad: topLoadBridge,
       onHasNewBelow: setHasNewBelow,
     });
@@ -347,7 +366,11 @@ export function useThreadScroll(
       ctrl.destroy();
       if (controllerRef.current === ctrl) controllerRef.current = null;
     };
-  }, [scrollRef, threadKey, bottomAnchored]);
+  }, [scrollRef, threadKey]);
+
+  useLayoutEffect(() => {
+    if (!loadingOlder && hasOlder) controllerRef.current?.checkPrefetch();
+  }, [loadingOlder, hasOlder]);
 
   const followNow = useCallback((): void => {
     controllerRef.current?.followNow();
@@ -361,6 +384,12 @@ export function useThreadScroll(
   const syncIfFollowing = useCallback((): void => {
     controllerRef.current?.syncIfFollowing();
   }, []);
+  const preservePrepend = useCallback(
+    (prevFirstEl: HTMLElement | null, prevOffsetTop: number | null): void => {
+      controllerRef.current?.preservePrepend(prevFirstEl, prevOffsetTop);
+    },
+    [],
+  );
   const jumpToLatest = useCallback((): void => {
     controllerRef.current?.jumpToLatest();
   }, []);
@@ -374,6 +403,7 @@ export function useThreadScroll(
       followNow,
       notifyArrival,
       syncIfFollowing,
+      preservePrepend,
       jumpToLatest,
       resetForThread,
     }),
@@ -382,6 +412,7 @@ export function useThreadScroll(
       followNow,
       notifyArrival,
       syncIfFollowing,
+      preservePrepend,
       jumpToLatest,
       resetForThread,
     ],

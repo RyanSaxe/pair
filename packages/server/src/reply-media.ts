@@ -166,6 +166,7 @@ export function enhanceServedReplyHtml(
     next = next.replace(VIDEO_OPEN_TAG_RE, (_m, attrs: string) => {
       let updated = ensureTagAttribute(attrs, "playsinline", "playsinline");
       updated = ensureTagAttribute(updated, "preload", 'preload="metadata"');
+      updated = injectUploadImgDims(updated, ctx);
       return `<video${updated}>`;
     });
   }

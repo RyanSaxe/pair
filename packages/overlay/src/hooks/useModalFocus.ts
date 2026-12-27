@@ -45,6 +45,20 @@ function listFocusable(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function canScrollWithinBounds(opts: {
+  readonly pos: number;
+  readonly maxOffset: number;
+  readonly delta: number;
+  readonly reversed: boolean;
+}): boolean {
+  const { pos, maxOffset, delta, reversed } = opts;
+  if (delta === 0) return true;
+  if (reversed) {
+    return delta < 0 ? -pos < maxOffset - 1 : pos < -1;
+  }
+  return delta < 0 ? pos > 0 : pos < maxOffset - 1;
+}
+
 function canElementScrollAxis(
   el: HTMLElement,
   axis: "x" | "y",
@@ -57,10 +71,15 @@ function canElementScrollAxis(
   if (!SCROLLABLE_OVERFLOW.has(axis === "y" ? cs.overflowY : cs.overflowX)) {
     return false;
   }
-  const pos = axis === "y" ? el.scrollTop : el.scrollLeft;
-  if (delta < 0) return pos > 0;
-  if (delta > 0) return pos + clientSize < scrollSize - 1;
-  return true;
+  return canScrollWithinBounds({
+    pos: axis === "y" ? el.scrollTop : el.scrollLeft,
+    maxOffset: scrollSize - clientSize,
+    delta,
+    reversed:
+      axis === "y"
+        ? cs.flexDirection === "column-reverse"
+        : cs.flexDirection === "row-reverse",
+  });
 }
 
 function canConsumeScrollInContainer(

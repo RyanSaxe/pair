@@ -20,7 +20,10 @@ import {
   readVisualViewport,
   subscribeVisualViewport,
 } from "../viewport.ts";
-import { applyDomSearchHighlights } from "../workbench/workbenchModel.ts";
+import {
+  applyDomSearchHighlights,
+  centerMatchInsideScroll,
+} from "../workbench/workbenchModel.ts";
 import { readBool } from "../lib/decode.ts";
 import {
   readEventDetail,
@@ -127,22 +130,24 @@ export function useThreadSearchHighlight(
   highlightQuery: string,
   messageCount: number,
 ): void {
+  const centeredQueryRef = useRef<string | null>(null);
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !highlightQuery || messageCount === 0) return undefined;
+    if (!el || !highlightQuery || messageCount === 0) {
+      centeredQueryRef.current = null;
+      return undefined;
+    }
     const handle = applyDomSearchHighlights(el, highlightQuery, 0);
     const active = handle.activeEl;
+    const shouldCenter = centeredQueryRef.current !== highlightQuery;
     let rafId = 0;
     let timerId = 0;
     const centerActive = (): void => {
       if (!active || !el.isConnected) return;
-      const box = el.getBoundingClientRect();
-      const hit = active.getBoundingClientRect();
-      if (box.height <= 0) return;
-      const delta = hit.top - box.top - box.height / 2 + hit.height / 2;
-      el.scrollTop = Math.max(0, el.scrollTop + delta);
+      centerMatchInsideScroll(el, active);
     };
-    if (active) {
+    if (active && shouldCenter) {
+      centeredQueryRef.current = highlightQuery;
       rafId = window.requestAnimationFrame(centerActive);
       timerId = window.setTimeout(centerActive, 90);
     }

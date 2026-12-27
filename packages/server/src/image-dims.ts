@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import type {
   AssetMeta,
@@ -112,23 +112,129 @@ function readJpegDimensions(buf: Buffer): ImageDimensions | null {
   return null;
 }
 
-/** Reads natural pixel dimensions from PNG, JPEG, WebP, or GIF header bytes. */
+const TKHD_TAG = Buffer.from("tkhd", "ascii");
+
+function isValidMediaDim(n: number | null): n is number {
+  return n !== null && n > 0 && n <= 16384;
+}
+
+function isRotated90(buf: Buffer, matrixOff: number): boolean {
+  const a = buf.readInt32BE(matrixOff);
+  const b = buf.readInt32BE(matrixOff + 4);
+  const c = buf.readInt32BE(matrixOff + 12);
+  const d = buf.readInt32BE(matrixOff + 16);
+  return a === 0 && d === 0 && b !== 0 && c !== 0;
+}
+
+function readTkhdDimensions(
+  buf: Buffer,
+  boxStart: number,
+): ImageDimensions | null {
+  if (boxStart < 0 || boxStart + 92 > buf.length) return null;
+  const version = buf[boxStart + 8];
+  if (version !== 0 && version !== 1) return null;
+  const shift = version === 0 ? 0 : 12;
+  const dimsOff = boxStart + 84 + shift;
+  if (dimsOff + 8 > buf.length) return null;
+  const rawW = buf.readUInt32BE(dimsOff) >>> 16;
+  const rawH = buf.readUInt32BE(dimsOff + 4) >>> 16;
+  if (!isValidMediaDim(rawW) || !isValidMediaDim(rawH)) return null;
+  return isRotated90(buf, boxStart + 48 + shift)
+    ? { width: rawH, height: rawW }
+    : { width: rawW, height: rawH };
+}
+
+function readMp4Dimensions(buf: Buffer): ImageDimensions | null {
+  let idx = buf.indexOf(TKHD_TAG, 4);
+  while (idx >= 4) {
+    const boxSize = buf.readUInt32BE(idx - 4);
+    if (boxSize >= 92 && boxSize <= 256) {
+      const dims = readTkhdDimensions(buf, idx - 4);
+      if (dims) return dims;
+    }
+    idx = buf.indexOf(TKHD_TAG, idx + 4);
+  }
+  return null;
+}
+
+function readEbmlUint(buf: Buffer, offset: number): number | null {
+  if (offset + 1 >= buf.length) return null;
+  const sizeByte = buf[offset] ?? 0;
+  if ((sizeByte & 0x80) === 0) return null;
+  const len = sizeByte & 0x7f;
+  if (len < 1 || len > 4 || offset + 1 + len > buf.length) return null;
+  let val = 0;
+  for (let i = 0; i < len; i += 1) {
+    val = (val << 8) | (buf[offset + 1 + i] ?? 0);
+  }
+  return val;
+}
+
+function isEbmlHeader(buf: Buffer): boolean {
+  return (
+    buf.length >= 16 &&
+    buf[0] === 0x1a &&
+    buf[1] === 0x45 &&
+    buf[2] === 0xdf &&
+    buf[3] === 0xa3
+  );
+}
+
+function readWebmDimsAt(buf: Buffer, idx: number): ImageDimensions | null {
+  const w = readEbmlUint(buf, idx + 1);
+  if (!isValidMediaDim(w)) return null;
+  const hTagOff = idx + 2 + ((buf[idx + 1] ?? 0) & 0x7f);
+  if (buf[hTagOff] !== 0xba) return null;
+  const h = readEbmlUint(buf, hTagOff + 1);
+  return isValidMediaDim(h) ? { width: w, height: h } : null;
+}
+
+function readWebmDimensions(buf: Buffer): ImageDimensions | null {
+  if (!isEbmlHeader(buf)) return null;
+  let idx = buf.indexOf(0xb0, 4);
+  while (idx >= 4 && idx + 8 < buf.length) {
+    const dims = readWebmDimsAt(buf, idx);
+    if (dims) return dims;
+    idx = buf.indexOf(0xb0, idx + 1);
+  }
+  return null;
+}
+
+/** Reads natural pixel dimensions from PNG, JPEG, WebP, GIF, MP4/MOV, or WebM bytes. */
 export function readImageDimensions(buf: Buffer): ImageDimensions | null {
   return (
     readPngDimensions(buf) ??
     readJpegDimensions(buf) ??
     readWebpDimensions(buf) ??
-    readGifDimensions(buf)
+    readGifDimensions(buf) ??
+    readMp4Dimensions(buf) ??
+    readWebmDimensions(buf)
   );
 }
 
-function readFileHeader(absPath: string): Buffer | null {
+function readFileHeaderAndTail(absPath: string): {
+  readonly head: Buffer;
+  readonly tail: Buffer | null;
+} | null {
   let fd: number | null = null;
   try {
     fd = openSync(absPath, "r");
-    const buf = Buffer.allocUnsafe(MAX_HEADER_BYTES);
-    const bytesRead = readSync(fd, buf, 0, MAX_HEADER_BYTES, 0);
-    return bytesRead > 0 ? buf.subarray(0, bytesRead) : null;
+    const size = fstatSync(fd).size;
+    if (size <= 0) return null;
+    const headLen = Math.min(size, MAX_HEADER_BYTES);
+    const head = Buffer.allocUnsafe(headLen);
+    const headRead = readSync(fd, head, 0, headLen, 0);
+    if (headRead <= 0) return null;
+    if (size <= MAX_HEADER_BYTES) {
+      return { head: head.subarray(0, headRead), tail: null };
+    }
+    const tailLen = Math.min(size - headLen, MAX_HEADER_BYTES);
+    const tail = Buffer.allocUnsafe(tailLen);
+    const tailRead = readSync(fd, tail, 0, tailLen, size - tailLen);
+    return {
+      head: head.subarray(0, headRead),
+      tail: tailRead > 0 ? tail.subarray(0, tailRead) : null,
+    };
   } catch {
     return null;
   } finally {
@@ -152,8 +258,11 @@ export function readFileImageDimensions(
   absPath: string,
 ): ImageDimensions | null {
   if (dimsByPath.has(absPath)) return dimsByPath.get(absPath) ?? null;
-  const header = readFileHeader(absPath);
-  const dims = header ? readImageDimensions(header) : null;
+  const slices = readFileHeaderAndTail(absPath);
+  const dims = slices
+    ? (readImageDimensions(slices.head) ??
+      (slices.tail ? readMp4Dimensions(slices.tail) : null))
+    : null;
   rememberImageDimensions(absPath, dims);
   return dims;
 }
@@ -166,7 +275,8 @@ export function resolveAttachmentImageDims(
   if (meta && meta.width > 0 && meta.height > 0) {
     return { width: meta.width, height: meta.height };
   }
-  if (!att.mimeType.toLowerCase().startsWith("image/")) return null;
+  const mime = att.mimeType.toLowerCase();
+  if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null;
   return readFileImageDimensions(path.join(path.resolve(stateDir), att.path));
 }
 

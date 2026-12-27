@@ -281,6 +281,41 @@ export function usePaneReturnKey(
   }, [paneRef, onReturnToSearch]);
 }
 
+function scheduleCenterHighlight(
+  scrollEl: HTMLElement,
+  activeEl: HTMLElement | null,
+): number {
+  if (!activeEl) return 0;
+  return window.requestAnimationFrame(() => {
+    if (activeEl.isConnected && scrollEl.isConnected) {
+      centerMatchInsideScroll(scrollEl, activeEl);
+    }
+  });
+}
+
+function mountDomSearchHighlights(opts: {
+  readonly el: HTMLElement;
+  readonly query: string;
+  readonly activeIndex: number;
+  readonly shouldCenter: boolean;
+  readonly onCentered: () => void;
+  readonly onReport: (total: number, active: number) => void;
+}): () => void {
+  const { el, query, activeIndex, shouldCenter, onCentered, onReport } = opts;
+  const { total, activeEl, cleanup } = applyDomSearchHighlights(
+    el,
+    query,
+    activeIndex,
+  );
+  onReport(total, total > 0 ? Math.min(activeIndex, total - 1) : 0);
+  const rafId = shouldCenter ? scheduleCenterHighlight(el, activeEl) : 0;
+  if (rafId) onCentered();
+  return (): void => {
+    if (rafId) window.cancelAnimationFrame(rafId);
+    cleanup();
+  };
+}
+
 export function useDomSearchMatchStepper(opts: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly enabled: boolean;
@@ -304,33 +339,35 @@ export function useDomSearchMatchStepper(opts: {
   } = opts;
   const matchesRef = useRef({ total: 0, active: 0 });
   const lastSeqRef = useRef(matchStep?.seq ?? 0);
+  const centeredScopeRef = useRef<string | null>(null);
   const report = useEffectEvent((total: number, active: number): void => {
     matchesRef.current = { total, active };
     onMatchStateChange?.({ total, active });
   });
   const trimmed = query.trim();
+  const canHighlight = enabled && trimmed.length > 0 && itemKey.length > 0;
 
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!enabled || !el || !trimmed || !itemKey || contentVersion < 0) {
+    const el = canHighlight && contentVersion >= 0 ? scrollRef.current : null;
+    if (!el) {
       matchesRef.current = { total: 0, active: 0 };
+      centeredScopeRef.current = null;
       if (enabled || !itemKey) report(0, 0);
       return undefined;
     }
-    const { total, activeEl, cleanup } = applyDomSearchHighlights(
+    const scopeKey = `${itemKey}\0${trimmed}`;
+    const shouldCenter = centeredScopeRef.current !== scopeKey;
+    return mountDomSearchHighlights({
       el,
-      trimmed,
-      0,
-    );
-    report(total, 0);
-    const rafId = window.requestAnimationFrame(() => {
-      if (activeEl && el.isConnected) centerMatchInsideScroll(el, activeEl);
+      query: trimmed,
+      activeIndex: shouldCenter ? 0 : matchesRef.current.active,
+      shouldCenter,
+      onCentered: () => {
+        centeredScopeRef.current = scopeKey;
+      },
+      onReport: report,
     });
-    return (): void => {
-      window.cancelAnimationFrame(rafId);
-      cleanup();
-    };
-  }, [scrollRef, enabled, itemKey, trimmed, contentVersion]);
+  }, [scrollRef, canHighlight, enabled, itemKey, trimmed, contentVersion]);
 
   useEffect(() => {
     if (!enabled || !matchStep || matchStep.seq === lastSeqRef.current) return;
@@ -391,8 +428,24 @@ interface ReplyFrameState {
   readonly height: number;
 }
 
+const MAX_CACHED_REPLY_FRAMES = 128;
+const replyFrameHeights = new Map<string, number>();
+
+function rememberReplyFrameHeight(frameId: string, height: number): void {
+  replyFrameHeights.delete(frameId);
+  replyFrameHeights.set(frameId, height);
+  if (replyFrameHeights.size > MAX_CACHED_REPLY_FRAMES) {
+    const oldest = replyFrameHeights.keys().next().value;
+    if (typeof oldest === "string") replyFrameHeights.delete(oldest);
+  }
+}
+
 function initialFrameState(frameId: string): ReplyFrameState {
-  return { frameId, phase: "loading", height: 0 };
+  return {
+    frameId,
+    phase: "loading",
+    height: replyFrameHeights.get(frameId) ?? 0,
+  };
 }
 
 export function useReplyFrame(
@@ -414,6 +467,7 @@ export function useReplyFrame(
     const onMessage = (event: MessageEvent): void => {
       const height = parseReplyHeight(event.data, frameId);
       if (height === null) return;
+      rememberReplyFrameHeight(frameId, height);
       setState((prev) =>
         prev.frameId === frameId &&
         prev.phase === "ready" &&

@@ -209,13 +209,12 @@ section.cw-pane:focus-visible {
   padding: var(--cw-scroll-pad, 18px var(--ov-pane-px));
 }
 .cw-scroll.is-thread {
-  display: flex;
-  flex-direction: column-reverse;
+  display: block;
+  overflow-anchor: auto;
   padding-block: 0;
 }
 .cw-scroll.is-thread > .cw-scroll-track {
   min-width: 0;
-  margin-bottom: auto;
   padding: var(--cw-scroll-py, 18px) 0;
 }
 .cw-pane-empty {

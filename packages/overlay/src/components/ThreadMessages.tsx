@@ -1,4 +1,4 @@
-import { type ReactElement, useRef } from "react";
+import { memo, type ReactElement, useRef } from "react";
 import { Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
@@ -93,7 +93,9 @@ function keyParagraphs(
   return out;
 }
 
-function EditorialProse(props: { readonly text: string }): ReactElement | null {
+const EditorialProse = memo(function EditorialProse(props: {
+  readonly text: string;
+}): ReactElement | null {
   const normalized = props.text.replaceAll("\r\n", "\n").trim();
   if (!normalized) return null;
   if (normalized.includes("```")) {
@@ -119,7 +121,7 @@ function EditorialProse(props: { readonly text: string }): ReactElement | null {
       ))}
     </>
   );
-}
+});
 
 function MessageRowHeader(props: {
   readonly variant: "popover" | "workbench";
@@ -258,7 +260,7 @@ function resolveMessageRowClass(
   return author === "reviewer" ? "msg ov-msg you" : "msg ov-msg agent";
 }
 
-export function ThreadMessageRow(props: {
+export const ThreadMessageRow = memo(function ThreadMessageRow(props: {
   readonly variant: "popover" | "workbench";
   readonly threadId?: string;
   readonly msg: ThreadMessageModel;
@@ -316,7 +318,7 @@ export function ThreadMessageRow(props: {
       )}
     </div>
   );
-}
+});
 
 export { isWakeDeliveryFailed, resolveVisibleStatusText };
 
@@ -529,7 +531,6 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     pendingCount: 0,
     statusText: visibleStatusText,
     scrollToBottomOnOpen: highlightQuery.length === 0,
-    bottomAnchored: true,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
     onLoadOlder: history.loadOlder,

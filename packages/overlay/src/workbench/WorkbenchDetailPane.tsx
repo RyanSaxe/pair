@@ -520,7 +520,6 @@ export function WorkbenchDetailPaneContent(refs: {
     statusText: live?.statusText,
     visible: ctx.paneVisible,
     scrollToBottomOnOpen: pane.opensAtLatest && !searchText,
-    bottomAnchored: isThread,
     hasOlder: history.hasOlder,
     loadingOlder: history.loadingOlder,
     onLoadOlder: history.loadOlder,

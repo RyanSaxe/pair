@@ -441,3 +441,143 @@ void test("idle console with stacked unread reply renders without freezing Chrom
     isMobile: true,
   });
 });
+
+function seedLongScrollThread(hub: PairServerHandle): string {
+  const thread = hub.store.createThread(SESSION_ID, {
+    anchor: { type: "page" },
+    text: "Opening long scrollback check",
+  });
+  for (let i = 1; i <= 54; i += 1) {
+    hub.store.addThreadMessage(SESSION_ID, thread.id, {
+      author: i % 2 === 0 ? "reviewer" : "agent",
+      text: `Scrollback turn ${i}\n\n${"Steady paragraph content for layout height. ".repeat(6)}`,
+    });
+  }
+  return thread.id;
+}
+
+void test("long thread wheel scrollback in Inbox loads all history without blocking wheel input or teleporting the viewport", async (t) => {
+  const { hub, pageUrl } = await setupHub(t);
+  const threadId = seedLongScrollThread(hub);
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: pageUrl,
+    contextOptions: { viewport: { width: 1280, height: 800 } },
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  await openInbox(page);
+  await overlay(page, SHEET).waitFor({ state: "visible" });
+  const row = overlay(
+    page,
+    `.cw-row[data-flip-key="thread:${SESSION_ID}:${threadId}"]`,
+  );
+  await row.waitFor({ state: "visible" });
+  await row.click();
+
+  const scroller = overlay(page, ".cw-scroll.is-thread");
+  await scroller.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const root = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const el = root?.querySelector<HTMLElement>(".cw-scroll.is-thread");
+    return Boolean(el && el.scrollTop > 100);
+  });
+  await page.waitForTimeout(300);
+
+  const box = await scroller.boundingBox();
+  assert.ok(box, "expected Inbox thread scroll container box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const audit = page.evaluate(
+    () =>
+      new Promise<{
+        readonly wheelBlocked: number;
+        readonly maxPrependJump: number;
+        readonly prepends: number;
+        readonly count: number;
+        readonly scrollTop: number;
+      }>((resolve) => {
+        const root = document.getElementById(
+          "__pair_overlay_host__",
+        )?.shadowRoot;
+        const el = root?.querySelector<HTMLElement>(".cw-scroll.is-thread");
+        if (!el) {
+          resolve({
+            wheelBlocked: -1,
+            maxPrependJump: -1,
+            prepends: 0,
+            count: 0,
+            scrollTop: -1,
+          });
+          return;
+        }
+        let wheelBlocked = 0;
+        let maxPrependJump = 0;
+        let prepends = 0;
+        let done = false;
+        const onWheel = (ev: WheelEvent): void => {
+          if (ev.defaultPrevented && el.scrollTop > 1) wheelBlocked += 1;
+        };
+        el.addEventListener("wheel", onWheel);
+        const readVis = () => {
+          const sr = el.getBoundingClientRect();
+          return Array.from(el.querySelectorAll<HTMLElement>("[data-msg-id]"))
+            .map((n) => ({
+              id: n.getAttribute("data-msg-id") ?? "",
+              top: n.getBoundingClientRect().top - sr.top,
+            }))
+            .filter((m) => m.top >= -80 && m.top <= sr.height + 80);
+        };
+        let prev = { sh: el.scrollHeight, vis: readVis() };
+        const sample = (): void => {
+          if (done) return;
+          const cur = { sh: el.scrollHeight, vis: readVis() };
+          if (cur.sh - prev.sh > 200) {
+            prepends += 1;
+            const shared = cur.vis.find((m) =>
+              prev.vis.some((p) => p.id === m.id),
+            );
+            const prevM = shared
+              ? prev.vis.find((p) => p.id === shared.id)
+              : undefined;
+            const shift =
+              shared && prevM ? Math.abs(shared.top - prevM.top) : 9999;
+            maxPrependJump = Math.max(maxPrependJump, shift);
+          }
+          prev = cur;
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        window.setTimeout(() => {
+          done = true;
+          el.removeEventListener("wheel", onWheel);
+          resolve({
+            wheelBlocked,
+            maxPrependJump,
+            prepends,
+            count: el.querySelectorAll("[data-msg-id]").length,
+            scrollTop: el.scrollTop,
+          });
+        }, 2100);
+      }),
+  );
+
+  for (let i = 0; i < 65; i += 1) {
+    await page.mouse.wheel(0, -180);
+    await page.waitForTimeout(20);
+  }
+
+  const summary = await audit;
+
+  assert.equal(summary.wheelBlocked, 0, "wheel events must not be blocked");
+  assert.ok(
+    summary.count >= 50,
+    `expected full thread loaded, got ${summary.count}`,
+  );
+  assert.ok(summary.prepends >= 1, "expected at least one paginated prepend");
+  assert.ok(
+    summary.maxPrependJump <= 240,
+    `expected no prepend viewport teleport, saw ${summary.maxPrependJump}px`,
+  );
+});

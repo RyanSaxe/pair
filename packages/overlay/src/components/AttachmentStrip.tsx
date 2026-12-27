@@ -52,7 +52,14 @@ function ReplyFrame(props: {
   const title =
     props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply";
   return (
-    <div className="reply-frame-slot ov-min0">
+    <div
+      className="reply-frame-slot ov-min0"
+      style={
+        !inFlow && frame.height > 0
+          ? { minHeight: `${frame.height}px` }
+          : undefined
+      }
+    >
       {frame.failed && (
         <output className="reply-frame-fallback ov-fg-2">
           Could not load rich reply.
