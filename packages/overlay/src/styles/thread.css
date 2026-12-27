@@ -112,14 +112,6 @@
   width: 100%;
   max-width: 100%;
 }
-.msg-foot:has(.msg-stage) {
-  justify-content: space-between;
-}
-.msg-foot > .msg-stage {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-}
 .working-line {
   font-size: 12.5px;
   line-height: 1.45;

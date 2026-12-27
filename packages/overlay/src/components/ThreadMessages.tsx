@@ -1,4 +1,4 @@
-import { type ReactElement, useRef, useState } from "react";
+import { type ReactElement, useRef } from "react";
 import { Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
@@ -35,7 +35,6 @@ import {
 import {
   MessageAckBadge,
   MessageDeliveryStage,
-  StageStepsDrawer,
   ThreadHistoryLoader,
   ThreadNewReplyPill,
   ThreadRunErrorRow,
@@ -161,58 +160,19 @@ function MessageRowHeader(props: {
   );
 }
 
-function MessageFootTrailing(props: {
-  readonly acknowledged: boolean;
-  readonly deliveryStage?: ThreadDeliveryStage;
-  readonly stepsOpen: boolean;
-  readonly onToggleSteps?: () => void;
-  readonly onPingAgain?: () => Promise<unknown>;
-}): ReactElement | null {
-  if (props.deliveryStage) {
-    return (
-      <MessageDeliveryStage
-        stage={props.deliveryStage}
-        onPingAgain={props.onPingAgain}
-        expanded={props.stepsOpen}
-        onToggleExpanded={props.onToggleSteps}
-      />
-    );
-  }
-  return props.acknowledged ? <MessageAckBadge /> : null;
-}
-
 function MessageMeta(props: {
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
-  readonly deliveryStage?: ThreadDeliveryStage;
-  readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement | null {
-  const [openForId, setOpenForId] = useState<string | null>(null);
-  const { id, author, createdAt } = props.msg;
-  const { deliveryStage } = props;
+  const { author, createdAt } = props.msg;
   const showTime =
     author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
-  if (!showTime && !props.acknowledged && !deliveryStage) return null;
-  const steps = deliveryStage?.steps;
-  const msgKey = id ?? createdAt;
-  const stepsOpen = openForId === msgKey;
-  const onToggleSteps = steps?.length
-    ? () => setOpenForId((prev) => (prev === msgKey ? null : msgKey))
-    : undefined;
+  if (!showTime && !props.acknowledged) return null;
   return (
-    <>
-      <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
-        {showTime && <MessageTimestamp createdAt={createdAt} />}
-        <MessageFootTrailing
-          acknowledged={props.acknowledged}
-          deliveryStage={deliveryStage}
-          stepsOpen={stepsOpen}
-          onToggleSteps={onToggleSteps}
-          onPingAgain={props.onPingAgain}
-        />
-      </div>
-      <StageStepsDrawer open={stepsOpen} steps={steps} />
-    </>
+    <div className="msg-foot ov-row ov-fg-3 ov-gap-8">
+      {showTime && <MessageTimestamp createdAt={createdAt} />}
+      {props.acknowledged && <MessageAckBadge />}
+    </div>
   );
 }
 
@@ -220,24 +180,13 @@ function PopoverMessageFooter(props: {
   readonly threadId: string;
   readonly msg: ThreadMessageModel;
   readonly acknowledged: boolean;
-  readonly deliveryStage?: ThreadDeliveryStage;
   readonly showDeliveryWarning: boolean;
   readonly onRetryWake?: RetryWake;
-  readonly onPingRun?: (runId: string) => Promise<void> | void;
 }): ReactElement {
   const { id, delivery } = props.msg;
-  const { onRetryWake, onPingRun } = props;
-  const onPingAgain = onPingRun
-    ? () => Promise.resolve(onPingRun(`thread:${props.threadId}`))
-    : undefined;
   return (
     <>
-      <MessageMeta
-        msg={props.msg}
-        acknowledged={props.acknowledged}
-        deliveryStage={props.deliveryStage}
-        onPingAgain={onPingAgain}
-      />
+      <MessageMeta msg={props.msg} acknowledged={props.acknowledged} />
       {props.showDeliveryWarning && delivery && id && (
         <WakeDeliveryBanner
           receipt={delivery}
@@ -246,7 +195,7 @@ function PopoverMessageFooter(props: {
             targetId: props.threadId,
             messageId: id,
           }}
-          onRetryWake={onRetryWake}
+          onRetryWake={props.onRetryWake}
         />
       )}
     </>
@@ -317,12 +266,10 @@ export function ThreadMessageRow(props: {
   readonly opening?: boolean;
   readonly pending?: boolean;
   readonly acknowledged?: boolean;
-  readonly deliveryStage?: ThreadDeliveryStage;
   readonly showDeliveryWarning?: boolean;
   readonly onReaction?: (messageId: string, emoji: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
   readonly onRetryWake?: RetryWake;
-  readonly onPingRun?: (runId: string) => Promise<void> | void;
   readonly onRetrySend?: () => void;
 }): ReactElement {
   const { msg, variant } = props;
@@ -350,10 +297,8 @@ export function ThreadMessageRow(props: {
           threadId={props.threadId}
           msg={msg}
           acknowledged={Boolean(props.acknowledged)}
-          deliveryStage={props.deliveryStage}
           showDeliveryWarning={Boolean(props.showDeliveryWarning)}
           onRetryWake={props.onRetryWake}
-          onPingRun={props.onPingRun}
         />
       )}
       {props.onRetrySend && (
@@ -493,9 +438,8 @@ function renderPopoverMessageItem(opts: {
   readonly msg: ThreadMessage;
   readonly idx: number;
   readonly visibleStatusText: string | undefined;
-  readonly deliveryStage: ThreadDeliveryStage | null;
 }): ReactElement {
-  const { props, msg, idx, visibleStatusText, deliveryStage } = opts;
+  const { props, msg, idx, visibleStatusText } = opts;
   const msgKey = stableItemKey(msg.id);
   if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
   const isLast = idx === props.messages.length - 1;
@@ -505,10 +449,6 @@ function renderPopoverMessageItem(opts: {
     acknowledgedMessageId: props.acknowledgedMessageId,
     visibleStatusText,
   });
-  const inlineStage =
-    isLast && msg.author === "reviewer" && deliveryStage
-      ? deliveryStage
-      : undefined;
   return (
     <ThreadMessageRow
       key={msgKey}
@@ -516,14 +456,12 @@ function renderPopoverMessageItem(opts: {
       threadId={props.threadId}
       msg={msg}
       acknowledged={delivery.acknowledged}
-      deliveryStage={inlineStage}
       showDeliveryWarning={delivery.showDeliveryWarning}
       apiBase={props.apiBase}
       theme={props.theme ?? "light"}
       onReaction={props.onReaction}
       onPreviewAttachment={props.onPreviewAttachment}
       onRetryWake={props.onRetryWake}
-      onPingRun={props.onPingRun}
     />
   );
 }
@@ -533,6 +471,37 @@ function shouldShowSeparateWorkingRow(
   stage: ThreadDeliveryStage | null,
 ): stage is ThreadDeliveryStage {
   return stage?.phase === "working" && lastMsg?.author !== "reviewer";
+}
+
+function PopoverThreadStatusFooter(props: {
+  readonly threadId: string;
+  readonly lastMsg: ThreadMessage | undefined;
+  readonly runError?: string;
+  readonly deliveryStage: ThreadDeliveryStage | null;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}): ReactElement | null {
+  const { threadId, lastMsg, runError, deliveryStage, onPingRun } = props;
+  if (runError) return <ThreadRunErrorRow message={runError} />;
+  if (!deliveryStage) return null;
+  if (shouldShowSeparateWorkingRow(lastMsg, deliveryStage)) {
+    return (
+      <ThreadWorkingRow
+        statusText={deliveryStage.label}
+        sinceMs={deliveryStage.sinceMs}
+      />
+    );
+  }
+  if (lastMsg?.author !== "reviewer") return null;
+  const onPingAgain = onPingRun
+    ? () => Promise.resolve(onPingRun(`thread:${threadId}`))
+    : undefined;
+  return (
+    <MessageDeliveryStage
+      stage={deliveryStage}
+      resetKey={`${threadId}:${lastMsg.id}`}
+      onPingAgain={onPingAgain}
+    />
+  );
 }
 
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
@@ -576,10 +545,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   });
   useThreadSearchHighlight(scrollRef, highlightQuery, displayed.length);
 
-  const lastMsg = displayed.at(-1);
-  const separateWorking = shouldShowSeparateWorkingRow(lastMsg, deliveryStage);
   const itemProps = { ...props, messages: [...displayed] };
-
   return (
     <div ref={scrollRef} className="thread ov-scroll">
       <div ref={trackRef} className="thread-track">
@@ -590,7 +556,6 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
             msg,
             idx,
             visibleStatusText,
-            deliveryStage,
           }),
         )}
         <ThreadOptionsBlock
@@ -598,13 +563,13 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           options={props.options}
           onPickOption={props.onPickOption}
         />
-        {props.runError && <ThreadRunErrorRow message={props.runError} />}
-        {separateWorking && (
-          <ThreadWorkingRow
-            statusText={deliveryStage.label}
-            sinceMs={deliveryStage.sinceMs}
-          />
-        )}
+        <PopoverThreadStatusFooter
+          threadId={props.threadId}
+          lastMsg={displayed.at(-1)}
+          runError={props.runError}
+          deliveryStage={deliveryStage}
+          onPingRun={props.onPingRun}
+        />
       </div>
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}

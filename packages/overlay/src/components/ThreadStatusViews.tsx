@@ -315,17 +315,13 @@ export function MessageDeliveryStage(props: {
   readonly stage: ThreadDeliveryStage;
   readonly resetKey?: string;
   readonly onPingAgain?: () => Promise<unknown>;
-  readonly expanded?: boolean;
-  readonly onToggleExpanded?: () => void;
 }): ReactElement {
-  const { stage, resetKey = "", onPingAgain, onToggleExpanded } = props;
+  const { stage, resetKey = "", onPingAgain } = props;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const hasSteps = Boolean(stage.steps?.length);
-  const controlled = onToggleExpanded !== undefined;
-  const expanded = controlled ? Boolean(props.expanded) : openKey === resetKey;
-  const toggle = controlled
-    ? onToggleExpanded
-    : () => setOpenKey((prev) => (prev === resetKey ? null : resetKey));
+  const expanded = openKey === resetKey;
+  const toggle = () =>
+    setOpenKey((prev) => (prev === resetKey ? null : resetKey));
   const elapsedSec = useLiveElapsedSeconds(stage.sinceMs);
   const elapsedLabel = formatVisibleStageElapsed(stage.phase, elapsedSec);
 
@@ -350,7 +346,7 @@ export function MessageDeliveryStage(props: {
       />
     );
 
-  if (controlled || !hasSteps) return line;
+  if (!hasSteps) return line;
   return (
     <div className="msg-stage-wrap ov-col ov-min0">
       {line}
