@@ -502,11 +502,23 @@ void test("Inbox mounts initial 40-row window on Bell open, expands seamlessly o
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 85;
   });
-  const selectedText = await page.evaluate(() => {
+  const wrapInfo = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return (
-      sr?.querySelector('.cw-row[aria-selected="true"]')?.textContent ?? ""
+    const rows = Array.from(sr?.querySelectorAll(".cw-row") ?? []);
+    const selectedIdx = rows.findIndex(
+      (el) => el.getAttribute("aria-selected") === "true",
     );
+    return {
+      total: rows.length,
+      selectedIdx,
+      selectedText: rows[selectedIdx]?.textContent ?? "",
+    };
   });
-  assert.match(selectedText, /Bulk thread #001/);
+  assert.equal(wrapInfo.total, 85);
+  assert.equal(
+    wrapInfo.selectedIdx,
+    84,
+    `expected ArrowUp wrap to select the last row (index 84), got index ${wrapInfo.selectedIdx}`,
+  );
+  assert.match(wrapInfo.selectedText, /Bulk thread #\d{3}/);
 });
