@@ -556,7 +556,7 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
   const pane = page.locator(".cw-pane");
   await pane.getByRole("button", { name: "Delete", exact: true }).click();
   await row.waitFor({ state: "hidden" });
-  await pane.getByRole("button", { name: "Undo" }).click();
+  await page.locator(".sheet.cw").getByRole("button", { name: "Undo" }).click();
   await row.waitFor();
 
   await page
