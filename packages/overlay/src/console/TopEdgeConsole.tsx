@@ -304,6 +304,15 @@ function useTuckSwapClass(tucked: boolean): string {
   return swap.swapped ? "tec-morph-body is-swapped" : "tec-morph-body";
 }
 
+function shouldAutoTuckEmptyIdle(
+  vp: { readonly narrow: boolean; readonly coarse: boolean },
+  status: StatusPillModel | null,
+): boolean {
+  return Boolean(
+    vp.narrow && vp.coarse && status?.idle && !status.runs?.length,
+  );
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -336,6 +345,7 @@ export function TopEdgeConsole(
     pastRevision: shownPast,
     statusVisibility,
     state,
+    autoTuckEmptyIdle: shouldAutoTuckEmptyIdle(vp, shownStatus),
   });
   const { captureRect } = useConsoleLifecycle({
     store: consoleStore,
@@ -381,6 +391,7 @@ export function TopEdgeConsole(
       data-pair-ignore="1"
       data-edge={edge}
       data-align={align}
+      data-drawer-open={flagAttr(model.showDrawer)}
       aria-hidden={flagAttr(!visible)}
       inert={!visible}
     >
@@ -393,6 +404,7 @@ export function TopEdgeConsole(
         data-activity-bar={prefs.activityBar}
         data-busy={flagAttr(model.primary?.busy)}
         data-idle={flagAttr(model.primary?.idle)}
+        data-drawer-open={flagAttr(model.showDrawer)}
       >
         {tuckedPrimary ? (
           <div key="tucked" className={morphBodyClass}>

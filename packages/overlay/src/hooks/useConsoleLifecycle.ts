@@ -31,6 +31,7 @@ import {
   usePresencePhase,
 } from "./surfaceMotion.ts";
 import {
+  createFrameTask,
   useSingleTimer,
   useDismissOnOutsideOrEscape,
 } from "./useDomPrimitives.ts";
@@ -220,6 +221,32 @@ export function useShownConsole(opts: {
   return { shownStatus: synced.status, shownPast: synced.past, visible };
 }
 
+function measureDrawerHeight(el: HTMLElement): number {
+  const shells = new Set<HTMLElement>();
+  for (const drawer of el.querySelectorAll(".tec-drawer")) {
+    const fold = drawer.closest(".tec-fold-shelf");
+    const target = fold instanceof HTMLElement ? fold : drawer;
+    if (target instanceof HTMLElement) shells.add(target);
+  }
+  let total = 0;
+  for (const shell of shells) total += Math.round(shell.offsetHeight);
+  return total;
+}
+
+function readElementHeight(el: Element | null): number {
+  return el instanceof HTMLElement ? Math.round(el.offsetHeight) : 0;
+}
+
+function measureLiveStatusHeight(
+  el: HTMLElement | null,
+  tucked: boolean,
+): number {
+  if (!el) return 0;
+  if (tucked) return readElementHeight(el.querySelector(".tec-tuck-btn"));
+  const steady = Math.round(el.offsetHeight) - measureDrawerHeight(el);
+  return steady > 0 ? steady : readElementHeight(el.querySelector(".tec-row"));
+}
+
 function resolveSteadyStatusHeight(opts: {
   readonly el: HTMLElement | null;
   readonly tucked: boolean;
@@ -227,16 +254,25 @@ function resolveSteadyStatusHeight(opts: {
   readonly coarse: boolean;
 }): number {
   const { el, tucked, narrow, coarse } = opts;
-  const target = el?.querySelector(tucked ? ".tec-tuck-btn" : ".tec-row");
-  if (target instanceof HTMLElement) {
-    const measured = Math.round(target.offsetHeight);
-    if (measured > 0) return measured;
-  }
+  const measured = measureLiveStatusHeight(el, tucked);
+  if (measured > 0) return measured;
   if (tucked) {
     if (narrow) return 22;
     return coarse ? 28 : 26;
   }
   return narrow || coarse ? 44 : 38;
+}
+
+function writeStatusClearance(edge: "top" | "bottom", height: number): void {
+  const root = document.documentElement;
+  const top = edge === "top" ? `${height}px` : "0px";
+  const bottom = edge === "bottom" ? `${height}px` : "0px";
+  if (root.style.getPropertyValue("--pair-status-top") !== top) {
+    root.style.setProperty("--pair-status-top", top);
+  }
+  if (root.style.getPropertyValue("--pair-status-bottom") !== bottom) {
+    root.style.setProperty("--pair-status-bottom", bottom);
+  }
 }
 
 export function useSyncStatusClearanceVars(opts: {
@@ -249,23 +285,29 @@ export function useSyncStatusClearanceVars(opts: {
 }): void {
   const { consoleRef, active, edge, tucked, narrow, coarse } = opts;
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    const h = active
-      ? resolveSteadyStatusHeight({
-          el: consoleRef.current,
-          tucked,
-          narrow,
-          coarse,
-        })
-      : 0;
-    root.style.setProperty(
-      "--pair-status-top",
-      edge === "top" ? `${h}px` : "0px",
-    );
-    root.style.setProperty(
-      "--pair-status-bottom",
-      edge === "bottom" ? `${h}px` : "0px",
-    );
+    const sync = (): void => {
+      const h = active
+        ? resolveSteadyStatusHeight({
+            el: consoleRef.current,
+            tucked,
+            narrow,
+            coarse,
+          })
+        : 0;
+      writeStatusClearance(edge, h);
+    };
+    sync();
+    const el = consoleRef.current;
+    if (!active || !el || typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const { schedule, cancel } = createFrameTask(sync);
+    const ro = new ResizeObserver(schedule);
+    ro.observe(el);
+    return (): void => {
+      ro.disconnect();
+      cancel();
+    };
   }, [consoleRef, active, edge, tucked, narrow, coarse]);
 
   useEffect(

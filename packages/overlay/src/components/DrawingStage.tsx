@@ -6,11 +6,14 @@
 import {
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
   type ReactElement,
 } from "react";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import { useOverlayContext } from "../OverlayContext.tsx";
+import { useVisualViewport } from "../viewport.ts";
 import {
   setStageAttachStatus,
   useStageAttachStatus,
@@ -91,16 +94,48 @@ function useStagePresence(
     : {};
 }
 
+function resolveFrameScrimPadding(
+  frameSelector: string | undefined,
+  vp: {
+    readonly left: number;
+    readonly width: number;
+    readonly narrow: boolean;
+  },
+  minFrameWidth: number,
+): CSSProperties | undefined {
+  if (!frameSelector || vp.narrow || typeof document === "undefined") {
+    return undefined;
+  }
+  const rect = document.querySelector(frameSelector)?.getBoundingClientRect();
+  if (!rect || rect.width < Math.min(minFrameWidth, vp.width * 0.55)) {
+    return undefined;
+  }
+  const padL = Math.max(0, Math.round(rect.left - vp.left));
+  const padR = Math.max(0, Math.round(vp.left + vp.width - rect.right));
+  if (padL < 16 && padR < 16) return undefined;
+  return {
+    paddingLeft: `${padL}px`,
+    paddingRight: `${padR}px`,
+  };
+}
+
 const defaultTool = (mode: StageMode | undefined): DrawTool =>
   mode === "diagram" ? "move" : "pen";
 
 export function DrawingStage(props: DrawingStageProps): ReactElement {
   const { scene, stageMode, onEdit } = props;
+  const { config } = useOverlayContext();
+  const vp = useVisualViewport();
   const availableModes = props.availableModes ?? [];
   const activeTheme = resolveDrawingTheme(props.theme);
   const attachStatus = useStageAttachStatus();
   const attaching = attachStatus.kind === "attaching";
   const dims = safeCanvasDimensions(scene);
+  const scrimStyle = resolveFrameScrimPadding(
+    config.frameSelector,
+    vp,
+    dims.frameWidth + 32,
+  );
   const [tool, setTool] = useState<DrawTool>(defaultTool(stageMode));
   const [color, setColor] = useState<string>(STAGE_SWATCHES[0]);
   const [history, setHistory] = useState<SceneHistory>(EMPTY_SCENE_HISTORY);
@@ -322,6 +357,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     <div
       ref={scrimRef}
       className="stage-scrim"
+      style={scrimStyle}
       data-stage-active="true"
       {...presenceAttrs}
       role="presentation"

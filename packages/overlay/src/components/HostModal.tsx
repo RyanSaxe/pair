@@ -5,6 +5,7 @@
 import { useRef, useState, type FormEvent, type ReactElement } from "react";
 import { launchBlankStage } from "../drawing/stageSession.ts";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useKeepFocusedFieldInView } from "../hooks/surfaceDragResize.ts";
 import {
   useFocusOnOpen,
   useHostModalDraftSync,
@@ -185,6 +186,30 @@ function RadioCardsFieldRow(props: {
   );
 }
 
+function resolveToggleLabel(label: string): string {
+  return label === "Plan it first" ? "Plan first" : label;
+}
+
+function resolveFooterActionLabel(
+  action: HostModalAction,
+  toggleChecked: boolean,
+  toggleLabel: string,
+): string {
+  const customChecked: unknown = Reflect.get(action, "checkedLabel");
+  if (toggleChecked && typeof customChecked === "string" && customChecked) {
+    return customChecked;
+  }
+  if (
+    toggleChecked &&
+    action.primary &&
+    action.label === "Start" &&
+    /^Plan\b/i.test(toggleLabel)
+  ) {
+    return "Plan";
+  }
+  return action.label;
+}
+
 function HostModalFooter(props: {
   readonly spec: HostModalSpec;
   readonly values: Readonly<Record<string, string | boolean>>;
@@ -194,6 +219,7 @@ function HostModalFooter(props: {
   readonly onAction: (action: HostModalAction) => void;
 }): ReactElement {
   const toggle = props.spec.footerToggle;
+  const toggleLabel = toggle ? resolveToggleLabel(toggle.label) : "";
   const checked = toggle ? props.values[toggle.id] === true : false;
   return (
     <div className="hm-ft ov-split ov-fixed">
@@ -201,7 +227,7 @@ function HostModalFooter(props: {
         <OverlayCheckbox
           variant="host-modal"
           fieldId={toggle.id}
-          label={toggle.label}
+          label={toggleLabel}
           checked={checked}
           onChange={(next) => props.onToggle(toggle.id, next)}
         />
@@ -219,7 +245,7 @@ function HostModalFooter(props: {
             onMouseDown={(event) => event.preventDefault()}
             onClick={action.submit ? undefined : () => props.onAction(action)}
           >
-            {action.label}
+            {resolveFooterActionLabel(action, checked, toggleLabel)}
           </button>
         ))}
       </div>
@@ -234,7 +260,9 @@ export function HostModal(props: {
   const { spec, values } = surface;
   const { actions, config, store } = useOverlayContext();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const surfaceMode = useSurfaceMode();
+  useKeepFocusedFieldInView(bodyRef);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -376,7 +404,7 @@ export function HostModal(props: {
           void runAction(primaryAction);
         }}
       >
-        <div className="hm-body ov-col ov-scroll">
+        <div ref={bodyRef} className="hm-body ov-col ov-scroll">
           {spec.fields.map(renderField)}
           {error && (
             <p className="hm-error" role="alert">

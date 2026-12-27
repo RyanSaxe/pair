@@ -17,6 +17,7 @@ import {
   stickyBottomForElement,
   type StickyBar,
 } from "../lib/dom.ts";
+import { readLiveDockMetrics } from "../dock/dockAnchor.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 import { matchesRoute, noteVariant } from "./pinEngine.ts";
 
@@ -35,6 +36,7 @@ export interface MarkViewport {
   readonly viewWidth: number;
   readonly viewHeight: number;
   readonly safeBottom: number;
+  readonly rightDockLeft?: number | null;
   readonly stickyBars: StickyBar[];
 }
 
@@ -152,6 +154,12 @@ function expandTightElementRect(
   );
 }
 
+function readRightVerticalDockLeft(viewWidth: number): number | null {
+  const live = readLiveDockMetrics();
+  if (!live?.isVertical || live.left <= viewWidth / 2) return null;
+  return live.left;
+}
+
 export function readMarkViewport(safeBottom?: number): MarkViewport {
   const vp = readLayoutViewportSize();
   const host = document.getElementById(OVERLAY_HOST_ID);
@@ -166,6 +174,7 @@ export function readMarkViewport(safeBottom?: number): MarkViewport {
     viewWidth: vp.width,
     viewHeight: vp.height,
     safeBottom: Math.max(safeBottom ?? 0, barBottom || 0),
+    rightDockLeft: readRightVerticalDockLeft(vp.width),
     stickyBars: collectTopStickyBars(),
   };
 }
@@ -210,10 +219,16 @@ function computeCornerPosition(
   },
 ): PositionedCorner {
   const { fixed, scrollContainer, viewport } = ctx;
-  const maxViewX = Math.max(
+  const baseMaxX = Math.max(
     10,
     viewport.viewWidth - CORNER_TRIGGER_SIZE_PX - 10,
   );
+  const dockMaxX =
+    typeof viewport.rightDockLeft === "number" &&
+    rect.left < viewport.rightDockLeft
+      ? Math.max(10, viewport.rightDockLeft - CORNER_TRIGGER_SIZE_PX - 8)
+      : baseMaxX;
+  const maxViewX = Math.min(baseMaxX, dockMaxX);
   const clampedViewX = Math.round(
     Math.max(10, Math.min(maxViewX, rect.right - CORNER_OFFSET_RIGHT_PX)),
   );

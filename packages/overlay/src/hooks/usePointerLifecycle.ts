@@ -355,15 +355,20 @@ export function usePointerLifecycle(options: PointerLifecycleOptions): {
     (commentEnabled && !shieldActive) || options.allowShiftCapture;
   const readOptions = useEffectEvent(() => options);
   const reactedRef = useRef(new WeakSet<Element>());
+  const prevPickModeRef = useRef(pickMode);
 
   useEffect(() => {
     const guard = ensureWindowGuard(hostElement.id);
     guard.shieldActive = shieldActive;
-    if (shieldActive || !canHover) store.dispatch({ type: "hover_clear" });
+    const exitedPick = prevPickModeRef.current && !pickMode;
+    prevPickModeRef.current = pickMode;
+    if (shieldActive || !canHover || exitedPick) {
+      store.dispatch({ type: "hover_clear" });
+    }
     return (): void => {
       guard.shieldActive = false;
     };
-  }, [hostElement.id, shieldActive, canHover, store]);
+  }, [hostElement.id, shieldActive, canHover, pickMode, store]);
 
   useEffect(() => {
     const ctx: PointerContext = {

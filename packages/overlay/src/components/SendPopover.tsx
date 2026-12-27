@@ -217,23 +217,18 @@ function ComposeBanners(props: {
 function SendComposeSection(props: {
   readonly view: SendQueueView;
   readonly attachments: readonly Attachment[];
-  readonly onSelectIntent: (id: string) => void;
   readonly onSubmit: () => void;
 }): ReactElement | null {
   const { view } = props;
   const { actions, config, route, sendUploads, state } = useOverlayContext();
   const { readOnlyNotes, sendDisabledReason } = route;
   const wakeFailure = view.isOffline ? null : latestWakeFailure(state.feedback);
-  const intents =
-    view.isOffline || readOnlyNotes ? [] : (route.sendIntents ?? []);
   const notice = resolveStatusNotice({
     readOnlyNotes,
     isOffline: view.isOffline,
     sendDisabledReason,
   });
-  const hasStatic = [notice, intents.length, props.attachments.length].some(
-    Boolean,
-  );
+  const hasStatic = [notice, props.attachments.length].some(Boolean);
   return (
     <div
       className="send-compose ov-col"
@@ -250,13 +245,6 @@ function SendComposeSection(props: {
           <span className="status-dot" aria-hidden="true" />
           <span>{notice}</span>
         </output>
-      )}
-      {intents.length > 0 && (
-        <SendIntentsFieldset
-          intents={intents}
-          selectedIntent={view.effectiveIntent}
-          onSelect={props.onSelectIntent}
-        />
       )}
       <AttachmentStrip
         variant="editable"
@@ -432,6 +420,8 @@ export function SendPopover(props: {
     sendDisabledReason: route.sendDisabledReason,
     uploading: sendUploads.uploadState !== null,
   });
+  const intents =
+    view.isOffline || readOnlyNotes ? [] : (route.sendIntents ?? []);
   const submit = (): void => {
     if (!view.canSend || view.isOffline || readOnlyNotes) return;
     void actions.sendReview(state.summary, view.effectiveIntent);
@@ -487,13 +477,21 @@ export function SendPopover(props: {
         <SendComposeSection
           view={view}
           attachments={props.attachments}
-          onSelectIntent={setSelectedIntent}
           onSubmit={submit}
         />
       </div>
       {!readOnlyNotes && (
         <div className="send-msg-bar ov-col">
           <OptionalMessageField />
+        </div>
+      )}
+      {intents.length > 0 && (
+        <div className="send-intents-bar ov-col">
+          <SendIntentsFieldset
+            intents={intents}
+            selectedIntent={view.effectiveIntent}
+            onSelect={setSelectedIntent}
+          />
         </div>
       )}
       <SendFooterBar view={view} onSubmit={submit} />

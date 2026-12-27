@@ -312,7 +312,7 @@ const PANEL_MIN_W = 240;
 const PANEL_MIN_H = 180;
 const PANEL_DEFAULT_MAX_H = 520;
 
-interface LiveDockMetrics {
+export interface LiveDockMetrics {
   readonly left: number;
   readonly top: number;
   readonly right: number;
@@ -377,12 +377,31 @@ function readTransformTranslation(el: HTMLElement): { x: number; y: number } {
   return { x: 0, y: 0 };
 }
 
-function readLiveDockMetrics(dockSlot: DockSlot): LiveDockMetrics | null {
+function isLiveDockVertical(
+  dock: HTMLElement,
+  rect: DOMRect,
+  dockSlot?: DockSlot,
+): boolean {
+  if (dock.classList.contains("rail") || rect.height > rect.width * 1.2) {
+    return true;
+  }
+  return (
+    dockSlot !== undefined &&
+    rect.width <= rect.height * 1.2 &&
+    orientationOfSlot(dockSlot) === "vertical"
+  );
+}
+
+export function readLiveDockMetrics(
+  dockSlot?: DockSlot,
+): LiveDockMetrics | null {
   if (typeof document === "undefined") return null;
   const dock = document
     .getElementById(OVERLAY_HOST_ID)
     ?.shadowRoot?.querySelector(".dock");
-  if (!(dock instanceof HTMLElement)) return null;
+  if (!(dock instanceof HTMLElement) || dock.dataset.dockHidden === "true") {
+    return null;
+  }
   const rect = dock.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const shift = readTransformTranslation(dock);
@@ -393,11 +412,7 @@ function readLiveDockMetrics(dockSlot: DockSlot): LiveDockMetrics | null {
     top,
     right: left + rect.width,
     bottom: top + rect.height,
-    isVertical:
-      dock.classList.contains("rail") ||
-      rect.height > rect.width * 1.2 ||
-      (rect.width <= rect.height * 1.2 &&
-        orientationOfSlot(dockSlot) === "vertical"),
+    isVertical: isLiveDockVertical(dock, rect, dockSlot),
   };
 }
 

@@ -426,11 +426,35 @@ export function countSendItems(
   feedback: FeedbackState,
   attachedFileCount = 0,
 ): number {
-  const unsentNotes = feedback.notes.filter((n) => !n.submittedIn && !n.draft);
+  const q = partitionReviewQueue(feedback, "", {
+    attachmentCount: attachedFileCount,
+  });
+  const includedThreads = q.threads.filter(
+    ({ thread }) => thread.includeInReview,
+  ).length;
   return (
-    unsentNotes.length +
+    q.pending.length +
+    includedThreads +
+    q.resolvedThreads.length +
     listChangedFilledInputs(feedback).length +
     attachedFileCount
+  );
+}
+
+export function countEffectiveSendItems(
+  storeState: Pick<
+    OverlayState,
+    "feedback" | "optimisticSent" | "manualThreadIncludes"
+  >,
+  attachedFileCount = 0,
+): number {
+  return countSendItems(
+    applyOptimisticSentState(
+      storeState.feedback,
+      storeState.optimisticSent,
+      storeState.manualThreadIncludes,
+    ),
+    attachedFileCount,
   );
 }
 

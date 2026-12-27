@@ -12,6 +12,7 @@ import {
   useActiveDockSlot,
   useDockStore,
 } from "./dock/dockMachine.ts";
+import { frameSeamEdgeToSlot } from "./dock/dockSlots.ts";
 import { useSafeRect } from "./dock/dockAnchor.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import {
@@ -70,7 +71,7 @@ import {
   deriveOverlayPresentation,
   selectViewportLayoutKey,
   toDataFlag,
-  countSendItems,
+  countEffectiveSendItems,
 } from "./store/presentation.ts";
 import { createPointerStore } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
@@ -205,6 +206,11 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     notifications: notifications.notifications,
   });
   const bellHasWarning = hasDeliveryFailureActivity(unifiedThreads);
+  const activeDockSlot = useActiveDockSlot();
+  const dockState = useDockStore(kernel.dockStore);
+  const effectiveDockSlot = dockState.attachedSeamEdge
+    ? frameSeamEdgeToSlot(dockState.attachedSeamEdge)
+    : activeDockSlot;
   const context: OverlayContextValue = {
     config,
     hubBase,
@@ -230,8 +236,8 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     bellHasWarning,
     sendUploads,
     dockActions,
-    dockSlot: useActiveDockSlot(),
-    dockFolded: useDockStore(kernel.dockStore).folded,
+    dockSlot: effectiveDockSlot,
+    dockFolded: dockState.folded,
     dockSafe: useSafeRect(),
     handoffText: derived.handoffText,
     sendSubmitRef: useRef<(() => void) | null>(null),
@@ -525,8 +531,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             dockHidden={ctx.dockActions.dockHidden}
             frameSelector={config.frameSelector}
             frameEdges={config.frameEdges}
-            reviewCount={countSendItems(
-              state.feedback,
+            reviewCount={countEffectiveSendItems(
+              state,
               ctx.sendUploads.attachments.length,
             )}
             bellUnreadCount={bellUnreadCount}

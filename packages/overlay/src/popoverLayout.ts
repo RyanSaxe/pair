@@ -21,6 +21,8 @@ import type { CSSProperties } from "react";
 import {
   computeDesktopDockPanelStyle,
   fitFixedPanelSize,
+  readLiveDockMetrics,
+  type LiveDockMetrics,
 } from "./dock/dockAnchor.ts";
 import {
   edgeOfSlot,
@@ -271,6 +273,8 @@ function verticalSpaceAround(
   };
 }
 
+const MIN_TRIMMED_CARD_H = 180;
+
 function pickDesktopSide(
   target: PopoverTarget,
   rawRect: BoxRect,
@@ -282,11 +286,9 @@ function pickDesktopSide(
       ? Math.min(460, 220 + target.thread.messages.length * 76)
       : 220);
   const { above, below } = verticalSpaceAround(rawRect);
-  return below >= estHeight ||
-    below >= above ||
-    above < minCardHeight(target, size)
-    ? "below"
-    : "above";
+  if (below >= estHeight) return "below";
+  if (above >= estHeight) return "above";
+  return above > below && above >= MIN_TRIMMED_CARD_H ? "above" : "below";
 }
 
 function desktopPopoverWidth(
@@ -311,15 +313,51 @@ function resolveBelowTop(
   if (preferred + minH <= maxBottom) {
     return Math.max(topClear, preferred);
   }
+  if (maxBottom - preferred >= Math.min(minH, MIN_TRIMMED_CARD_H)) {
+    return Math.max(topClear, preferred);
+  }
   const pinBelow = Math.max(topClear, rawRect.top + 36);
   if (
     anchorOfTarget(target).kind !== "text" &&
     rawRect.height > 120 &&
-    pinBelow + minH <= maxBottom
+    pinBelow + Math.min(minH, MIN_TRIMMED_CARD_H) <= maxBottom
   ) {
     return pinBelow;
   }
   return Math.max(topClear, maxBottom - minH);
+}
+
+function clampHorizontalWithDock(
+  rawRect: BoxRect,
+  width: number,
+  ctx: {
+    readonly vpWidth: number;
+    readonly dockSlot: DockSlot;
+    readonly dockFolded: boolean;
+    readonly liveDock: LiveDockMetrics | null;
+  },
+): number {
+  const { vpWidth, dockSlot, dockFolded, liveDock } = ctx;
+  let leftMargin = sideDockClearance(dockSlot, "left", dockFolded);
+  let rightLimit = vpWidth - sideDockClearance(dockSlot, "right", dockFolded);
+  if (liveDock?.isVertical) {
+    if (liveDock.left > vpWidth / 2) {
+      const clearRight = liveDock.left - VIEWPORT_PAD;
+      if (rawRect.left < liveDock.right && clearRight - leftMargin >= width) {
+        rightLimit = Math.min(rightLimit, clearRight);
+      }
+    } else {
+      const clearLeft = liveDock.right + VIEWPORT_PAD;
+      if (rawRect.left >= liveDock.left && rightLimit - clearLeft >= width) {
+        leftMargin = Math.max(leftMargin, clearLeft);
+      }
+    }
+  }
+  const maxLeft = Math.min(
+    Math.max(leftMargin, rightLimit - width),
+    Math.max(VIEWPORT_PAD, vpWidth - width - VIEWPORT_PAD),
+  );
+  return Math.min(Math.max(leftMargin, rawRect.left), maxLeft);
 }
 
 function clampSurfaceHeight(
@@ -336,15 +374,14 @@ function desktopAnchoredStyle(
 ): CSSProperties {
   const dockSlot = placement.dockSlot ?? "rm";
   const dockFolded = placement.dockFolded ?? false;
-  const leftMargin = sideDockClearance(dockSlot, "left", dockFolded);
-  const rightMargin = sideDockClearance(dockSlot, "right", dockFolded);
   const vp = readViewportSize();
   const width = desktopPopoverWidth(target, placement);
-  const clampedLeft = Math.min(
-    Math.max(leftMargin, rawRect.left),
-    Math.max(leftMargin, vp.width - width - rightMargin),
-    Math.max(VIEWPORT_PAD, vp.width - width - VIEWPORT_PAD),
-  );
+  const clampedLeft = clampHorizontalWithDock(rawRect, width, {
+    vpWidth: vp.width,
+    dockSlot,
+    dockFolded,
+    liveDock: readLiveDockMetrics(dockSlot),
+  });
   const topClear = Math.max(
     readTopConsoleClearance(),
     placement.dockSafe?.top ?? 0,
@@ -361,10 +398,8 @@ function desktopAnchoredStyle(
     ...(height === undefined ? {} : { height: `${height}px` }),
   };
   if (placement.side === "above") {
-    const maxHeight = Math.min(
-      maxHCap,
-      Math.max(minH, Math.round(rawRect.top - (topClear + 10))),
-    );
+    const availAbove = Math.round(rawRect.top - (topClear + 10));
+    const maxHeight = Math.min(maxHCap, Math.max(160, availAbove));
     const minBottomVp = Math.min(
       vp.height - (height === undefined ? 76 : VIEWPORT_PAD),
       topClear + maxHeight,
@@ -385,7 +420,7 @@ function desktopAnchoredStyle(
     ...base,
     top: `${Math.round(vpTop + window.scrollY)}px`,
     bottom: "auto",
-    maxHeight: `${Math.min(maxHCap, Math.max(minH, Math.round(maxBottom - vpTop)))}px`,
+    maxHeight: `${Math.min(maxHCap, Math.max(160, Math.round(maxBottom - vpTop)))}px`,
   };
 }
 
@@ -432,12 +467,17 @@ function buildPopoverStyle(
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
   const vp = readViewportSize();
+  const liveDock = readLiveDockMetrics(input.dockSlot);
+  const dockTag = liveDock
+    ? `${Math.round(liveDock.left)},${Math.round(liveDock.right)},${liveDock.isVertical ? 1 : 0}`
+    : "";
   return [
     input.idKey,
     input.target.kind,
     input.wide ? 1 : 0,
     input.dockSlot ?? "",
     input.dockFolded ? 1 : 0,
+    dockTag,
     readTopConsoleClearance(),
     vp.width,
     vp.height,

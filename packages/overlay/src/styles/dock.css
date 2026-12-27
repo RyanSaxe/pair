@@ -411,6 +411,28 @@
   bottom: -4px;
   height: 2px;
 }
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min)
+  .pill:not(.primary):not(.grip).on::before {
+  bottom: 2px;
+}
+.ov-root[data-vv-coarse="true"] .dock:not(.min) .pill:not(.on)::before {
+  content: "";
+  position: absolute;
+  inset: -4px -3px;
+}
+.ov-root[data-vv-coarse="true"] .dock:not(.min) .pill.on::after {
+  content: "";
+  position: absolute;
+  inset: -4px -3px;
+  padding: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  translate: none;
+  opacity: 1;
+  pointer-events: auto;
+}
 @media (hover: hover) {
   .dock .pill:not(.primary):hover {
     background: var(--wash-2);
@@ -526,7 +548,6 @@
   color: var(--on-warn);
 }
 .dock [data-act="send"] .send-cnt {
-  right: -5px;
   background: var(--fg);
   color: var(--ink);
 }
@@ -538,9 +559,6 @@
   height: 14px;
   font-size: 8.5px;
   box-shadow: 0 0 0 1.5px var(--ink);
-}
-.dock [data-act="send"] .send-cnt[data-wide="true"] {
-  right: -8px;
 }
 .dock [data-act="comments"] .bell-cnt {
   background: var(--fg-2);
@@ -616,19 +634,7 @@
   .dock:not(.rail):not(.min)
   [data-act="send"]
   .send-cnt {
-  top: 5px;
-  right: 4px;
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: 0 0 0 1.5px var(--ink);
-}
-.ov-root[data-vv-narrow="true"]
-  .dock:not(.rail):not(.min)
-  [data-act="send"]
-  .send-cnt[data-wide="true"] {
-  top: 4px;
-  right: 1px;
-  min-width: 14px;
-  height: 14px;
-  font-size: 8.5px;
 }

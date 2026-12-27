@@ -1,11 +1,12 @@
 /**
  * Expandable run list with step timelines, quiet pings, and offline handoff.
  */
-import type { ReactElement } from "react";
+import { type ReactElement, useRef } from "react";
 import { AlertCircle, ArrowUpRight, Check, ChevronDown } from "lucide-react";
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
 import { usePingRun, useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
+import { useScrollIntoViewOnTruth } from "../hooks/useSurfaceLifecycle.ts";
 import { formatQuietDuration, formatUpdatedAgo } from "../state/storeUtils.ts";
 import {
   isRunCurrentlyOpen,
@@ -536,6 +537,53 @@ function TrackedRunList(props: {
   );
 }
 
+function EarlierRunsSection(props: {
+  readonly earlier: readonly CalmRunSummary[];
+  readonly showEarlier: boolean;
+  readonly activeRunId: string | null;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
+  readonly onToggleEarlier: () => void;
+  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}): ReactElement {
+  const earlierListRef = useRef<HTMLDivElement | null>(null);
+  useScrollIntoViewOnTruth(earlierListRef, props.showEarlier ? "open" : null);
+  return (
+    <div className="tec-earlier ov-min0">
+      <button
+        type="button"
+        className="tec-earlier-btn ov-split ov-num ov-fg-3"
+        aria-expanded={props.showEarlier}
+        onClick={props.onToggleEarlier}
+      >
+        <span>Earlier · {props.earlier.length}</span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      <FoldShelf
+        value={props.showEarlier ? props.earlier : null}
+        render={(rows) => (
+          <div ref={earlierListRef} className="tec-earlier-list ov-min0">
+            <TrackedRunList
+              runs={rows}
+              soloEligible={false}
+              activeRunId={props.activeRunId}
+              openThreadId={props.openThreadId}
+              staleRunMinutes={props.staleRunMinutes}
+              nowMs={props.nowMs}
+              onToggleRun={props.onToggleRun}
+              onOpenRun={props.onOpenRun}
+              onPingRun={props.onPingRun}
+            />
+          </div>
+        )}
+      />
+    </div>
+  );
+}
+
 export function RunDrawer(props: {
   readonly status: StatusPillModel;
   readonly expandedRunId: string | null | undefined;
@@ -583,35 +631,18 @@ export function RunDrawer(props: {
         />
       )}
       {earlier.length > 0 && (
-        <div className="tec-earlier ov-min0">
-          <button
-            type="button"
-            className="tec-earlier-btn ov-split ov-num ov-fg-3"
-            aria-expanded={props.showEarlier}
-            onClick={props.onToggleEarlier}
-          >
-            <span>Earlier · {earlier.length}</span>
-            <ChevronDown size={13} aria-hidden="true" />
-          </button>
-          <FoldShelf
-            value={props.showEarlier ? earlier : null}
-            render={(rows) => (
-              <div className="tec-earlier-list ov-min0">
-                <TrackedRunList
-                  runs={rows}
-                  soloEligible={false}
-                  activeRunId={activeRunId}
-                  openThreadId={props.openThreadId}
-                  staleRunMinutes={props.staleRunMinutes}
-                  nowMs={props.nowMs}
-                  onToggleRun={props.onToggleRun}
-                  onOpenRun={props.onOpenRun}
-                  onPingRun={props.onPingRun}
-                />
-              </div>
-            )}
-          />
-        </div>
+        <EarlierRunsSection
+          earlier={earlier}
+          showEarlier={props.showEarlier}
+          activeRunId={activeRunId}
+          openThreadId={props.openThreadId}
+          staleRunMinutes={props.staleRunMinutes}
+          nowMs={props.nowMs}
+          onToggleEarlier={props.onToggleEarlier}
+          onToggleRun={props.onToggleRun}
+          onOpenRun={props.onOpenRun}
+          onPingRun={props.onPingRun}
+        />
       )}
     </section>
   );

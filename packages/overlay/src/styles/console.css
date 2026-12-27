@@ -16,6 +16,10 @@
   pointer-events: none;
   z-index: var(--z-status, 2147483002);
 }
+.tec-stage[data-drawer-open="true"],
+.tec[data-drawer-open="true"] {
+  z-index: var(--z-status-drawer, 2147483022);
+}
 .tec-stage[data-edge="bottom"] {
   top: auto;
   bottom: 0;

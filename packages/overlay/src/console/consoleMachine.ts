@@ -323,12 +323,13 @@ function isTucked(opts: {
   readonly statusVisibility: StatusVisibility;
   readonly attentionKey: string;
   readonly state: ConsoleState;
+  readonly autoTuckEmptyIdle?: boolean;
 }): boolean {
   const { state, attentionKey } = opts;
   if (state.tuckedForKey === attentionKey) return true;
   return (
     !opts.hasAnyShelf &&
-    opts.statusVisibility === "tucked" &&
+    (opts.statusVisibility === "tucked" || opts.autoTuckEmptyIdle === true) &&
     state.expandedForKey !== attentionKey
   );
 }
@@ -373,8 +374,10 @@ export function deriveConsoleModel(opts: {
   readonly pastRevision: PastRevisionConsoleInfo | null;
   readonly statusVisibility: StatusVisibility;
   readonly state: ConsoleState;
+  readonly autoTuckEmptyIdle?: boolean;
 }): ConsoleViewModel {
-  const { status, pastRevision, statusVisibility, state } = opts;
+  const { status, pastRevision, statusVisibility, state, autoTuckEmptyIdle } =
+    opts;
   const shelves = status?.shelves ?? [];
   const replyShelf = buildReplyShelf(status, state.dismissedReplies);
   const attentionKey = statusAttentionKey(status);
@@ -385,7 +388,13 @@ export function deriveConsoleModel(opts: {
   const canRetract = canRetractStatus(status);
   const tucked =
     canRetract &&
-    isTucked({ hasAnyShelf, statusVisibility, attentionKey, state });
+    isTucked({
+      hasAnyShelf,
+      statusVisibility,
+      attentionKey,
+      state,
+      autoTuckEmptyIdle,
+    });
   const isCard = showDrawer || copyFallbackText !== null || hasAnyShelf;
   const view = {
     primary: status,

@@ -206,6 +206,25 @@ function positionPickerDialog(
   return side;
 }
 
+function syncEmojiPickerFocus(
+  panel: HTMLDialogElement,
+  anchor: HTMLButtonElement,
+  root: Node,
+): void {
+  if (!isCoarsePointer()) {
+    panel.querySelector("input")?.focus({ preventScroll: true });
+    return;
+  }
+  const active =
+    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    (active === anchor || active === panel || panel.contains(active))
+  ) {
+    active.blur();
+  }
+}
+
 export function useEmojiPickerPosition(
   pickerRef: RefObject<HTMLDialogElement | null>,
   anchorRef: RefObject<HTMLButtonElement | null>,
@@ -244,10 +263,8 @@ export function useEmojiPickerPosition(
       sideRef.current = positionPickerDialog(panel, anchor, sideRef.current);
     };
     position();
-    if (!isCoarsePointer()) {
-      panel.querySelector("input")?.focus({ preventScroll: true });
-    }
     const root = panel.getRootNode();
+    syncEmojiPickerFocus(panel, anchor, root);
     const unsubVv = subscribeVisualViewport(() => {
       sideRef.current = null;
       position();

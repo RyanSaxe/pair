@@ -35,6 +35,7 @@
     0 2px 6px color-mix(in srgb, var(--fg) 12%, transparent),
     0 12px 28px -6px color-mix(in srgb, var(--fg) 24%, transparent);
   --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
+  --stage-scrim: color-mix(in srgb, var(--fg) 46%, transparent);
   --mark-drop-shadow: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.22));
   --tip-bg: var(--fg);
   --tip-fg: var(--raise);
@@ -74,6 +75,7 @@
     0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent),
     0 4px 12px -2px rgba(0, 0, 0, 0.52), 0 16px 36px -8px rgba(0, 0, 0, 0.78);
   --scrim: rgba(10, 10, 16, 0.55);
+  --stage-scrim: rgba(10, 10, 16, 0.72);
   --mark-drop-shadow: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
   --tip-bg: var(--raise);
   --tip-fg: var(--fg);
@@ -115,6 +117,7 @@
   --z-sel-dock: 2147483015;
   --z-dock-overflow: 2147483018;
   --z-popover: 2147483020;
+  --z-status-drawer: 2147483022;
   --z-panel: 2147483024;
   --z-sheet: 2147483030;
   --z-settings: 2147483032;
@@ -142,6 +145,7 @@
   --ov-surface-border: 1px solid var(--line-2);
   --ov-surface-shadow: var(--shadow-pop);
   --ov-scrim-blur: 3px;
+  --stage-scrim-blur: 6px;
   --ov-tint-120: background 120ms ease, color 120ms ease;
   --ov-tint-140: background 0.14s, color 0.14s;
   --ov-tint-150: background 0.15s, color 0.15s;

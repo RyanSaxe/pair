@@ -294,7 +294,7 @@ export function Dock(props: DockProps): ReactElement {
   });
   const { placement } = layout;
 
-  const allIcons = buildDockIconItems(props, overlay);
+  const allIcons = buildDockIconItems(props, overlay, vv.narrow || vv.coarse);
   const { visible: visibleItems, overflow: overflowItems } =
     partitionByPriority(
       allIcons,

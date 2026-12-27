@@ -369,10 +369,10 @@ export function useDesktopHeaderDrag(opts: {
 type LimitTuple = readonly [number, number, number, number, number];
 
 const LIMITS: Readonly<Record<SurfaceKey, LimitTuple>> = {
-  popover: [280, 900, 120, 900, 12],
+  popover: [280, 900, 188, 900, 12],
   thread: [300, 1000, 240, 1100, 12],
   sheet: [600, 1600, 360, 1200, 16],
-  send: [300, 720, 240, 900, 12],
+  send: [300, 720, 250, 900, 12],
   settings: [460, 1000, 360, 900, 16],
   "host-modal": [400, 960, 320, 900, 16],
   outline: [260, 560, 200, 760, 12],
@@ -627,4 +627,42 @@ export function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
     handles,
     resetResize,
   };
+}
+
+/** Keeps the focused form field inside a scrollable modal body above the footer when the keyboard shrinks visualViewport. */
+export function useKeepFocusedFieldInView(
+  containerRef: RefObject<HTMLElement | null>,
+): void {
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+    let rafId = 0;
+    const scrollFocused = (): void => {
+      const root = el.getRootNode();
+      const active =
+        root instanceof ShadowRoot
+          ? root.activeElement
+          : document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        el.contains(active) &&
+        (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+      ) {
+        active.scrollIntoView({ block: "nearest" });
+      }
+    };
+    const schedule = (): void => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(scrollFocused);
+    };
+    const unsub = subscribeVisualViewport((snap) => {
+      if (snap.keyboardOpen || snap.short) schedule();
+    });
+    el.addEventListener("focusin", schedule);
+    return (): void => {
+      cancelAnimationFrame(rafId);
+      unsub();
+      el.removeEventListener("focusin", schedule);
+    };
+  }, [containerRef]);
 }

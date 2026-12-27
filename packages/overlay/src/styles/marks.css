@@ -157,6 +157,11 @@
 .hm-actions {
   margin-left: var(--hm-actions-ml, auto);
 }
+.hm-actions .btn:not(.primary) {
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  color: var(--fg);
+}
 .compare-modal {
   width: min(1280px, calc(var(--vv-w, 100vw) - 32px));
   height: min(860px, calc(var(--vv-h, 100dvh) - 32px));
@@ -237,6 +242,11 @@
   .hm-radio-card:not([data-checked="true"]):hover {
     border-color: var(--fg-3);
   }
+  .hm-actions .btn:not(.primary):hover {
+    background: var(--wash-2);
+    border-color: color-mix(in srgb, var(--fg) 32%, transparent);
+    color: var(--fg);
+  }
   .compare-open-link:hover {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
@@ -252,6 +262,9 @@
     width: 36px;
     height: 36px;
   }
+}
+.ov-root[data-vv-coarse="true"] .hm-check {
+  min-height: 40px;
 }
 .ov-root[data-vv-narrow="true"] .hm-actions {
   width: 100%;
@@ -526,6 +539,12 @@
   .mark-corner-trigger:hover .mark-bubble-count {
     color: var(--on-accent);
   }
+}
+.ov-root[data-vv-coarse="true"] .mark-corner-trigger::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 999px;
 }
 @media (pointer: coarse) {
   .mark-corner-trigger::after {

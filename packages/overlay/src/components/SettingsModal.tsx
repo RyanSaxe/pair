@@ -150,7 +150,7 @@ function DockPlacementGroup(props: {
   };
 
   return (
-    <div className="ov-col ov-gap-8">
+    <div className="settings-placement-group ov-col ov-gap-8">
       <span className="settings-group-label ov-fg-2">Bar placement</span>
       <div className="settings-slot-stage">
         <fieldset
@@ -507,6 +507,7 @@ function AppearanceTab(props: {
 interface SettingsTab {
   readonly id: string;
   readonly label: string;
+  readonly shortLabel?: string;
   readonly icon: ReactElement;
   readonly pane: ReactElement | null;
 }
@@ -522,12 +523,14 @@ const CORE_TABS: readonly SettingsTab[] = [
   {
     id: "notifications",
     label: "Notifications",
+    shortLabel: "Alerts",
     icon: <Bell size={14} />,
     pane: <NotificationsTab />,
   },
   {
     id: "shortcuts",
     label: "Shortcuts",
+    shortLabel: "Keys",
     icon: <Keyboard size={14} />,
     pane: <ShortcutsTab />,
   },
@@ -540,6 +543,7 @@ export function SettingsModal(props: {
   const { actions, dockActions, hostElement, hubBase } = useOverlayContext();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const surfaceMode = useSurfaceMode();
+  const { narrow } = useVisualViewport();
   const [picked, setPicked] = useState({ initialTab, tab: initialTab });
   const interaction = useSurfaceInteraction({
     key: "settings",
@@ -565,15 +569,18 @@ export function SettingsModal(props: {
   const selectTab = (tab: string): void => setPicked({ initialTab, tab });
 
   const handleRailKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    const nextIdx = resolveTablistNextIndex(e.key, activeIndex, tabs.length);
+    const buttons = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    );
+    const focusedIdx =
+      e.target instanceof HTMLButtonElement ? buttons.indexOf(e.target) : -1;
+    const fromIdx = focusedIdx >= 0 ? focusedIdx : activeIndex;
+    const nextIdx = resolveTablistNextIndex(e.key, fromIdx, tabs.length);
     const nextTab = tabs[nextIdx];
     if (!nextTab) return;
     e.preventDefault();
     selectTab(nextTab.id);
-    e.currentTarget
-      .querySelectorAll<HTMLButtonElement>('button[role="tab"]')
-      .item(nextIdx)
-      ?.focus();
+    buttons[nextIdx]?.focus();
   };
 
   return (
@@ -614,14 +621,18 @@ export function SettingsModal(props: {
               key={tab.id}
               type="button"
               role="tab"
+              tabIndex={idx === activeIndex ? 0 : -1}
               className="settings-tab ov-row ov-truncate ov-block ov-fg-2 ov-gap-8"
               aria-selected={idx === activeIndex}
+              title={narrow && tab.shortLabel ? tab.label : undefined}
               onClick={() => selectTab(tab.id)}
             >
               <span className="settings-tab-ic ov-glyph" aria-hidden="true">
                 {tab.icon}
               </span>
-              <span>{tab.label}</span>
+              <span className="settings-tab-lbl ov-truncate">
+                {narrow ? (tab.shortLabel ?? tab.label) : tab.label}
+              </span>
             </button>
           ))}
         </div>

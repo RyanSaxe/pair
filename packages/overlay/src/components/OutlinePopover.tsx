@@ -325,11 +325,77 @@ function OutlineFooter(props: {
   );
 }
 
+function ProxyTargetSummary(props: {
+  readonly origin?: string;
+  readonly route: string;
+}): ReactElement {
+  const path = props.route.startsWith("/") ? props.route : `/${props.route}`;
+  const target = props.origin ? `${props.origin}${path}` : path;
+  return (
+    <div className="outline-proxy-empty ov-col ov-gap-6">
+      <div className="outline-proxy-meta ov-col ov-gap-2">
+        <span className="outline-proxy-label ov-fg-3">Proxied target</span>
+        <span className="outline-proxy-url ov-fg">{target}</span>
+      </div>
+      <p className="outline-proxy-note ov-fg-3">
+        Live proxied URL — revision history is only tracked for saved artifacts.
+      </p>
+    </div>
+  );
+}
+
+function resolveOutlineAriaLabel(
+  isProxySolo: boolean,
+  isSolo: boolean,
+): string {
+  if (isProxySolo) return "Page info";
+  return isSolo ? "Revisions" : "Pages and history";
+}
+
+function OutlineBody(props: {
+  readonly outline: OverlayOutlineConfig;
+  readonly isProxySolo: boolean;
+  readonly soloPage: OverlayOutlinePage | undefined;
+  readonly proxyOrigin?: string;
+  readonly currentRoute: string;
+  readonly openIds: ReadonlySet<string>;
+  readonly onToggle: (id: string) => void;
+}): ReactElement {
+  const { outline, isProxySolo, soloPage } = props;
+  if (isProxySolo) {
+    return (
+      <ProxyTargetSummary
+        origin={props.proxyOrigin}
+        route={props.currentRoute}
+      />
+    );
+  }
+  if (soloPage) {
+    return <RevisionTimeline page={soloPage} outline={outline} solo />;
+  }
+  const { seen } = resolveOutlineBadgeState(outline);
+  return (
+    <ul className="outline-pages ov-col ov-gap-2">
+      {outline.pages.map((page) => (
+        <CollectionPageRow
+          key={page.id}
+          page={page}
+          outline={outline}
+          isNew={isOutlinePageNew(page, seen)}
+          expanded={props.openIds.has(page.id)}
+          onToggle={() => props.onToggle(page.id)}
+        />
+      ))}
+    </ul>
+  );
+}
+
 export function OutlinePopover(props: {
   readonly outline: OverlayOutlineConfig;
 }): ReactElement {
   const { outline } = props;
-  const { actions, dockSlot, dockFolded } = useOverlayContext();
+  const { actions, config, currentRoute, dockSlot, dockFolded, state } =
+    useOverlayContext();
   const surfaceMode = useSurfaceMode();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const currentPage = outline.pages.find((p) => p.current);
@@ -348,8 +414,8 @@ export function OutlinePopover(props: {
       clampTag: Array.from(openIds).toSorted().join(","),
     });
   const isSolo = outline.kind === "artifact" || outline.pages.length <= 1;
+  const isProxySolo = state.isProxy && isSolo;
   const soloPage = isSolo ? activePage : undefined;
-  const { seen } = resolveOutlineBadgeState(outline);
 
   return (
     <OverlaySurface
@@ -363,7 +429,7 @@ export function OutlinePopover(props: {
       floatingStyle={floatingStyle}
       floatingBaseTranslate={floatingBaseTranslate}
       interaction={interaction}
-      ariaLabel={isSolo ? "Revisions" : "Pages and history"}
+      ariaLabel={resolveOutlineAriaLabel(isProxySolo, isSolo)}
       modalFocus={dockPanelFocus("outline", surfaceMode)}
       onDismiss={actions.closeSurface}
     >
@@ -378,28 +444,23 @@ export function OutlinePopover(props: {
         onClose={actions.closeSurface}
       />
       <div className="outline-body ov-scroll">
-        {soloPage ? (
-          <RevisionTimeline page={soloPage} outline={outline} solo />
-        ) : (
-          <ul className="outline-pages ov-col ov-gap-2">
-            {outline.pages.map((page) => (
-              <CollectionPageRow
-                key={page.id}
-                page={page}
-                outline={outline}
-                isNew={isOutlinePageNew(page, seen)}
-                expanded={openIds.has(page.id)}
-                onToggle={() => toggle(page.id)}
-              />
-            ))}
-          </ul>
-        )}
+        <OutlineBody
+          outline={outline}
+          isProxySolo={isProxySolo}
+          soloPage={soloPage}
+          proxyOrigin={config.proxyOrigin}
+          currentRoute={currentRoute}
+          openIds={openIds}
+          onToggle={toggle}
+        />
       </div>
-      <OutlineFooter
-        outline={outline}
-        soloPage={soloPage}
-        latestRevision={activePage?.latestRevision ?? outline.latestRevision}
-      />
+      {!isProxySolo && (
+        <OutlineFooter
+          outline={outline}
+          soloPage={soloPage}
+          latestRevision={activePage?.latestRevision ?? outline.latestRevision}
+        />
+      )}
     </OverlaySurface>
   );
 }

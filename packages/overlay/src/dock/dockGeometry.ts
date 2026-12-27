@@ -58,6 +58,15 @@ export const DOCK_ICON_PRIORITIES = {
   defaultHostAction: 50,
 } as const;
 
+const COMPACT_DOCK_ICON_PRIORITIES = {
+  ...DOCK_ICON_PRIORITIES,
+  comment: 70,
+  capture: 45,
+} as const;
+
+export const resolveDockIconPriorities = (compact: boolean) =>
+  compact ? COMPACT_DOCK_ICON_PRIORITIES : DOCK_ICON_PRIORITIES;
+
 const CORE_DOCK_VISIBLE_ICONS = 3;
 
 export function formatShortcutBadge(shortcut: string): string {

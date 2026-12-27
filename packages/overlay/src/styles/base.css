@@ -460,6 +460,20 @@ mark.pair-hit[data-active="true"] {
   padding: 0 12px;
   font-size: 13px;
 }
+.ov-root[data-vv-coarse="true"] .btn.lg {
+  min-height: 42px;
+}
+.ov-root[data-vv-coarse="true"] .ov-hd .ov-close {
+  position: relative;
+}
+.ov-root[data-vv-coarse="true"] .ov-hd .ov-close::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.ov-root .rz:is([data-edge="ne"], [data-edge="se"])::after {
+  right: 5px;
+}
 a.btn {
   text-decoration: none;
 }
