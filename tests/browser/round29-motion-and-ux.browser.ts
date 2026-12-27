@@ -807,7 +807,7 @@ void test("Desktop Chromium (1280x800): Workstreams 2 & 3 (Action-Only Bell, Rou
   });
   await show(waitingSec, 5_000);
   const proposalRow = overlay(page, ".cw-row").filter({
-    hasText: "Proposal: Keep proposal undecided",
+    hasText: "Keep proposal undecided",
   });
   await proposalRow.click();
   await page.waitForTimeout(1150);

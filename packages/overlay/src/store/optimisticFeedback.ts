@@ -307,7 +307,7 @@ function parseIsoMs(iso: string | undefined): number | null {
 }
 
 export function formatStageElapsed(seconds: number): string | null {
-  if (!Number.isFinite(seconds) || seconds < 1) return null;
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
   if (seconds < 60) return `${seconds}s`;
   const mins = Math.floor(seconds / 60);
   const rem = seconds % 60;

@@ -250,13 +250,13 @@ const PROPOSAL_STATE_LABELS: Readonly<Record<PairProposalState, string>> = {
 
 const PROPOSAL_NOTIFICATION_MODES = {
   proposed: {
-    prefix: "Proposal",
+    prefix: "",
     category: "proposal",
     attention: "review",
     statusLabel: "Proposed",
   },
   done: {
-    prefix: "Done",
+    prefix: "Done: ",
     category: "work-done",
     attention: "quiet",
     statusLabel: "Done",
@@ -280,7 +280,7 @@ function buildProposalNotification(options: {
       : proposal.delivers || proposal.title;
   return {
     id,
-    title: `${meta.prefix}: ${proposal.title}`,
+    title: `${meta.prefix}${proposal.title}`,
     summary,
     category: meta.category,
     attention: meta.attention,
@@ -352,7 +352,7 @@ function refreshOpenProposalGroup(options: {
     updatedIds.push(n.id);
     next.push({
       ...n,
-      title: `Proposal: ${proposal.title}`,
+      title: proposal.title,
       summary: proposal.delivers || proposal.title,
       threadId: proposal.threadId ?? n.threadId,
     });

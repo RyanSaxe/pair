@@ -475,6 +475,7 @@ export function handleGetAsset(
     return Promise.resolve();
   }
   return sendContainedFile(ctx.res, {
+    req: ctx.req,
     rootDir: ctx.store.stateDir,
     relPath: match.path,
     mimeType: match.mimeType,

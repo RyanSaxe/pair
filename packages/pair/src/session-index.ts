@@ -131,8 +131,13 @@ export function toNotificationItem(
   target: { readonly id: string; readonly namespace?: string },
   notif: PairSessionNotification,
 ): NotificationItem {
+  const title =
+    notif.category === "proposal"
+      ? notif.title.replace(/^Proposal:\s*/i, "")
+      : notif.title;
   return NotificationItemSchema.parse({
     ...notif,
+    title,
     providerId: "pair",
     namespace: target.namespace ?? "pair",
     targetId: target.id,

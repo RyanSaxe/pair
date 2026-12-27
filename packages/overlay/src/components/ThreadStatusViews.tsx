@@ -85,14 +85,22 @@ function StageStepDot(props: {
 }): ReactElement {
   if (props.status === "running") {
     return (
-      <span className="status-dot is-accent is-pulse" aria-hidden="true" />
+      <span className="msg-step-node" data-status="running" aria-hidden="true">
+        <span className="msg-step-live-dot" />
+      </span>
     );
   }
   if (props.status === "error") {
-    return <span className="status-dot is-danger" aria-hidden="true" />;
+    return (
+      <span className="msg-step-node" data-status="error" aria-hidden="true">
+        <span className="status-dot is-danger" />
+      </span>
+    );
   }
   return (
-    <Check size={11} className="msg-step-done ov-fixed" aria-hidden="true" />
+    <span className="msg-step-node" data-status="done" aria-hidden="true">
+      <span className="msg-step-done-dot" />
+    </span>
   );
 }
 
@@ -116,14 +124,15 @@ export function StageStepsDrawer(props: {
       aria-hidden={!open || undefined}
       inert={!open || undefined}
     >
-      <ol className="msg-steps ov-col" aria-label="Status updates">
+      <ol className="msg-steps" aria-label="Status updates">
         {value.map((step) => (
           <li
             key={`${step.at}:${step.text}`}
-            className="msg-step ov-row ov-gap-6"
+            className="msg-step"
+            data-status={step.status ?? "done"}
           >
             <StageStepDot status={step.status} />
-            <span className="msg-step-text ov-fg-2 ov-fill">{step.text}</span>
+            <span className="msg-step-text">{step.text}</span>
             <time
               className="msg-step-time ov-fg-3 ov-num ov-fixed ov-nowrap"
               dateTime={step.at}
@@ -135,6 +144,21 @@ export function StageStepsDrawer(props: {
         ))}
       </ol>
     </div>
+  );
+}
+
+export function ThreadHistoryLoader(props: {
+  readonly loading: boolean;
+}): ReactElement | null {
+  if (!props.loading) return null;
+  return (
+    <output
+      className="thread-history-loader ov-center ov-fg-3"
+      aria-live="polite"
+    >
+      <span className="thread-history-spin" aria-hidden="true" />
+      <span>Loading earlier messages…</span>
+    </output>
   );
 }
 
@@ -274,24 +298,31 @@ function ActiveStageLine(props: {
   );
 }
 
+function formatVisibleStageElapsed(
+  phase: ThreadDeliveryStage["phase"],
+  elapsedSec: number,
+): string | null {
+  const minElapsed = phase === "waking" ? 5 : 0;
+  return elapsedSec >= minElapsed ? formatStageElapsed(elapsedSec) : null;
+}
+
 export function MessageDeliveryStage(props: {
   readonly stage: ThreadDeliveryStage;
+  readonly resetKey?: string;
   readonly onPingAgain?: () => Promise<unknown>;
   readonly expanded?: boolean;
   readonly onToggleExpanded?: () => void;
 }): ReactElement {
-  const { stage, onPingAgain, onToggleExpanded } = props;
-  const [localOpen, setLocalOpen] = useState(false);
+  const { stage, resetKey = "", onPingAgain, onToggleExpanded } = props;
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const hasSteps = Boolean(stage.steps?.length);
   const controlled = onToggleExpanded !== undefined;
-  const expanded = controlled ? Boolean(props.expanded) : localOpen;
+  const expanded = controlled ? Boolean(props.expanded) : openKey === resetKey;
   const toggle = controlled
     ? onToggleExpanded
-    : () => setLocalOpen((prev) => !prev);
+    : () => setOpenKey((prev) => (prev === resetKey ? null : resetKey));
   const elapsedSec = useLiveElapsedSeconds(stage.sinceMs);
-  const minElapsed = stage.phase === "waking" ? 5 : 1;
-  const elapsedLabel =
-    elapsedSec >= minElapsed ? formatStageElapsed(elapsedSec) : null;
+  const elapsedLabel = formatVisibleStageElapsed(stage.phase, elapsedSec);
 
   const line =
     stage.phase === "sent" ? (
@@ -400,6 +431,7 @@ export function ThreadNewReplyPill(props: {
 export function WorkbenchThreadFooter(props: {
   readonly threadId: string;
   readonly targetId: string;
+  readonly lastMessageId?: string;
   readonly lastAuthor?: "reviewer" | "agent";
   readonly undelivered?: {
     readonly id: string;
@@ -447,7 +479,11 @@ export function WorkbenchThreadFooter(props: {
     : undefined;
   return (
     <div className="cw-msg-stage-row ov-row">
-      <MessageDeliveryStage stage={deliveryStage} onPingAgain={onPingAgain} />
+      <MessageDeliveryStage
+        stage={deliveryStage}
+        resetKey={`${props.threadId}:${props.lastMessageId ?? ""}`}
+        onPingAgain={onPingAgain}
+      />
     </div>
   );
 }

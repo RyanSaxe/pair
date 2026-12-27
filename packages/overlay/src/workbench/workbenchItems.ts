@@ -102,6 +102,8 @@ function describeRemoteThread(remote: RemoteEnrichedThread) {
     namespace: remote.namespace,
     options: remote.options,
     messages: remote.messages,
+    totalMessageCount: remote.totalMessageCount,
+    hasOlderMessages: remote.hasOlderMessages,
     activeStatusText: remote.activeStatusText,
     acknowledgedMessageId: remote.acknowledgedMessageId,
     updatedAt: remote.updatedAt,
@@ -118,11 +120,17 @@ function mergeLocalThread(
   local: Thread,
 ) {
   const { anchor, messages, acknowledgedMessageId } = local;
+  const preferLocal = messages.length >= details.messages.length;
   return {
     ...details,
     anchorRoute: anchor.route ?? details.anchorRoute,
-    messages:
-      messages.length >= details.messages.length ? messages : details.messages,
+    messages: preferLocal ? messages : details.messages,
+    totalMessageCount: preferLocal
+      ? (local.totalMessageCount ?? details.totalMessageCount)
+      : details.totalMessageCount,
+    hasOlderMessages: preferLocal
+      ? Boolean(local.hasOlderMessages)
+      : Boolean(details.hasOlderMessages),
     acknowledgedMessageId:
       acknowledgedMessageId ?? details.acknowledgedMessageId,
   };
@@ -139,6 +147,8 @@ function describeLocalThread(local: Thread, input: DeriveWorkbenchInput) {
     anchorRoute,
     options: local.options ?? [],
     messages: local.messages,
+    totalMessageCount: local.totalMessageCount,
+    hasOlderMessages: local.hasOlderMessages,
     acknowledgedMessageId: local.acknowledgedMessageId,
     updatedAt: local.updatedAt,
     title: summarizeThread(local, plainAnchorLabel(anchor)),

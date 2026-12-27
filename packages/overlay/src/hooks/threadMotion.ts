@@ -320,6 +320,31 @@ function collectRevealTargets(opts: {
   return targets;
 }
 
+function resolveTailAdded(
+  prevIds: ReadonlySet<string>,
+  messages: readonly ThreadMotionEntry[],
+): readonly ThreadMotionEntry[] {
+  const lastMsg = messages.at(-1);
+  return lastMsg && !prevIds.has(stableItemKey(lastMsg.id)) ? [lastMsg] : [];
+}
+
+function syncScrollAfterDelta(opts: {
+  readonly scroll: ThreadScrollActions;
+  readonly tailAdded: readonly ThreadMotionEntry[];
+  readonly pendingGrew: boolean;
+  readonly workingAppeared: boolean;
+  readonly keyed: KeyedTurnDelta;
+}): void {
+  const { scroll, tailAdded, pendingGrew, workingAppeared, keyed } = opts;
+  if (tailAdded.length > 0 || pendingGrew || keyed.tailRevealed) {
+    scroll.notifyArrival({
+      fromReviewer: pendingGrew || tailAdded[0]?.author === "reviewer",
+    });
+  } else if (workingAppeared || keyed.historicalHydrated) {
+    scroll.syncIfFollowing();
+  }
+}
+
 function commitThreadMotionStep(opts: {
   readonly el: HTMLElement;
   readonly snap: ThreadSnap;
@@ -345,29 +370,26 @@ function commitThreadMotionStep(opts: {
     scroll.resetForThread(opts.scrollToBottom);
     return;
   }
-  const added = messages.filter((m) => !snap.msgIds.has(stableItemKey(m.id)));
+  const tailAdded = resolveTailAdded(snap.msgIds, messages);
   const pendingGrew = pendingCount > snap.pendingCount;
   const workingAppeared = workingVisible && !snap.workingVisible;
   const keyed = collectKeyedTurnDelta(el, snap.turns);
   const targets = collectRevealTargets({
     el,
-    added,
+    added: tailAdded,
     workingEl,
     workingAppeared,
     pendingDropped: pendingCount < snap.pendingCount,
     keyed,
   });
   updateThreadSnap(snapInput);
-
-  const arrived =
-    added.length > 0 || pendingGrew || workingAppeared || keyed.tailRevealed;
-  if (arrived) {
-    const fromReviewer =
-      pendingGrew || added.some((m) => m.author === "reviewer");
-    scroll.notifyArrival({ fromReviewer });
-  } else if (keyed.historicalHydrated) {
-    scroll.syncIfFollowing();
-  }
+  syncScrollAfterDelta({
+    scroll,
+    tailAdded,
+    pendingGrew,
+    workingAppeared,
+    keyed,
+  });
   for (const targetEl of targets) animateMessageReveal(targetEl);
 }
 

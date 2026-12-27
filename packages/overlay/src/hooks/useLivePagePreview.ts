@@ -518,6 +518,44 @@ function nextReadyFrameState(
   };
 }
 
+export function useReplyFrameVisibility(
+  slotRef: RefObject<HTMLDivElement | null>,
+  measuredHeight: number,
+): boolean {
+  const [visible, setVisible] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    const el = slotRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return undefined;
+    }
+    const mountObs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "550px 0px" },
+    );
+    mountObs.observe(el);
+    if (measuredHeight <= 0) {
+      return (): void => mountObs.disconnect();
+    }
+    const keepAliveObs = new IntersectionObserver(
+      (entries) => {
+        if (entries.every((entry) => !entry.isIntersecting)) setVisible(false);
+      },
+      { rootMargin: "1600px 0px" },
+    );
+    keepAliveObs.observe(el);
+    return (): void => {
+      mountObs.disconnect();
+      keepAliveObs.disconnect();
+    };
+  }, [slotRef, measuredHeight]);
+  return visible;
+}
+
 export function useReplyFrame(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   frameId: string,

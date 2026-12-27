@@ -137,7 +137,7 @@
   min-height: var(--ov-close-size, 28px);
   padding: 0 6px 0 0;
   border-radius: 6px;
-  font: 500 14px/20px var(--sans);
+  font: 500 13px/20px var(--sans);
   color: var(--fg-2);
   background: transparent;
   transition: color 140ms ease;
@@ -147,7 +147,7 @@
   color: var(--fg);
 }
 .pop-inbox-badge {
-  font: 600 13px/20px var(--sans);
+  font: 600 12.5px/20px var(--sans);
   color: var(--accent);
   margin-left: 2px;
 }
@@ -196,34 +196,91 @@
   min-width: 0;
 }
 .msg-steps {
-  margin: 6px 0 0;
-  padding: 7px 10px;
+  margin: 4px 0 0;
+  padding: 2px 0 2px 2px;
   list-style: none;
-  gap: 5px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--fg) 4%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  flex-direction: column;
 }
 .msg-step {
-  align-items: baseline;
-  font: 400 11.5px/1.4 var(--sans);
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  padding: 4px 0;
+  align-items: start;
+  font: 400 11.5px/1.45 var(--sans);
 }
-.msg-step > .status-dot {
+.msg-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 7.5px;
+  top: 15px;
+  bottom: -5px;
+  width: 1px;
+  background: var(--line);
+}
+.msg-step-node {
+  width: 16px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+}
+.msg-step-done-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--fg-3);
+  opacity: 0.75;
+}
+.msg-step-live-dot {
   width: 6px;
   height: 6px;
-  flex: none;
-  align-self: center;
-}
-.msg-step-done {
-  color: var(--fg-3);
-  align-self: center;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .msg-step-text {
   min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--fg-3);
+}
+.msg-step[data-status="running"] .msg-step-text {
+  color: var(--fg);
+  font-weight: 450;
 }
 .msg-step-time {
   font-size: 11px;
+  line-height: 17px;
+}
+.reply-frame-slot {
+  width: 100%;
+  max-width: 100%;
+}
+.reply-frame-placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 88px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.thread-history-loader {
+  gap: 7px;
+  padding: 6px 0 10px;
+  font: 400 11.5px/16px var(--sans);
+}
+.thread-history-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 18%, transparent);
+  border-top-color: var(--accent);
+  animation: ov-spin 0.75s linear infinite;
+}
+@keyframes ov-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .mode-inline {
   position: relative;
@@ -293,7 +350,7 @@
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
   font-style: italic;
 }
 .ctx q {

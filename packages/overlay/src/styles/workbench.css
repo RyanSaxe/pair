@@ -445,12 +445,12 @@
   align-items: center;
   gap: 3px;
   padding: 0 6px 0 0;
-  font: 500 14px/20px var(--sans);
+  font: 500 13px/20px var(--sans);
   color: var(--fg-2);
   flex: none;
 }
 .ov-root[data-vv-narrow="true"] .cw-pane-bar .cw-back-badge {
-  font: 600 13px/20px var(--sans);
+  font: 600 12.5px/20px var(--sans);
   color: var(--accent);
   margin-left: 2px;
 }

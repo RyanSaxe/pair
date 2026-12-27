@@ -140,6 +140,8 @@ export const OverlayThreadSchema = z.object({
   title: z.string().optional(),
   options: z.array(ThreadOptionSchema).optional(),
   messages: z.array(OverlayThreadMessageSchema),
+  totalMessageCount: z.number().int().nonnegative().optional(),
+  hasOlderMessages: z.boolean().optional(),
   includeInReview: z.boolean(),
   lastSentAt: z.string().optional(),
   resolvedAt: z.string().optional(),

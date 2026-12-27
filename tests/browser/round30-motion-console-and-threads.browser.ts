@@ -534,7 +534,7 @@ void test("Test 2: Sticky attention:review removal clears unread on Inbox click 
   await settleFiniteOverlay(page);
 
   const proposalRow = overlay(page, ".cw-row").filter({
-    hasText: "Proposal: Adopt pooled connections",
+    hasText: "Adopt pooled connections",
   });
   await show(proposalRow);
   assert.equal(await proposalRow.getAttribute("data-unread"), "");

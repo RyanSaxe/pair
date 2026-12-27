@@ -40,6 +40,13 @@ const INLINE_SAFE_MIME_TYPES = new Set([
   "image/webp",
   "image/gif",
   "image/avif",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/wav",
+  "audio/ogg",
   "application/pdf",
   "text/plain",
 ]);
@@ -51,9 +58,117 @@ function uploadContentDisposition(mimeType: string, fileName: string): string {
   return `${mode}; filename="${safeName}"`;
 }
 
+interface ByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+function parseSuffixByteRange(
+  rawEnd: string,
+  size: number,
+): ByteRange | "invalid" {
+  const suffix = Number(rawEnd);
+  if (!Number.isSafeInteger(suffix) || suffix <= 0) return "invalid";
+  return { start: Math.max(0, size - suffix), end: size - 1 };
+}
+
+function parseExplicitByteRange(
+  rawStart: string,
+  rawEnd: string,
+  size: number,
+): ByteRange | "invalid" {
+  const start = Number(rawStart);
+  const end = rawEnd === "" ? size - 1 : Math.min(size - 1, Number(rawEnd));
+  const valid =
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start >= 0 &&
+    start < size &&
+    end >= start;
+  return valid ? { start, end } : "invalid";
+}
+
+function parseSingleByteRange(
+  rangeHeader: string | undefined,
+  size: number,
+): ByteRange | "invalid" | null {
+  if (!rangeHeader) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match || size === 0) return "invalid";
+  const [, rawStart = "", rawEnd = ""] = match;
+  if (!rawStart && !rawEnd) return "invalid";
+  return rawStart
+    ? parseExplicitByteRange(rawStart, rawEnd, size)
+    : parseSuffixByteRange(rawEnd, size);
+}
+
+function streamFileRange(
+  res: ServerResponse,
+  absPath: string,
+  range?: ByteRange,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stream = range
+      ? createReadStream(absPath, { start: range.start, end: range.end })
+      : createReadStream(absPath);
+    stream.on("end", resolve);
+    stream.on("error", reject);
+    stream.pipe(res);
+  });
+}
+
+function statContainedFileSize(absPath: string): number | null {
+  try {
+    return statSync(absPath).size;
+  } catch (error) {
+    if (isEnoent(error)) return null;
+    throw error;
+  }
+}
+
+function respondContainedFileRange(opts: {
+  readonly res: ServerResponse;
+  readonly absPath: string;
+  readonly size: number;
+  readonly isHead: boolean;
+  readonly rangeHeader: string | undefined;
+  readonly baseHeaders: Readonly<Record<string, string | number>>;
+}): Promise<void> {
+  const { res, absPath, size, isHead, rangeHeader, baseHeaders } = opts;
+  const parsed = parseSingleByteRange(rangeHeader, size);
+  if (parsed === "invalid") {
+    res.writeHead(416, {
+      ...baseHeaders,
+      "Content-Range": `bytes */${size}`,
+      "Content-Length": 0,
+    });
+    res.end();
+    return Promise.resolve();
+  }
+  if (parsed) {
+    res.writeHead(206, {
+      ...baseHeaders,
+      "Content-Range": `bytes ${parsed.start}-${parsed.end}/${size}`,
+      "Content-Length": parsed.end - parsed.start + 1,
+    });
+    if (isHead) {
+      res.end();
+      return Promise.resolve();
+    }
+    return streamFileRange(res, absPath, parsed);
+  }
+  res.writeHead(200, { ...baseHeaders, "Content-Length": size });
+  if (isHead) {
+    res.end();
+    return Promise.resolve();
+  }
+  return streamFileRange(res, absPath);
+}
+
 export function sendContainedFile(
   res: ServerResponse,
   options: {
+    readonly req?: IncomingMessage;
     readonly rootDir: string;
     readonly relPath: string;
     readonly mimeType: string;
@@ -67,20 +182,15 @@ export function sendContainedFile(
     sendError(res, 403, "Invalid attachment path.");
     return Promise.resolve();
   }
-  let size: number;
-  try {
-    size = statSync(absPath).size;
-  } catch (error) {
-    if (isEnoent(error)) {
-      sendError(res, 404, "Attachment file missing.");
-      return Promise.resolve();
-    }
-    throw error;
+  const size = statContainedFileSize(absPath);
+  if (size === null) {
+    sendError(res, 404, "Attachment file missing.");
+    return Promise.resolve();
   }
-  res.writeHead(200, {
+  const baseHeaders: Record<string, string | number> = {
     ...(options.cors ? { "Access-Control-Allow-Origin": "*" } : {}),
     "Content-Type": options.mimeType,
-    "Content-Length": size,
+    "Accept-Ranges": "bytes",
     "Content-Disposition": uploadContentDisposition(
       options.mimeType,
       options.fileName,
@@ -88,12 +198,18 @@ export function sendContainedFile(
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cache-Control": "private, max-age=3600",
-  });
-  return new Promise((resolve, reject) => {
-    const stream = createReadStream(absPath);
-    stream.on("end", resolve);
-    stream.on("error", reject);
-    stream.pipe(res);
+  };
+  const rangeHeader =
+    typeof options.req?.headers.range === "string"
+      ? options.req.headers.range
+      : undefined;
+  return respondContainedFileRange({
+    res,
+    absPath,
+    size,
+    isHead: options.req?.method === "HEAD",
+    rangeHeader,
+    baseHeaders,
   });
 }
 

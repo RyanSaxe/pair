@@ -24,9 +24,9 @@ import {
   handleWakeRetry,
 } from "./overlay-actions.ts";
 import {
-  buildArtifactIndexEntries,
   enrichOverlayThread,
-  listEnrichedOverlayThreads,
+  handleGetThreadMessages,
+  handleGlobalOverlayGet,
 } from "./overlay-index.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
@@ -567,6 +567,11 @@ async function handleOverlayGet(
     direct(ctx, targetId);
     return true;
   }
+  const msgMatch = THREAD_MSG_RE.exec(subPath);
+  if (msgMatch) {
+    handleGetThreadMessages(ctx, targetId, decodeSegment(msgMatch[1] ?? ""));
+    return true;
+  }
   const assetMatch = ASSET_ID_RE.exec(subPath);
   if (assetMatch) {
     await handleGetAsset(ctx, targetId, decodeSegment(assetMatch[1] ?? ""));
@@ -648,18 +653,7 @@ async function handleOverlayPatchOrDelete(
 async function handleGlobalOverlayRoute(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
-  if (ctx.method === "GET" && ctx.pathname === "/__pair/api/artifacts") {
-    sendJson(ctx.res, 200, {
-      artifacts: buildArtifactIndexEntries(ctx.store, {
-        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
-      }),
-    });
-    return true;
-  }
-  if (ctx.method === "GET" && ctx.pathname === "/__pair/api/threads") {
-    sendJson(ctx.res, 200, { threads: listEnrichedOverlayThreads(ctx.store) });
-    return true;
-  }
+  if (handleGlobalOverlayGet(ctx)) return true;
   if (ctx.method === "POST") {
     if (ctx.pathname === "/__pair/api/targets/archive-batch") {
       await handleArchiveBatch(ctx);

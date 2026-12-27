@@ -53,6 +53,8 @@ type EnrichedHubThread = Omit<HubThread, "messages"> & {
   readonly href: string;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
   readonly messages: readonly HubMessage[];
 };
 
@@ -126,6 +128,10 @@ function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     acknowledgedMessageId: raw.acknowledgedMessageId,
     options: raw.options ?? [],
     messages: raw.messages.map(toMessage),
+    ...(typeof raw.totalMessageCount === "number"
+      ? { totalMessageCount: raw.totalMessageCount }
+      : {}),
+    ...(raw.hasOlderMessages === true ? { hasOlderMessages: true } : {}),
     updatedAt: raw.updatedAt,
   };
 }

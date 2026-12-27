@@ -37,7 +37,7 @@ import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
-import { listEnrichedThreads } from "./thread-meta.ts";
+import { listCompactEnrichedThreads } from "./overlay-index.ts";
 
 export {
   createTargetNotification,
@@ -510,7 +510,9 @@ const DISCOVERY_ROUTES: readonly RouteRule[] = [
     methods: ["GET"],
     pattern: /^\/api\/threads$/,
     handle: (ctx) => {
-      sendJson(ctx.res, 200, { threads: listEnrichedThreads(ctx.store) });
+      sendJson(ctx.res, 200, {
+        threads: listCompactEnrichedThreads(ctx.store),
+      });
     },
   },
   {
@@ -554,6 +556,7 @@ function handleDownloadUpload(
     return Promise.resolve();
   }
   return sendContainedFile(ctx.res, {
+    req: ctx.req,
     rootDir: ctx.store.stateDir,
     relPath: attachment.path,
     mimeType: attachment.mimeType,
@@ -618,7 +621,7 @@ const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
     handle: (ctx, m) => handleExportArtifact(ctx, m[1] ?? ""),
   },
   {
-    methods: ["GET"],
+    methods: ["GET", "HEAD"],
     pattern: /^(?:\/__pair)?\/api\/uploads\/([^/]+)\/([^/]+)$/,
     handle: (ctx, m) => handleDownloadUpload(ctx, m[1] ?? "", m[2] ?? ""),
   },

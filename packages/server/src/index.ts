@@ -74,6 +74,11 @@ export {
   sanitizeFilename,
 } from "./uploads.ts";
 export type { BinaryUploadOptions } from "./uploads.ts";
+export {
+  compactThreadMediaForMcp,
+  enhanceServedReplyHtml,
+  externalizeInlineReplyMedia,
+} from "./reply-media.ts";
 
 export {
   checkUpstreamReachable,

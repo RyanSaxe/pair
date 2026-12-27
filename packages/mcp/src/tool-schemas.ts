@@ -559,7 +559,7 @@ export interface ReplyFeedbackResult {
 export interface ReadThreadResult {
   readonly targetId: string;
   readonly thread?: Thread;
-  readonly threads: readonly Thread[];
+  readonly threads?: readonly Thread[];
   readonly guidance?: string;
 }
 

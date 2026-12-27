@@ -431,6 +431,8 @@ export interface RemoteEnrichedThread {
   readonly acknowledgedMessageId?: string;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
   readonly updatedAt: string;
 }
 
@@ -460,6 +462,8 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly anchorQuote: string | null;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
   readonly resolved: boolean;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;

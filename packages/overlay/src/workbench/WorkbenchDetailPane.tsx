@@ -1,9 +1,7 @@
 import { type ReactElement, type RefObject, useRef } from "react";
-import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { Check, RotateCcw, Sparkles } from "lucide-react";
-import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
+import { Check, RotateCcw } from "lucide-react";
 import { Composer } from "../components/Composer.tsx";
 import { Fold } from "../components/OverlayControls.tsx";
 import {
@@ -16,15 +14,17 @@ import {
   ThreadNewReplyPill,
   ThreadQuickPicks,
 } from "../components/ThreadMessages.tsx";
-import { WorkbenchThreadFooter } from "../components/ThreadStatusViews.tsx";
+import {
+  ThreadHistoryLoader,
+  WorkbenchThreadFooter,
+} from "../components/ThreadStatusViews.tsx";
+import { useThreadHistory } from "../hooks/useThreadHistory.ts";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
-  useLivePagePreview,
   useReplyFrameReadinessVersion,
 } from "../hooks/useWorkbenchLifecycle.ts";
-import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import {
   activeThreadError,
   activeThreadStatus,
@@ -41,20 +41,18 @@ import {
   useWorkbenchContext,
   type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
-import {
-  formatShortAge,
-  type PendingWorkbenchReply,
-  type WorkbenchMessage,
-  type WorkbenchNoteItem,
-  type WorkbenchNotificationItem,
-  type WorkbenchPageItem,
-  type WorkbenchThreadItem,
+import type {
+  PendingWorkbenchReply,
+  WorkbenchMessage,
+  WorkbenchThreadItem,
 } from "./workbenchModel.ts";
+import { UndoToast, WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
 import {
-  cleanPagePreviewSnippet,
-  UndoToast,
-  WorkbenchPaneHeader,
-} from "./WorkbenchPaneHeader.tsx";
+  NoteReadingDoc,
+  NotificationReadingDoc,
+  PageLivePreview,
+  UpdatesList,
+} from "./WorkbenchReadingDocs.tsx";
 
 const DELIVERED_WINDOW_MS = 15_000;
 const recentSentReplies = new Map<string, PendingWorkbenchReply>();
@@ -184,6 +182,7 @@ function ThreadFooter(props: {
     <WorkbenchThreadFooter
       threadId={item.threadId}
       targetId={item.targetId}
+      lastMessageId={lastMsg?.id}
       lastAuthor={lastAuthor}
       undelivered={
         live.undelivered?.delivery
@@ -207,69 +206,19 @@ function findOpening(item: WorkbenchThreadItem): WorkbenchMessage | undefined {
     : undefined;
 }
 
-const StatusChip = ({
-  label,
-  review,
-}: {
-  readonly label: string;
-  readonly review?: boolean;
-}): ReactElement => (
-  <span
-    className="cw-status ov-fixed"
-    data-attention={review ? "review" : undefined}
-  >
-    {label}
-  </span>
-);
-
-/** Every explicitly linked update folded into this row, newest first. */
-function UpdatesList(props: {
-  readonly updates: readonly NotificationItem[];
-}): ReactElement {
-  const { props: sheet } = useWorkbenchContext();
-  return (
-    <ul className="cw-updates" aria-label="Updates">
-      {props.updates.map((update) => (
-        <li key={update.id} className="cw-update">
-          <button
-            type="button"
-            className="cw-update-open ov-block"
-            onClick={() => sheet.onJumpNotification(update)}
-          >
-            <span className="ov-row ov-gap-8">
-              <span className="cw-update-t ov-truncate ov-fill ov-fg">
-                {update.title}
-              </span>
-              {update.statusLabel && (
-                <StatusChip
-                  label={update.statusLabel}
-                  review={update.attention === "review"}
-                />
-              )}
-              <span className="cw-row-age ov-num ov-fg-3">
-                {formatShortAge(update.createdAt)}
-              </span>
-            </span>
-            <span className="cw-update-s ov-fg-2">{update.summary}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly live: ThreadLiveState;
+  readonly conversation: readonly WorkbenchMessage[];
+  readonly loadingOlder: boolean;
   readonly apiBase: string;
   readonly theme: PageTheme;
 }): ReactElement {
-  const { item, live } = props;
+  const { item, live, conversation, loadingOlder } = props;
   const { model, handlers } = useWorkbenchContext();
   const { pending } = model.active;
   const isAsk = item.typeLabel === "Ask";
   const opening = findOpening(item);
-  const conversation = item.messages.filter((msg) => msg !== opening);
   const answered =
     pending.findLast((entry) => entry.selectedOptionId) ??
     item.messages.findLast((msg) => msg.selectedOptionId);
@@ -307,6 +256,7 @@ function ThreadReadingDoc(props: {
         />
       )}
       <div className="cw-thread ov-col ov-gap-4">
+        <ThreadHistoryLoader loading={loadingOlder} />
         {conversation.map((msg) =>
           isPureAckMessage(msg) ? (
             <MessageAckBadge key={stableItemKey(msg.id)} />
@@ -340,118 +290,10 @@ function ThreadReadingDoc(props: {
   );
 }
 
-function NoteReadingDoc(props: {
-  readonly item: WorkbenchNoteItem;
-}): ReactElement {
-  const { item } = props;
-  const { props: sheet, handlers } = useWorkbenchContext();
-  const { note, outcome, anchorQuote } = item;
-  let heading: string | null = null;
-  if (!note.text.trim()) heading = item.title;
-  else if (note.anchor.kind === "page") heading = "General note";
-  return (
-    <article className="">
-      {heading && <h2 className="cw-h ov-fg">{heading}</h2>}
-      {anchorQuote && (
-        <blockquote className="cw-quote ov-fg-2">{anchorQuote}</blockquote>
-      )}
-      <div className="cw-prose ov-fg">{renderBlockMarkdown(note.text)}</div>
-      <AttachmentStrip
-        attachments={note.attachments}
-        apiBase={sheet.apiBase}
-        className="atts ov-row ov-gap-8 cw-msg-atts"
-        itemClassName="att ov-fixed att-open"
-        fileIconSize={12}
-        onPreviewAttachment={handlers.previewAttachment}
-      />
-      {outcome && (
-        <div className="cw-msg ov-msg is-agent">
-          <div className="cw-msg-who ov-who">
-            <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
-            <b>Agent</b>
-          </div>
-          <div className="cw-msg-body">
-            <div className="cw-prose ov-fg">
-              {renderBlockMarkdown(outcome.text)}
-            </div>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function PageLivePreview(props: {
-  readonly item: WorkbenchPageItem;
-  readonly theme: PageTheme;
-}): ReactElement {
-  const { item, theme } = props;
-  const { model, handlers } = useWorkbenchContext();
-  const preview = useLivePagePreview({
-    href: model.active.pageVersion?.href ?? item.href,
-    title: item.title,
-    theme,
-    searchText: model.data.parsedQuery.searchText,
-    snippet: cleanPagePreviewSnippet(item.snippet, item.title),
-    matchStep: model.state.matchStep,
-    onMatchStateChange: handlers.reportMatches,
-    onMoveList: handlers.moveList,
-    onReturnToSearch: handlers.focusSearch,
-  });
-  return (
-    <div
-      className="cw-live-preview"
-      data-loading={preview.loading ? "true" : undefined}
-    >
-      <div className="cw-preview-progress" aria-hidden={!preview.loading} />
-      {preview.frames.map((frame) => {
-        const isShown =
-          frame.key === preview.shownKey && preview.loadedKeys.has(frame.key);
-        return (
-          <iframe
-            key={frame.key}
-            ref={(el) => preview.bindFrameRef(frame.key, el)}
-            src={frame.src}
-            title={`${frame.title} preview`}
-            className="cw-live-preview-frame"
-            data-active={isShown ? "true" : undefined}
-            sandbox="allow-scripts"
-            onLoad={() => preview.handleFrameLoad(frame.key)}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function NotificationReadingDoc(props: {
-  readonly item: WorkbenchNotificationItem;
-}): ReactElement {
-  const { item } = props;
-  const showSingleStatus =
-    item.updates.length === 1 && item.notification.statusLabel;
-  return (
-    <article className="">
-      <div className="cw-notif-hd ov-row ov-gap-8">
-        <h2 className="cw-h ov-fg">{item.title}</h2>
-        {showSingleStatus && (
-          <StatusChip
-            label={showSingleStatus}
-            review={item.notification.attention === "review"}
-          />
-        )}
-      </div>
-      {item.updates.length > 1 ? (
-        <UpdatesList updates={item.updates} />
-      ) : (
-        <p className="cw-prose ov-fg">{item.notification.summary}</p>
-      )}
-    </article>
-  );
-}
-
 function PaneContent(props: {
   readonly live: ThreadLiveState | null;
+  readonly conversation: readonly WorkbenchMessage[];
+  readonly loadingOlder: boolean;
   readonly apiBase: string;
   readonly theme: PageTheme;
 }): ReactElement | null {
@@ -472,6 +314,8 @@ function PaneContent(props: {
       <ThreadReadingDoc
         item={item}
         live={props.live}
+        conversation={props.conversation}
+        loadingOlder={props.loadingOlder}
         apiBase={props.apiBase}
         theme={props.theme}
       />
@@ -617,6 +461,29 @@ function derivePane({ props, model }: WorkbenchContextValue) {
   };
 }
 
+function usePaneThreadHistory(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  pane: ReturnType<typeof derivePane>,
+) {
+  const { thread, apiBase } = pane;
+  const opening = thread ? findOpening(thread) : null;
+  const history = useThreadHistory({
+    scrollRef,
+    apiBase,
+    threadId: thread?.threadId ?? "",
+    baseMessages: thread?.messages ?? [],
+    hasOlderFromServer: Boolean(thread?.hasOlderMessages),
+    excludeMessageId: opening?.id,
+  });
+  const motionMessages = thread
+    ? [
+        ...history.messages,
+        ...pane.motionMessages.slice(thread.messages.length),
+      ]
+    : pane.motionMessages;
+  return { history, motionMessages };
+}
+
 export function WorkbenchDetailPaneContent(refs: {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
@@ -630,7 +497,8 @@ export function WorkbenchDetailPaneContent(refs: {
   const readyVersion = useReplyFrameReadinessVersion();
   const theme = useDocumentThemeState();
   const pane = derivePane(ctx);
-  const { itemKey, isPreview, thread, live, motionMessages, apiBase } = pane;
+  const { itemKey, isPreview, thread, live, apiBase } = pane;
+  const { history, motionMessages } = usePaneThreadHistory(scrollRef, pane);
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
@@ -671,7 +539,13 @@ export function WorkbenchDetailPaneContent(refs: {
         className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}`}
       >
         <div ref={trackRef}>
-          <PaneContent live={live} apiBase={apiBase} theme={theme} />
+          <PaneContent
+            live={live}
+            conversation={history.messages}
+            loadingOlder={history.loadingOlder}
+            apiBase={apiBase}
+            theme={theme}
+          />
         </div>
       </div>
       <ThreadNewReplyPill

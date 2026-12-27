@@ -398,7 +398,7 @@ interface ItemProps<T extends WorkbenchItem = WorkbenchItem> {
 
 function IconAction(props: {
   readonly label: string;
-  readonly className: string;
+  readonly className?: string;
   readonly pressed?: boolean;
   readonly icon: ReactElement;
   readonly onClick: () => void;
@@ -407,7 +407,7 @@ function IconAction(props: {
   return (
     <button
       type="button"
-      className={`icon-btn ${props.className}`}
+      className={props.className ? `icon-btn ${props.className}` : "icon-btn"}
       aria-pressed={pressed}
       aria-label={label}
       data-tip={label}
@@ -440,7 +440,6 @@ function ItemActions({ item }: ItemProps): ReactElement {
       {item.kind === "thread" && (
         <IconAction
           label={item.resolved ? "Reopen" : "Resolve"}
-          className="cw-resolve"
           icon={item.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
           onClick={() => handlers.resolveThread(item)}
         />

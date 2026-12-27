@@ -22,6 +22,7 @@ import {
 } from "./AttachmentStrip.tsx";
 import { MessageReactions } from "./MessageReactions.tsx";
 import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
+import { useThreadHistory } from "../hooks/useThreadHistory.ts";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import {
   isReplyMessageReady,
@@ -39,6 +40,7 @@ import {
   MessageAckBadge,
   MessageDeliveryStage,
   StageStepsDrawer,
+  ThreadHistoryLoader,
   ThreadNewReplyPill,
   ThreadRunErrorRow,
   ThreadWorkingRow,
@@ -189,15 +191,17 @@ function MessageMeta(props: {
   readonly deliveryStage?: ThreadDeliveryStage;
   readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement | null {
-  const [stepsOpen, setStepsOpen] = useState(false);
-  const { author, createdAt } = props.msg;
+  const [openForId, setOpenForId] = useState<string | null>(null);
+  const { id, author, createdAt } = props.msg;
   const { deliveryStage } = props;
   const showTime =
     author === "reviewer" && formatMessageTimestamp(createdAt).length > 0;
   if (!showTime && !props.acknowledged && !deliveryStage) return null;
   const steps = deliveryStage?.steps;
+  const msgKey = id ?? createdAt;
+  const stepsOpen = openForId === msgKey;
   const onToggleSteps = steps?.length
-    ? () => setStepsOpen((prev) => !prev)
+    ? () => setOpenForId((prev) => (prev === msgKey ? null : msgKey))
     : undefined;
   return (
     <>
@@ -419,6 +423,7 @@ export { isWakeDeliveryFailed, resolveVisibleStatusText };
 interface ThreadMessagesProps {
   threadId: string;
   messages: ThreadMessage[];
+  hasOlderMessages?: boolean;
   options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
   statusText?: string;
@@ -598,47 +603,57 @@ function shouldShowSeparateWorkingRow(
 
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const readyVersion = useReplyFrameReadinessVersion();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const history = useThreadHistory({
+    scrollRef,
+    apiBase: props.apiBase,
+    threadId: props.threadId,
+    baseMessages: props.messages,
+    hasOlderFromServer: Boolean(props.hasOlderMessages),
+  });
+  const displayed = history.messages;
   const visibleStatusText = resolveVisibleStatusText(
-    props.messages,
+    displayed,
     props.statusText,
   );
   const deliveryStage = resolveThreadDeliveryStage({
     threadId: props.threadId,
-    messages: props.messages,
+    messages: displayed,
     acknowledgedMessageId: props.acknowledgedMessageId,
     statusText: props.statusText,
     runError: props.runError,
     runs: props.runs,
   });
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
   const highlightQuery = props.highlightQuery?.trim() ?? "";
   const threadMotion = useThreadLiveMotion({
     scrollRef,
     trackRef,
     threadKey: props.threadId,
-    messages: props.messages,
+    messages: displayed,
     pendingCount: 0,
     statusText: visibleStatusText,
     readyVersion,
     scrollToBottomOnOpen: highlightQuery.length === 0,
   });
-  useThreadSearchHighlight(scrollRef, highlightQuery, props.messages.length);
+  useThreadSearchHighlight(scrollRef, highlightQuery, displayed.length);
 
-  const lastMsg = props.messages.at(-1);
+  const lastMsg = displayed.at(-1);
   const workingTurnKey = agentTurnKeyAfter(lastMsg);
   const separateWorking = shouldShowSeparateWorkingRow(
     props.threadId,
     lastMsg,
     deliveryStage,
   );
+  const itemProps = { ...props, messages: [...displayed] };
 
   return (
     <div ref={scrollRef} className="thread ov-scroll">
       <div ref={trackRef} className="thread-track">
-        {props.messages.map((msg, idx) =>
+        <ThreadHistoryLoader loading={history.loadingOlder} />
+        {displayed.map((msg, idx) =>
           renderPopoverMessageItem({
-            props,
+            props: itemProps,
             msg,
             idx,
             visibleStatusText,

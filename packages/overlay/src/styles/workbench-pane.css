@@ -81,7 +81,7 @@
   margin-left: -4px;
   border-radius: 7px;
   color: var(--accent);
-  font: 500 12.5px/18px var(--sans);
+  font: 500 13px/20px var(--sans);
   text-align: left;
   transition: var(--ov-tint-120);
 }
@@ -105,9 +105,6 @@
 }
 .cw-open .cw-delete {
   color: var(--red);
-}
-.cw-open .cw-resolve {
-  color: var(--fg);
 }
 .cw-pin-btn[data-pinned] {
   color: var(--accent);
@@ -173,6 +170,9 @@
 }
 .cw-quote + .cw-thread {
   padding-top: 8px;
+}
+.cw-picks + .cw-thread {
+  margin-top: 12px;
 }
 .cw-ask-lead {
   margin-bottom: 12px;

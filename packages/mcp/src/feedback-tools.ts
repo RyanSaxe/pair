@@ -4,6 +4,8 @@ import type { Anchor, FeedbackBatch, Thread } from "@ryansaxe/pair-protocol";
 import {
   broadcastTargetStatus,
   buildThreadSearchDocument,
+  compactThreadMediaForMcp,
+  externalizeInlineReplyMedia,
   formatThreadRunId,
   notifyThreadCreated,
   notifyThreadReplied,
@@ -237,18 +239,25 @@ export function buildReadThreadHandler(
     },
     run: async (input) => {
       if (input.threadId) {
-        const thread = hub.store.getThread(input.targetId, input.threadId);
-        if (!thread) {
+        const rawThread = hub.store.getThread(input.targetId, input.threadId);
+        if (!rawThread) {
           throw new Error(
             `Thread "${input.threadId}" not found for target "${input.targetId}".`,
           );
         }
-        advanceRunningThreadReadMilestone(hub, input.targetId, thread);
-        return { targetId: input.targetId, thread, threads: [thread] };
+        advanceRunningThreadReadMilestone(hub, input.targetId, rawThread);
+        const thread = compactThreadMediaForMcp(
+          hub.store,
+          input.targetId,
+          rawThread,
+        );
+        return { targetId: input.targetId, thread };
       }
       return {
         targetId: input.targetId,
-        threads: hub.store.listThreads(input.targetId),
+        threads: hub.store
+          .listThreads(input.targetId)
+          .map((t) => compactThreadMediaForMcp(hub.store, input.targetId, t)),
       };
     },
   });
@@ -335,6 +344,11 @@ export function buildReplyThreadHandler(
       const wasResolved =
         hub.store.getThread(input.targetId, input.threadId)?.state ===
         "resolved";
+      const externalizedHtml = externalizeInlineReplyMedia(
+        hub.store,
+        input.targetId,
+        input.html,
+      );
       const updated = hub.store.addThreadMessage(
         input.targetId,
         input.threadId,
@@ -342,7 +356,7 @@ export function buildReplyThreadHandler(
           author: "agent",
           ack: input.ack,
           text: input.text,
-          html: input.html,
+          html: externalizedHtml,
           tsx: input.tsx,
           state: input.state,
         },

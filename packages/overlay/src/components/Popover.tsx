@@ -451,6 +451,7 @@ function ThreadConversation(props: {
     <ThreadMessages
       threadId={thread.id}
       messages={thread.messages}
+      hasOlderMessages={thread.hasOlderMessages}
       options={thread.resolved ? undefined : thread.options}
       acknowledgedMessageId={thread.acknowledgedMessageId}
       statusText={p.statusText}

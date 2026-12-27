@@ -89,6 +89,28 @@ export function protocolAttachmentToOverlay(
   };
 }
 
+const THREAD_INITIAL_TAIL_LIMIT = 12;
+
+export function windowThreadMessages<T>(
+  messages: readonly T[],
+  tailLimit = THREAD_INITIAL_TAIL_LIMIT,
+): {
+  readonly messages: T[];
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
+} {
+  if (messages.length <= tailLimit + 1) {
+    return { messages: [...messages] };
+  }
+  const opening = messages[0];
+  const tail = messages.slice(-tailLimit);
+  return {
+    messages: opening === undefined ? tail : [opening, ...tail],
+    totalMessageCount: messages.length,
+    hasOlderMessages: true,
+  };
+}
+
 export function protocolMessageToOverlay(
   msg: ProtocolThreadMessage,
   assetMeta: Readonly<Record<string, AssetMeta>>,

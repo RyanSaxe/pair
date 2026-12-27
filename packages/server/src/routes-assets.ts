@@ -18,6 +18,10 @@ import type { ReplyTheme } from "./compiler/reply-render.ts";
 import { VENDOR_IMPORT_ENTRIES } from "./compiler/tsx.ts";
 import { formatPageThemeCss } from "./html.ts";
 import { escapeHtml, readJsonBody, sendError } from "./http-utils.ts";
+import {
+  enhanceServedReplyHtml,
+  externalizeInlineReplyMedia,
+} from "./reply-media.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 
@@ -345,10 +349,13 @@ export async function serveReplyView(
     sendError(ctx.res, 404, "HTML reply content not found.");
     return;
   }
+  const externalized =
+    externalizeInlineReplyMedia(ctx.store, targetId, message.html) ??
+    message.html;
   sendHtmlWithCors(
     ctx.res,
     buildHtmlReplyShellHtml({
-      html: message.html,
+      html: enhanceServedReplyHtml(externalized),
       theme,
       frameId,
       getAssetHash: getOverlayAssetHash,

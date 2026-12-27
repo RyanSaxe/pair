@@ -32,6 +32,7 @@ import {
   stripAttachmentScenes,
   toWireHtmlMarker,
   toWireTsxMarker,
+  windowThreadMessages,
 } from "./overlay-wire.ts";
 import type { PairStore } from "./storage.ts";
 import { normalizeAnchorRoute } from "./thread-meta.ts";
@@ -386,16 +387,23 @@ export function protocolThreadToOverlay(
   const legacyLastSentAt =
     typeof options === "boolean" ? undefined : options.legacyLastSentAt;
   const extra = sidecar.threadExtras[thread.id];
-  const base: OverlayThread = {
-    id: thread.id,
-    anchor: resolveOverlayThreadAnchor(thread, extra, isCollection),
-    messages: thread.messages.map((m) =>
+  const windowed = windowThreadMessages(
+    thread.messages.map((m) =>
       protocolMessageToOverlay(
         m,
         sidecar.assetMeta,
         extra?.messageDeliveries?.[m.id],
       ),
     ),
+  );
+  const base: OverlayThread = {
+    id: thread.id,
+    anchor: resolveOverlayThreadAnchor(thread, extra, isCollection),
+    messages: windowed.messages,
+    ...(windowed.totalMessageCount === undefined
+      ? {}
+      : { totalMessageCount: windowed.totalMessageCount }),
+    ...(windowed.hasOlderMessages ? { hasOlderMessages: true } : {}),
     includeInReview: resolveThreadIncludeInReview(
       thread,
       extra,

@@ -15,10 +15,14 @@ import type {
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  protocolMessageToOverlay,
   readOverlaySidecar,
   toWireHtmlMarker,
   toWireTsxMarker,
 } from "./target-state.ts";
+import { windowThreadMessages } from "./overlay-wire.ts";
+import { parsePositiveInt, sendError, sendJson } from "./http-utils.ts";
+import type { ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
 import {
   createThreadTargetCache,
@@ -285,7 +289,12 @@ export function buildArtifactIndexEntries(
 export type OverlayEnrichedThread = EnrichedThread & {
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
 };
+
+const THREAD_PAGE_DEFAULT_LIMIT = 15;
+const THREAD_PAGE_MAX_LIMIT = 50;
 
 function resolveOverlayThreadActiveStatus(
   thread: Thread,
@@ -349,12 +358,16 @@ export function enrichOverlayThread(
   const extra = sidecar.threadExtras[thread.id];
   const acknowledgedMessageId = resolveAckMessageId(thread, extra);
   const deliveries = extra?.messageDeliveries;
-  const messages = base.messages.map((msg) =>
-    stripWireMessageBody(msg, deliveries?.[msg.id]),
+  const windowed = windowThreadMessages(
+    base.messages.map((msg) => stripWireMessageBody(msg, deliveries?.[msg.id])),
   );
   return {
     ...base,
-    messages,
+    messages: windowed.messages,
+    ...(windowed.totalMessageCount === undefined
+      ? {}
+      : { totalMessageCount: windowed.totalMessageCount }),
+    ...(windowed.hasOlderMessages ? { hasOlderMessages: true } : {}),
     ...(activeStatusText ? { activeStatusText } : {}),
     ...(acknowledgedMessageId ? { acknowledgedMessageId } : {}),
   };
@@ -370,4 +383,96 @@ export function listEnrichedOverlayThreads(
   return store
     .listAllThreads()
     .map((thread) => enrichOverlayThread(store, thread, caches));
+}
+
+export interface CompactEnrichedThread extends EnrichedThread {
+  readonly totalMessageCount?: number;
+  readonly hasOlderMessages?: boolean;
+}
+
+export function listCompactEnrichedThreads(
+  store: PairStore,
+): CompactEnrichedThread[] {
+  const cache = createThreadTargetCache();
+  const out: CompactEnrichedThread[] = [];
+  for (const thread of store.listAllThreads()) {
+    const enriched = enrichThread(store, thread, cache);
+    const windowed = windowThreadMessages(
+      enriched.messages.map((msg) => stripWireMessageBody(msg)),
+    );
+    out.push({
+      ...enriched,
+      messages: windowed.messages,
+      ...(windowed.totalMessageCount === undefined
+        ? {}
+        : { totalMessageCount: windowed.totalMessageCount }),
+      ...(windowed.hasOlderMessages ? { hasOlderMessages: true } : {}),
+    });
+  }
+  return out;
+}
+
+function resolveMessageSliceBounds(
+  all: readonly Thread["messages"][number][],
+  before: string | undefined,
+  limit: number,
+): { readonly startIdx: number; readonly endIdx: number } {
+  const idx = before ? all.findIndex((m) => m.id === before) : all.length;
+  const endIdx = idx < 0 ? all.length : idx;
+  return { startIdx: Math.max(0, endIdx - limit), endIdx };
+}
+
+export function handleGetThreadMessages(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId: string,
+): void {
+  const thread = ctx.store.getThread(targetId, threadId);
+  if (!thread) {
+    sendError(ctx.res, 404, "Thread not found.");
+    return;
+  }
+  const limit = Math.min(
+    THREAD_PAGE_MAX_LIMIT,
+    parsePositiveInt(ctx.url.searchParams.get("limit")) ??
+      THREAD_PAGE_DEFAULT_LIMIT,
+  );
+  const before = ctx.url.searchParams.get("before")?.trim() || undefined;
+  const { startIdx, endIdx } = resolveMessageSliceBounds(
+    thread.messages,
+    before,
+    limit,
+  );
+  const slice = thread.messages.slice(startIdx, endIdx);
+  const sidecar = readOverlaySidecar(ctx.store, targetId);
+  const deliveries = sidecar.threadExtras[threadId]?.messageDeliveries;
+  const isOverlay = ctx.url.searchParams.get("format") === "overlay";
+  const messages = slice.map((msg) =>
+    isOverlay
+      ? protocolMessageToOverlay(msg, sidecar.assetMeta, deliveries?.[msg.id])
+      : stripWireMessageBody(msg, deliveries?.[msg.id]),
+  );
+  sendJson(ctx.res, 200, {
+    messages,
+    totalCount: thread.messages.length,
+    hasOlder: startIdx > 0,
+    oldestMessageId: slice[0]?.id ?? null,
+  });
+}
+
+export function handleGlobalOverlayGet(ctx: ServerRouteContext): boolean {
+  if (ctx.method !== "GET") return false;
+  if (ctx.pathname === "/__pair/api/artifacts") {
+    sendJson(ctx.res, 200, {
+      artifacts: buildArtifactIndexEntries(ctx.store, {
+        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
+      }),
+    });
+    return true;
+  }
+  if (ctx.pathname === "/__pair/api/threads") {
+    sendJson(ctx.res, 200, { threads: listEnrichedOverlayThreads(ctx.store) });
+    return true;
+  }
+  return false;
 }

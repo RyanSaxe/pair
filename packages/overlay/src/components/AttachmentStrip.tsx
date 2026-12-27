@@ -1,5 +1,8 @@
 import { type ReactElement, useRef, useState } from "react";
-import { useReplyFrame } from "../hooks/useLivePagePreview.ts";
+import {
+  useReplyFrame,
+  useReplyFrameVisibility,
+} from "../hooks/useLivePagePreview.ts";
 import { resolveReplyBase, attachmentUrl } from "../transport.ts";
 import { FileText, Pencil, X } from "lucide-react";
 import type {
@@ -65,38 +68,50 @@ function ReplyFrame(props: {
   readonly theme: "light" | "dark";
   readonly hidden?: boolean;
 }): ReactElement {
+  const slotRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
   const frame = useReplyFrame(iframeRef, frameId, props.theme);
+  const nearViewport = useReplyFrameVisibility(slotRef, frame.height);
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyFrameSrc({ ...props, theme: initialTheme, frameId });
   const visible = frame.revealed && !props.hidden;
   const title =
     props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply";
+  const slotStyle =
+    !nearViewport && frame.height > 0
+      ? { minHeight: `${frame.height}px` }
+      : undefined;
   return (
-    <>
+    <div ref={slotRef} className="reply-frame-slot ov-min0" style={slotStyle}>
       {frame.failed && !props.hidden && (
         <output className="reply-frame-fallback ov-fg-2">
           Could not load rich reply.
         </output>
       )}
-      <iframe
-        ref={iframeRef}
-        className="reply-frame ov-min0"
-        data-reply-kind={props.kind}
-        {...buildReplyFrameAttrs({
-          frame,
-          visible,
-          hidden: Boolean(props.hidden),
-          theme: props.theme,
-        })}
-        src={src}
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-        scrolling="no"
-        title={title}
-        onLoad={() => postReplyFrameInit(iframeRef.current, props.theme)}
-      />
-    </>
+      {nearViewport ? (
+        <iframe
+          ref={iframeRef}
+          className="reply-frame ov-min0"
+          data-reply-kind={props.kind}
+          {...buildReplyFrameAttrs({
+            frame,
+            visible,
+            hidden: Boolean(props.hidden),
+            theme: props.theme,
+          })}
+          src={src}
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+          scrolling="no"
+          title={title}
+          onLoad={() => postReplyFrameInit(iframeRef.current, props.theme)}
+        />
+      ) : (
+        !props.hidden && (
+          <div className="reply-frame-placeholder" aria-hidden="true" />
+        )
+      )}
+    </div>
   );
 }
 

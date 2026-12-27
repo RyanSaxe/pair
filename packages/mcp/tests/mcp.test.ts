@@ -852,3 +852,55 @@ void test("Send snapshots quiet reactions on included messages for read_feedback
     ],
   );
 });
+
+void test("read_thread with threadId omits duplicate threads array and externalizes large inline reply media", async (t) => {
+  const { hub } = await startHub(t, MCP_HUB_OPTS);
+  const handlers = createToolHandlers({ hub });
+  const targetId = "mcp-media-compact";
+  await handlers.create_artifact({
+    id: targetId,
+    title: "Media Compact",
+    kind: "html",
+    content: "<p>Media</p>",
+  });
+  const thread = hub.store.createThread(targetId, {
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Show capture",
+  });
+  const mp4Bytes = Buffer.alloc(4096, 0x2a);
+  const inlineHtml = `<video src="data:video/mp4;base64,${mp4Bytes.toString("base64")}"></video>`;
+
+  const replied = await handlers.reply_thread({
+    targetId,
+    threadId: thread.id,
+    text: "Attached capture",
+    html: inlineHtml,
+  });
+  const writtenHtml = replied.thread.messages.at(-1)?.html ?? "";
+  assert.equal(writtenHtml.includes("data:video/mp4;base64,"), false);
+  assert.match(writtenHtml, /\/api\/uploads\/mcp-media-compact\/att-m-/);
+
+  hub.store.addThreadMessage(targetId, thread.id, {
+    author: "agent",
+    text: "Legacy inline message",
+    html: inlineHtml,
+  });
+
+  const single = await handlers.read_thread({
+    targetId,
+    threadId: thread.id,
+  });
+  assert.equal(single.threads, undefined);
+  assert.ok(single.thread);
+  assert.equal(single.thread.id, thread.id);
+  const allHtml = single.thread.messages
+    .map((m) => m.html)
+    .filter((h): h is string => typeof h === "string");
+  assert.equal(allHtml.length, 2);
+  assert.equal(
+    allHtml.some((h) => h.includes("data:video/mp4;base64,")),
+    false,
+  );
+  assert.match(allHtml[1] ?? "", /\/api\/uploads\/mcp-media-compact\/att-m-/);
+});
