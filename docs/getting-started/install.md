@@ -2,10 +2,26 @@
 
 `pair-mcp` and `pair` require Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
 
-## Add `pair-mcp` to your MCP client
+## Install `@ryansaxe/pair-mcp` (standalone)
 
 `@ryansaxe/pair-mcp` runs as a standalone MCP server and local hub. You do not
 need to install a separate skill for it.
+
+For one-command setup across every detected agent CLI (Claude Code, Codex,
+Antigravity, Copilot, OpenCode, and Pi), install globally and run
+`pair-mcp setup`:
+
+```sh
+npm install -g @ryansaxe/pair-mcp
+pair-mcp setup
+```
+
+`pair-mcp setup` configures wake hooks and the `pair` MCP server entry in each
+installed CLI without clobbering existing settings. On read-only symlinks (such
+as Nix Home Manager configs), it prints a copy-paste snippet instead. Run
+`pair-mcp setup --check` to verify status without modifying files.
+
+To use `npx` instead of a global install:
 
 Claude Code:
 
@@ -32,13 +48,8 @@ Other MCP clients (Cursor, Claude Desktop, OpenCode, Antigravity, and others):
 }
 ```
 
-If you prefer a global install instead of `npx`:
-
-```sh
-npm install -g @ryansaxe/pair-mcp
-```
-
-Then set `"command": "pair-mcp"` in your MCP client configuration.
+If you installed globally and prefer configuring your MCP client manually, set
+`"command": "pair-mcp"` with `"args": []`.
 
 When your client starts `pair-mcp`, the process probes `PAIR_HUB_PORT` (default
 `4747`). It attaches to a compatible running hub, boots a local hub when none is
@@ -49,32 +60,44 @@ different fingerprint.
 
 `@ryansaxe/pair` adds the `/pair` session workflow on top of `pair-mcp` as a hub
 plugin (`providerId: "pair"`), a user-invoked `/pair` skill, and the `pair` CLI
-for OS and multi-agent terminal commands (`register`, `agents`, `message`,
-`spawn`, `setup-codex`, documented in [Commands](../reference/commands.md)).
+for setup, MCP launch (`pair mcp`), and multi-agent terminal commands
+(`register`, `agents`, `message`, `spawn`, `setup-codex`, documented in
+[Commands](../reference/commands.md)).
 
-If you previously installed `@ryansaxe/pair-mcp` globally, remove it first so
-both packages do not collide on the global `pair-mcp` binary:
+Only `@ryansaxe/pair-mcp` owns the global `pair-mcp` binary, so you can install
+`@ryansaxe/pair` alongside `@ryansaxe/pair-mcp` and any other `pair-mcp` plugin
+packages with zero binary collisions:
 
 ```sh
-npm uninstall -g @ryansaxe/pair-mcp
 npm install -g @ryansaxe/pair
-npx skills add RyanSaxe/pair -g
+pair setup
 ```
+
+`pair setup` performs the full one-command onboarding across every detected CLI:
+
+1. Installs wake registration hooks (`pair register --hook`).
+2. Registers the `@ryansaxe/pair` plugin in `settings.json` so the shared hub
+   loads it automatically.
+3. Configures the `pair` MCP server entry (`pair-mcp` when installed globally,
+   or `pair mcp` otherwise).
+4. Copies the bundled `/pair` skill into each detected CLI's skills directory
+   (you can also install or update the skill via
+   `npx skills add RyanSaxe/pair -g`).
 
 The `/pair` skill metadata includes `disable-model-invocation: true` in
 `SKILL.md` and `allow_implicit_invocation: false` in `agents/openai.yaml`, so
 your agent runs `/pair` only when you invoke it explicitly.
 
-Point your MCP client at the `pair-mcp` binary installed by `@ryansaxe/pair`,
-which preloads the `pair` plugin automatically:
+If you prefer configuring your MCP client manually without installing
+`@ryansaxe/pair-mcp` globally, point it at `pair mcp`:
 
 ```sh
-claude mcp add pair -- pair-mcp
+claude mcp add pair -- pair mcp
 # or in Codex:
-codex mcp add pair -- pair-mcp
+codex mcp add pair -- pair mcp
 ```
 
-In JSON configs, set `"command": "pair-mcp"` with `"args": []`.
+In JSON configs, set `"command": "pair"` with `"args": ["mcp"]`.
 
 ## Manage hub plugins
 
@@ -108,11 +131,11 @@ Run the compiled MCP server directly from the checkout:
 
 ```sh
 node packages/mcp/dist/cli.js
-node packages/pair/dist/mcp-cli.js
+node packages/pair/dist/cli.js mcp
 ```
 
 `packages/mcp/dist/cli.js` starts the standalone MCP server.
-`packages/pair/dist/mcp-cli.js` starts the same server with the `pair` plugin
+`packages/pair/dist/cli.js mcp` starts the same server with the `pair` plugin
 preloaded.
 
 To run against a separate port and state directory without disturbing existing
@@ -121,7 +144,7 @@ sessions on port `4747`:
 ```sh
 state=$(mktemp -d)
 config=$(mktemp -d)
-env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_WAKE=off node packages/pair/dist/mcp-cli.js
+env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_WAKE=off node packages/pair/dist/cli.js mcp
 ```
 
 ## Agent startup hooks

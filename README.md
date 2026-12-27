@@ -25,32 +25,24 @@ notes, pick between options, and send your feedback to your agent.
 `pair-mcp` and `pair` need Node 22.23.5 or newer in 22, 24.22.3 or newer in 24,
 or 26.13.1 or newer.
 
-`@ryansaxe/pair-mcp` runs as a standalone MCP server with no separate skill to
-install. Add it to your agent client with one command:
+### Standalone `@ryansaxe/pair-mcp`
 
-Claude Code:
+`@ryansaxe/pair-mcp` runs as a standalone MCP server with no separate skill to
+install. Install it globally and run `pair-mcp setup` to configure wake hooks
+and the `pair` MCP server across every installed agent CLI (Claude Code, Codex,
+Antigravity, Copilot, OpenCode, and Pi):
+
+```sh
+npm install -g @ryansaxe/pair-mcp
+pair-mcp setup
+```
+
+Prefer not to install globally? Add it directly with `npx`:
 
 ```sh
 claude mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
-```
-
-Codex:
-
-```sh
+# or in Codex:
 codex mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
-```
-
-Other MCP clients (Cursor, Claude Desktop, OpenCode, Antigravity, and others):
-
-```json
-{
-  "mcpServers": {
-    "pair": {
-      "command": "npx",
-      "args": ["-y", "@ryansaxe/pair-mcp@latest"]
-    }
-  }
-}
 ```
 
 Then ask your agent for a page:
@@ -60,8 +52,8 @@ Then ask your agent for a page:
 - "open `http://localhost:3000` in pair so I can mark up the checkout layout"
 
 Your agent publishes the page and returns a local URL to open in your browser.
-[Install](docs/getting-started/install.md) also covers global installs, hub
-plugins, running from a local checkout, and startup hooks.
+[Install](docs/getting-started/install.md) also covers manual JSON configs,
+running from a local checkout, and verifying setup with `--check`.
 
 ## In the browser
 
@@ -81,21 +73,16 @@ machine.
 ## The `/pair` workflow
 
 For larger tasks you want to plan before your agent edits your project, install
-`@ryansaxe/pair`. It adds a hub plugin and a `/pair` skill that runs only when
-you invoke it, built on the same `pair-mcp` tools, notes, threads, and inbox. If
-you previously installed `@ryansaxe/pair-mcp` globally, remove it first with
-`npm uninstall -g @ryansaxe/pair-mcp` so both packages do not collide on the
-global `pair-mcp` binary.
+`@ryansaxe/pair` and run `pair setup`. It registers the `@ryansaxe/pair` hub
+plugin in `settings.json`, configures wake hooks and MCP client entries, and
+copies the bundled `/pair` skill (which runs only when you invoke it) into your
+detected agent CLIs. `@ryansaxe/pair-mcp` and `@ryansaxe/pair` can be installed
+side by side globally with zero binary collisions.
 
 ```sh
 npm install -g @ryansaxe/pair
-npx skills add RyanSaxe/pair -g
+pair setup
 ```
-
-Point your MCP client at the global `pair-mcp` command (for example,
-`claude mcp add pair -- pair-mcp` or `"command": "pair-mcp"`), which preloads
-the `pair` plugin automatically. To load a local or co-installed plugin into an
-existing `pair-mcp` setup, run `pair-mcp plugin add <package-or-path>`.
 
 Invoke `/pair` with a task:
 
@@ -104,6 +91,17 @@ Invoke `/pair` with a task:
 Your agent drives every round through `pair-mcp` tools. Each round starts on
 **Agreed** with the decisions you have settled so far. Your agent edits your
 project once you approve the plan or start a follow-up proposal on **Work**.
+
+Need more setup or multi-agent tooling?
+
+- **Multi-agent commands** (`pair spawn`, `pair message`, `pair agents`):
+  [Multi-agent terminal messaging](docs/guides/advanced-setup.md#multi-agent-terminal-messaging)
+  and [CLI reference](docs/reference/commands.md#pair-cli-ryansaxepair).
+- **Custom wake providers** (`wake.provider` for tmux, Rex, or custom bridges):
+  [Pluggable wake provider](docs/guides/advanced-setup.md#pluggable-wake-provider-wakeprovider).
+- **Hub plugins** (`pair-mcp plugin add`, `list`, `remove` and version checks):
+  [Hub plugins](docs/guides/advanced-setup.md#hub-plugins-settingsjson) and
+  [Install](docs/getting-started/install.md#manage-hub-plugins).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">

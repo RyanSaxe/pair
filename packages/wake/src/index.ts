@@ -139,12 +139,16 @@ export {
   SUPPORTED_SETUP_CLIS,
   formatSetupHelp,
   formatWakeSetupReport,
+  normalizeSetupClis,
   runSetupCli,
+  setupMcpConfigs,
   setupWakeHooks,
 } from "./setup.ts";
 export type {
+  McpServerSetupSpec,
   SetupCli,
   SetupCliIo,
+  SetupMcpConfigsOptions,
   SetupWakeHooksOptions,
   WakeSetupResult,
   WakeSetupStatus,

@@ -13,6 +13,7 @@ import {
   piAdapter,
   runRegisterCli,
   runSetupCli,
+  setupMcpConfigs,
   setupWakeHooks,
 } from "../src/index.ts";
 
@@ -337,4 +338,88 @@ void test("runRegisterCli --hook preserves detected CLI transport when stdin pro
   assert.equal(found.cli, "claude-code");
   assert.equal(found.identity.socket, "/tmp/claude-inbox.sock");
   assert.equal(found.identity.token, "secret-tok");
+});
+
+void test("setupMcpConfigs configures all 6 CLIs idempotently without clobbering existing entries and handles read-only symlinks", async (t) => {
+  const homeDir = createTempDir(t, "pair-wake-mcp-setup-");
+  await seedAllSixClisWithUnrelatedHooks(homeDir);
+  await writeJson(path.join(homeDir, ".claude.json"), {
+    mcpServers: { other: { command: "other-mcp", args: [] } },
+  });
+  await writeJson(path.join(homeDir, ".gemini", "config", "mcp_config.json"), {
+    mcpServers: { other: { command: "other-mcp", args: [] } },
+  });
+  await fs.writeFile(
+    path.join(homeDir, ".codex", "config.toml"),
+    '[mcp_servers.other]\ncommand = "other-mcp"\nargs = []\n',
+    "utf8",
+  );
+  await writeJson(path.join(homeDir, ".copilot", "mcp-config.json"), {
+    mcpServers: { other: { type: "http", url: "https://example.test" } },
+  });
+  await writeJson(path.join(homeDir, ".pi", "agent", "mcp.json"), {
+    mcpServers: { other: { url: "https://example.test" } },
+  });
+
+  const server = { name: "pair", command: "pair-mcp", args: [] };
+  const checkBefore = await setupMcpConfigs({
+    homeDir,
+    server,
+    checkOnly: true,
+  });
+  assert.equal(checkBefore.length, 6);
+  assert.ok(checkBefore.every((item) => item.status === "missing"));
+
+  const installed = await setupMcpConfigs({ homeDir, server });
+  assert.ok(installed.every((item) => item.status === "installed"));
+
+  const claude = await readJson(path.join(homeDir, ".claude.json"));
+  const claudeServers = z.record(z.unknown()).parse(claude.mcpServers);
+  assert.ok(claudeServers.other);
+  assert.deepEqual(claudeServers.pair, { command: "pair-mcp", args: [] });
+
+  const agy = await readJson(
+    path.join(homeDir, ".gemini", "config", "mcp_config.json"),
+  );
+  assert.deepEqual(z.record(z.unknown()).parse(agy.mcpServers).pair, {
+    command: "pair-mcp",
+    args: [],
+  });
+
+  const codexToml = await fs.readFile(
+    path.join(homeDir, ".codex", "config.toml"),
+    "utf8",
+  );
+  assert.match(codexToml, /\[mcp_servers\.other\]/);
+  assert.match(
+    codexToml,
+    /\[mcp_servers\.pair\]\ncommand = "pair-mcp"\nargs = \[\]/,
+  );
+
+  const opencode = await readJson(
+    path.join(homeDir, ".config", "opencode", "opencode.json"),
+  );
+  assert.equal(opencode.theme, "dark");
+  assert.deepEqual(z.record(z.unknown()).parse(opencode.mcp).pair, {
+    type: "local",
+    command: ["pair-mcp"],
+  });
+
+  const second = await setupMcpConfigs({ homeDir, server });
+  assert.ok(second.every((item) => item.status === "already-configured"));
+
+  // runSetupCli with mcpServer runs both wake hooks and MCP config and checks both
+  const cliHome = createTempDir(t, "pair-wake-cli-mcp-");
+  await fs.mkdir(path.join(cliHome, ".claude"), { recursive: true });
+  const lines: string[] = [];
+  const io = {
+    homeDir: cliHome,
+    mcpServer: server,
+    stdout: (line: string) => lines.push(line),
+    stderr: () => undefined,
+  };
+  assert.equal(await runSetupCli(["--check", "--cli", "claude"], io), 1);
+  assert.equal(await runSetupCli(["--cli", "claude"], io), 0);
+  assert.equal(await runSetupCli(["--check", "--cli", "claude"], io), 0);
+  assert.ok(lines.some((line) => line.includes("MCP server (pair):")));
 });

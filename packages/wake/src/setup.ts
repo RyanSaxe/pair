@@ -2,6 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { getErrorMessage } from "./process.ts";
+import { setupMcpConfigs } from "./setup-mcp.ts";
+import type { McpServerSetupSpec } from "./setup-mcp.ts";
 import {
   CLI_SETUP_SPECS,
   SUPPORTED_SETUP_CLIS,
@@ -17,6 +19,11 @@ import type {
 } from "./setup-specs.ts";
 
 export { SUPPORTED_SETUP_CLIS } from "./setup-specs.ts";
+export { setupMcpConfigs } from "./setup-mcp.ts";
+export type {
+  McpServerSetupSpec,
+  SetupMcpConfigsOptions,
+} from "./setup-mcp.ts";
 export type {
   SetupCli,
   WakeSetupResult,
@@ -40,6 +47,7 @@ export interface SetupCliIo {
   readonly homeDir?: string;
   readonly programName?: string;
   readonly defaultCommand?: string;
+  readonly mcpServer?: McpServerSetupSpec;
 }
 
 const CLI_ALIASES: Readonly<Record<string, SetupCli>> = {
@@ -58,7 +66,7 @@ function resolveHomeDir(options?: SetupWakeHooksOptions): string {
   return explicit ? path.resolve(explicit) : os.homedir();
 }
 
-function normalizeRequestedClis(clis: readonly string[] | undefined): {
+export function normalizeSetupClis(clis: readonly string[] | undefined): {
   readonly list: readonly SetupCli[];
   readonly explicit: boolean;
 } {
@@ -130,7 +138,7 @@ async function runJsonFileSetup(
 export async function setupWakeHooks(
   options?: SetupWakeHooksOptions,
 ): Promise<WakeSetupResult[]> {
-  const { list, explicit } = normalizeRequestedClis(options?.clis);
+  const { list, explicit } = normalizeSetupClis(options?.clis);
   const ctx: CliSetupContext = {
     homeDir: resolveHomeDir(options),
     env: options?.env ?? process.env,
@@ -164,9 +172,9 @@ export function formatWakeSetupReport(
 
 export function formatSetupHelp(programName = "pair-mcp"): string {
   return [
-    `Usage: ${programName} setup [--check] [--cli CLI] [--command CMD]`,
+    `Usage: ${programName} setup [--check] [--cli CLI] [--command CMD] [--no-mcp]`,
     "",
-    "Install or inspect wake registration hooks and plugins for installed agent CLIs.",
+    "Install or inspect wake registration hooks and MCP server config for installed agent CLIs.",
     "",
     `Supported CLIs: ${SUPPORTED_SETUP_CLIS.join(", ")}.`,
   ].join("\n");
@@ -175,6 +183,7 @@ export function formatSetupHelp(programName = "pair-mcp"): string {
 function parseSetupArgv(argv: readonly string[]): {
   readonly help: boolean;
   readonly checkOnly: boolean;
+  readonly noMcp: boolean;
   readonly clis: string[];
   readonly command?: string;
 } {
@@ -193,6 +202,7 @@ function parseSetupArgv(argv: readonly string[]): {
     options: {
       help: { type: "boolean", short: "h", default: false },
       check: { type: "boolean", default: false },
+      "no-mcp": { type: "boolean", default: false },
       cli: { type: "string", multiple: true, default: [] },
       command: { type: "string" },
     },
@@ -206,6 +216,7 @@ function parseSetupArgv(argv: readonly string[]): {
   return {
     help: values.help,
     checkOnly: values.check,
+    noMcp: values["no-mcp"],
     clis,
     command: values.command,
   };
@@ -223,6 +234,43 @@ function setupExitCode(
   return incomplete ? 1 : 0;
 }
 
+async function executeSetupRun(
+  parsed: ReturnType<typeof parseSetupArgv>,
+  io: SetupCliIo,
+  out: (line: string) => void,
+): Promise<number> {
+  const { list, explicit } = normalizeSetupClis(
+    parsed.clis.length > 0 ? parsed.clis : undefined,
+  );
+  const wakeResults = await setupWakeHooks({
+    homeDir: io.homeDir,
+    env: io.env,
+    command: parsed.command ?? io.defaultCommand,
+    clis: explicit ? list : undefined,
+    checkOnly: parsed.checkOnly,
+  });
+  const allResults = [...wakeResults];
+  if (io.mcpServer && !parsed.noMcp) {
+    const mcpResults = await setupMcpConfigs({
+      server: io.mcpServer,
+      homeDir: io.homeDir,
+      env: io.env,
+      clis: list,
+      explicit,
+      checkOnly: parsed.checkOnly,
+    });
+    allResults.push(...mcpResults);
+    out("Wake hooks:");
+    out(formatWakeSetupReport(wakeResults));
+    out("");
+    out(`MCP server (${io.mcpServer.name}):`);
+    out(formatWakeSetupReport(mcpResults));
+  } else {
+    out(formatWakeSetupReport(wakeResults));
+  }
+  return setupExitCode(allResults, parsed.checkOnly);
+}
+
 export async function runSetupCli(
   argv: readonly string[],
   io: SetupCliIo = {},
@@ -238,15 +286,7 @@ export async function runSetupCli(
       out(formatSetupHelp(programName));
       return 0;
     }
-    const results = await setupWakeHooks({
-      homeDir: io.homeDir,
-      env: io.env,
-      command: parsed.command ?? io.defaultCommand,
-      clis: parsed.clis.length > 0 ? parsed.clis : undefined,
-      checkOnly: parsed.checkOnly,
-    });
-    out(formatWakeSetupReport(results));
-    return setupExitCode(results, parsed.checkOnly);
+    return await executeSetupRun(parsed, io, out);
   } catch (error) {
     err(getErrorMessage(error));
     return 1;

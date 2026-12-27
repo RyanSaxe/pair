@@ -2,17 +2,19 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runPairMcpCli } from "@ryansaxe/pair-mcp";
 import { readPackageVersion } from "@ryansaxe/pair-server";
 import {
   checkCodexRules,
   installCodexRules,
   listAgents,
   registerFromCliOptions,
-  runSetupCli,
   sendMessageToAgent,
   spawnAgent,
 } from "@ryansaxe/pair-wake";
-import type { RegisteredAgent } from "@ryansaxe/pair-wake";
+import type { McpServerSetupSpec, RegisteredAgent } from "@ryansaxe/pair-wake";
+import { createPairAppPlugin } from "./plugin.ts";
+import { runPairSetupCli } from "./setup.ts";
 
 const BOOLEAN_FLAGS = new Set(["json", "check", "ack", "help", "hook"]);
 
@@ -21,8 +23,14 @@ export interface PairCliIo {
   readonly stderr?: (line: string) => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
+  readonly homeDir?: string;
+  readonly configDir?: string;
+  readonly stateDir?: string;
   readonly stdinText?: string;
   readonly isPidAlive?: (pid: number) => boolean;
+  readonly mcpServer?: McpServerSetupSpec;
+  readonly pluginSpecifier?: string;
+  readonly skillSourceDir?: string;
 }
 
 interface ResolvedCliIo {
@@ -30,8 +38,14 @@ interface ResolvedCliIo {
   readonly err: (line: string) => void;
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
+  readonly homeDir?: string;
+  readonly configDir?: string;
+  readonly stateDir?: string;
   readonly stdinText?: string;
   readonly isPidAlive?: (pid: number) => boolean;
+  readonly mcpServer?: McpServerSetupSpec;
+  readonly pluginSpecifier?: string;
+  readonly skillSourceDir?: string;
 }
 
 interface ParsedCliArgs {
@@ -55,8 +69,14 @@ function resolveCliIo(io: PairCliIo = {}): ResolvedCliIo {
     err: io.stderr ?? defaultStderr,
     env: io.env ?? process.env,
     cwd: io.cwd ?? process.cwd(),
+    homeDir: io.homeDir,
+    configDir: io.configDir,
+    stateDir: io.stateDir,
     stdinText: io.stdinText,
     isPidAlive: io.isPidAlive,
+    mcpServer: io.mcpServer,
+    pluginSpecifier: io.pluginSpecifier,
+    skillSourceDir: io.skillSourceDir,
   };
 }
 
@@ -154,23 +174,30 @@ function parseCliArgs(
 const HELP_TEXT = [
   "Usage: pair <command> [options]",
   "",
-  "OS and multi-agent terminal commands:",
+  "OS, setup, and MCP commands:",
+  "  mcp [subcommand] [options]   Start pair-mcp with the @ryansaxe/pair plugin preloaded",
   "  register [--name NAME]       Register this agent process for messaging",
   "  agents [--json]              List registered running agents",
   "  message --to NAME --text ... Send a message to another registered agent",
   "  spawn CLI [--prompt ...]     Start another agent CLI",
-  "  setup [--check] [--cli CLI]  Install or inspect CLI wake hooks and plugins",
+  "  setup [--check] [--cli CLI]  Configure wake hooks, hub plugin, MCP server, and /pair skill",
   "  setup-codex [--check]        Install or inspect Codex exec rules",
   "",
   "Options:",
   "  -h, --help                   Show this help message and exit",
   "  -v, --version                Show version and exit",
   "",
-  'Browser sessions run through the "pair-mcp" MCP server.',
+  'Browser sessions run through "pair-mcp" (or "pair mcp").',
   'Run "pair <command> --help" for command options.',
 ].join("\n");
 
 const COMMAND_HELP: Readonly<Record<string, string>> = {
+  mcp: [
+    "Usage: pair mcp [subcommand] [options]",
+    "",
+    "Start the MCP stdio server with the @ryansaxe/pair hub plugin preloaded,",
+    "or manage the detached hub daemon (hub, status, stop, restart, plugin).",
+  ].join("\n"),
   register: [
     "Usage: pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID] [--hook]",
     "",
@@ -194,9 +221,9 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "Supported CLIs: claude, codex, copilot, pi, opencode, agy.",
   ].join("\n"),
   setup: [
-    "Usage: pair setup [--check] [--cli CLI] [--command CMD]",
+    "Usage: pair setup [--check] [--cli CLI] [--command CMD] [--no-mcp] [--no-skill]",
     "",
-    "Install or inspect wake registration hooks and plugins for installed agent CLIs.",
+    "Configure wake hooks, hub plugin registration, MCP server config, and the bundled /pair skill.",
     "",
     "Supported CLIs: antigravity, claude-code, codex, copilot, opencode, pi.",
   ].join("\n"),
@@ -410,48 +437,80 @@ function resolveHelpCommand(
   return null;
 }
 
+function dispatchDelegatedCommand(
+  command: string | undefined,
+  rest: readonly string[],
+  io: ResolvedCliIo,
+): Promise<number> | null {
+  if (command === "mcp") {
+    return runPairMcpCli(rest, {
+      stdout: io.out,
+      stderr: io.err,
+      env: io.env,
+      configDir: io.configDir,
+      stateDir: io.stateDir,
+      defaultPluginFactories: [createPairAppPlugin],
+      daemonEntrypoint: fileURLToPath(import.meta.url),
+      daemonArgs: ["mcp", "hub"],
+    });
+  }
+  if (command === "setup") {
+    return runPairSetupCli(rest, {
+      stdout: io.out,
+      stderr: io.err,
+      env: io.env,
+      homeDir: io.homeDir,
+      configDir: io.configDir,
+      mcpServer: io.mcpServer,
+      pluginSpecifier: io.pluginSpecifier,
+      skillSourceDir: io.skillSourceDir,
+    });
+  }
+  return null;
+}
+
+async function runMappedCommand(
+  command: string,
+  rest: readonly string[],
+  io: ResolvedCliIo,
+): Promise<number> {
+  const handler = COMMAND_MAP[command];
+  if (!handler) {
+    io.err(`Unknown command "${command}". Run "pair --help" for usage.`);
+    return 1;
+  }
+  try {
+    const parsed = parseCliArgs(rest, COMMAND_ALLOWED_FLAGS[command]);
+    const unknownFlag = findUnknownFlag(command, parsed);
+    if (unknownFlag) {
+      io.err(
+        `Unknown flag "--${unknownFlag}" for "pair ${command}". Run "pair ${command} --help".`,
+      );
+      return 1;
+    }
+    return await handler(parsed, io);
+  } catch (error) {
+    io.err(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
 export async function runPairCli(
   argv: readonly string[],
   io?: PairCliIo,
 ): Promise<number> {
   const resolvedIo = resolveCliIo(io);
   const [command, ...rest] = argv;
+  if (command === "mcp") {
+    return dispatchDelegatedCommand(command, rest, resolvedIo) ?? 1;
+  }
   const helpCode = resolveHelpCommand(command, rest, resolvedIo);
   if (helpCode !== null) return helpCode;
 
-  if (command === "setup") {
-    return runSetupCli(rest, {
-      stdout: resolvedIo.out,
-      stderr: resolvedIo.err,
-      env: resolvedIo.env,
-      programName: "pair",
-    });
-  }
+  const delegated = dispatchDelegatedCommand(command, rest, resolvedIo);
+  if (delegated !== null) return delegated;
 
-  const handler = command ? COMMAND_MAP[command] : undefined;
-  if (!handler) {
-    resolvedIo.err(
-      `Unknown command "${command}". Run "pair --help" for usage.`,
-    );
-    return 1;
-  }
-
-  try {
-    const allowed = command ? COMMAND_ALLOWED_FLAGS[command] : undefined;
-    const parsed = parseCliArgs(rest, allowed);
-    const unknownFlag = command ? findUnknownFlag(command, parsed) : null;
-    if (unknownFlag) {
-      resolvedIo.err(
-        `Unknown flag "--${unknownFlag}" for "pair ${command}". Run "pair ${command} --help".`,
-      );
-      return 1;
-    }
-    return await handler(parsed, resolvedIo);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    resolvedIo.err(message);
-    return 1;
-  }
+  return runMappedCommand(command ?? "", rest, resolvedIo);
 }
 
 function resolveRealPath(filePath: string): string {

@@ -62,7 +62,6 @@ const REQUIRED_PACKED_FILES: Record<string, string[]> = {
     "README.md",
     "dist/index.js",
     "dist/cli.js",
-    "dist/mcp-cli.js",
     "dist/client/shell.js",
     "dist/client/shell.css",
     "dist/client/cards.css",
@@ -116,6 +115,29 @@ void test("v1 workspace defines all 7 decoupled packages with an acyclic depende
     walk(name);
   }
   assert.equal(visited.size, EXPECTED_PACKAGES.length);
+});
+
+void test("workspace packages declare unique global bin names and only @ryansaxe/pair-mcp owns pair-mcp", () => {
+  const binOwners = new Map<string, string>();
+  for (const dir of EXPECTED_PACKAGES) {
+    const manifest = readManifest(dir);
+    if (!manifest.bin) continue;
+    const entries =
+      typeof manifest.bin === "string"
+        ? [[manifest.name, manifest.bin] as const]
+        : Object.entries(manifest.bin);
+    for (const [binName] of entries) {
+      const existing = binOwners.get(binName);
+      assert.equal(
+        existing,
+        undefined,
+        `Bin "${binName}" is declared by both ${existing} and ${manifest.name}`,
+      );
+      binOwners.set(binName, manifest.name);
+    }
+  }
+  assert.equal(binOwners.get("pair-mcp"), "@ryansaxe/pair-mcp");
+  assert.equal(binOwners.get("pair"), "@ryansaxe/pair");
 });
 
 void test("core packages never depend on or import @ryansaxe/pair", () => {

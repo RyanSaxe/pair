@@ -87,7 +87,7 @@ export function formatPairMcpHelp(): string {
     "or manage the detached hub daemon and configured hub plugins.",
     "",
     "Commands:",
-    "  setup [--check] [--cli CLI]  Install or inspect CLI wake hooks and listeners",
+    "  setup [--check] [--cli CLI]  Configure CLI wake hooks and MCP server entry",
     "  register [--hook] [options]  Register the current agent process for wake",
     "  hub                          Run the standalone HTTP hub daemon",
     "  status [--json]              Show hub daemon status (exit 0 running, 1 stopped)",
@@ -515,6 +515,7 @@ async function dispatchSubcommand(
       stderr: io.stderr,
       env: io.env,
       programName: "pair-mcp",
+      mcpServer: { name: "pair", command: "pair-mcp", args: [] },
     });
   }
   if (command === "register") {

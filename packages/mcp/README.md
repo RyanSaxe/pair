@@ -1,8 +1,20 @@
 # @ryansaxe/pair-mcp
 
-Standalone MCP stdio server (`pair-mcp`) and bundled component reference
-resource for publishing interactive browser artifacts, managing multi-page
-collections, asking the reviewer questions, and proxying live local apps.
+Standalone MCP stdio server (`pair-mcp`), one-command CLI setup
+(`pair-mcp setup`), plugin manager (`pair-mcp plugin`), and bundled component
+reference resource for publishing interactive browser artifacts, managing
+multi-page collections, asking the reviewer questions, and proxying live local
+apps.
+
+## Quick start
+
+```sh
+npm install -g @ryansaxe/pair-mcp
+pair-mcp setup
+```
+
+`pair-mcp setup` configures wake hooks and the `pair` MCP server across
+installed agent CLIs without clobbering existing entries.
 
 ## Core tools
 

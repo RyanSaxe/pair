@@ -43,7 +43,7 @@ and phone.
 ```sh
 state=$(mktemp -d)
 config=$(mktemp -d)
-env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_HUB_HOST=127.0.0.1 PAIR_WAKE=off node packages/pair/dist/mcp-cli.js
+env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_HUB_HOST=127.0.0.1 PAIR_WAKE=off node packages/pair/dist/cli.js mcp
 ```
 
 Leave `PAIR_WAKE` unset only when testing wake delivery itself, and pass

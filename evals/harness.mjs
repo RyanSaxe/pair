@@ -26,7 +26,6 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..");
 const PAIR_CLI_DIST = path.join(REPO_ROOT, "packages/pair/dist/cli.js");
-const MCP_CLI_DIST = path.join(REPO_ROOT, "packages/pair/dist/mcp-cli.js");
 
 let distModulesPromise = null;
 
@@ -146,7 +145,7 @@ function configureAgyWorkspace(workDir, mcpEnv, taskId) {
   for (const name of readGlobalPairMcpServerNames()) {
     mcpServers[name] = {
       command: process.execPath,
-      args: [MCP_CLI_DIST],
+      args: [PAIR_CLI_DIST, "mcp"],
       env: mcpEnv,
     };
   }
@@ -197,7 +196,7 @@ function buildCliCommand(options) {
         "-c",
         `mcp_servers.pair.command=${escapeTomlString(process.execPath)}`,
         "-c",
-        `mcp_servers.pair.args=[${escapeTomlString(MCP_CLI_DIST)}]`,
+        `mcp_servers.pair.args=[${escapeTomlString(PAIR_CLI_DIST)}, "mcp"]`,
         "-c",
         `mcp_servers.pair.env=${formatCodexEnvToml(mcpEnv)}`,
         prompt,
@@ -333,7 +332,7 @@ export async function createEvalSandbox(options) {
         fingerprint: hub.fingerprint,
         buildHash: hub.buildHash,
         startedAt: new Date().toISOString(),
-        entrypoint: MCP_CLI_DIST,
+        entrypoint: PAIR_CLI_DIST,
         rpcToken,
       },
       null,
@@ -365,7 +364,7 @@ export async function createEvalSandbox(options) {
         mcpServers: {
           pair: {
             command: process.execPath,
-            args: [MCP_CLI_DIST],
+            args: [PAIR_CLI_DIST, "mcp"],
             env: isolatedEnv,
           },
         },

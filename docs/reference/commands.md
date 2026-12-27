@@ -3,7 +3,7 @@
 ## `pair-mcp` CLI (`@ryansaxe/pair-mcp`)
 
 Run from a workspace checkout as `node packages/mcp/dist/cli.js` (or
-`node packages/pair/dist/mcp-cli.js` to preload the `pair` plugin).
+`node packages/pair/dist/cli.js mcp` to preload the `pair` plugin).
 
 With no subcommand, `pair-mcp` starts the MCP stdio server. It attaches to a
 compatible running hub on `PAIR_HUB_PORT`, boots a local hub if none is running,
@@ -13,7 +13,7 @@ fingerprint.
 | Command | Purpose |
 | --- | --- |
 | `pair-mcp` | Start the MCP stdio server and attach to or boot the detached hub daemon |
-| `pair-mcp setup [--check] [--cli CLI] [--command CMD]` | Install or inspect wake registration hooks and listeners for installed agent CLIs |
+| `pair-mcp setup [--check] [--cli CLI] [--command CMD] [--no-mcp]` | Configure or inspect wake registration hooks and MCP server config for installed agent CLIs |
 | `pair-mcp register [--hook] [options]` | Register the current agent process for wake delivery |
 | `pair-mcp hub [--check]` | Run the standalone HTTP hub daemon (or validate the daemon entrypoint with `--check`) |
 | `pair-mcp status [--json]` | Show hub daemon status (exits `0` when running, `1` when stopped) |
@@ -29,18 +29,20 @@ fingerprint.
 
 Run from a workspace checkout as `node packages/pair/dist/cli.js <command>`.
 
-The `pair` CLI contains only the six OS-level terminal commands that cannot run
-as MCP tools. All browser session work (creating sessions, updating Agreed and
-proposals, publishing pages, transitioning phases, reading feedback, and setting
-status) runs through `pair-mcp` MCP tools.
+The `pair` CLI provides setup, the `pair mcp` launcher, and the OS-level
+terminal commands that cannot run as MCP tools. All browser session work
+(creating sessions, updating Agreed and proposals, publishing pages,
+transitioning phases, reading feedback, and setting status) runs through
+`pair-mcp` MCP tools.
 
 | Command | Purpose |
 | --- | --- |
+| `pair mcp [subcommand] [options]` | Start `pair-mcp` (or manage `hub`, `status`, `stop`, `restart`, `plugin`) with the `@ryansaxe/pair` hub plugin preloaded |
 | `pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID] [--hook]` | Register the current agent process for messaging and wakes (`--hook` reads hook JSON from stdin and always exits `0`) |
 | `pair agents [--json]` | List registered running agents |
 | `pair message --to TARGET (--text TEXT \| --ack) [--from NAME]` | Send a message or acknowledgment to another registered agent |
 | `pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]` | Launch another agent CLI and return its registered name |
-| `pair setup [--check] [--cli CLI] [--command CMD]` | Install or inspect wake registration hooks and plugins for installed agent CLIs |
+| `pair setup [--check] [--cli CLI] [--command CMD] [--no-mcp] [--no-skill]` | Configure or inspect wake hooks, hub plugin registration, MCP server config, and the bundled `/pair` skill |
 | `pair setup-codex [--check]` | Install or verify Codex exec rules for pair commands |
 
 ## Environment variables
