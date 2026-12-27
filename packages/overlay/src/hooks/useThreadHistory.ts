@@ -106,14 +106,17 @@ interface AnchorSnapshot {
 function captureTopVisibleAnchor(el: HTMLElement): AnchorSnapshot | null {
   const boxTop = el.getBoundingClientRect().top;
   const rows = el.querySelectorAll<HTMLElement>("[data-msg-id]");
+  let fallback: AnchorSnapshot | null = null;
   for (const row of rows) {
     const rect = row.getBoundingClientRect();
     const id = row.getAttribute("data-msg-id");
-    if (id && rect.height > 0 && rect.bottom > boxTop + 4) {
-      return { msgId: id, top: rect.top };
+    if (!id || rect.height <= 0) continue;
+    if (rect.top >= boxTop - 4) return { msgId: id, top: rect.top };
+    if (!fallback && rect.bottom > boxTop + 4) {
+      fallback = { msgId: id, top: rect.top };
     }
   }
-  return null;
+  return fallback;
 }
 
 function restoreTopVisibleAnchor(
@@ -296,9 +299,13 @@ export function useThreadHistory(
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !hasOlder) return undefined;
+    let prevTop = el.scrollTop;
     const maybeLoad = (): void => {
+      const curTop = el.scrollTop;
+      if (curTop < prevTop - 2) armedKeyRef.current = key;
+      prevTop = curTop;
       if (armedKeyRef.current !== key) return;
-      if (el.scrollTop <= TOP_LOAD_THRESHOLD_PX) loadOlder();
+      if (curTop <= TOP_LOAD_THRESHOLD_PX) loadOlder();
     };
     const armAndCheck = (): void => {
       armedKeyRef.current = key;

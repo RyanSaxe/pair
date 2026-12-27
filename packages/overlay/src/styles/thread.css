@@ -17,7 +17,7 @@
 .thread {
   margin: 0 calc(var(--ov-pad-x, 14px) * -1);
   padding: 2px var(--ov-pad-x, 14px) 6px;
-  overflow-anchor: auto;
+  overflow-anchor: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .thread {
@@ -116,9 +116,15 @@
 .msg-foot:has(.msg-stage) {
   justify-content: space-between;
 }
+.msg-foot > .msg-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
 .working-line {
   font-size: 12.5px;
   line-height: 1.45;
+  width: 100%;
   max-width: 100%;
 }
 .working {
@@ -245,18 +251,15 @@
   flex: none;
 }
 .msg-stage {
+  display: block;
   margin-top: 0;
-  align-self: center;
-  flex-wrap: nowrap;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   height: 18px;
   font: 400 11.5px/18px var(--sans);
   animation: ov-fade-in 180ms ease-out;
-}
-.msg-stage > .status-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
 }
 .msg-stage-spark {
   color: var(--accent);
@@ -284,6 +287,7 @@
   pointer-events: none;
 }
 .msg-stage-text {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -294,7 +298,10 @@
   line-height: 18px;
 }
 .msg-stage-age {
+  font-size: 11px;
+  line-height: 18px;
   opacity: 0.85;
+  justify-self: end;
 }
 .msg-delivery-warn {
   flex-wrap: wrap;

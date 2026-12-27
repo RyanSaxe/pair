@@ -115,7 +115,7 @@
   z-index: 0;
   isolation: isolate;
   padding: var(--cw-scroll-pad, 18px var(--ov-pane-px));
-  overflow-anchor: auto;
+  overflow-anchor: none;
 }
 .cw-pane-empty {
   font: 400 13px/20px var(--sans);
@@ -207,6 +207,8 @@
   padding: 4px var(--ov-pane-px) 2px;
   margin: 0 calc(var(--ov-pane-px) * -1);
   min-width: 0;
+  max-width: calc(100% + var(--ov-pane-px) * 2);
+  overflow: hidden;
 }
 .cw-msg-err {
   font: 400 12px/16px var(--sans);

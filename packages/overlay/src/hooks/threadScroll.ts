@@ -87,6 +87,7 @@ interface ScrollMachineState {
   openRafId: number;
   prevTrackH: number;
   prevClientH: number;
+  prevScrollTop: number;
   anchorEl: HTMLElement | null;
   anchorTop: number;
 }
@@ -97,15 +98,21 @@ function captureReadingAnchor(
 ): void {
   const boxTop = el.getBoundingClientRect().top;
   const rows = el.querySelectorAll<HTMLElement>("[data-msg-id], .ov-msg");
+  let fallback: { el: HTMLElement; top: number } | null = null;
   for (const row of rows) {
     const r = row.getBoundingClientRect();
-    if (r.height > 0 && r.bottom > boxTop + 4) {
+    if (r.height <= 0) continue;
+    if (r.top >= boxTop - 4) {
       state.anchorEl = row;
       state.anchorTop = r.top;
       return;
     }
+    if (!fallback && r.bottom > boxTop + 4) {
+      fallback = { el: row, top: r.top };
+    }
   }
-  state.anchorEl = null;
+  state.anchorEl = fallback?.el ?? null;
+  state.anchorTop = fallback?.top ?? 0;
 }
 
 function compensateReadingAnchor(
@@ -117,6 +124,7 @@ function compensateReadingAnchor(
   const shift = anchor.getBoundingClientRect().top - state.anchorTop;
   if (Math.abs(shift) > 1.5 && el.scrollTop + shift >= 0) {
     el.scrollTop += shift;
+    state.prevScrollTop = el.scrollTop;
     state.anchorTop = anchor.getBoundingClientRect().top;
   }
 }
@@ -250,7 +258,7 @@ function handleTrackResize(opts: {
     if ((grew || viewportShrank) && now >= state.smoothUntil) writeBottom();
     return;
   }
-  if (grew) {
+  if (grew || shrank) {
     compensateReadingAnchor(el, state);
   }
 }
@@ -274,6 +282,7 @@ function createThreadScrollController(opts: {
     openRafId: 0,
     prevTrackH: measureTrackHeight(el, trackEl),
     prevClientH: el.clientHeight,
+    prevScrollTop: el.scrollTop,
     anchorEl: null,
     anchorTop: 0,
   };
@@ -284,6 +293,7 @@ function createThreadScrollController(opts: {
   };
   const writeBottom = (): void => {
     el.scrollTop = el.scrollHeight;
+    state.prevScrollTop = el.scrollTop;
   };
   const isUserScrollActive = (): boolean =>
     state.touchActive ||
@@ -306,6 +316,9 @@ function createThreadScrollController(opts: {
     "scroll",
     () => {
       const now = performance.now();
+      const curTop = el.scrollTop;
+      const scrolledUp = curTop < state.prevScrollTop - 2;
+      state.prevScrollTop = curTop;
       if (isNearBottom(el)) {
         if (now >= state.readerHoldUntil) {
           state.mode = "following";
@@ -314,7 +327,7 @@ function createThreadScrollController(opts: {
         }
         return;
       }
-      if (state.mode === "following" && isUserScrollActive()) {
+      if (state.mode === "following" && (isUserScrollActive() || scrolledUp)) {
         state.mode = "reading";
         state.smoothUntil = 0;
       }
@@ -406,6 +419,7 @@ function createThreadScrollController(opts: {
       setHasNew(false);
       const apply = (): void => {
         el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
+        state.prevScrollTop = el.scrollTop;
         state.prevTrackH = measureTrackHeight(
           el,
           trackEl ?? el.firstElementChild,

@@ -181,25 +181,29 @@ function SentStageContent(props: {
 }): ReactElement {
   const { delayed, elapsedLabel, hasSteps, expanded } = props;
   return (
-    <>
-      {delayed ? (
-        <span className="status-dot is-warn" aria-hidden="true" />
-      ) : (
-        <Check size={12} className="msg-stage-check" aria-hidden="true" />
-      )}
-      <span className="ov-fixed">Sent</span>
-      <span aria-hidden="true">·</span>
-      {!delayed && (
-        <span className="status-dot is-accent is-pulse" aria-hidden="true" />
-      )}
-      <span className={delayed ? "msg-stage-text" : "msg-stage-text working"}>
-        Waiting for agent
+    <span className="msg-stage-row">
+      <span className="msg-stage-icon" aria-hidden="true">
+        {delayed ? (
+          <span className="status-dot is-warn" />
+        ) : (
+          <Check size={12} className="msg-stage-check" />
+        )}
+      </span>
+      <span className="msg-stage-main">
+        <span className="ov-fixed">Sent</span>
+        <span aria-hidden="true">·</span>
+        {!delayed && (
+          <span className="status-dot is-accent is-pulse" aria-hidden="true" />
+        )}
+        <span className={delayed ? "msg-stage-text" : "msg-stage-text working"}>
+          Waiting for agent
+        </span>
+        {hasSteps && <StageChevron expanded={expanded} />}
       </span>
       {elapsedLabel && (
-        <span className="msg-stage-age ov-num ov-fixed">· {elapsedLabel}</span>
+        <span className="msg-stage-age ov-num ov-fixed">{elapsedLabel}</span>
       )}
-      {hasSteps && <StageChevron expanded={expanded} />}
-    </>
+    </span>
   );
 }
 
@@ -226,14 +230,14 @@ function SentDeliveryStage(props: {
   );
   return (
     <output
-      className="msg-ack msg-stage ov-inline ov-fg-3 ov-gap-5 ov-min0"
+      className="msg-ack msg-stage msg-stage-sent-shell ov-fg-3 ov-min0"
       data-phase="sent"
       data-delayed={delayed ? "true" : undefined}
     >
       {hasSteps && onToggle ? (
         <button
           type="button"
-          className="msg-stage-toggle ov-inline ov-fg-3 ov-gap-5 ov-min0"
+          className="msg-stage-toggle ov-fg-3 ov-min0"
           aria-expanded={expanded}
           onClick={onToggle}
         >
@@ -258,29 +262,30 @@ function ActiveStageLine(props: {
 }): ReactElement {
   const { stage, elapsedLabel, hasSteps, expanded, onToggle } = props;
   const body = (
-    <>
-      <StageGlyph phase={stage.phase} />
-      <span
-        className={
-          stage.phase === "working"
-            ? "msg-stage-text working"
-            : "msg-stage-text"
-        }
-      >
-        {stage.label}
+    <span className="msg-stage-row">
+      <span className="msg-stage-icon" aria-hidden="true">
+        <StageGlyph phase={stage.phase} />
+      </span>
+      <span className="msg-stage-main">
+        <span
+          className={
+            stage.phase === "working"
+              ? "msg-stage-text working"
+              : "msg-stage-text"
+          }
+        >
+          {stage.label}
+        </span>
+        {hasSteps && <StageChevron expanded={expanded} />}
       </span>
       {elapsedLabel && (
-        <span className="msg-stage-age ov-num ov-fixed">· {elapsedLabel}</span>
+        <span className="msg-stage-age ov-num ov-fixed">{elapsedLabel}</span>
       )}
-      {hasSteps && <StageChevron expanded={expanded} />}
-    </>
+    </span>
   );
   if (!hasSteps) {
     return (
-      <output
-        className="msg-stage ov-inline ov-fg-3 ov-gap-5 ov-min0"
-        data-phase={stage.phase}
-      >
+      <output className="msg-stage ov-fg-3 ov-min0" data-phase={stage.phase}>
         {body}
       </output>
     );
@@ -288,7 +293,7 @@ function ActiveStageLine(props: {
   return (
     <button
       type="button"
-      className="msg-stage msg-stage-toggle ov-inline ov-fg-3 ov-gap-5 ov-min0"
+      className="msg-stage msg-stage-toggle ov-fg-3 ov-min0"
       data-phase={stage.phase}
       aria-expanded={expanded}
       onClick={onToggle}
@@ -389,11 +394,10 @@ export function ThreadWorkingRow(props: {
         />
         <b>Agent</b>
       </div>
-      <div className="working-line ov-inline ov-min0">
+      <div className="working-line ov-split ov-min0 ov-gap-8">
         <span className="working ov-truncate">{props.statusText}</span>
         {elapsedLabel && (
           <span className="working-age ov-num ov-fg-3 ov-fixed">
-            {"\u00a0·\u00a0"}
             {elapsedLabel}
           </span>
         )}

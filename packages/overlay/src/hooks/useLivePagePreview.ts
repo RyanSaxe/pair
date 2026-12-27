@@ -520,7 +520,7 @@ function nextReadyFrameState(
 
 export function useReplyFrameVisibility(
   slotRef: RefObject<HTMLDivElement | null>,
-  measuredHeight: number,
+  frameId: string,
 ): boolean {
   const [visible, setVisible] = useState(
     () => typeof IntersectionObserver === "undefined",
@@ -537,29 +537,29 @@ export function useReplyFrameVisibility(
       },
       { rootMargin: "550px 0px" },
     );
-    mountObs.observe(el);
-    if (measuredHeight <= 0) {
-      return (): void => mountObs.disconnect();
-    }
     const keepAliveObs = new IntersectionObserver(
       (entries) => {
-        if (entries.every((entry) => !entry.isIntersecting)) setVisible(false);
+        const cachedH = frameHeightCache.get(frameId)?.height ?? 0;
+        if (cachedH > 0 && entries.every((entry) => !entry.isIntersecting)) {
+          setVisible(false);
+        }
       },
-      { rootMargin: "1600px 0px" },
+      { rootMargin: "1800px 0px" },
     );
+    mountObs.observe(el);
     keepAliveObs.observe(el);
     return (): void => {
       mountObs.disconnect();
       keepAliveObs.disconnect();
     };
-  }, [slotRef, measuredHeight]);
+  }, [slotRef, frameId]);
   return visible;
 }
 
 export function useReplyFrame(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   frameId: string,
-  theme: "light" | "dark",
+  opts: { readonly theme: "light" | "dark"; readonly active?: boolean },
 ): {
   readonly height: number;
   readonly measured: boolean;
@@ -567,6 +567,7 @@ export function useReplyFrame(
   readonly failed: boolean;
   readonly animateHeight: boolean;
 } {
+  const { theme, active = true } = opts;
   const [state, setState] = useState(() => initialFrameState(frameId));
   const effective =
     state.frameId === frameId ? state : initialFrameState(frameId);
@@ -593,7 +594,7 @@ export function useReplyFrame(
   }, [frameId, iframeRef]);
 
   useEffect(() => {
-    if (effective.phase !== "loading") return undefined;
+    if (!active || effective.phase !== "loading") return undefined;
     const timer = window.setTimeout(() => {
       if (frameHeightCache.get(frameId)?.status === "ready") return;
       setState((prev) =>
@@ -609,7 +610,7 @@ export function useReplyFrame(
       );
     }, REPLY_FALLBACK_TIMEOUT_MS);
     return (): void => window.clearTimeout(timer);
-  }, [effective.phase, frameId]);
+  }, [active, effective.phase, frameId]);
 
   useEffect(() => {
     iframeRef.current?.contentWindow?.postMessage(

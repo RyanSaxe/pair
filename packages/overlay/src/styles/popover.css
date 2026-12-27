@@ -163,15 +163,20 @@
 .msg-stage-wrap {
   width: 100%;
   max-width: 100%;
-  align-items: flex-start;
+  min-width: 0;
+  align-items: stretch;
   padding-top: 4px;
 }
 .msg-stage-wrap > .msg-stage {
-  align-self: flex-start;
+  width: 100%;
   max-width: 100%;
 }
 .msg-stage-toggle {
+  display: block;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 0;
   border-radius: 5px;
   background: transparent;
@@ -179,6 +184,47 @@
   text-align: left;
   cursor: pointer;
   transition: color 140ms ease;
+}
+.msg-stage-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding-left: 2px;
+}
+.msg-stage-icon {
+  width: 16px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+}
+.msg-stage-icon > .status-dot {
+  width: 6px;
+  height: 6px;
+}
+.msg-stage-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.msg-stage-sent-shell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.msg-stage-sent-shell > .msg-stage-toggle,
+.msg-stage-sent-shell > .msg-stage-row {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .msg-stage-toggle:hover {
   color: var(--fg-2);
@@ -254,6 +300,7 @@
   line-height: 17px;
 }
 .reply-frame-slot {
+  position: relative;
   width: 100%;
   max-width: 100%;
 }

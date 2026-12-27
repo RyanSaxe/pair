@@ -60,6 +60,20 @@ function buildReplyFrameAttrs(opts: {
   };
 }
 
+function resolveReplySlotStyle(
+  nearViewport: boolean,
+  measured: boolean,
+  height: number,
+): { readonly height?: string; readonly minHeight?: string } | undefined {
+  if (!nearViewport) {
+    return height > 0 ? { height: `${height}px` } : undefined;
+  }
+  if (!measured) {
+    return { minHeight: `${height > 0 ? height : 88}px` };
+  }
+  return undefined;
+}
+
 function ReplyFrame(props: {
   readonly apiBase: string;
   readonly threadId: string;
@@ -71,17 +85,21 @@ function ReplyFrame(props: {
   const slotRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
-  const frame = useReplyFrame(iframeRef, frameId, props.theme);
-  const nearViewport = useReplyFrameVisibility(slotRef, frame.height);
+  const nearViewport = useReplyFrameVisibility(slotRef, frameId);
+  const frame = useReplyFrame(iframeRef, frameId, {
+    theme: props.theme,
+    active: nearViewport,
+  });
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyFrameSrc({ ...props, theme: initialTheme, frameId });
   const visible = frame.revealed && !props.hidden;
   const title =
     props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply";
-  const slotStyle =
-    !nearViewport && frame.height > 0
-      ? { minHeight: `${frame.height}px` }
-      : undefined;
+  const slotStyle = resolveReplySlotStyle(
+    nearViewport,
+    frame.measured,
+    frame.height,
+  );
   return (
     <div ref={slotRef} className="reply-frame-slot ov-min0" style={slotStyle}>
       {frame.failed && !props.hidden && (
