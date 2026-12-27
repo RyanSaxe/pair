@@ -17,6 +17,7 @@ import {
   isDocumentVisibleAndFocused,
   markAllHubsSeen,
   recordHubSeen,
+  syncHubSeenToServer,
   useHubSeenMap,
   useHubsSnapshot,
   useInboxSnapshot,
@@ -81,11 +82,13 @@ const HUB_ENGAGEMENT_EVENTS = [
 
 export function useRecordCurrentHubSeen(
   current: ArtifactIndexEntry | undefined,
+  hubBase = "",
 ): void {
   const engagedRef = useRef(false);
   const maybeRecord = useEffectEvent((): void => {
     if (current && engagedRef.current && isDocumentVisibleAndFocused()) {
       recordHubSeen(current);
+      syncHubSeenToServer(hubBase, current);
     }
   });
 
@@ -147,6 +150,7 @@ export function useHubUnseenSummary(opts: {
       () => hubs.find((e) => e.artifactId === currentArtifactId),
       [hubs, currentArtifactId],
     ),
+    hubBase,
   );
   const updateCount = useMemo(
     () => computeTotalHubUnseenCount(hubs, seenMap, currentArtifactId),
@@ -156,7 +160,7 @@ export function useHubUnseenSummary(opts: {
     hubs,
     seenMap,
     updateCount,
-    markAllSeen: () => markAllHubsSeen(hubs),
+    markAllSeen: () => markAllHubsSeen(hubs, hubBase),
     refresh: () => client.refreshHubs(false),
   };
 }

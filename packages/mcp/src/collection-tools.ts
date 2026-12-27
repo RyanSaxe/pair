@@ -12,6 +12,7 @@ import {
   buildArchivePatch,
   deriveTargetLiveness,
   findAttachedChildIds,
+  syncCollectionBackingArtifactsArchived,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
@@ -391,6 +392,7 @@ export function buildUpdateCollectionHandler(
         if (archivePatch.scratch === false) {
           hub.store.updateCollection(mutated.id, archivePatch);
         }
+        syncCollectionBackingArtifactsArchived(hub, existing, input.archived);
         for (const childId of findAttachedChildIds(hub.store, mutated.id)) {
           await archiveTargetWithCascade(hub, childId, input.archived);
         }

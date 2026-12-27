@@ -886,6 +886,26 @@ void test("deriveHubs groups Scratch/Archived collapsed, hides child hubs until 
   assert.equal(computeHubUnseenDelta(scratchHub, {}, "main").deltaCount, 0);
   assert.equal(computeHubUnseenDelta(childHub, {}, "main").deltaCount, 0);
 
+  // Standalone artifact honors server-side seenRevision even with empty localStorage.
+  const standaloneV3 = {
+    ...base,
+    artifactId: "solo-doc",
+    title: "Solo Doc",
+    url: "/a/solo-doc",
+    revision: 3,
+  };
+  assert.equal(computeHubUnseenDelta(standaloneV3, {}, "main").deltaCount, 1);
+  assert.equal(
+    computeHubUnseenDelta({ ...standaloneV3, seenRevision: 2 }, {}, "main")
+      .deltaCount,
+    1,
+  );
+  assert.equal(
+    computeHubUnseenDelta({ ...standaloneV3, seenRevision: 3 }, {}, "main")
+      .deltaCount,
+    0,
+  );
+
   // Searching surfaces attached child hubs and auto-expands Scratch & Archived.
   const searched = deriveHubs({
     hubs,

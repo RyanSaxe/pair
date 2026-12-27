@@ -322,8 +322,26 @@ export const OverlaySidecarSchema = z.object({
   assetMeta: z.record(AssetMetaSchema).default({}),
   status: StatusLineSchema.optional(),
   runs: z.record(LiveRunSchema).optional(),
+  seenRevision: z.number().int().positive().optional(),
+  seenPages: z.record(z.number().int().positive()).optional(),
 });
 export type OverlaySidecar = z.infer<typeof OverlaySidecarSchema>;
+
+export const TargetSeenRequestSchema = z
+  .object({
+    revision: z.number().int().positive().optional(),
+    pageId: z.string().min(1).optional(),
+    pageRevision: z.number().int().positive().optional(),
+    pages: z.record(z.number().int().positive()).optional(),
+  })
+  .refine(
+    (data) =>
+      data.revision !== undefined ||
+      (data.pageId !== undefined && data.pageRevision !== undefined) ||
+      (data.pages !== undefined && Object.keys(data.pages).length > 0),
+    { message: "Provide revision, pageId + pageRevision, or pages." },
+  );
+export type TargetSeenRequest = z.infer<typeof TargetSeenRequestSchema>;
 
 export function applyPinOffsetToAnchor(
   anchor: OverlayAnchor,

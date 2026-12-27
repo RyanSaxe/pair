@@ -184,7 +184,13 @@ export {
 export type { ThreadHookContext } from "./plugin-thread-hooks.ts";
 
 export { buildArtifactRevisionEntries } from "./routes-artifact-views.ts";
-export { buildArtifactIndexEntries } from "./overlay-index.ts";
+export {
+  buildArtifactIndexEntries,
+  buildCollectionBackingIndex,
+  isCollectionBackingArtifact,
+  isInactiveCollectionBackingArtifact,
+} from "./overlay-index.ts";
+export type { CollectionBackingIndex } from "./overlay-index.ts";
 export { buildSnapshotSummaries } from "./overlay-actions.ts";
 export type { SnapshotQueryOptions } from "./overlay-actions.ts";
 export {
@@ -218,6 +224,7 @@ export {
   deriveTargetLiveness,
   findAttachedChildIds,
   hasTargetActiveReviewerState,
+  syncCollectionBackingArtifactsArchived,
 } from "./archive-targets.ts";
 export type {
   ArchiveCascadeResult,

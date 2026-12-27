@@ -326,3 +326,156 @@ void test("PairIndexDb safely migrates legacy notifications table and computes a
   assert.equal(migrated.markRead("legacy-1"), true);
   assert.equal(migrated.listNotifications().unreadCount, 0);
 });
+
+void test("orphaned backing pages stay out of hub index and GET /, collection archive syncs backing pages, and POST /seen persists cross-device seen state", async (t) => {
+  const { server, url } = await startHub(t, {
+    prefix: "pair-orphan-seen-",
+    overlayBundle: "",
+  });
+  const lease = makeLiveLease();
+
+  // Orphaned collection backing page whose parent collection no longer exists.
+  server.store.createArtifact({
+    id: "ghost-col--overview",
+    title: "Overview",
+    providerId: "collection",
+    lease,
+    content: "<p>Orphan</p>",
+  });
+  server.store.addRevision("ghost-col--overview", {
+    title: "Overview",
+    kind: "html",
+    content: "<p>Orphan v2</p>",
+  });
+
+  // Live generic collection + backing page + standalone v2 artifact.
+  server.store.createArtifact({
+    id: "live-col--intro",
+    title: "Intro",
+    providerId: "collection",
+    lease,
+    content: "<p>Intro</p>",
+  });
+  server.store.createCollection({
+    id: "live-col",
+    title: "Live Generic Collection",
+    providerId: "collection",
+    lease,
+    pages: [
+      {
+        id: "intro",
+        title: "Intro",
+        artifactId: "live-col--intro",
+        href: "/s/live-col/p/intro",
+        status: "published",
+      },
+    ],
+  });
+  server.store.createArtifact({
+    id: "solo-v2",
+    title: "Standalone Doc",
+    lease,
+    content: "<p>v1</p>",
+  });
+  server.store.addRevision("solo-v2", {
+    title: "Standalone Doc",
+    kind: "html",
+    content: "<p>v2</p>",
+  });
+
+  const DetailIndexSchema = z.object({
+    artifacts: z.array(
+      z.object({
+        artifactId: z.string(),
+        revision: z.number(),
+        seenRevision: z.number().optional(),
+        pages: z
+          .array(z.object({ id: z.string(), unseen: z.boolean().optional() }))
+          .optional(),
+      }),
+    ),
+  });
+  const readIndex = async () =>
+    DetailIndexSchema.parse(
+      await (await fetch(`${url}/__pair/api/artifacts`)).json(),
+    ).artifacts;
+
+  const initial = await readIndex();
+  assert.equal(
+    initial.some((e) => e.artifactId === "ghost-col--overview"),
+    false,
+    "Orphaned collection backing page must not appear in /__pair/api/artifacts",
+  );
+  assert.equal(
+    initial.some((e) => e.artifactId === "live-col--intro"),
+    false,
+  );
+
+  // Preview POST /seen must not mutate server seen state.
+  const previewRes = await fetch(
+    `${url}/__pair/api/artifacts/solo-v2/seen?pair_preview=1`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({ revision: 2 }),
+    },
+  );
+  assert.equal(previewRes.status, 200);
+  assert.equal(
+    (await readIndex()).find((e) => e.artifactId === "solo-v2")?.seenRevision,
+    undefined,
+  );
+
+  // Real POST /seen persists seenRevision for standalone and seenPages for collections.
+  const seenSoloRes = await fetch(`${url}/__pair/api/artifacts/solo-v2/seen`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: url },
+    body: JSON.stringify({ revision: 2 }),
+  });
+  assert.equal(seenSoloRes.status, 200);
+  const seenColRes = await fetch(`${url}/__pair/api/artifacts/live-col/seen`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: url },
+    body: JSON.stringify({ pageId: "intro", pageRevision: 1 }),
+  });
+  assert.equal(seenColRes.status, 200);
+
+  const afterSeen = await readIndex();
+  assert.equal(
+    afterSeen.find((e) => e.artifactId === "solo-v2")?.seenRevision,
+    2,
+  );
+  assert.equal(
+    afterSeen
+      .find((e) => e.artifactId === "live-col")
+      ?.pages?.find((p) => p.id === "intro")?.unseen,
+    false,
+  );
+
+  // Archiving a collection also archives its backing page without polluting cascadedIds.
+  const archColRes = await fetch(
+    `${url}/__pair/api/artifacts/live-col/archive`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({ archived: true }),
+    },
+  );
+  assert.equal(archColRes.status, 200);
+  const archBody = z
+    .object({ cascadedIds: z.array(z.string()) })
+    .parse(await archColRes.json());
+  assert.deepEqual(archBody.cascadedIds, []);
+  assert.equal(server.store.getArtifact("live-col--intro")?.archived, true);
+
+  const restColRes = await fetch(
+    `${url}/__pair/api/artifacts/live-col/archive`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({ archived: false }),
+    },
+  );
+  assert.equal(restColRes.status, 200);
+  assert.equal(server.store.getArtifact("live-col--intro")?.archived, false);
+});

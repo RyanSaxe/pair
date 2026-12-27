@@ -20,6 +20,7 @@ import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import {
   buildSnapshotSummaries,
   handleArchiveTarget,
+  handleMarkTargetSeen,
   handlePingRun,
   handleWakeRetry,
 } from "./overlay-actions.ts";
@@ -594,6 +595,7 @@ const OVERLAY_POST_HANDLERS: Readonly<
   "/wake-retry": handleWakeRetry,
   "/ping-run": handlePingRun,
   "/archive": handleArchiveTarget,
+  "/seen": handleMarkTargetSeen,
 };
 
 async function handleOverlayPost(

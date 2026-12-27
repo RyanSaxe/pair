@@ -1,11 +1,18 @@
+import { TargetSeenRequestSchema } from "@ryansaxe/pair-protocol";
 import type { Artifact, Collection } from "@ryansaxe/pair-protocol";
 import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import { archiveTargetWithCascade } from "./archive-targets.ts";
-import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import {
+  isExplicitPreviewRequest,
+  readJsonBody,
+  sendError,
+  sendJson,
+} from "./http-utils.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
+import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
 import {
   formatNewThreadWakeMessage,
   formatPingRunMessage,
@@ -382,4 +389,89 @@ export async function handleArchiveTarget(
     archived: refreshed?.archived ?? archived,
     cascadedIds: result.cascadedIds,
   });
+}
+
+function formatSeenResponse(seen: {
+  readonly seenRevision?: number;
+  readonly seenPages?: Record<string, number>;
+}): Record<string, unknown> {
+  return {
+    ok: true,
+    ...(seen.seenRevision === undefined
+      ? {}
+      : { seenRevision: seen.seenRevision }),
+    ...(seen.seenPages ? { seenPages: seen.seenPages } : {}),
+  };
+}
+
+function mergeSeenPages(
+  existing: Record<string, number> | undefined,
+  input: {
+    readonly pages?: Record<string, number>;
+    readonly pageId?: string;
+    readonly pageRevision?: number;
+  },
+): { readonly seenPages?: Record<string, number>; readonly changed: boolean } {
+  const updates: Record<string, number> = { ...input.pages };
+  if (input.pageId && input.pageRevision !== undefined) {
+    updates[input.pageId] = Math.max(
+      updates[input.pageId] ?? 0,
+      input.pageRevision,
+    );
+  }
+  const entries = Object.entries(updates);
+  if (entries.length === 0) return { seenPages: existing, changed: false };
+  const merged: Record<string, number> = { ...existing };
+  let changed = false;
+  for (const [pageId, rev] of entries) {
+    if (rev > (merged[pageId] ?? 0)) {
+      merged[pageId] = rev;
+      changed = true;
+    }
+  }
+  return { seenPages: changed ? merged : existing, changed };
+}
+
+export async function handleMarkTargetSeen(
+  ctx: ServerRouteContext,
+  targetId: string,
+): Promise<void> {
+  const exists =
+    ctx.store.getArtifact(targetId) !== null ||
+    ctx.store.getCollection(targetId) !== null;
+  if (!exists) {
+    sendError(ctx.res, 404, "Target not found.");
+    return;
+  }
+  const input = TargetSeenRequestSchema.parse(await readJsonBody(ctx.req));
+  const sidecar = readOverlaySidecar(ctx.store, targetId);
+  if (isExplicitPreviewRequest(ctx.req, ctx.url)) {
+    sendJson(ctx.res, 200, formatSeenResponse(sidecar));
+    return;
+  }
+  const nextSeenRevision =
+    input.revision === undefined
+      ? sidecar.seenRevision
+      : Math.max(sidecar.seenRevision ?? 0, input.revision);
+  const { seenPages: nextSeenPages, changed: pagesChanged } = mergeSeenPages(
+    sidecar.seenPages,
+    input,
+  );
+  if (nextSeenRevision !== sidecar.seenRevision || pagesChanged) {
+    writeOverlaySidecar(ctx.store, targetId, {
+      ...sidecar,
+      ...(nextSeenRevision === undefined
+        ? {}
+        : { seenRevision: nextSeenRevision }),
+      ...(nextSeenPages ? { seenPages: nextSeenPages } : {}),
+    });
+  }
+  sendJson(
+    ctx.res,
+    200,
+    formatSeenResponse({
+      seenRevision: nextSeenRevision,
+      seenPages: nextSeenPages,
+    }),
+  );
 }

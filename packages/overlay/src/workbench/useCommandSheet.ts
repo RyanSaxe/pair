@@ -223,7 +223,10 @@ function useHubsModel(props: CommandSheetProps, state: WorkbenchState) {
   const { hubs, loaded, busyIds } = useHubsSnapshot(hubBase);
   const seenMap = useHubSeenMap();
   useHubsRefreshSignal(hubBase, props.hubsRefreshSignal);
-  useRecordCurrentHubSeen(hubs.find((item) => item.artifactId === artifactId));
+  useRecordCurrentHubSeen(
+    hubs.find((item) => item.artifactId === artifactId),
+    hubBase,
+  );
   const lastVisitedId = useMemo(
     () => readLastVisitedHubId(artifactId),
     [artifactId],

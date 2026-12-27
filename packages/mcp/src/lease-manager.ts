@@ -3,7 +3,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import type { AgentLease, Artifact, Collection } from "@ryansaxe/pair-protocol";
-import { deriveTargetLiveness } from "@ryansaxe/pair-server";
+import {
+  buildCollectionBackingIndex,
+  deriveTargetLiveness,
+  isInactiveCollectionBackingArtifact,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
   detectCurrentAgent,
@@ -272,14 +276,17 @@ export function renewRunningAgentLeases(hub: PairServerHandle): void {
       broadcast(hub, id, next);
     }
   };
+  const collections = hub.store.listCollections();
+  const backingIndex = buildCollectionBackingIndex(collections);
   for (const artifact of hub.store.listArtifacts()) {
+    if (isInactiveCollectionBackingArtifact(artifact, backingIndex)) continue;
     renew(
       artifact,
       (id, patch) => hub.store.updateArtifact(id, patch),
       applyArtifactLeaseBroadcast,
     );
   }
-  for (const collection of hub.store.listCollections()) {
+  for (const collection of collections) {
     renew(
       collection,
       (id, patch) => hub.store.updateCollection(id, patch),

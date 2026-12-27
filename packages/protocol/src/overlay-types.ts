@@ -126,6 +126,7 @@ export interface ArtifactIndexEntry {
   url: string;
   updatedAt: string;
   revision: number;
+  seenRevision?: number;
   unreadCount: number;
   draftCount: number;
   archived?: boolean;

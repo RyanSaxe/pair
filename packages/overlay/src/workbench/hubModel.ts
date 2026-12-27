@@ -450,15 +450,102 @@ function commitHubSeenMap(next: Record<string, HubSeenRecord>): void {
   window.dispatchEvent(new CustomEvent(HUB_SEEN_CHANGED_EVENT));
 }
 
-export function markAllHubsSeen(entries: readonly ArtifactIndexEntry[]): void {
+const syncedServerSeen = new Map<string, number>();
+
+interface ServerSeenPost {
+  readonly hubBase: string;
+  readonly artifactId: string;
+  readonly payload: Record<string, unknown>;
+  readonly dedupeKey: string;
+  readonly rev: number;
+}
+
+function postHubSeenToServer(opts: ServerSeenPost): void {
+  if ((syncedServerSeen.get(opts.dedupeKey) ?? 0) >= opts.rev) return;
+  syncedServerSeen.set(opts.dedupeKey, opts.rev);
+  const url = `${opts.hubBase}/__pair/api/artifacts/${encodeURIComponent(opts.artifactId)}/seen`;
+  void requestHub(url, "POST", opts.payload);
+}
+
+/** Syncs a viewed standalone artifact or generic collection page to the hub. */
+export function syncHubSeenToServer(
+  hubBase: string,
+  entry: ArtifactIndexEntry,
+  pageId?: string,
+): void {
+  if (typeof window === "undefined") return;
+  const pages = entry.pages ?? [];
+  if (pages.length === 0) {
+    const viewedRev = readViewedRevision(entry.revision);
+    if ((entry.seenRevision ?? 0) >= viewedRev) return;
+    postHubSeenToServer({
+      hubBase,
+      artifactId: entry.artifactId,
+      payload: { revision: viewedRev },
+      dedupeKey: `${hubBase}::${entry.artifactId}`,
+      rev: viewedRev,
+    });
+    return;
+  }
+  const activeId = pageId ?? resolveCurrentPageId(entry);
+  const activePage = activeId ? pages.find((p) => p.id === activeId) : null;
+  if (!activePage || activePage.unseen === false) return;
+  const viewedRev = readViewedRevision(latestRevision(activePage));
+  postHubSeenToServer({
+    hubBase,
+    artifactId: entry.artifactId,
+    payload: { pageId: activePage.id, pageRevision: viewedRev },
+    dedupeKey: `${hubBase}::${entry.artifactId}::${activePage.id}`,
+    rev: viewedRev,
+  });
+}
+
+function syncEntryAllSeenToServer(
+  hubBase: string,
+  entry: ArtifactIndexEntry,
+): void {
+  const pages = entry.pages ?? [];
+  if (pages.length === 0) {
+    const rev = Math.max(1, entry.revision);
+    if ((entry.seenRevision ?? 0) >= rev) return;
+    postHubSeenToServer({
+      hubBase,
+      artifactId: entry.artifactId,
+      payload: { revision: rev },
+      dedupeKey: `${hubBase}::${entry.artifactId}`,
+      rev,
+    });
+    return;
+  }
+  const unseenPages: Record<string, number> = {};
+  for (const page of pages) {
+    if (page.unseen === false) continue;
+    unseenPages[page.id] = latestRevision(page);
+  }
+  if (Object.keys(unseenPages).length === 0) return;
+  postHubSeenToServer({
+    hubBase,
+    artifactId: entry.artifactId,
+    payload: { pages: unseenPages },
+    dedupeKey: `${hubBase}::${entry.artifactId}::all`,
+    rev: Math.max(...Object.values(unseenPages)),
+  });
+}
+
+export function markAllHubsSeen(
+  entries: readonly ArtifactIndexEntry[],
+  hubBase?: string,
+): void {
   if (typeof window === "undefined") return;
   const next: Record<string, HubSeenRecord> = { ...getHubSeenSnapshot() };
   let changed = false;
   for (const entry of entries) {
     const merged = mergeSeen(next[entry.artifactId], entry);
-    if (merged === next[entry.artifactId]) continue;
-    next[entry.artifactId] = merged;
-    changed = true;
+    if (merged !== next[entry.artifactId]) {
+      next[entry.artifactId] = merged;
+      changed = true;
+    }
+    if (hubBase !== undefined) syncEntryAllSeenToServer(hubBase, entry);
   }
   if (changed) commitHubSeenMap(next);
 }
@@ -536,12 +623,25 @@ function computePagesDelta(
   };
 }
 
+function computeStandaloneDelta(
+  entry: ArtifactIndexEntry,
+  seen: HubSeenRecord | undefined,
+): HubUnseenDelta {
+  const seenRev = Math.max(seen?.revision ?? 1, entry.seenRevision ?? 1);
+  if (entry.revision <= seenRev) return NOTHING_UNSEEN;
+  return {
+    unseenPageIds: new Set(),
+    deltaCount: 1,
+    deltaLabel: `Updated v${entry.revision}`,
+  };
+}
+
 export function computeHubUnseenDelta(
   entry: ArtifactIndexEntry,
   seenMap: HubSeenMap,
   currentArtifactId: string,
 ): HubUnseenDelta {
-  const { artifactId, revision, pages = [] } = entry;
+  const { artifactId, pages = [] } = entry;
   if (
     entry.scratch ||
     entry.parentTargetId ||
@@ -553,13 +653,7 @@ export function computeHubUnseenDelta(
   const isCurrent = artifactId === currentArtifactId;
   if (pages.length > 0) return computePagesDelta(entry, seen, isCurrent);
   if (isCurrent) return NOTHING_UNSEEN;
-  return revision > (seen?.revision ?? 1)
-    ? {
-        unseenPageIds: new Set(),
-        deltaCount: 1,
-        deltaLabel: `Updated v${revision}`,
-      }
-    : NOTHING_UNSEEN;
+  return computeStandaloneDelta(entry, seen);
 }
 
 export function computeTotalHubUnseenCount(

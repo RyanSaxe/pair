@@ -130,6 +130,31 @@ async function setSingleArtifactArchived(
   return true;
 }
 
+/** Syncs archived state onto every backing page artifact owned by a collection. */
+export function syncCollectionBackingArtifactsArchived(
+  hub: Pick<ArchiveTargetHub, "store" | "indexDb">,
+  collection: Collection,
+  archived: boolean,
+): void {
+  const backingIds = new Set<string>();
+  const prefix = `${collection.id}--`;
+  for (const page of collection.pages) {
+    backingIds.add(page.artifactId);
+    backingIds.add(`${prefix}${page.id}`);
+  }
+  for (const artifact of hub.store.listArtifacts()) {
+    const isBacking =
+      backingIds.has(artifact.id) || artifact.id.startsWith(prefix);
+    if (!isBacking || artifact.archived === archived) continue;
+    const updated = hub.store.updateArtifact(artifact.id, { archived });
+    if (updated) {
+      hub.indexDb.upsertDocument(
+        hub.store.buildArtifactSearchDocument(updated),
+      );
+    }
+  }
+}
+
 async function setSingleCollectionArchived(
   hub: ArchiveTargetHub,
   collection: Collection,
@@ -147,6 +172,7 @@ async function setSingleCollectionArchived(
   hub.store.updateCollection(collection.id, patch);
   const refreshed = hub.store.getCollection(collection.id);
   if (!refreshed) return false;
+  syncCollectionBackingArtifactsArchived(hub, refreshed, patch.archived);
   hub.indexDb.upsertDocument(
     hub.store.buildCollectionSearchDocument(refreshed),
   );

@@ -36,6 +36,11 @@ import { capNotificationSummary, compactSearchHit } from "./overlay-wire.ts";
 import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
+import {
+  buildCollectionBackingIndex,
+  isCollectionBackingArtifact,
+  type CollectionBackingIndex,
+} from "./overlay-index.ts";
 import type { PairStore } from "./storage.ts";
 import { listCompactEnrichedThreads } from "./overlay-index.ts";
 
@@ -209,32 +214,14 @@ function readCookie(
 
 function isExcludedRootArtifact(
   artifact: Artifact,
-  backingIds: ReadonlySet<string>,
-  prefixes: readonly string[],
+  backingIndex: CollectionBackingIndex,
 ): boolean {
   return (
     artifact.archived ||
     Boolean(artifact.scratch) ||
     Boolean(artifact.parentTargetId) ||
-    backingIds.has(artifact.id) ||
-    prefixes.some((prefix) => artifact.id.startsWith(prefix))
+    isCollectionBackingArtifact(artifact, backingIndex)
   );
-}
-
-function collectBackingPageIndex(collections: readonly Collection[]): {
-  readonly backingIds: Set<string>;
-  readonly prefixes: string[];
-} {
-  const backingIds = new Set<string>();
-  const prefixes: string[] = [];
-  for (const col of collections) {
-    prefixes.push(`${col.id}--`);
-    for (const page of col.pages) {
-      backingIds.add(page.artifactId);
-      backingIds.add(`${col.id}--${page.id}`);
-    }
-  }
-  return { backingIds, prefixes };
 }
 
 function isExcludedRootCollection(collection: Collection): boolean {
@@ -248,9 +235,9 @@ function isExcludedRootCollection(collection: Collection): boolean {
 async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
   const targets: RootTarget[] = [];
   const collections = ctx.store.listCollections();
-  const { backingIds, prefixes } = collectBackingPageIndex(collections);
+  const backingIndex = buildCollectionBackingIndex(collections);
   for (const artifact of ctx.store.listArtifacts()) {
-    if (isExcludedRootArtifact(artifact, backingIds, prefixes)) continue;
+    if (isExcludedRootArtifact(artifact, backingIndex)) continue;
     const liveness = await computeArtifactLiveness(
       artifact,
       ctx.upstreamTimeoutMs,

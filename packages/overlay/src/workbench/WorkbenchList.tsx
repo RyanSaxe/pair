@@ -255,7 +255,7 @@ export function WorkbenchHubFilterItems(): ReactElement {
           className="cw-hub-mark-seen ov-fixed ov-nowrap ov-fg-3"
           onMouseDown={keepSearchFocus}
           onClick={() => {
-            markAllHubsSeen(all);
+            markAllHubsSeen(all, props.hubBase ?? "");
             handlers.dismissFilterMenu(true);
           }}
         >

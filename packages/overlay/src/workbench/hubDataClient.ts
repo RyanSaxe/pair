@@ -40,6 +40,7 @@ export {
   isDocumentVisibleAndFocused,
   markAllHubsSeen,
   recordHubSeen,
+  syncHubSeenToServer,
   useHubSeenMap,
   type HubUnseenSummary,
 } from "./hubModel.ts";

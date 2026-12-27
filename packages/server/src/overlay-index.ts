@@ -183,6 +183,7 @@ function buildCollectionIndexEntry(
   resolveKindLabel?: (providerId: string) => string | undefined,
 ): ArtifactIndexEntry {
   const meta = countTargetActivity(store, collection);
+  const sidecar = readOverlaySidecar(store, collection.id);
   const publishedPages = collection.pages.filter(
     (page) => page.status === "published",
   );
@@ -197,7 +198,12 @@ function buildCollectionIndexEntry(
       summary.latestRevision = backing.currentRevision;
       if (backing.updatedAt) summary.updatedAt = backing.updatedAt;
     }
-    if (page.unseen !== undefined) summary.unseen = page.unseen;
+    if (page.unseen !== undefined) {
+      summary.unseen = page.unseen;
+    } else if (sidecar.seenPages?.[page.id] !== undefined) {
+      summary.unseen =
+        (summary.latestRevision ?? 1) > (sidecar.seenPages[page.id] ?? 0);
+    }
     return summary;
   });
   const entry: ArtifactIndexEntry = {
@@ -230,6 +236,7 @@ function buildArtifactIndexEntry(
   artifact: Artifact,
 ): ArtifactIndexEntry {
   const meta = countTargetActivity(store, artifact);
+  const sidecar = readOverlaySidecar(store, artifact.id);
   const latestSummary = collapseExcerpt(artifact.revisions.at(-1)?.summary);
   const entry: ArtifactIndexEntry = {
     artifactId: artifact.id,
@@ -238,6 +245,9 @@ function buildArtifactIndexEntry(
     url: `/a/${encodeURIComponent(artifact.id)}`,
     updatedAt: artifact.updatedAt,
     revision: artifact.currentRevision,
+    ...(sidecar.seenRevision === undefined
+      ? {}
+      : { seenRevision: sidecar.seenRevision }),
     unreadCount: meta.unreadCount,
     draftCount: meta.draftCount,
     openThreadCount: meta.openThreadCount,
@@ -255,6 +265,65 @@ function buildArtifactIndexEntry(
   return attachActivityExtras(entry, meta);
 }
 
+export interface CollectionBackingIndex {
+  readonly backingIds: ReadonlySet<string>;
+  readonly prefixes: readonly string[];
+  readonly activeBackingIds: ReadonlySet<string>;
+  readonly activePrefixes: readonly string[];
+}
+
+export function buildCollectionBackingIndex(
+  collections: readonly Collection[],
+): CollectionBackingIndex {
+  const backingIds = new Set<string>();
+  const prefixes: string[] = [];
+  const activeBackingIds = new Set<string>();
+  const activePrefixes: string[] = [];
+  for (const collection of collections) {
+    const prefix = `${collection.id}--`;
+    prefixes.push(prefix);
+    if (!collection.archived) activePrefixes.push(prefix);
+    for (const page of collection.pages) {
+      backingIds.add(page.artifactId);
+      backingIds.add(`${collection.id}--${page.id}`);
+      if (!collection.archived) {
+        activeBackingIds.add(page.artifactId);
+        activeBackingIds.add(`${collection.id}--${page.id}`);
+      }
+    }
+  }
+  return { backingIds, prefixes, activeBackingIds, activePrefixes };
+}
+
+/**
+ * True when an artifact is a collection backing page, including orphaned
+ * backing pages whose parent collection metadata is no longer on disk.
+ */
+export function isCollectionBackingArtifact(
+  artifact: Pick<Artifact, "id" | "providerId">,
+  index: Pick<CollectionBackingIndex, "backingIds" | "prefixes">,
+): boolean {
+  if (index.backingIds.has(artifact.id)) return true;
+  if (index.prefixes.some((prefix) => artifact.id.startsWith(prefix))) {
+    return true;
+  }
+  return artifact.providerId !== "artifact" && artifact.id.includes("--");
+}
+
+/** True for backing pages whose parent collection is archived or missing. */
+export function isInactiveCollectionBackingArtifact(
+  artifact: Pick<Artifact, "id" | "providerId">,
+  index: CollectionBackingIndex,
+): boolean {
+  if (
+    index.activeBackingIds.has(artifact.id) ||
+    index.activePrefixes.some((prefix) => artifact.id.startsWith(prefix))
+  ) {
+    return false;
+  }
+  return isCollectionBackingArtifact(artifact, index);
+}
+
 export function buildArtifactIndexEntries(
   store: PairStore,
   options?: {
@@ -262,26 +331,13 @@ export function buildArtifactIndexEntries(
   },
 ): ArtifactIndexEntry[] {
   const collections = store.listCollections();
-  const backingPageIds = new Set<string>();
-  const collectionPrefixes: string[] = [];
-  const entries: ArtifactIndexEntry[] = [];
-
-  for (const collection of collections) {
-    collectionPrefixes.push(`${collection.id}--`);
-    for (const page of collection.pages) {
-      backingPageIds.add(page.artifactId);
-      backingPageIds.add(`${collection.id}--${page.id}`);
-    }
-    entries.push(
-      buildCollectionIndexEntry(store, collection, options?.resolveKindLabel),
-    );
-  }
+  const backingIndex = buildCollectionBackingIndex(collections);
+  const entries: ArtifactIndexEntry[] = collections.map((collection) =>
+    buildCollectionIndexEntry(store, collection, options?.resolveKindLabel),
+  );
 
   for (const artifact of store.listArtifacts()) {
-    const isBacking =
-      backingPageIds.has(artifact.id) ||
-      collectionPrefixes.some((prefix) => artifact.id.startsWith(prefix));
-    if (!isBacking) {
+    if (!isCollectionBackingArtifact(artifact, backingIndex)) {
       entries.push(buildArtifactIndexEntry(store, artifact));
     }
   }
