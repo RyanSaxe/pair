@@ -452,9 +452,20 @@ void test("Inbox mounts initial 40-row window on Bell open, expands seamlessly o
   });
   if (!opened) return;
   const { page } = opened;
+  // Wait for initial mount fetch (200 + ETag) to settle so opening Bell revalidates with 304.
+  await page.waitForLoadState("networkidle");
 
+  const bellThreadsPromise = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/__pair/api/threads",
+  );
   await overlay(page, '.dock button[data-act="bell"]').click();
   await overlay(page, ".sheet.cw").waitFor({ state: "visible" });
+  const bellThreadsRes = await bellThreadsPromise;
+  assert.equal(
+    bellThreadsRes.status(),
+    304,
+    `expected 304 Not Modified on /__pair/api/threads Bell open, got ${bellThreadsRes.status()}`,
+  );
   await page.waitForFunction(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 40;
@@ -481,27 +492,16 @@ void test("Inbox mounts initial 40-row window on Bell open, expands seamlessly o
     return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 80;
   });
 
-  // Reopen Bell (resets to 40, revalidates /__pair/api/threads with 304) and press ArrowUp to wrap to the 85th item
-  const reopenStatuses: number[] = [];
-  page.on("response", (res) => {
-    if (new URL(res.url()).pathname === "/__pair/api/threads") {
-      reopenStatuses.push(res.status());
-    }
-  });
+  // Reopen Bell (resets to 40) and press ArrowUp to wrap to the 85th item
   await page.keyboard.press("Escape");
   await overlay(page, ".sheet.cw").waitFor({ state: "hidden" });
   await overlay(page, '.dock button[data-act="bell"]').click();
   await overlay(page, ".sheet.cw").waitFor({ state: "visible" });
-  await page.waitForFunction(() => true);
   await page.keyboard.press("ArrowUp");
   await page.waitForFunction(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return (sr?.querySelectorAll(".cw-row").length ?? 0) >= 85;
   });
-  assert.ok(
-    reopenStatuses.includes(304),
-    `expected 304 Not Modified on /__pair/api/threads reopen, got [${reopenStatuses.join(", ")}]`,
-  );
   const selectedText = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return (
