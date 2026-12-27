@@ -132,18 +132,41 @@
     var(--ov-slide-ease);
   will-change: transform;
 }
-:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+.ov-root[data-surface-mode="sheet"] .ov-stage > .ov-surface[data-slide-edge] {
+  transition:
+    transform var(--ov-handoff-ms) var(--ov-slide-ease),
+    box-shadow var(--ov-handoff-ms) ease,
+    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
+    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
+  will-change: transform;
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .ov-surface[data-slide-edge="right"] {
+  box-shadow:
+    -1px 0 0 var(--line),
+    var(--ov-surface-shadow);
+}
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
   > .ov-surface[data-slide-edge="right"]:not([data-phase="open"]) {
   transform: translateX(100%);
+  box-shadow:
+    -1px 0 0 var(--line),
+    var(--ov-surface-shadow);
 }
-:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
   > .ov-surface[data-slide-edge="left"]:not([data-phase="open"]) {
-  transform: translateX(-28%);
+  transform: translateX(-100%);
+  box-shadow: none;
 }
-.ov-root[data-surface-mode="sheet"] .ov-stage[data-slide-edge="right"] {
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-slide-edge][data-closing="true"] {
   z-index: calc(var(--z-panel, 2147483024) + 2);
 }
-.ov-root[data-surface-mode="sheet"] .ov-stage[data-slide-edge="left"] {
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-slide-edge]:not([data-closing="true"]) {
   z-index: calc(var(--z-panel, 2147483024) + 1);
 }
 .ov-root[data-surface-mode="sheet"]

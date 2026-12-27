@@ -77,7 +77,9 @@
   .popover[data-anchored="doc"]:is([data-dragging], [data-resizing]) {
   transition: none;
 }
-.ov-root[data-surface-mode="sheet"] .ov-stage > .popover {
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .popover:not([data-slide-edge]) {
   transition:
     transform var(--ov-motion-in) var(--ov-slide-ease),
     translate var(--ov-motion-out) var(--ov-slide-ease),
@@ -88,7 +90,7 @@
 }
 .ov-root[data-surface-mode="sheet"]
   .ov-stage
-  > .popover:not([data-phase="open"]) {
+  > .popover:not([data-slide-edge]):not([data-phase="open"]) {
   transition-duration:
     var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
     var(--vv-kb-ms, 0ms), 0.16s, var(--ov-motion-out);

@@ -451,6 +451,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
     targets: [dialogRef, stageRef],
     present: true,
     closing,
+    deferExitToFirstPaint: Boolean(slideEdge) && !isFloating,
     onBeforePhase: () =>
       syncClosingKeyboardInset(dialogRef.current, closing && !isFloating),
     onExited,

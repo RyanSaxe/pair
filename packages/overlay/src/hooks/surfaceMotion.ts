@@ -143,6 +143,7 @@ export function usePresencePhase(options: {
   readonly present: boolean;
   readonly closing: boolean;
   readonly initialOpen?: boolean;
+  readonly deferExitToFirstPaint?: boolean;
   readonly onBeforePhase?: () => void;
   readonly onExited: () => void;
 }): void {
@@ -177,12 +178,24 @@ export function usePresencePhase(options: {
         openedRef,
       });
     }
-    setPhaseOpen(els, false);
     if (!wasOpened || prefersReducedMotion()) {
+      setPhaseOpen(els, false);
       cur.onExited();
       return undefined;
     }
-    return waitPresenceExit(lead, () => optionsRef.current.onExited());
+    if (!cur.deferExitToFirstPaint) {
+      setPhaseOpen(els, false);
+      return waitPresenceExit(lead, () => optionsRef.current.onExited());
+    }
+    let cancelWait: (() => void) | null = null;
+    const cancelPaint = afterFirstPaint(() => {
+      setPhaseOpen(els, false);
+      cancelWait = waitPresenceExit(lead, () => optionsRef.current.onExited());
+    });
+    return (): void => {
+      cancelPaint();
+      cancelWait?.();
+    };
   }, [present, closing]);
 }
 
