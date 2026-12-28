@@ -4,6 +4,8 @@
  */
 import {
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -22,6 +24,7 @@ import type {
   StageOrigin,
 } from "../store/overlayStore.ts";
 import { attachmentUrl, resolveTargetApiBase } from "../transport.ts";
+import { useSurfaceMode } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 
 type LightboxSurface = Extract<SurfaceState, { kind: "lightbox" }>;
@@ -29,29 +32,36 @@ type LightboxSurface = Extract<SurfaceState, { kind: "lightbox" }>;
 const ZOOM_IN_KEYS = new Set(["+", "="]);
 const ZOOM_OUT_KEYS = new Set(["-", "0"]);
 
+interface ZoomState {
+  readonly width: number;
+  readonly label: string;
+}
+
 function useLightboxZoom(imgRef: RefObject<HTMLImageElement | null>): {
   readonly zoomed: boolean;
+  readonly label: string;
   readonly style: CSSProperties | undefined;
   readonly toggle: () => void;
 } {
-  const [zoomWidth, setZoomWidth] = useState<number | null>(null);
-  const zoomed = zoomWidth !== null;
+  const [zoomState, setZoomState] = useState<ZoomState | null>(null);
+  const zoomed = zoomState !== null;
   const setZoomed = (next: boolean): void => {
     if (next === zoomed) return;
     const img = next ? imgRef.current : null;
     if (!img) {
-      setZoomWidth(null);
+      setZoomState(null);
       return;
     }
     const { width } = img.getBoundingClientRect();
-    setZoomWidth(
-      Math.max(
-        320,
-        img.naturalWidth > width * 1.15
-          ? img.naturalWidth
-          : Math.round(width * 1.8),
-      ),
+    const useNatural = img.naturalWidth > width * 1.15;
+    const nextWidth = Math.max(
+      320,
+      useNatural ? img.naturalWidth : Math.round(width * 1.8),
     );
+    const label = useNatural
+      ? "100%"
+      : `${Math.round((nextWidth / Math.max(1, width)) * 100)}%`;
+    setZoomState({ width: nextWidth, label });
   };
   useWindowEvents(["keydown"], (event) => {
     if (!(event instanceof KeyboardEvent)) return;
@@ -62,15 +72,16 @@ function useLightboxZoom(imgRef: RefObject<HTMLImageElement | null>): {
   });
   return {
     zoomed,
-    style: zoomed
-      ? { width: `${zoomWidth}px`, maxWidth: "none", maxHeight: "none" }
+    label: zoomState?.label ?? "Fit",
+    style: zoomState
+      ? { width: `${zoomState.width}px`, maxWidth: "none", maxHeight: "none" }
       : undefined,
     toggle: () => setZoomed(!zoomed),
   };
 }
 
-/** The lightbox is a bare frame around the image, without the surface card. */
-const BARE_FRAME = { boxShadow: "none", overflow: "visible" } as const;
+/** The lightbox is a full-bleed QuickLook frame, without the surface card shadow. */
+const BARE_FRAME = { boxShadow: "none", overflow: "hidden" } as const;
 
 /** Where an edited attachment goes back to, when the opener allows editing. */
 function resolveEditOrigin(
@@ -96,15 +107,28 @@ function resolveEditOrigin(
   };
 }
 
-function resolveMedia(surface: LightboxSurface, configApiBase: string) {
-  const { attachment, image, returnTo } = surface;
-  if (!attachment) {
+function resolvePageImage(image: LightboxSurface["image"]) {
+  if (!image) {
     return {
-      src: image?.src ?? "",
-      alt: image?.alt ?? "Screenshot preview",
+      src: "",
+      alt: "Screenshot preview",
+      title: "Preview",
       isDrawing: false,
     };
   }
+  const caption = image.caption ? image.caption.trim() : "";
+  const alt = image.alt ? image.alt.trim() : "";
+  return {
+    src: image.src,
+    alt: alt || "Screenshot preview",
+    title: caption || alt || "Preview",
+    isDrawing: false,
+  };
+}
+
+function resolveMedia(surface: LightboxSurface, configApiBase: string) {
+  const { attachment, image, returnTo } = surface;
+  if (!attachment) return resolvePageImage(image);
   const apiBase =
     returnTo.kind === "sheet" && returnTo.targetId
       ? resolveTargetApiBase(configApiBase, returnTo.targetId)
@@ -114,44 +138,114 @@ function resolveMedia(surface: LightboxSurface, configApiBase: string) {
   return {
     src: attachmentUrl(attachment, apiBase),
     alt: isDrawing ? "Drawing" : "Screenshot preview",
+    title: isDrawing ? "Drawing" : "Screenshot",
     isDrawing,
   };
 }
 
-function BarButton(props: {
+function HeaderAction(props: {
   readonly icon: ReactNode;
   readonly label: string;
+  readonly iconOnly: boolean;
   readonly pressed?: boolean;
   readonly onClick: () => void;
 }): ReactElement {
   return (
     <button
       type="button"
-      className="pill sm"
+      className={props.iconOnly ? "lightbox-icon-btn" : "lightbox-action-btn"}
+      aria-label={props.iconOnly ? props.label : undefined}
       aria-pressed={props.pressed}
       onClick={props.onClick}
     >
-      <span className="ic">{props.icon}</span>
-      <span className="lb">{props.label}</span>
+      <span className="lightbox-btn-ic" aria-hidden="true">
+        {props.icon}
+      </span>
+      {!props.iconOnly && <span>{props.label}</span>}
     </button>
   );
 }
 
-function EditButton(props: {
+function EditHeaderAction(props: {
   readonly attachment?: Attachment;
   readonly returnTo: LightboxReturn;
   readonly isDrawing: boolean;
+  readonly iconOnly: boolean;
 }): ReactElement | null {
   const { actions } = useOverlayContext();
   const { attachment } = props;
   const origin = resolveEditOrigin(props.returnTo);
   if (!attachment || !origin) return null;
   return (
-    <BarButton
-      icon={<Pencil size={14} />}
+    <HeaderAction
+      icon={<Pencil size={props.iconOnly ? 16 : 14} />}
       label={props.isDrawing ? "Edit drawing" : "Annotate"}
+      iconOnly={props.iconOnly}
       onClick={() => launchEditStage(attachment, origin, actions.stageEnv())}
     />
+  );
+}
+
+function LightboxHeader(props: {
+  readonly surface: LightboxSurface;
+  readonly title: string;
+  readonly isDrawing: boolean;
+  readonly isSheet: boolean;
+  readonly zoomed: boolean;
+  readonly zoomLabel: string;
+  readonly onToggleZoom: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { isSheet, zoomed } = props;
+  const zoomIconSize = isSheet ? 16 : 14;
+  return (
+    <header className="lightbox-hd">
+      <div className="lightbox-hd-left" aria-hidden="true" />
+      <div className="lightbox-hd-center">
+        <span className="lightbox-title ov-truncate">{props.title}</span>
+        {!isSheet && (
+          <span className="lightbox-sep-dot" aria-hidden="true">
+            ·
+          </span>
+        )}
+        <span
+          className="lightbox-zoom-state ov-num"
+          data-zoomed={zoomed ? "true" : undefined}
+        >
+          {props.zoomLabel}
+        </span>
+      </div>
+      <div className="lightbox-hd-right">
+        <EditHeaderAction
+          attachment={props.surface.attachment}
+          returnTo={props.surface.returnTo}
+          isDrawing={props.isDrawing}
+          iconOnly={isSheet}
+        />
+        <HeaderAction
+          icon={
+            zoomed ? (
+              <ZoomOut size={zoomIconSize} />
+            ) : (
+              <ZoomIn size={zoomIconSize} />
+            )
+          }
+          label={zoomed ? "Fit" : "Zoom"}
+          iconOnly={isSheet}
+          pressed={zoomed}
+          onClick={props.onToggleZoom}
+        />
+        <span className="lightbox-hd-div" aria-hidden="true" />
+        <button
+          type="button"
+          className="lightbox-icon-btn lightbox-close-btn"
+          aria-label="Close"
+          onClick={props.onClose}
+        >
+          <X size={isSheet ? 18 : 16} />
+        </button>
+      </div>
+    </header>
   );
 }
 
@@ -160,16 +254,29 @@ export function Lightbox(props: {
 }): ReactElement | null {
   const { surface } = props;
   const { config, store } = useOverlayContext();
+  const isSheet = useSurfaceMode() === "sheet";
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const backdropDownRef = useRef(false);
   const zoom = useLightboxZoom(imgRef);
   const media = resolveMedia(surface, config.apiBase);
   if (!media.src) return null;
   const zoomCls = zoom.zoomed ? "is-zoomed" : "";
   const onClose = (): void => store.dispatch({ type: "close_lightbox" });
+  const onViewportPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    backdropDownRef.current = event.target === event.currentTarget;
+  };
+  const onViewportClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const valid =
+      backdropDownRef.current && event.target === event.currentTarget;
+    backdropDownRef.current = false;
+    if (valid) onClose();
+  };
 
   return (
     <OverlaySurface
-      className={`lightbox-box ov-row ${zoomCls}`.trim()}
+      className={`lightbox-box ${zoomCls}`.trim()}
       stageClassName="lightbox-scrim"
       placement="center"
       scrim="stage-class"
@@ -178,12 +285,28 @@ export function Lightbox(props: {
       floatingStyle={BARE_FRAME}
       sheetStyle={BARE_FRAME}
       modalFocus={{
+        focusContainer: true,
         restoreSelector:
           '.popover .att-open, .sheet .att-open, [data-act="send"]',
       }}
       onDismiss={onClose}
     >
-      <div className="lightbox-viewport">
+      <LightboxHeader
+        surface={surface}
+        title={media.title}
+        isDrawing={media.isDrawing}
+        isSheet={isSheet}
+        zoomed={zoom.zoomed}
+        zoomLabel={zoom.label}
+        onToggleZoom={zoom.toggle}
+        onClose={onClose}
+      />
+      <div
+        role="presentation"
+        className="lightbox-viewport"
+        onPointerDown={onViewportPointerDown}
+        onClick={onViewportClick}
+      >
         <button
           type="button"
           className={`lightbox-img-btn ${zoomCls}`.trim()}
@@ -200,23 +323,6 @@ export function Lightbox(props: {
             className={zoomCls || undefined}
           />
         </button>
-      </div>
-      {surface.image?.caption && (
-        <div className="lightbox-caption ov-fg">{surface.image.caption}</div>
-      )}
-      <div className="stage-bar ov-row ov-gap-2 ink">
-        <BarButton
-          icon={zoom.zoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
-          label={zoom.zoomed ? "Fit" : "Zoom"}
-          pressed={zoom.zoomed}
-          onClick={zoom.toggle}
-        />
-        <EditButton
-          attachment={surface.attachment}
-          returnTo={surface.returnTo}
-          isDrawing={media.isDrawing}
-        />
-        <BarButton icon={<X size={14} />} label="Close" onClick={onClose} />
       </div>
     </OverlaySurface>
   );

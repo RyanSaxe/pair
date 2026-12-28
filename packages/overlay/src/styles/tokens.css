@@ -40,6 +40,25 @@
   --thumb-btn-bg: rgba(17, 17, 27, 0.8);
   --thumb-btn-bg-hover: rgba(17, 17, 27, 0.95);
   --thumb-btn-fg: #ffffff;
+  --lb-scrim: rgba(11, 12, 18, 0.94);
+  --lb-hd-bg: rgba(20, 21, 31, 0.88);
+  --lb-img-bg: #14151e;
+  --lb-fg: rgba(240, 243, 252, 0.96);
+  --lb-fg-strong: #ffffff;
+  --lb-fg-2: rgba(205, 214, 244, 0.78);
+  --lb-fg-muted: rgba(205, 214, 244, 0.58);
+  --lb-fg-subtle: rgba(205, 214, 244, 0.34);
+  --lb-line: rgba(255, 255, 255, 0.1);
+  --lb-line-strong: rgba(255, 255, 255, 0.12);
+  --lb-btn-bg: rgba(255, 255, 255, 0.07);
+  --lb-btn-hover: rgba(255, 255, 255, 0.14);
+  --lb-accent: #89b4fa;
+  --lb-accent-fg: #a6c7fc;
+  --lb-accent-bg-active: rgba(137, 180, 250, 0.18);
+  --lb-accent-bg-hover: rgba(137, 180, 250, 0.25);
+  --lb-accent-line-active: rgba(137, 180, 250, 0.32);
+  --lb-img-shadow:
+    0 16px 48px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
   --swatch-ring: rgba(128, 128, 128, 0.35);
   --switch-thumb: #ffffff;
   --z-pins: 2147482970;
