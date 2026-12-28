@@ -20,6 +20,7 @@ import type { StatusSlot } from "../dock/dockGeometry.ts";
 import { OVERLAY_HOST_ID } from "../lib/dom.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import {
+  isCoarsePointer,
   readClassicScrollbarWidth,
   readVisualViewport,
   subscribeVisualViewport,
@@ -45,9 +46,8 @@ const SCROLLABLE_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
 const TOUCH_TAP_SLOP_PX = 8;
 
 let rootOverflowLockCount = 0;
-let savedRootOverflow = "";
-let savedHostScrollX = 0;
-let savedHostScrollY = 0;
+let savedOverflow: [string, string] = ["", ""];
+let savedHostScroll: [number, number] = [0, 0];
 let hostScrollGuard: (() => void) | null = null;
 
 function listFocusable(container: HTMLElement): HTMLElement[] {
@@ -125,29 +125,33 @@ function matchesPathBefore(
   return false;
 }
 
+const restoreHostScroll = (): void => {
+  const [x, y] = savedHostScroll;
+  if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+};
+
+function applyRootOverflow(lock: boolean): void {
+  const { documentElement: docEl, body } = document;
+  if (readClassicScrollbarWidth(docEl) > 1) return;
+  if (lock) {
+    savedOverflow = [docEl.style.overflow, body?.style.overflow ?? ""];
+  }
+  docEl.style.overflow = lock ? "hidden" : savedOverflow[0];
+  if (body) body.style.overflow = lock ? "hidden" : savedOverflow[1];
+}
+
 export function acquireRootOverflowLock(): () => void {
   if (typeof document === "undefined" || typeof window === "undefined") {
     return () => undefined;
   }
-  const docEl = document.documentElement;
   if (rootOverflowLockCount === 0) {
-    savedHostScrollX = window.scrollX;
-    savedHostScrollY = window.scrollY;
-    if (readClassicScrollbarWidth(docEl) <= 1) {
-      savedRootOverflow = docEl.style.overflow;
-      docEl.style.overflow = "hidden";
+    savedHostScroll = [window.scrollX, window.scrollY];
+    applyRootOverflow(true);
+    if (!isCoarsePointer()) {
+      window.addEventListener("scroll", restoreHostScroll, { passive: true });
+      hostScrollGuard = () =>
+        window.removeEventListener("scroll", restoreHostScroll);
     }
-    const onHostScroll = (): void => {
-      if (
-        window.scrollY !== savedHostScrollY ||
-        window.scrollX !== savedHostScrollX
-      ) {
-        window.scrollTo(savedHostScrollX, savedHostScrollY);
-      }
-    };
-    window.addEventListener("scroll", onHostScroll, { passive: true });
-    hostScrollGuard = (): void =>
-      window.removeEventListener("scroll", onHostScroll);
   }
   rootOverflowLockCount += 1;
   let released = false;
@@ -155,13 +159,11 @@ export function acquireRootOverflowLock(): () => void {
     if (released) return;
     released = true;
     rootOverflowLockCount = Math.max(0, rootOverflowLockCount - 1);
-    if (rootOverflowLockCount === 0) {
-      if (readClassicScrollbarWidth(docEl) <= 1) {
-        docEl.style.overflow = savedRootOverflow;
-      }
-      hostScrollGuard?.();
-      hostScrollGuard = null;
-    }
+    if (rootOverflowLockCount > 0) return;
+    applyRootOverflow(false);
+    hostScrollGuard?.();
+    hostScrollGuard = null;
+    restoreHostScroll();
   };
 }
 

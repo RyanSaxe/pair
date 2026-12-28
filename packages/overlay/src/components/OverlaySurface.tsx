@@ -478,7 +478,12 @@ function resolveStageProps(opts: {
   };
 }
 
-const EXIT_LOCK_STAGE_VARS = ["--vv-left", "--vv-w", "--vv-lh"] as const;
+const EXIT_LOCK_STAGE_VARS = [
+  "--vv-top",
+  "--vv-left",
+  "--vv-w",
+  "--vv-h",
+] as const;
 
 function syncStageExitVars(
   stage: HTMLDivElement | null,
@@ -491,7 +496,6 @@ function syncStageExitVars(
     for (const prop of EXIT_LOCK_STAGE_VARS) stage.style.removeProperty(prop);
     stage.style.removeProperty("padding-top");
     stage.style.removeProperty("padding-bottom");
-    stage.style.removeProperty("--vv-kb-ms");
     return;
   }
   if (stage.dataset.exitLocked === "true") return;
@@ -502,7 +506,6 @@ function syncStageExitVars(
   }
   stage.style.paddingTop = stageCs.paddingTop;
   stage.style.paddingBottom = stageCs.paddingBottom;
-  stage.style.setProperty("--vv-kb-ms", "0ms");
   stage.dataset.exitLocked = "true";
 }
 
@@ -517,8 +520,6 @@ function syncClosingExitGeometry(
   if (!freeze) {
     if (dialog.dataset.exitLocked !== "true") return;
     delete dialog.dataset.exitLocked;
-    dialog.style.removeProperty("--vv-kb-inset");
-    dialog.style.removeProperty("--vv-kb-ms");
     dialog.style.removeProperty("padding-bottom");
     dialog.style.removeProperty("height");
     dialog.style.removeProperty("max-height");
@@ -526,11 +527,8 @@ function syncClosingExitGeometry(
   }
   const cs = window.getComputedStyle(dialog);
   const livePadB = cs.paddingBottom;
-  const inset = cs.getPropertyValue("--vv-kb-inset").trim() || "0px";
   const rect = dialog.getBoundingClientRect();
   dialog.dataset.exitLocked = "true";
-  dialog.style.setProperty("--vv-kb-inset", inset);
-  dialog.style.setProperty("--vv-kb-ms", "0ms");
   if (livePadB) dialog.style.paddingBottom = livePadB;
   if (rect.height > 0) {
     dialog.style.height = `${Math.round(rect.height)}px`;

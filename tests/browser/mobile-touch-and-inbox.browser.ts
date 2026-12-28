@@ -688,22 +688,23 @@ void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal sli
 
   await dispatchSimulatedVV(page, { height: 700, offsetTop: 0 });
   await waitForFrames(page, 2);
-  const midCloseInset = await overlay(page, ".ov-root").evaluate((el) =>
-    Number.parseInt(getComputedStyle(el).getPropertyValue("--vv-kb-inset"), 10),
+  const midCloseHeight = await overlay(page, SHEET).evaluate((el) =>
+    Math.round(el.getBoundingClientRect().height),
   );
-  assert.ok(
-    midCloseInset <= 160,
-    `closing mid-open must not freeze inset at 340px, got ${midCloseInset}px`,
+  assert.equal(
+    midCloseHeight,
+    700,
+    `closing mid-open must resize sheet directly to visualViewport height, got ${midCloseHeight}px`,
   );
 
   await dispatchSimulatedVV(page, { height: 844, offsetTop: 0 });
-  await page.waitForTimeout(320);
+  await waitForFrames(page, 2);
   await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
-  await page.waitForTimeout(320);
-  const settledInset = await overlay(page, ".ov-root").evaluate((el) =>
-    Number.parseInt(getComputedStyle(el).getPropertyValue("--vv-kb-inset"), 10),
+  await waitForFrames(page, 2);
+  const settledHeight = await overlay(page, SHEET).evaluate((el) =>
+    Math.round(el.getBoundingClientRect().height),
   );
-  assert.equal(settledInset, 340);
+  assert.equal(settledHeight, 504);
 });
 
 void test("closeThreadOnSend setting closes anchored thread popover on send while keeping Inbox open", async (t) => {

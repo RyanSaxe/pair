@@ -10,7 +10,7 @@
   position: fixed;
   inset: var(--vv-top, 0px) auto auto var(--vv-left, 0px);
   width: var(--vv-w, 100vw);
-  height: max(var(--vv-h, 100dvh), var(--vv-lh, 100dvh));
+  height: var(--vv-h, 100dvh);
   display: flex;
   pointer-events: none;
   z-index: var(--stage-z, var(--z-panel, 2147483024));
@@ -18,7 +18,6 @@
     max(12px, env(safe-area-inset-right, 0px))
     max(12px, var(--stage-bottom-clear, 0px), env(safe-area-inset-bottom, 0px))
     max(12px, env(safe-area-inset-left, 0px));
-  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-stage[data-scrim="true"] {
   pointer-events: auto;
@@ -131,8 +130,6 @@
     transform var(--ov-motion-in) var(--ov-slide-ease),
     translate var(--ov-motion-out) var(--ov-slide-ease),
     box-shadow var(--ov-motion-out) ease,
-    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
-    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     var(--ov-surface-transitions, visibility 0s);
 }
 :where(.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"] .ov-stage)
@@ -140,11 +137,8 @@
   transform: translateY(calc(-100% - 72px));
   box-shadow: none;
   transition-duration:
-    var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out),
-    var(--vv-kb-ms, 0ms), var(--vv-kb-ms, 0ms);
-  transition-timing-function:
-    var(--ov-exit-ease), var(--ov-exit-ease), ease, var(--ov-slide-ease),
-    var(--ov-slide-ease);
+    var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out);
+  transition-timing-function: var(--ov-exit-ease), var(--ov-exit-ease), ease;
   will-change: transform;
 }
 :where(
@@ -155,7 +149,6 @@
     opacity var(--ov-float-in) ease,
     transform var(--ov-float-in) var(--ov-motion-ease),
     box-shadow var(--ov-float-in) ease,
-    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
     var(--ov-surface-transitions, visibility 0s);
 }
 :where(
@@ -165,10 +158,8 @@
   opacity: 0;
   transform: translateY(10px) scale(0.98);
   transition-duration:
-    var(--ov-float-out), var(--ov-float-out), var(--ov-float-out),
-    var(--vv-kb-ms, 0ms);
-  transition-timing-function:
-    ease, var(--ov-exit-ease), ease, var(--ov-slide-ease);
+    var(--ov-float-out), var(--ov-float-out), var(--ov-float-out);
+  transition-timing-function: ease, var(--ov-exit-ease), ease;
   will-change: transform, opacity;
 }
 .ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
@@ -176,9 +167,7 @@
   > .ov-surface[data-slide-edge] {
   transition:
     transform var(--ov-handoff-ms) var(--ov-slide-ease),
-    box-shadow var(--ov-handoff-ms) ease,
-    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
-    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
+    box-shadow var(--ov-handoff-ms) ease;
   will-change: transform;
 }
 .ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
@@ -215,24 +204,6 @@
 .ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
   .ov-stage[data-slide-edge][data-closing="true"]::before {
   opacity: 0;
-}
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage
-  > .ov-surface[data-closing="true"] {
-  --vv-kb-ms: 0ms;
-}
-.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
-  .ov-stage
-  > .ov-surface[data-tray-tall="true"] {
-  padding-bottom: var(--vv-kb-inset, 0px);
-}
-.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
-  .ov-stage
-  > .ov-surface[data-tray-tall="true"],
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage
-  > .ov-surface:not([data-tray-tall="true"]) {
-  max-height: calc(100% - var(--vv-kb-inset, 0px));
 }
 :where(.ov-root[data-surface-mode="floating"]) .ov-surface {
   transition:
@@ -307,11 +278,6 @@
   max-height: 100%;
   border-radius: 0;
   border-bottom: 0;
-}
-.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
-  .ov-stage[data-placement="sheet-top"]
-  > .ov-surface.popover[data-has-thread="true"] {
-  padding-bottom: var(--vv-kb-inset, 0px);
 }
 .ov-hd {
   position: relative;

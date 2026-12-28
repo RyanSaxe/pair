@@ -297,7 +297,7 @@ for (const engine of [chromium, webkit] as const) {
   });
 }
 
-void test("390x844 WebKit touch: stepped soft-keyboard open keeps --vv-kb-ms animated and sheet close locks height without bounce", async (t) => {
+void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1 and sheet close locks height without bounce", async (t) => {
   const { hub, url } = await setupSimpleSession(
     t,
     "kb-sheet",
@@ -335,19 +335,16 @@ void test("390x844 WebKit touch: stepped soft-keyboard open keeps --vv-kb-ms ani
   });
 
   // Simulate stepped iOS soft keyboard height reductions (844 -> 720 -> 600 -> 504)
-  const kbMsSamples: string[] = [];
   for (const height of [720, 600, 504]) {
     await dispatchSimulatedVV(page, { height, offsetTop: 0 });
     await waitForFrames(page, 2);
-    const kbMs = await overlay(page, ".ov-root").evaluate((el) =>
-      getComputedStyle(el).getPropertyValue("--vv-kb-ms").trim(),
+    const popHeight = await popover.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().height),
     );
-    kbMsSamples.push(kbMs);
-  }
-  for (const sample of kbMsSamples) {
-    assert.ok(
-      sample !== "0ms" && Number.parseFloat(sample) > 0,
-      `--vv-kb-ms snapped to ${sample} mid-open across stepped keyboard samples: ${JSON.stringify(kbMsSamples)}`,
+    assert.equal(
+      popHeight,
+      height,
+      `popover height must match visualViewport height ${height}px, got ${popHeight}px`,
     );
   }
 

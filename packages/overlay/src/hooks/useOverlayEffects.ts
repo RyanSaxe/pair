@@ -445,8 +445,6 @@ function writeVisualViewportVars(
     ["--vv-h", `${snap.height}px`],
     ["--vv-lh", `${snap.layoutHeight}px`],
     ["--vv-kb", `${snap.kb}px`],
-    ["--vv-kb-inset", `${snap.keyboardInset}px`],
-    ["--vv-kb-ms", `${snap.keyboardTransitionMs}ms`],
   ];
   for (const [k, v] of vars) el.style.setProperty(k, v);
   const flags = {

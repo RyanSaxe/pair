@@ -358,7 +358,6 @@
 }
 .ov-root[data-vv-narrow="true"] .send-ft {
   padding-bottom: calc(10px + var(--ov-safe-b));
-  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .send-ft {
   padding-bottom: 8px;

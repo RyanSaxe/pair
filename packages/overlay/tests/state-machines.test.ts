@@ -40,11 +40,6 @@ import {
   IDLE_POINTER_PHASE,
   reducePointerPhase,
 } from "../src/targeting/domTarget.ts";
-import {
-  INITIAL_KEYBOARD_STATE,
-  KEYBOARD_INSET_ANIM_MS,
-  reduceKeyboardState,
-} from "../src/viewport.ts";
 
 void test("SurfaceStackMachine dispatches Escape LIFO across host & popup layers and balances scroll locks", () => {
   let lockCount = 0;
@@ -423,102 +418,6 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   };
   assert.equal(resolveUnsuppressedStatus(null, idlePill, "visible"), idlePill);
   assert.equal(resolveUnsuppressedStatus(null, idlePill, "active"), null);
-});
-
-void test("reduceKeyboardState animates single-jump and multi-frame stepped opens monotonically without snapping to 0ms mid-open", () => {
-  let kb = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 364,
-  });
-  assert.equal(kb.phase, "opening");
-  assert.equal(kb.inset, 364);
-  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  kb = reduceKeyboardState(kb, { type: "settle" });
-  assert.equal(kb.phase, "open");
-  assert.equal(kb.transitionMs, 0);
-
-  kb = reduceKeyboardState(kb, {
-    type: "sample",
-    keyboardOpen: false,
-    rawInset: 0,
-  });
-  assert.equal(kb.phase, "closing");
-  assert.equal(kb.inset, 0);
-  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  kb = reduceKeyboardState(kb, { type: "settle" });
-  assert.deepEqual(kb, INITIAL_KEYBOARD_STATE);
-
-  let stepped = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 64,
-  });
-  assert.equal(stepped.phase, "opening");
-  assert.equal(stepped.inset, 64);
-  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  stepped = reduceKeyboardState(stepped, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 144,
-  });
-  assert.equal(stepped.phase, "opening");
-  assert.equal(stepped.inset, 144);
-  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  const dipped = reduceKeyboardState(stepped, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 120,
-  });
-  assert.equal(dipped, stepped);
-
-  stepped = reduceKeyboardState(stepped, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 284,
-  });
-  assert.equal(stepped.phase, "opening");
-  assert.equal(stepped.inset, 284);
-  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  stepped = reduceKeyboardState(stepped, { type: "settle" });
-  assert.equal(stepped.phase, "open");
-  assert.equal(stepped.inset, 284);
-  assert.equal(stepped.transitionMs, 0);
-
-  stepped = reduceKeyboardState(stepped, {
-    type: "sample",
-    keyboardOpen: false,
-    rawInset: 0,
-  });
-  assert.equal(stepped.phase, "closing");
-  assert.equal(stepped.inset, 0);
-  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
-
-  stepped = reduceKeyboardState(stepped, { type: "settle" });
-  assert.deepEqual(stepped, INITIAL_KEYBOARD_STATE);
-
-  let reduced = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
-    type: "sample",
-    keyboardOpen: true,
-    rawInset: 284,
-    reducedMotion: true,
-  });
-  assert.equal(reduced.phase, "open");
-  assert.equal(reduced.inset, 284);
-  assert.equal(reduced.transitionMs, 0);
-
-  reduced = reduceKeyboardState(reduced, {
-    type: "sample",
-    keyboardOpen: false,
-    rawInset: 0,
-    reducedMotion: true,
-  });
-  assert.deepEqual(reduced, INITIAL_KEYBOARD_STATE);
 });
 
 void test("reducePointerPhase transitions hover, drag-box, and selection cleanly without leaking stale rects", () => {
