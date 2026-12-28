@@ -335,7 +335,10 @@ export function createNavigationController(deps: NavigationDeps) {
     const hash = viewHistory.update(data.route, options);
     markSeen(docEl, data, options);
     syncChrome(data);
-    work.initView({ fresh: !options.inPlace, hash });
+    work.initView({
+      fresh: !options.inPlace,
+      hash: options.fromHub ? "" : hash,
+    });
     primeVideos(docEl);
     const isAtProposal = !options.inPlace && work.focusProposal(hash);
     if (!view.isTsx && !isAtProposal) view.restoreScroll();

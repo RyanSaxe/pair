@@ -169,6 +169,13 @@ export function createWorkController(deps: WorkControllerDeps) {
     const prevCardsTop = cards ? cards.getBoundingClientRect().top : 0;
     selectedTab = tab;
     staying.clear();
+    if (parseTabHash(window.location.hash) !== null) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
     syncTabs(isNew);
     if (isNew && cards) {
       if (prevScrollY > 0) {

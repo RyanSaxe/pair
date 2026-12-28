@@ -80,6 +80,7 @@ const SHORT_VIEWPORT_MAX_PX = 460;
 export const COMPACT_HEIGHT_MAX_PX = 620;
 export const COMPARE_MIN_VIEWPORT_WIDTH = 900;
 const KEYBOARD_OPEN_DELTA_PX = 100;
+const UNFOCUSED_KEYBOARD_DELTA_PX = 180;
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const TAP_GEOMETRY_LOCK_MS = 280;
@@ -173,10 +174,11 @@ function readVisualBox(coarse: boolean, editableFocused: boolean) {
   const height = Math.max(1, Math.round(vv.height));
   const top = Math.max(0, Math.round(vv.offsetTop));
   const delta = layout.layoutHeight - height;
-  // Require delta or offsetTop > 100px so iPadOS's 69px floating shortcut bar after Hide Keyboard never flips keyboardOpen true.
-  const keyboardOpen =
-    delta > KEYBOARD_OPEN_DELTA_PX ||
-    (editableFocused && coarse && top > KEYBOARD_OPEN_DELTA_PX);
+  // Require delta or offsetTop > 100px while focused (so iPadOS's 69px floating shortcut bar after Hide Keyboard never flips keyboardOpen true),
+  // and > 180px when unfocused so Chrome for iOS toolbar expand/collapse (~110-140px) during scroll never hides bottom chrome.
+  const keyboardOpen = editableFocused
+    ? delta > KEYBOARD_OPEN_DELTA_PX || (coarse && top > KEYBOARD_OPEN_DELTA_PX)
+    : delta > UNFOCUSED_KEYBOARD_DELTA_PX;
   return {
     ...layout,
     top,

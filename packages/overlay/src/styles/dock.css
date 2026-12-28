@@ -595,8 +595,7 @@
 
 .tec-stage {
   position: fixed;
-  inset: var(--vv-top, 0px) auto auto var(--vv-left, 0px);
-  width: var(--vv-w, 100vw);
+  inset: 0 0 auto 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -608,14 +607,12 @@
   z-index: var(--z-status-drawer, 2147483022);
 }
 .tec-stage[data-edge="bottom"] {
-  inset: var(--vv-top, 0px) auto auto var(--vv-left, 0px);
-  height: var(--vv-h, 100dvh);
+  inset: auto 0 0 0;
   align-items: flex-end;
   transition: opacity 240ms ease;
 }
 .ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"])[data-vv-kb="true"]
   .tec-stage[data-edge="bottom"] {
-  height: calc(var(--vv-h, 100dvh) + var(--vv-kb, 0px));
   opacity: 0;
   pointer-events: none;
 }

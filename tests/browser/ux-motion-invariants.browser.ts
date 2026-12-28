@@ -312,6 +312,12 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
     },
     text: "Tap reply textarea and verify keyboard animation & close lock",
   });
+  updateTargetStatus(hub, "kb-sheet", {
+    runId: "kb-scroll-check",
+    label: "Working",
+    state: "running",
+    text: "Must stay pinned during scroll overscroll",
+  });
   hub.indexDb.rebuild();
 
   const browser = await launchBrowserOrSkip(t, webkit);
@@ -321,7 +327,47 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
   const page = await context.newPage();
   await page.goto(url, { waitUntil: "load" });
   await show(overlay(page, ".dock"));
+  await show(overlay(page, `${CONSOLE}[data-phase="open"]`));
   await settleFiniteOverlay(page);
+
+  // Unfocused Chrome for iOS toolbar expand (134px delta) + bottom rubber-band overscroll (140px offsetTop)
+  // must never falsely flip data-vv-kb="true" or shift .tec-stage off its fixed edge.
+  const tecBefore = await overlay(page, CONSOLE).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+  });
+  await dispatchSimulatedVV(page, { height: 710, offsetTop: 140 });
+  await waitForFrames(page, 2);
+  const overscrollState = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const root = sr?.querySelector(".ov-root");
+    const stage = sr?.querySelector(".tec-stage");
+    const tec = sr?.querySelector(".tec");
+    const r = tec?.getBoundingClientRect();
+    return {
+      kb: root?.getAttribute("data-vv-kb"),
+      stageOpacity: stage ? Number(getComputedStyle(stage).opacity) : 0,
+      top: r ? Math.round(r.top) : -1,
+      bottom: r ? Math.round(r.bottom) : -1,
+    };
+  });
+  assert.equal(
+    overscrollState.kb,
+    "false",
+    "unfocused 134px toolbar delta + overscroll must not flip data-vv-kb true",
+  );
+  assert.equal(
+    overscrollState.stageOpacity,
+    1,
+    "status console must stay opaque on unfocused toolbar/overscroll",
+  );
+  assert.deepEqual(
+    { top: overscrollState.top, bottom: overscrollState.bottom },
+    tecBefore,
+    "status console must not jump when visualViewport.offsetTop bounces during overscroll",
+  );
+  await dispatchSimulatedVV(page, null);
+  await waitForFrames(page, 2);
 
   await overlay(page, "button.mark-corner-trigger").first().click();
   const popover = overlay(page, 'dialog.popover[data-has-thread="true"]');

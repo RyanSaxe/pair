@@ -136,5 +136,38 @@ void test("live hub updates patch Work and the sidebar in place, keeping focus, 
     undefined,
     WAIT,
   );
+
+  // Switching to Proposed clears #tab=activity and live hub SSE updates stay on Proposed
+  await page.locator('[data-work-tab-btn="proposed"]').click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("[data-work-tabs-wrap]")
+        ?.getAttribute("data-work-active-tab") === "proposed" &&
+      window.location.hash === "",
+    undefined,
+    WAIT,
+  );
+  await tools.set_status({
+    targetId: id,
+    runId: "subagent-check",
+    state: "running",
+    text: "Background worker update must not yank tab",
+  });
+  await page.waitForFunction(
+    () =>
+      (
+        document.querySelector("[data-work-activity-panel]")?.textContent ?? ""
+      ).includes("Background worker update must not yank tab"),
+    undefined,
+    WAIT,
+  );
+  assert.equal(
+    await page
+      .locator("[data-work-tabs-wrap]")
+      .getAttribute("data-work-active-tab"),
+    "proposed",
+    "Live SSE run updates must not yank Work away from the user's chosen tab",
+  );
   assert.deepEqual(errors, []);
 });
