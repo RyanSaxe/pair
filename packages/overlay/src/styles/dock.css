@@ -62,6 +62,13 @@
 .dock[data-edge-flush="right"] {
   padding-right: 6px;
 }
+.dock[data-edge-flush="right"]:not(.dragging):not([data-frame-seam]) {
+  border-color: color-mix(in srgb, var(--fg) 24%, transparent);
+  border-right-width: 0;
+  box-shadow:
+    -2px 2px 6px color-mix(in srgb, var(--fg) 10%, transparent),
+    -4px 12px 26px -6px color-mix(in srgb, var(--fg) 22%, transparent);
+}
 .dock[data-edge-flush="left"] {
   padding-left: 6px;
 }
@@ -71,6 +78,17 @@
     0 -4px 12px -2px rgba(0, 0, 0, 0.36),
     0 4px 12px -2px rgba(0, 0, 0, 0.52),
     0 16px 36px -8px rgba(0, 0, 0, 0.78);
+}
+.ov-root[data-theme="dark"]
+  :is(.dock, .dock.min)[data-edge-flush="right"]:not(.dragging):not(
+    [data-frame-seam]
+  ) {
+  border-color: color-mix(in srgb, var(--fg) 22%, transparent);
+  border-right-width: 0;
+  box-shadow:
+    -2px -4px 12px -2px rgba(0, 0, 0, 0.34),
+    -2px 4px 12px -2px rgba(0, 0, 0, 0.5),
+    -6px 16px 36px -8px rgba(0, 0, 0, 0.74);
 }
 .dock[data-frame-seam]:not(.dragging) {
   --dock-seam-r: var(--dock-r);

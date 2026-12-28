@@ -1,3 +1,5 @@
+@import "./scrollbars.css";
+
 @layer components {
   :root {
     --page-width: 1160px;
@@ -74,6 +76,11 @@
     margin: 0 auto;
     border-inline: 1px solid var(--line);
     background: var(--card);
+  }
+  @media (max-width: 1160px), (pointer: coarse) and (max-height: 500px) {
+    .pair-app {
+      border-inline: 0;
+    }
   }
   .pair-app-body {
     position: relative;
@@ -518,13 +525,6 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-  }
-  @media (pointer: fine) {
-    .pair-nav,
-    .pair-pop {
-      scrollbar-width: thin;
-      scrollbar-color: var(--line-2) transparent;
     }
   }
 
