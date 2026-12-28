@@ -342,7 +342,7 @@
 .ov-root[data-vv-narrow="true"] .popover[data-has-thread="true"] .composer-wrap,
 .ov-root[data-vv-narrow="true"] .pop-resolved-footer {
   padding-bottom: max(10px, var(--ov-safe-b));
-  transition: padding-bottom var(--ov-kb-ms, 200ms) var(--ov-slide-ease);
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"]
   .popover[data-has-thread="true"]
@@ -536,7 +536,7 @@
 }
 .ov-root[data-vv-narrow="true"] .cd-list {
   padding: 6px 8px calc(10px + var(--ov-safe-b));
-  transition: padding-bottom var(--ov-kb-ms, 200ms) var(--ov-slide-ease);
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cd-list {
   padding-bottom: 8px;

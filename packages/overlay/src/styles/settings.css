@@ -266,7 +266,7 @@
 }
 .ov-root[data-vv-narrow="true"] .settings-pane {
   padding: 14px 14px calc(18px + var(--ov-safe-b));
-  transition: padding-bottom var(--ov-kb-ms, 200ms) var(--ov-slide-ease);
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .settings-pane {
   padding-bottom: 14px;

@@ -116,7 +116,6 @@
   --ov-motion-in: 340ms;
   --ov-motion-out: 340ms;
   --ov-handoff-ms: 280ms;
-  --ov-kb-ms: 200ms;
   --ov-safe-b: 0px;
   --ov-input-fs: 0px;
   --ov-ctl-h: 28px;
@@ -208,6 +207,5 @@
     --ov-motion-in: 0ms;
     --ov-motion-out: 0ms;
     --ov-handoff-ms: 0ms;
-    --ov-kb-ms: 0ms;
   }
 }
