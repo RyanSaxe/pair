@@ -1,169 +1,87 @@
 import {
-  useEffect,
-  useState,
-  useEffectEvent,
-  useRef,
   useCallback,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
 } from "react";
 import type {
+  FeedbackState,
   OverlayConfig,
   OverlayOutlineConfig,
-  SendIntentOption,
-  Attachment,
-  FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import type { ThemeMode, ThemePresetId } from "@ryansaxe/pair-protocol";
+import type { DockActionRegistry } from "../hostBridge.ts";
+import { getHubConfigStore } from "../hub/hubConnection.ts";
+import { readBool, readFiniteNumber, toRecord } from "../lib/decode.ts";
+import { ensureWindowGuard } from "../lib/dom.ts";
 import {
-  readBool,
-  readFiniteOr,
-  readOptionalTrimmed,
-  toRecord,
-} from "../lib/decode.ts";
-import {
-  recordHubVisit,
   buildLightboxReturnSurface,
   clearOverlayHash,
   findMatchedFeedbackItem,
   openOrRedirectAnchoredItem,
   parseReplyZoomMessage,
+  recordHubVisit,
   resolveZoomablePageImage,
 } from "../lib/navigation.ts";
-import { getHubConfigStore } from "../hub/hubConnection.ts";
-import { readEventDetail, useWindowEvents } from "./useDomPrimitives.ts";
-import type { ThemeMode, ThemePresetId } from "@ryansaxe/pair-protocol";
+import {
+  applyRouteDetail,
+  isOutlineConfig,
+  mergeLiveOutline,
+  type RouteConfigState,
+} from "../OverlayContext.tsx";
+import {
+  createInitialHostModalValues,
+  type HostModalState,
+} from "../overlayConfig.ts";
+import {
+  handleOverlayCaptureKey,
+  handleOverlayShortcutKey,
+  isEditableNode,
+  type OverlayShortcutHandlers,
+} from "../overlayShortcuts.ts";
+import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
+import {
+  anchorMatchesRoute,
+  consumePendingDraft,
+  consumePendingOpen,
+  currentNormalizedRoute,
+  parseOverlayHashTarget,
+  type PendingNewDraft,
+  type PendingOpenItem,
+} from "../route.ts";
+import { markOutlinePageSeen } from "../state/seenStore.ts";
+import {
+  IDLE_SURFACE,
+  isDockPopoverSurface,
+  type HostModalSurface,
+  type OverlayState,
+  type OverlayStore,
+} from "../store/overlayStore.ts";
 import {
   applyOverlayThemeToDom,
   parseThemeConfigResponse,
   readInitialOverlayTheme,
 } from "../store/overlayTheme.ts";
-import type { DockActionRegistry } from "../hostBridge.ts";
-import { createInitialHostModalValues } from "../overlayConfig.ts";
-import { ensureWindowGuard } from "../lib/dom.ts";
-import {
-  handleOverlayCaptureKey,
-  handleOverlayShortcutKey,
-  type OverlayShortcutHandlers,
-} from "../overlayShortcuts.ts";
-import {
-  consumePendingDraft,
-  consumePendingOpen,
-  type PendingNewDraft,
-  type PendingOpenItem,
-  anchorMatchesRoute,
-  currentNormalizedRoute,
-  parseOverlayHashTarget,
-} from "../route.ts";
-import { markOutlinePageSeen } from "../state/seenStore.ts";
 import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
-import {
-  IDLE_SURFACE,
-  isDockPopoverSurface,
-  type OverlayState,
-  type OverlayStore,
-} from "../store/overlayStore.ts";
-import type { FileUploader } from "../state/threadActions.ts";
+import { attachmentUrl } from "../transport.ts";
 import {
   COMPACT_HEIGHT_MAX_PX,
   COMPACT_WIDTH_MAX_PX,
   MEDIUM_WIDTH_MAX_PX,
-  XS_VIEWPORT_MAX_PX,
   readVisualViewport,
   subscribeVisualViewport,
+  XS_VIEWPORT_MAX_PX,
   type VisualViewportSnapshot,
 } from "../viewport.ts";
-
-export interface RouteConfigState {
-  readonly readOnlyNotes: boolean;
-  readonly sendDisabledReason: string | undefined;
-  readonly scopeCommentsByRevision: boolean;
-  readonly suppressStatusPill: boolean;
-  readonly loadedRevision: number;
-  readonly outline: OverlayOutlineConfig | undefined;
-  readonly sendIntents: readonly SendIntentOption[] | undefined;
-}
-
-const isOutlineConfig = (raw: unknown): raw is OverlayOutlineConfig =>
-  Array.isArray(toRecord(raw)?.pages);
-
-function isSendIntentOption(raw: unknown): raw is SendIntentOption {
-  const rec = toRecord(raw);
-  return typeof rec?.id === "string" && typeof rec.label === "string";
-}
-
-/** Keeps the page and revision being read current while the outline updates. */
-function mergeLiveOutline(
-  prev: OverlayOutlineConfig | undefined,
-  next: OverlayOutlineConfig,
-): OverlayOutlineConfig {
-  if (!prev) return next;
-  const currentId = prev.pages.find((p) => p.current)?.id ?? prev.pages[0]?.id;
-  const matched = next.pages.find((p) => p.id === currentId) ?? next.pages[0];
-  if (!matched) return next;
-  return {
-    ...next,
-    currentRevision: prev.currentRevision,
-    latestRevision: matched.latestRevision,
-    latestHref: next.kind === "collection" ? matched.href : next.latestHref,
-    pages: next.pages.map((p) =>
-      p.id === matched.id
-        ? {
-            ...p,
-            current: true,
-            currentRevision: prev.currentRevision,
-            revisions: p.revisions.map((r) => ({
-              ...r,
-              current: r.revision === prev.currentRevision,
-            })),
-          }
-        : { ...p, current: false },
-    ),
-  };
-}
-
-/** Null clears an optional field, a wrong type leaves the previous value. */
-function nextOptional<T>(
-  raw: unknown,
-  prev: T | undefined,
-  parse: { readonly accepts: boolean; readonly value: T | undefined },
-): T | undefined {
-  if (raw === null) return undefined;
-  return parse.accepts ? parse.value : prev;
-}
-
-function applyRouteDetail(
-  prev: RouteConfigState,
-  detail: Record<string, unknown>,
-): RouteConfigState {
-  const { outline, sendDisabledReason } = detail;
-  const intents = Array.isArray(detail.sendIntents)
-    ? detail.sendIntents.filter(isSendIntentOption)
-    : null;
-  return {
-    readOnlyNotes: readBool(detail, "readOnlyNotes") ?? prev.readOnlyNotes,
-    scopeCommentsByRevision:
-      readBool(detail, "scopeCommentsByRevision") ??
-      prev.scopeCommentsByRevision,
-    suppressStatusPill:
-      readBool(detail, "suppressStatusPill") ?? prev.suppressStatusPill,
-    loadedRevision: readFiniteOr(detail.round, prev.loadedRevision),
-    outline: nextOptional(outline, prev.outline, {
-      accepts: isOutlineConfig(outline),
-      value: isOutlineConfig(outline) ? outline : undefined,
-    }),
-    sendIntents: nextOptional(detail.sendIntents, prev.sendIntents, {
-      accepts: intents !== null,
-      value: intents?.length ? intents : undefined,
-    }),
-    sendDisabledReason: nextOptional(
-      sendDisabledReason,
-      prev.sendDisabledReason,
-      {
-        accepts: typeof sendDisabledReason === "string",
-        value: readOptionalTrimmed(sendDisabledReason),
-      },
-    ),
-  };
-}
+import { fadeOutNavProgress, prefersReducedMotion } from "./surfaceMotion.ts";
+import {
+  createSingleTimer,
+  readEventDetail,
+  useWindowEvents,
+} from "./useDomPrimitives.ts";
 
 export function useOverlayRouteConfig(
   config: OverlayConfig,
@@ -189,11 +107,12 @@ export function useOverlayRouteConfig(
   });
   useWindowEvents(["pair-overlay:outline-updated"], (event) => {
     const next = readEventDetail(event);
-    if (!isOutlineConfig(next)) return;
-    setState((prev) => ({
-      ...prev,
-      outline: mergeLiveOutline(prev.outline, next),
-    }));
+    if (isOutlineConfig(next)) {
+      setState((prev) => ({
+        ...prev,
+        outline: mergeLiveOutline(prev.outline, next),
+      }));
+    }
   });
   return state;
 }
@@ -213,11 +132,6 @@ export function useSidebarOpen(): boolean {
 }
 
 export type ThemeConfigSync = ReturnType<typeof useThemeConfigSync>;
-
-interface ThemePatch {
-  readonly preset?: ThemePresetId;
-  readonly mode?: ThemeMode;
-}
 
 export function useThemeConfigSync(options: {
   readonly hubBase: string;
@@ -251,9 +165,8 @@ export function useThemeConfigSync(options: {
       }
     };
     const unsub = configStore.subscribe(syncIfClean);
-    if (configStore.getSnapshot().loaded) {
-      syncIfClean();
-    } else {
+    if (configStore.getSnapshot().loaded) syncIfClean();
+    else {
       void configStore.ensureLoaded().then((raw) => {
         if (active && reqSeqRef.current === 0) onLoaded(raw);
       });
@@ -264,7 +177,10 @@ export function useThemeConfigSync(options: {
     };
   }, [configStore]);
 
-  const patchTheme = (patch: ThemePatch): void => {
+  const patchTheme = (patch: {
+    readonly preset?: ThemePresetId;
+    readonly mode?: ThemeMode;
+  }): void => {
     const seq = ++reqSeqRef.current;
     const isLatest = (): boolean => seq === reqSeqRef.current;
     setError(null);
@@ -295,9 +211,7 @@ export function useOverlaySyncRuntime(
     readonly onAnnotate: (selector: string, label: string) => void;
   },
 ): void {
-  useEffect(() => {
-    runtime.updateLiveContext(live);
-  });
+  useEffect(() => runtime.updateLiveContext(live));
   useEffect(() => runtime.start(), [runtime]);
 }
 
@@ -318,9 +232,7 @@ export function useWindowEscapeGuard(
 export function useMarkOutlineSeen(
   outline: OverlayOutlineConfig | undefined,
 ): void {
-  useEffect(() => {
-    markOutlinePageSeen(outline);
-  }, [outline]);
+  useEffect(() => markOutlinePageSeen(outline), [outline]);
 }
 
 export function useCloseDockPopoverOnRouteChange(
@@ -361,53 +273,6 @@ export function useHostModalCommands(
       }),
     [registry, store],
   );
-}
-
-export type SendUploads = ReturnType<typeof useSendFileUploads>;
-
-export function useSendFileUploads(uploadFile: FileUploader) {
-  const [attachments, setAttachments] = useState<readonly Attachment[]>([]);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadState, setUploadState] = useState<{
-    readonly fileName: string;
-    readonly progress: number;
-  } | null>(null);
-
-  const uploadFiles = async (files: readonly File[]): Promise<void> => {
-    setUploadError(null);
-    for (const file of files) {
-      const onProgress = (progress: number): void =>
-        setUploadState({ fileName: file.name, progress });
-      onProgress(0);
-      try {
-        const uploaded = await uploadFile(file, { onProgress });
-        if (uploaded) setAttachments((prev) => [...prev, uploaded]);
-      } catch {
-        setUploadError(`Could not upload ${file.name}.`);
-      }
-    }
-    setUploadState(null);
-  };
-
-  return {
-    attachments,
-    uploadState,
-    uploadError,
-    uploadFiles: (files: readonly File[]): void => void uploadFiles(files),
-    upsertAttachment: (attachment: Attachment, replaceId?: string): void =>
-      setAttachments((prev) =>
-        prev.some((item) => item.id === replaceId)
-          ? prev.map((item) => (item.id === replaceId ? attachment : item))
-          : [...prev, attachment],
-      ),
-    removeAttachment: (id: string): void =>
-      setAttachments((prev) => prev.filter((item) => item.id !== id)),
-    clearAttachments: (): void => {
-      setAttachments([]);
-      setUploadError(null);
-    },
-    clearUploadError: (): void => setUploadError(null),
-  };
 }
 
 // ── Cross-route restore and hash deep links ──
@@ -513,15 +378,20 @@ export function usePageImageLightbox(
   useEffect(() => {
     if (!enabled) return undefined;
     const onClick = (event: MouseEvent): void => {
-      if (store.getState().surface.kind !== "idle") return;
-      if (window.getSelection()?.toString()) return;
+      if (
+        store.getState().surface.kind !== "idle" ||
+        window.getSelection()?.toString()
+      ) {
+        return;
+      }
       const image = resolveZoomablePageImage(event);
-      if (!image) return;
-      store.setSurface({
-        kind: "lightbox",
-        image,
-        returnTo: { kind: "idle" },
-      });
+      if (image) {
+        store.setSurface({
+          kind: "lightbox",
+          image,
+          returnTo: { kind: "idle" },
+        });
+      }
     };
     document.addEventListener("click", onClick);
     return (): void => document.removeEventListener("click", onClick);
@@ -568,14 +438,17 @@ function writeVisualViewportVars(
   el: HTMLElement,
   snap: VisualViewportSnapshot,
 ): void {
-  el.style.setProperty("--vv-top", `${snap.top}px`);
-  el.style.setProperty("--vv-left", `${snap.left}px`);
-  el.style.setProperty("--vv-w", `${snap.width}px`);
-  el.style.setProperty("--vv-h", `${snap.height}px`);
-  el.style.setProperty("--vv-lh", `${snap.layoutHeight}px`);
-  el.style.setProperty("--vv-kb", `${snap.kb}px`);
-  el.style.setProperty("--vv-kb-inset", `${snap.keyboardInset}px`);
-  el.style.setProperty("--vv-kb-ms", `${snap.keyboardTransitionMs}ms`);
+  const vars: readonly [string, string][] = [
+    ["--vv-top", `${snap.top}px`],
+    ["--vv-left", `${snap.left}px`],
+    ["--vv-w", `${snap.width}px`],
+    ["--vv-h", `${snap.height}px`],
+    ["--vv-lh", `${snap.layoutHeight}px`],
+    ["--vv-kb", `${snap.kb}px`],
+    ["--vv-kb-inset", `${snap.keyboardInset}px`],
+    ["--vv-kb-ms", `${snap.keyboardTransitionMs}ms`],
+  ];
+  for (const [k, v] of vars) el.style.setProperty(k, v);
   const flags = {
     vvCoarse: snap.coarse,
     vvXs: snap.width <= XS_VIEWPORT_MAX_PX,
@@ -592,11 +465,6 @@ function writeVisualViewportVars(
   el.dataset.surfaceMode = snap.surfaceMode;
 }
 
-/**
- * Keeps `.ov-root`'s CSS custom properties (`--vv-*`) and geometry mode data
- * attributes synchronized with the live visualViewport without triggering
- * React re-renders on every pan frame.
- */
 export function useSyncVisualViewportVars(): (el: HTMLElement | null) => void {
   const rootRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(
@@ -610,4 +478,207 @@ export function useSyncVisualViewportVars(): (el: HTMLElement | null) => void {
     rootRef.current = el;
     if (el) writeVisualViewportVars(el, readVisualViewport());
   }, []);
+}
+
+// ── Surface-specific effects ──
+
+const toHostModalState = (
+  values: HostModalSurface["values"],
+  attachments: HostModalSurface["attachments"],
+  apiBase: string,
+): HostModalState => ({
+  values,
+  attachments: attachments.map((att) => ({
+    ...att,
+    url: attachmentUrl(att, apiBase),
+  })),
+});
+
+export function useHostModalDraftSync(
+  surface: HostModalSurface,
+  apiBase: string,
+): () => HostModalState {
+  const { spec, values, attachments } = surface;
+  const reportDraft = useEffectEvent((state: HostModalState) =>
+    spec.onDraftChange?.(state),
+  );
+  const didMountRef = useRef(false);
+  useEffect(() => {
+    const state = toHostModalState(values, attachments, apiBase);
+    if (didMountRef.current) reportDraft(state);
+    didMountRef.current = true;
+  }, [values, attachments, apiBase]);
+  return () => toHostModalState(values, attachments, apiBase);
+}
+
+export function useOutlineStepShortcuts(
+  prevHref: string | null,
+  nextHref: string | null,
+  onNavigate: (href: string) => void,
+): void {
+  const navigate = useEffectEvent(onNavigate);
+  useEffect(() => {
+    const hrefByKey = new Map([
+      ["[", prevHref],
+      ["]", nextHref],
+    ]);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isEditableNode(event.target)
+      ) {
+        return;
+      }
+      const href = hrefByKey.get(event.key);
+      if (!href) return;
+      event.preventDefault();
+      event.stopPropagation();
+      navigate(href);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return (): void => window.removeEventListener("keydown", onKeyDown, true);
+  }, [prevHref, nextHref]);
+}
+
+export function useCompareMinWidthClose(
+  vpWidth: number,
+  minWidth: number,
+  onClose: () => void,
+): void {
+  const close = useEffectEvent(onClose);
+  useEffect(() => {
+    if (vpWidth > 0 && vpWidth < minWidth) close();
+  }, [vpWidth, minWidth]);
+}
+
+const readCompareRatio = (
+  data: Record<string, unknown> | null,
+): number | null => {
+  if (data?.type !== "pair-compare-scroll") return null;
+  const r = readFiniteNumber(data.ratio);
+  return r === null ? null : Math.min(1, Math.max(0, r));
+};
+
+const sourcePaneIndex = (
+  panes: readonly (HTMLIFrameElement | null)[],
+  source: MessageEventSource | null,
+): number =>
+  source ? panes.findIndex((p) => p?.contentWindow === source) : -1;
+
+export function useSyncedCompareFrames(opts: {
+  readonly enabled: boolean;
+  readonly leftRef: RefObject<HTMLIFrameElement | null>;
+  readonly rightRef: RefObject<HTMLIFrameElement | null>;
+  readonly onEscape: () => void;
+}): void {
+  const { enabled, leftRef, rightRef } = opts;
+  const escape = useEffectEvent(opts.onEscape);
+  const mutedPaneRef = useRef(-1);
+  const unmuteTimerRef = useRef(createSingleTimer());
+  useEffect(() => () => unmuteTimerRef.current.clear(), []);
+  useWindowEvents(["message"], (event) => {
+    if (!(event instanceof MessageEvent)) return;
+    const panes = [leftRef.current, rightRef.current];
+    const from = sourcePaneIndex(panes, event.source);
+    if (from < 0) return;
+    const data = toRecord(event.data);
+    if (data?.type === PREVIEW_ESCAPE_MSG) {
+      escape();
+      return;
+    }
+    const ratio =
+      enabled && mutedPaneRef.current !== from ? readCompareRatio(data) : null;
+    if (ratio === null) return;
+    mutedPaneRef.current = 1 - from;
+    unmuteTimerRef.current.start(() => {
+      mutedPaneRef.current = -1;
+    }, 80);
+    panes[1 - from]?.contentWindow?.postMessage(
+      { type: "pair-compare-scroll-to", ratio },
+      "*",
+    );
+  });
+}
+
+const NAV_COMPLETE_MS = 320;
+
+export function useNavProgressState(barRef: RefObject<HTMLDivElement | null>) {
+  const [state, setState] = useState<{
+    readonly phase: "idle" | "loading" | "completing";
+    readonly seq: number;
+  }>({ phase: "idle", seq: 0 });
+  const fromTransformRef = useRef("scaleX(0.2)");
+
+  useEffect(() => {
+    const showTimer = createSingleTimer();
+    const safetyTimer = createSingleTimer();
+    const begin = (): void =>
+      setState((prev) => ({ phase: "loading", seq: prev.seq + 1 }));
+    const stop = (): void => {
+      showTimer.clear();
+      safetyTimer.clear();
+      setState((prev) => {
+        if (prev.phase !== "loading") return prev;
+        if (prefersReducedMotion()) return { phase: "idle", seq: prev.seq };
+        const raw = barRef.current
+          ? window.getComputedStyle(barRef.current).transform
+          : "";
+        fromTransformRef.current = raw && raw !== "none" ? raw : "scaleX(0.2)";
+        return { phase: "completing", seq: prev.seq };
+      });
+    };
+    const abort = new AbortController();
+    window.addEventListener(
+      "pair-overlay:nav-pending",
+      (event) => {
+        const detail = readEventDetail(event);
+        if (detail?.pending !== true) {
+          stop();
+          return;
+        }
+        if (detail.immediate === true) {
+          showTimer.clear();
+          begin();
+        } else {
+          showTimer.start(begin, 150);
+        }
+        safetyTimer.start(stop, 30_000);
+      },
+      { signal: abort.signal },
+    );
+    window.addEventListener("pair-overlay:route-changed", stop, {
+      signal: abort.signal,
+    });
+    return (): void => {
+      showTimer.clear();
+      safetyTimer.clear();
+      abort.abort();
+    };
+  }, [barRef]);
+
+  useLayoutEffect(() => {
+    if (state.phase !== "completing") return undefined;
+    const finish = (): void =>
+      setState((prev) =>
+        prev.phase === "completing" && prev.seq === state.seq
+          ? { phase: "idle", seq: prev.seq }
+          : prev,
+      );
+    const timer = window.setTimeout(finish, NAV_COMPLETE_MS + 40);
+    const cancelAnim = barRef.current
+      ? fadeOutNavProgress(barRef.current, {
+          fromTransform: fromTransformRef.current,
+          durationMs: NAV_COMPLETE_MS,
+          onFinish: finish,
+        })
+      : null;
+    return (): void => {
+      window.clearTimeout(timer);
+      cancelAnim?.();
+    };
+  }, [barRef, state.phase, state.seq]);
+
+  return state;
 }

@@ -1,6 +1,7 @@
 import { memo, type ReactElement, useRef, useState } from "react";
-import { useInlineHtmlReply } from "../hooks/useInlineHtmlReply.ts";
-import { useReplyFrame } from "../hooks/useLivePagePreview.ts";
+import { useDomLayoutMount } from "../hooks/useDomPrimitives.ts";
+import { mountInlineHtmlReply } from "../lib/markdown.tsx";
+import { useReplyFrame } from "../hooks/threadScroll.ts";
 import { resolveReplyBase, attachmentUrl } from "../transport.ts";
 import { FileText, Pencil, X } from "lucide-react";
 import type {
@@ -19,7 +20,7 @@ const InlineHtmlReply = memo(function InlineHtmlReply(props: {
   readonly html: string;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  useInlineHtmlReply(hostRef, props.html);
+  useDomLayoutMount(hostRef, props.html, mountInlineHtmlReply);
   return <div ref={hostRef} className="reply-inline ov-min0" />;
 });
 

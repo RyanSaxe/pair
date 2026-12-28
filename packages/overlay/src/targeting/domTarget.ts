@@ -1,4 +1,6 @@
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import type { PaintedRange } from "../highlights.ts";
+import { createSingleTimer } from "../hooks/useDomPrimitives.ts";
 import {
   captureTextAnchor,
   clipRectToAncestors,
@@ -7,11 +9,12 @@ import {
 } from "../anchors.ts";
 import {
   findScrollableAncestor,
+  findVerticalScrollContainer,
   isIgnoredElement,
   pageAncestors,
   isExternalRecord,
 } from "../lib/dom.ts";
-import { readViewportSize } from "../viewport.ts";
+import { isCoarsePointer, readViewportSize } from "../viewport.ts";
 import {
   EPHEMERAL_POPUP_SELECTOR,
   labelForElement,
@@ -79,7 +82,7 @@ export function rectFromTarget(target: Element): BoxRect | null {
   return clipped && toBoxRect(clipped);
 }
 
-export function computeDragBox(
+function computeDragBox(
   start: { x: number; y: number },
   end: { x: number; y: number },
 ): BoxRect {
@@ -91,7 +94,7 @@ export function computeDragBox(
   };
 }
 
-export function buildElementAnchor(target: Element): {
+function buildElementAnchor(target: Element): {
   anchor: Anchor;
   rect: BoxRect;
   captureCrop: boolean;
@@ -127,7 +130,7 @@ function resolveRegionHost(centerEl: Element, dragRect: BoxRect): Element {
   return document.body;
 }
 
-export function buildRegionAnchor(
+function buildRegionAnchor(
   dragRect: BoxRect,
   hostElement: HTMLElement,
   ignoreSelectors?: readonly string[],
@@ -208,7 +211,7 @@ function clipSelectionRange(range: Range): DOMRect | null {
   );
 }
 
-export function readCurrentSelection(
+function readCurrentSelection(
   hostElement: HTMLElement,
   allowOffscreen: boolean,
   ignoreSelectors?: readonly string[],
@@ -329,7 +332,7 @@ export const reducePointerPhase = <K extends keyof PointerActions>(
   action: ActionOf<PointerActions, K>,
 ): PointerPhase => HANDLERS[action.type](state, action);
 
-export type PointerStore = ReducerStore<PointerPhase, ActionOf<PointerActions>>;
+type PointerStore = ReducerStore<PointerPhase, ActionOf<PointerActions>>;
 
 export const createPointerStore = (
   initial: PointerPhase = IDLE_POINTER_PHASE,
@@ -337,3 +340,271 @@ export const createPointerStore = (
 
 export const usePointerPhase: (store: PointerStore) => PointerPhase =
   useReducerStore;
+
+// ── Tap tracking & selection capture ──
+
+const MIN_REGION_DRAG_PX = 10;
+const SCROLL_SLOP_PX = 4;
+const SELECTION_SETTLE_MS = 60;
+const HOST_PRESS_GRACE_MS = 180;
+const DISMISS_SLOP_PX = 8;
+const KNOWN_POINTER_TYPES = new Set(["mouse", "touch", "pen"]);
+
+export interface PointerLifecycleOptions {
+  readonly store: PointerStore;
+  readonly hostElement: HTMLElement;
+  readonly ignoreSelectors?: readonly string[];
+  readonly commentEnabled: boolean;
+  readonly pickMode: boolean;
+  readonly captureMode: boolean;
+  readonly allowShiftCapture: boolean;
+  readonly selectionDisabled: boolean;
+  readonly dismissOutsideEnabled: boolean;
+  readonly guardClickUntilRef: { readonly current: number };
+  readonly hitTestHighlight: (
+    clientX: number,
+    clientY: number,
+  ) => PaintedRange | null;
+  readonly onHitHighlight: (kind: "note" | "thread", id: string) => void;
+  readonly onDismissOutside: () => void;
+  readonly onSelectionCaptured: () => void;
+  readonly onPickElement: (
+    anchor: Anchor,
+    rect: BoxRect,
+    meta: { readonly captureCrop: boolean },
+  ) => void;
+  readonly onPickRegion: (info: {
+    readonly anchor: Anchor;
+    readonly rect: BoxRect;
+    readonly mermaidSource?: string;
+  }) => void;
+  readonly onExitPick: () => void;
+  readonly onExitCapture: () => void;
+}
+
+export interface PointerContext {
+  readonly readOptions: () => PointerLifecycleOptions;
+  readonly store: PointerStore;
+  readonly hostElement: HTMLElement;
+  readonly reacted: WeakSet<Element>;
+}
+
+export const pointOf = (event: {
+  readonly clientX: number;
+  readonly clientY: number;
+}): PointerPoint => ({
+  x: event.clientX,
+  y: event.clientY,
+});
+export const distanceBetween = (a: PointerPoint, b: PointerPoint): number =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+export const isHoverCapable = (pointerType: string): boolean =>
+  pointerType !== "touch" && !window.matchMedia("(hover: none)").matches;
+export const isRegionDrag = (
+  origin: PointerPoint,
+  end: PointerPoint,
+): boolean => distanceBetween(origin, end) >= MIN_REGION_DRAG_PX;
+
+export function pickElement(
+  target: Element,
+  opts: PointerLifecycleOptions,
+): void {
+  const { anchor, rect, captureCrop } = buildElementAnchor(target);
+  opts.onPickElement(anchor, rect, { captureCrop });
+}
+
+export function pickRegion(
+  origin: PointerPoint,
+  end: PointerPoint,
+  opts: PointerLifecycleOptions,
+): void {
+  const rect = computeDragBox(origin, end);
+  const { anchor, mermaidSource } = buildRegionAnchor(
+    rect,
+    opts.hostElement,
+    opts.ignoreSelectors,
+  );
+  opts.onPickRegion({ anchor, rect, mermaidSource });
+}
+
+export interface PressOrigin extends PointerPoint {
+  readonly scrollY: number;
+  readonly scrollContainer: HTMLElement | null;
+  readonly containerScrollTop: number;
+  scrolled: boolean;
+}
+
+export function capturePressOrigin(event: PointerEvent): PressOrigin {
+  const scrollContainer = findVerticalScrollContainer(
+    event.target instanceof Element ? event.target : null,
+  );
+  return {
+    ...pointOf(event),
+    scrollY: window.scrollY,
+    scrollContainer,
+    containerScrollTop: scrollContainer?.scrollTop ?? 0,
+    scrolled: false,
+  };
+}
+
+export const didScrollSince = (origin: PressOrigin): boolean =>
+  origin.scrolled ||
+  Math.abs(window.scrollY - origin.scrollY) >= SCROLL_SLOP_PX ||
+  Math.abs(
+    (origin.scrollContainer?.scrollTop ?? 0) - origin.containerScrollTop,
+  ) >= SCROLL_SLOP_PX;
+
+interface PressState extends PressOrigin {
+  readonly pointerType: string;
+  readonly wasDismissEnabled: boolean;
+}
+
+const isShielded = (opts: PointerLifecycleOptions): boolean =>
+  opts.pickMode || opts.captureMode;
+const isStationaryPress = (
+  start: PressState | null,
+  pt: PointerPoint,
+): boolean =>
+  start !== null &&
+  start.wasDismissEnabled &&
+  KNOWN_POINTER_TYPES.has(start.pointerType) &&
+  distanceBetween(pt, start) < DISMISS_SLOP_PX &&
+  !didScrollSince(start);
+
+export function attachSelectionListeners(ctx: PointerContext): () => void {
+  const { readOptions, store, hostElement } = ctx;
+  const selectionTimer = createSingleTimer();
+  const upTimer = createSingleTimer();
+  let hostPressedAt = 0;
+  let press: PressState | null = null;
+
+  const isIgnored = (target: EventTarget | null): boolean =>
+    target instanceof Node &&
+    isIgnoredElement(target, readOptions().ignoreSelectors);
+  const clearSelection = (): void => {
+    selectionTimer.clear();
+    store.dispatch({ type: "selection_clear" });
+  };
+  const syncSelection = (): boolean => {
+    const opts = readOptions();
+    const draft =
+      opts.selectionDisabled || isShielded(opts)
+        ? null
+        : readCurrentSelection(
+            hostElement,
+            isCoarsePointer(),
+            opts.ignoreSelectors,
+          );
+    if (!draft) {
+      store.dispatch({ type: "selection_clear" });
+      return false;
+    }
+    store.dispatch({ type: "selection_set", draft });
+    opts.onSelectionCaptured();
+    return true;
+  };
+  const onSelectionChange = (): void => {
+    const shielded = isShielded(readOptions());
+    if (!shielded && hasActiveTextSelection()) {
+      selectionTimer.start(syncSelection, SELECTION_SETTLE_MS);
+      return;
+    }
+    if (!shielded && performance.now() - hostPressedAt < HOST_PRESS_GRACE_MS) {
+      selectionTimer.start(() => {
+        if (!hasActiveTextSelection()) clearSelection();
+      }, HOST_PRESS_GRACE_MS);
+      return;
+    }
+    clearSelection();
+  };
+  const onPointerDown = (event: PointerEvent): void => {
+    const opts = readOptions();
+    if (opts.selectionDisabled && !opts.dismissOutsideEnabled) return;
+    press = null;
+    if (event.composedPath().includes(hostElement)) {
+      hostPressedAt = performance.now();
+      return;
+    }
+    if (!opts.dismissOutsideEnabled && isIgnored(event.target)) return;
+    press = {
+      ...capturePressOrigin(event),
+      pointerType: event.pointerType,
+      wasDismissEnabled: opts.dismissOutsideEnabled,
+    };
+  };
+  const settlePress = (
+    start: PressState | null,
+    pt: PointerPoint,
+    ignored: boolean,
+  ): void => {
+    const opts = readOptions();
+    if (!opts.selectionDisabled && !ignored) {
+      if (syncSelection()) return;
+      const hit = isShielded(opts) ? null : opts.hitTestHighlight(pt.x, pt.y);
+      if (hit) {
+        opts.onHitHighlight(hit.itemType, hit.itemId);
+        return;
+      }
+    }
+    if (opts.dismissOutsideEnabled && isStationaryPress(start, pt)) {
+      opts.onDismissOutside();
+    }
+  };
+  const onPointerUp = (event: PointerEvent): void => {
+    const opts = readOptions();
+    if (
+      (opts.selectionDisabled && !opts.dismissOutsideEnabled) ||
+      event.composedPath().includes(hostElement)
+    ) {
+      return;
+    }
+    const ignored = isIgnored(event.target);
+    if (!opts.dismissOutsideEnabled && ignored) return;
+    const start = press;
+    press = null;
+    if (start?.pointerType === "touch" && didScrollSince(start)) {
+      if (!hasActiveTextSelection()) clearSelection();
+      return;
+    }
+    upTimer.start(() => settlePress(start, pointOf(event), ignored), 0);
+  };
+  const onScroll = (event: Event): void => {
+    if (event.composedPath().includes(hostElement)) return;
+    if (press) press.scrolled = true;
+    if (
+      isCoarsePointer() &&
+      (!hasActiveTextSelection() || press?.pointerType === "touch")
+    ) {
+      clearSelection();
+    }
+  };
+
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  const capture = { capture: true, signal };
+  document.addEventListener("selectionchange", onSelectionChange, { signal });
+  document.addEventListener("pointerdown", onPointerDown, capture);
+  document.addEventListener("pointerup", onPointerUp, capture);
+  document.addEventListener(
+    "pointercancel",
+    () => {
+      press = null;
+    },
+    capture,
+  );
+  document.addEventListener("scroll", onScroll, { ...capture, passive: true });
+  window.addEventListener(
+    "resize",
+    () => {
+      if (store.getState().kind === "selecting" && !isCoarsePointer()) {
+        syncSelection();
+      }
+    },
+    { passive: true, signal },
+  );
+  return (): void => {
+    listeners.abort();
+    upTimer.clear();
+    selectionTimer.clear();
+  };
+}

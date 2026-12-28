@@ -1,4 +1,5 @@
 /** Overlay theme choice: storage, shadow-root CSS, and page synchronization. */
+import { useSyncExternalStore } from "react";
 import {
   resolveThemePalettes,
   THEME_PRESET_IDS,
@@ -6,7 +7,11 @@ import {
   type ThemeMode,
   type ThemePresetId,
 } from "@ryansaxe/pair-protocol";
-import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
+import {
+  detectDocumentTheme,
+  subscribeDocumentTheme,
+  type PageTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import { toRecord } from "../lib/decode.ts";
 import { readStorageJson, writeStorageJson } from "../state/storeUtils.ts";
 
@@ -216,4 +221,15 @@ export function installShadowThemeSync(
     observer.disconnect();
     window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, sync);
   };
+}
+
+const subscribeDocumentThemeStore = (onStoreChange: () => void): (() => void) =>
+  subscribeDocumentTheme(() => onStoreChange());
+
+export function useDocumentThemeState(): PageTheme {
+  return useSyncExternalStore(
+    subscribeDocumentThemeStore,
+    detectDocumentTheme,
+    () => "light",
+  );
 }

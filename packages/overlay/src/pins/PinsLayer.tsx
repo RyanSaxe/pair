@@ -15,12 +15,10 @@ import {
   MOTION_FOLD_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import {
-  useHostDrawerOpen,
-  usePinClusterPresence,
-  usePinEngineTick,
-  useScrollContainerSync,
-} from "../hooks/usePinLifecycle.ts";
+import { useScrollContainerSync } from "../hooks/useDomPrimitives.ts";
+import { usePinClusterPresence } from "../hooks/usePinLifecycle.ts";
+import { useHostDrawerOpen } from "../hostBridge.ts";
+import { usePinEngineTick } from "./pinEngine.ts";
 import {
   computeScrollClipRect,
   readMarkViewport,

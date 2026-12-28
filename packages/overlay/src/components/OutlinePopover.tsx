@@ -17,8 +17,7 @@ import type {
   OverlayOutlinePage,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { useDisclosureSet } from "../hooks/useDomPrimitives.ts";
-import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
-import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
+import { useOutlineStepShortcuts } from "../hooks/useOverlayEffects.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { isPlainPrimaryClick } from "../lib/dom.ts";
 import { navigateHostOrAssign, stripRevisionQuery } from "../route.ts";
@@ -41,6 +40,7 @@ import {
   dockPanelFocus,
   OverlaySurface,
   SurfaceHeader,
+  useDockAnchoredSurface,
 } from "./OverlaySurface.tsx";
 
 const hasHistory = (page: OverlayOutlinePage): boolean =>

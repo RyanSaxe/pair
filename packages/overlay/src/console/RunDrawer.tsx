@@ -5,8 +5,7 @@ import { type ReactElement, useRef } from "react";
 import { AlertCircle, ArrowUpRight, Check, ChevronDown } from "lucide-react";
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
-import { useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
-import { useScrollIntoViewOnTruth } from "../hooks/useSurfaceLifecycle.ts";
+import { useScrollIntoViewOnTruth } from "../hooks/useDomPrimitives.ts";
 import { useLiveClock } from "../state/liveClock.ts";
 import {
   PING_CONFIRM_MS,
@@ -20,9 +19,10 @@ import {
   isRunCurrentlyOpen,
   isRunJumpable,
   resolveRunFreshness,
+  useTrackedSlots,
   type RunFreshness,
 } from "./consoleMachine.ts";
-import { FoldShelf, resolveChipClass } from "./ConsoleShelves.tsx";
+import { FoldShelf, resolveChipClass, StatusPips } from "./ConsoleShelves.tsx";
 import type { CalmRunSummary, StatusPillModel } from "./statusTypes.ts";
 
 function formatStepClock(iso: string): string {
@@ -43,10 +43,15 @@ function resolveStepState(
   return isLast ? "running" : "done";
 }
 
+const PING_BUTTON_LABELS: Readonly<Record<RunActionPhase, string>> = {
+  idle: "Ping agent",
+  sending: "Pinging…",
+  done: "Pinged",
+  error: "Retry ping",
+};
+
 function describePing(ping: RunActionController, label: string) {
-  if (ping.done) {
-    return { ariaLabel: `Pinged ${label}`, title: "Pinged agent" };
-  }
+  if (ping.done) return { ariaLabel: `Pinged ${label}`, title: "Pinged agent" };
   if (!ping.failed) {
     return { ariaLabel: `Quietly ping ${label}`, title: "Quietly ping agent" };
   }
@@ -57,23 +62,14 @@ function describePing(ping: RunActionController, label: string) {
   };
 }
 
-const PING_BUTTON_LABELS: Readonly<Record<RunActionPhase, string>> = {
-  idle: "Ping agent",
-  sending: "Pinging…",
-  done: "Pinged",
-  error: "Retry ping",
-};
-
 function RunPingBar(props: {
   readonly run: CalmRunSummary;
   readonly quietLabel: string;
   readonly ping: RunActionController;
 }): ReactElement {
   const { run, quietLabel, ping } = props;
-  const pinged = ping.done;
-  const failed = ping.failed;
+  const { done: pinged, failed } = ping;
   const copy = describePing(ping, run.label);
-  const note = failed && ping.errorMessage ? ping.errorMessage : quietLabel;
   return (
     <div className="tec-ping-bar ov-split ov-gap-8">
       <span
@@ -84,7 +80,7 @@ function RunPingBar(props: {
         }
         role={failed ? "alert" : undefined}
       >
-        {note}
+        {failed && ping.errorMessage ? ping.errorMessage : quietLabel}
       </span>
       <button
         type="button"
@@ -125,17 +121,16 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
             animateOnMount={slot.animateOnMount}
             onExited={() => prune(slot.key)}
             render={(step) => {
-              const state = resolveStepState(
-                step,
-                slot.key === lastKey,
-                run.state,
-              );
               const clock = formatStepClock(step.at);
               return (
                 <div
                   data-step-key={slot.key}
                   className="tec-tl-item ov-min0 ov-fg-2"
-                  data-state={state}
+                  data-state={resolveStepState(
+                    step,
+                    slot.key === lastKey,
+                    run.state,
+                  )}
                 >
                   <span className="tec-tl-inner ov-min0">
                     {clock && (
@@ -155,115 +150,47 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   );
 }
 
-interface RunRowView {
-  readonly jumpable: boolean;
-  readonly currentlyOpen: boolean;
-  readonly canToggle: boolean;
-}
-
-function RunRowNavSlot(props: {
-  readonly jumpable: boolean;
-  readonly currentlyOpen: boolean;
-}): ReactElement | null {
-  if (props.jumpable) {
-    return (
-      <span className="tec-row-jump ov-glyph ov-fg-3" aria-hidden="true">
-        <ArrowUpRight size={14} />
-      </span>
-    );
-  }
-  if (props.currentlyOpen) {
-    return (
-      <span className="tec-row-viewing ov-fixed ov-nowrap ov-fg-3">
-        Viewing
-      </span>
-    );
-  }
-  return null;
-}
-
-function resolveRunDotTone(
-  state: CalmRunSummary["state"],
-  freshness: RunFreshness,
-): "danger" | "warn" | "accent" {
-  if (state === "error") return "danger";
-  return freshness === "stale" ? "warn" : "accent";
-}
-
-function RunStateGlyph(props: {
-  readonly state: CalmRunSummary["state"];
-  readonly freshness: RunFreshness;
-}): ReactElement {
-  if (props.state === "done") {
-    return (
-      <span className="tec-run-check ov-glyph" aria-hidden="true">
-        <Check size={13} strokeWidth={2.5} />
-      </span>
-    );
-  }
-  return (
-    <span
-      className="tec-dot ov-fixed"
-      data-tone={resolveRunDotTone(props.state, props.freshness)}
-      aria-hidden="true"
-    />
-  );
-}
+const SubSep = (): ReactElement => (
+  <span className="tec-run-sub-sep ov-fixed ov-fg-3" aria-hidden="true">
+    ·
+  </span>
+);
 
 function RunRowSubtitle(props: {
   readonly run: CalmRunSummary;
   readonly updatedLabel: string;
   readonly showDetail: boolean;
   readonly freshness: RunFreshness;
-}): ReactElement | null {
+}): ReactElement {
   const { run, updatedLabel, showDetail, freshness } = props;
   const showStep = Boolean(run.currentStep && !showDetail);
-  if (updatedLabel) {
-    return (
-      <span className="tec-run-sub ov-min0 ov-fg-2">
-        {showDetail && (
-          <>
-            <span className="tec-run-elapsed ov-num ov-fixed ov-nowrap ov-fg-3">
-              Running {run.elapsed.text}
-            </span>
-            <span
-              className="tec-run-sub-sep ov-fixed ov-fg-3"
-              aria-hidden="true"
-            >
-              ·
-            </span>
-          </>
-        )}
-        <span
-          className="tec-run-fresh ov-num ov-fixed ov-nowrap ov-fg-3"
-          data-freshness={freshness}
-        >
-          {updatedLabel}
-        </span>
-        {showStep && (
-          <>
-            <span
-              className="tec-run-sub-sep ov-fixed ov-fg-3"
-              aria-hidden="true"
-            >
-              ·
-            </span>
-            <span className="ov-truncate ov-min0">{run.currentStep}</span>
-          </>
-        )}
-      </span>
-    );
-  }
   return (
     <span className="tec-run-sub ov-min0 ov-fg-2">
-      <span className="tec-run-elapsed ov-num ov-fixed ov-nowrap ov-fg-3">
-        {run.elapsed.text}
-      </span>
+      {updatedLabel ? (
+        <>
+          {showDetail && (
+            <>
+              <span className="tec-run-elapsed ov-num ov-fixed ov-nowrap ov-fg-3">
+                Running {run.elapsed.text}
+              </span>
+              <SubSep />
+            </>
+          )}
+          <span
+            className="tec-run-fresh ov-num ov-fixed ov-nowrap ov-fg-3"
+            data-freshness={freshness}
+          >
+            {updatedLabel}
+          </span>
+        </>
+      ) : (
+        <span className="tec-run-elapsed ov-num ov-fixed ov-nowrap ov-fg-3">
+          {run.elapsed.text}
+        </span>
+      )}
       {showStep && (
         <>
-          <span className="tec-run-sub-sep ov-fixed ov-fg-3" aria-hidden="true">
-            ·
-          </span>
+          <SubSep />
           <span className="ov-truncate ov-min0">{run.currentStep}</span>
         </>
       )}
@@ -271,133 +198,13 @@ function RunRowSubtitle(props: {
   );
 }
 
-function RunRowBody(props: {
-  readonly run: CalmRunSummary;
-  readonly view: RunRowView;
-  readonly freshness: RunFreshness;
-  readonly updatedLabel: string;
-  readonly showDetail: boolean;
-}): ReactElement {
-  const { run } = props;
-  return (
-    <>
-      <span className="tec-run-glyph ov-glyph" aria-hidden="true">
-        <RunStateGlyph state={run.state} freshness={props.freshness} />
-      </span>
-      <span className="tec-run-copy ov-min0">
-        <span className="tec-run-head ov-min0">
-          <span className="tec-run-title ov-truncate ov-min0 ov-fg">
-            {run.label}
-          </span>
-        </span>
-        <RunRowSubtitle
-          run={run}
-          updatedLabel={props.updatedLabel}
-          showDetail={props.showDetail}
-          freshness={props.freshness}
-        />
-      </span>
-      <RunRowNavSlot
-        jumpable={props.view.jumpable}
-        currentlyOpen={props.view.currentlyOpen}
-      />
-    </>
-  );
-}
-
-function RunRowShell(props: {
-  readonly run: CalmRunSummary;
-  readonly view: RunRowView;
-  readonly expanded: boolean;
-  readonly onActivate: () => void;
-  readonly children: ReactElement;
-}): ReactElement {
-  const { jumpable, canToggle } = props.view;
-  const done = props.run.state === "done" ? " is-done" : "";
-  if (!jumpable && !canToggle) {
-    return (
-      <div className={`tec-run-row ov-row ov-fill${done} is-static`}>
-        {props.children}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={`tec-run-row ov-row ov-fill${jumpable ? " is-nav" : ""}${done}`}
-      aria-expanded={jumpable ? undefined : props.expanded}
-      onClick={props.onActivate}
-    >
-      {props.children}
-    </button>
-  );
-}
-
-function RunTimelineToggle(props: {
-  readonly label: string;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      className="tec-row-toggle ov-glyph ov-fg-3"
-      aria-label={`Toggle ${props.label} steps`}
-      aria-expanded={props.open}
-      onClick={props.onToggle}
-    >
-      <ChevronDown size={14} aria-hidden="true" />
-    </button>
-  );
-}
-
-function RunDetailFold(props: {
-  readonly run: CalmRunSummary;
-  readonly open: boolean;
-  readonly hasTimeline: boolean;
-  readonly canPing: boolean;
-  readonly quietLabel: string;
-  readonly ping: RunActionController;
-}): ReactElement {
-  return (
-    <div
-      className="tec-timeline-fold"
-      data-open={props.open ? "true" : "false"}
-      aria-hidden={!props.open}
-    >
-      <div className="tec-timeline-fold-inner">
-        {props.hasTimeline && <RunTimeline run={props.run} />}
-        {props.canPing && (
-          <RunPingBar
-            run={props.run}
-            quietLabel={props.quietLabel}
-            ping={props.ping}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function RunRowToggleSlot(props: {
-  readonly canExpand: boolean;
-  readonly canToggle: boolean;
-  readonly label: string;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}): ReactElement | null {
-  if (props.canExpand) {
-    return (
-      <RunTimelineToggle
-        label={props.label}
-        open={props.open}
-        onToggle={props.onToggle}
-      />
-    );
-  }
-  if (!props.canToggle) return null;
-  return <span className="tec-row-toggle-spacer ov-fixed" aria-hidden="true" />;
-}
+const resolveDotTone = (
+  state: CalmRunSummary["state"],
+  freshness: RunFreshness,
+): "danger" | "warn" | "accent" => {
+  if (state === "error") return "danger";
+  return freshness === "stale" ? "warn" : "accent";
+};
 
 function deriveRunRowState(opts: {
   readonly run: CalmRunSummary;
@@ -420,26 +227,129 @@ function deriveRunRowState(opts: {
     opts.staleAllowed && freshness === "stale" && opts.hasPingHandler;
   const hasTimeline = run.recentSteps.length > 0;
   const hasDetail = hasTimeline || canPing;
-  const canExpand = hasDetail && opts.canToggle;
   return {
     jumpable,
+    currentlyOpen: isRunCurrentlyOpen(run, openThreadId),
     freshness,
+    dotTone: resolveDotTone(run.state, freshness),
     canPing,
     hasTimeline,
     hasDetail,
-    canExpand,
+    canExpand: hasDetail && opts.canToggle,
     showDetail: hasDetail && expanded,
-    view: {
-      jumpable,
-      currentlyOpen: isRunCurrentlyOpen(run, openThreadId),
-      canToggle: canExpand,
-    },
     updatedLabel:
       run.state === "running"
         ? formatUpdatedAgo(run.updatedAt, opts.nowMs)
         : "",
     quietLabel: canPing ? formatQuietDuration(run.updatedAt, opts.nowMs) : "",
   };
+}
+
+type DerivedRunRow = ReturnType<typeof deriveRunRowState>;
+
+function RunRowContent(props: {
+  readonly run: CalmRunSummary;
+  readonly d: DerivedRunRow;
+}): ReactElement {
+  const { run, d } = props;
+  return (
+    <>
+      <span className="tec-run-glyph ov-glyph" aria-hidden="true">
+        {run.state === "done" ? (
+          <span className="tec-run-check ov-glyph" aria-hidden="true">
+            <Check size={13} strokeWidth={2.5} />
+          </span>
+        ) : (
+          <StatusPips tone={d.dotTone} />
+        )}
+      </span>
+      <span className="tec-run-copy ov-min0">
+        <span className="tec-run-head ov-min0">
+          <span className="tec-run-title ov-truncate ov-min0 ov-fg">
+            {run.label}
+          </span>
+        </span>
+        <RunRowSubtitle
+          run={run}
+          updatedLabel={d.updatedLabel}
+          showDetail={d.showDetail}
+          freshness={d.freshness}
+        />
+      </span>
+      {d.jumpable && (
+        <span className="tec-row-jump ov-glyph ov-fg-3" aria-hidden="true">
+          <ArrowUpRight size={14} />
+        </span>
+      )}
+      {!d.jumpable && d.currentlyOpen && (
+        <span className="tec-row-viewing ov-fixed ov-nowrap ov-fg-3">
+          Viewing
+        </span>
+      )}
+    </>
+  );
+}
+
+function RunRowToggle(props: {
+  readonly canExpand: boolean;
+  readonly canToggle: boolean;
+  readonly label: string;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}): ReactElement | null {
+  if (props.canExpand) {
+    return (
+      <button
+        type="button"
+        className="tec-row-toggle ov-glyph ov-fg-3"
+        aria-label={`Toggle ${props.label} steps`}
+        aria-expanded={props.open}
+        onClick={props.onToggle}
+      >
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+    );
+  }
+  return props.canToggle ? (
+    <span className="tec-row-toggle-spacer ov-fixed" aria-hidden="true" />
+  ) : null;
+}
+
+interface RunListSharedProps {
+  readonly activeRunId: string | null;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
+  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}
+
+function RunRowShell(props: {
+  readonly run: CalmRunSummary;
+  readonly d: DerivedRunRow;
+  readonly onActivate: () => void;
+}): ReactElement {
+  const { run, d } = props;
+  const doneCls = run.state === "done" ? " is-done" : "";
+  const content = <RunRowContent run={run} d={d} />;
+  if (!d.jumpable && !d.canExpand) {
+    return (
+      <div className={`tec-run-row ov-row ov-fill${doneCls} is-static`}>
+        {content}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`tec-run-row ov-row ov-fill${d.jumpable ? " is-nav" : ""}${doneCls}`}
+      aria-expanded={d.jumpable ? undefined : d.showDetail}
+      onClick={props.onActivate}
+    >
+      {content}
+    </button>
+  );
 }
 
 function RunRow(props: {
@@ -455,7 +365,7 @@ function RunRow(props: {
 }): ReactElement {
   const { run, onPingRun } = props;
   const clock = useLiveClock();
-  const derived = deriveRunRowState({
+  const d = deriveRunRowState({
     ...props,
     staleAllowed: clock.staleAllowed,
     hasPingHandler: Boolean(onPingRun),
@@ -466,85 +376,51 @@ function RunRow(props: {
     resetAfterDoneMs: PING_CONFIRM_MS,
     resetAfterErrorMs: PING_ERROR_MS,
   });
+
   return (
     <div
-      className={`tec-run-group ov-min0${derived.showDetail ? " is-expanded" : ""}`}
+      className={`tec-run-group ov-min0${d.showDetail ? " is-expanded" : ""}`}
     >
       <div className="tec-run-row-shell ov-row ov-min0">
         <RunRowShell
           run={run}
-          view={derived.view}
-          expanded={derived.showDetail}
+          d={d}
           onActivate={() =>
-            derived.jumpable ? props.onOpenRun(run) : props.onToggle()
+            d.jumpable ? props.onOpenRun(run) : props.onToggle()
           }
-        >
-          <RunRowBody
-            run={run}
-            view={derived.view}
-            freshness={derived.freshness}
-            updatedLabel={derived.updatedLabel}
-            showDetail={derived.showDetail}
-          />
-        </RunRowShell>
-        <RunRowToggleSlot
-          canExpand={derived.canExpand}
+        />
+        <RunRowToggle
+          canExpand={d.canExpand}
           canToggle={props.canToggle}
           label={run.label}
-          open={derived.showDetail}
+          open={d.showDetail}
           onToggle={props.onToggle}
         />
       </div>
-      {derived.hasDetail && (
-        <RunDetailFold
-          run={run}
-          open={derived.showDetail}
-          hasTimeline={derived.hasTimeline}
-          canPing={derived.canPing}
-          quietLabel={derived.quietLabel}
-          ping={ping}
-        />
-      )}
-    </div>
-  );
-}
-
-function OfflineDrawerBody(props: {
-  readonly copyText?: string;
-  readonly onCopyFallback: (text: string) => void;
-}): ReactElement {
-  return (
-    <div className="tec-offline-body">
-      <p className="tec-drawer-empty ov-fg-2">
-        Copy your notes to hand off to an agent.
-      </p>
-      {props.copyText && (
-        <div className="tec-drawer-ft ov-gap-8">
-          <CopyActionButton
-            text={props.copyText}
-            label="Copy for agent"
-            className={resolveChipClass("danger", { primary: true })}
-            iconSize={12}
-            showIdleIcon
-            onFallback={props.onCopyFallback}
-          />
+      {d.hasDetail && (
+        <div
+          className="tec-timeline-fold"
+          data-open={d.showDetail ? "true" : "false"}
+          aria-hidden={!d.showDetail}
+        >
+          <div className="tec-timeline-fold-inner">
+            {d.hasTimeline && <RunTimeline run={run} />}
+            {d.canPing && (
+              <RunPingBar run={run} quietLabel={d.quietLabel} ping={ping} />
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function TrackedRunList(props: {
-  readonly runs: readonly CalmRunSummary[];
-  readonly soloEligible: boolean;
-  readonly activeRunId: string | null;
-  readonly openThreadId?: string | null;
-  readonly staleRunMinutes: number;
-  readonly nowMs: number;
-  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
-  readonly onPingRun?: (runId: string) => Promise<void> | void;
-}): ReactElement {
+function TrackedRunList(
+  props: RunListSharedProps & {
+    readonly runs: readonly CalmRunSummary[];
+    readonly soloEligible: boolean;
+  },
+): ReactElement {
   const { slots, activeByKey, prune } = useTrackedSlots(props.runs, runSlotKey);
   const solo = props.soloEligible && props.runs.length === 1;
   return (
@@ -578,18 +454,13 @@ function TrackedRunList(props: {
   );
 }
 
-function EarlierRunsSection(props: {
-  readonly earlier: readonly CalmRunSummary[];
-  readonly showEarlier: boolean;
-  readonly activeRunId: string | null;
-  readonly openThreadId?: string | null;
-  readonly staleRunMinutes: number;
-  readonly nowMs: number;
-  readonly onToggleEarlier: () => void;
-  readonly onToggleRun: (runId: string, activeRunId: string | null) => void;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
-  readonly onPingRun?: (runId: string) => Promise<void> | void;
-}): ReactElement {
+function EarlierRunsSection(
+  props: RunListSharedProps & {
+    readonly earlier: readonly CalmRunSummary[];
+    readonly showEarlier: boolean;
+    readonly onToggleEarlier: () => void;
+  },
+): ReactElement {
   const earlierListRef = useRef<HTMLDivElement | null>(null);
   useScrollIntoViewOnTruth(earlierListRef, props.showEarlier ? "open" : null);
   return (
@@ -607,17 +478,7 @@ function EarlierRunsSection(props: {
         value={props.showEarlier ? props.earlier : null}
         render={(rows) => (
           <div ref={earlierListRef} className="tec-earlier-list ov-min0">
-            <TrackedRunList
-              runs={rows}
-              soloEligible={false}
-              activeRunId={props.activeRunId}
-              openThreadId={props.openThreadId}
-              staleRunMinutes={props.staleRunMinutes}
-              nowMs={props.nowMs}
-              onToggleRun={props.onToggleRun}
-              onOpenRun={props.onOpenRun}
-              onPingRun={props.onPingRun}
-            />
+            <TrackedRunList {...props} runs={rows} soloEligible={false} />
           </div>
         )}
       />
@@ -647,6 +508,15 @@ export function RunDrawer(props: {
     props.expandedRunId === undefined
       ? (primary[0]?.runId ?? null)
       : props.expandedRunId;
+  const shared: RunListSharedProps = {
+    activeRunId,
+    openThreadId: props.openThreadId,
+    staleRunMinutes: props.staleRunMinutes,
+    nowMs: props.nowMs,
+    onToggleRun: props.onToggleRun,
+    onOpenRun: props.onOpenRun,
+    onPingRun: props.onPingRun,
+  };
 
   return (
     <section
@@ -654,35 +524,32 @@ export function RunDrawer(props: {
       aria-label="Agent activity"
     >
       {props.status.drawerOfflineHandoff ? (
-        <OfflineDrawerBody
-          copyText={props.status.copyText}
-          onCopyFallback={props.onCopyFallback}
-        />
+        <div className="tec-offline-body">
+          <p className="tec-drawer-empty ov-fg-2">
+            Copy your notes to hand off to an agent.
+          </p>
+          {props.status.copyText && (
+            <div className="tec-drawer-ft ov-gap-8">
+              <CopyActionButton
+                text={props.status.copyText}
+                label="Copy for agent"
+                className={resolveChipClass("danger", { primary: true })}
+                iconSize={12}
+                showIdleIcon
+                onFallback={props.onCopyFallback}
+              />
+            </div>
+          )}
+        </div>
       ) : (
-        <TrackedRunList
-          runs={primary}
-          soloEligible
-          activeRunId={activeRunId}
-          openThreadId={props.openThreadId}
-          staleRunMinutes={props.staleRunMinutes}
-          nowMs={props.nowMs}
-          onToggleRun={props.onToggleRun}
-          onOpenRun={props.onOpenRun}
-          onPingRun={props.onPingRun}
-        />
+        <TrackedRunList {...shared} runs={primary} soloEligible />
       )}
       {earlier.length > 0 && (
         <EarlierRunsSection
+          {...shared}
           earlier={earlier}
           showEarlier={props.showEarlier}
-          activeRunId={activeRunId}
-          openThreadId={props.openThreadId}
-          staleRunMinutes={props.staleRunMinutes}
-          nowMs={props.nowMs}
           onToggleEarlier={props.onToggleEarlier}
-          onToggleRun={props.onToggleRun}
-          onOpenRun={props.onOpenRun}
-          onPingRun={props.onPingRun}
         />
       )}
     </section>

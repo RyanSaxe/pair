@@ -1,8 +1,8 @@
 import {
   Fragment,
+  type CSSProperties,
   type MouseEvent,
   type ReactElement,
-  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useRef,
 } from "react";
@@ -12,50 +12,108 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Home,
+  Layers,
   LayoutGrid,
+  Menu,
   MessageSquare,
   Minus,
+  MoreHorizontal,
+  PanelLeft,
   Send,
   Sparkles,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { formatSendBadgeCount } from "../store/presentation.ts";
-import {
-  type DockEdgeFlush,
-  resolveDockEdgeFlushState,
-  resolveDockPlacement,
-  resolveDockTargetCoord,
-  settledDockSize,
-  type SettledExpandedSizes,
-  computeOverflowMenuPosition,
-  formatShortcutBadge,
-} from "./dockGeometry.ts";
-import {
-  type DockOrientation,
-  dockEdgeMargin,
-  edgeOfSlot,
-  type DockCoord,
-  type DockSize,
-  type DockSlot,
-  type FrameSeamSnapshot,
-  computeDockSelectionPillPlacement,
-} from "./dockSlots.ts";
-import {
-  formatHostBadge,
-  HostActionIcon,
-  type DockOverflowItem,
-} from "./dockItems.tsx";
 import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import { useOverflowMenuLifecycle } from "../hooks/useDockLifecycle.ts";
+import { useOverflowMenuLifecycle } from "../hooks/useModalFocus.ts";
+import { computeOverflowMenuPosition } from "../popoverLayout.ts";
+import { formatSendBadgeCount } from "../store/presentation.ts";
 import { useVisualViewport, type SafeInsets } from "../viewport.ts";
+import {
+  dockEdgeMargin,
+  edgeOfSlot,
+  formatShortcutBadge,
+  isVerticalEdge,
+  resolveDockEdgeFlushState,
+  resolveDockPlacement,
+  resolveDockTargetCoord,
+  settledDockSize,
+  type DockCoord,
+  type DockEdgeFlush,
+  type DockOrientation,
+  type DockSize,
+  type DockSlot,
+  type FrameSeamSnapshot,
+  type SettledExpandedSizes,
+} from "./dockGeometry.ts";
 import type { DockDragSession } from "./dockMachine.ts";
 
-const MAX_SUMMARY_CHIPS = 4;
+export interface DockOverflowItem {
+  readonly id: string;
+  readonly slot: "start" | "core" | "end";
+  readonly group: "nav" | "tools" | "meta";
+  readonly priority: number;
+  readonly neverOverflow?: boolean;
+  readonly label: string;
+  readonly tip: string;
+  readonly ariaLabel: string;
+  readonly className: string;
+  readonly active?: boolean;
+  readonly ariaPressed?: boolean;
+  readonly ariaExpanded?: boolean;
+  readonly shortcut?: string;
+  readonly badge?: string;
+  readonly badgeTone?: "warn";
+  readonly icon: ReactElement;
+  readonly onClick: () => void;
+}
 
+const NAMED_ICONS: Readonly<Record<string, LucideIcon>> = {
+  sidebar: PanelLeft,
+  menu: Menu,
+  home: Home,
+  layers: Layers,
+};
+
+export function formatHostBadge(
+  badge: DockActionConfig["badge"],
+): string | undefined {
+  return typeof badge === "number"
+    ? formatSendBadgeCount(badge)
+    : badge?.trim() || undefined;
+}
+
+export function HostActionIcon(props: {
+  readonly icon: DockActionConfig["icon"];
+  readonly size: number;
+  readonly svgPath?: string;
+}): ReactElement {
+  const { icon, size, svgPath } = props;
+  const Named = NAMED_ICONS[icon ?? ""] ?? (size < 16 ? Sparkles : null);
+  if (Named) return <Named size={size} aria-hidden="true" />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={svgPath ?? "M4 6h16M4 12h16M4 18h16"} />
+    </svg>
+  );
+}
+
+const MAX_SUMMARY_CHIPS = 4;
 const COUNT_ICONS = {
   hubs: LayoutGrid,
   bell: Bell,
@@ -71,21 +129,10 @@ interface DockSummaryChip {
   readonly tone: "accent" | "warn" | "send" | "muted";
 }
 
-type SummaryCount = Omit<DockSummaryChip, "badge" | "label"> & {
+type RawSummaryChip = Omit<DockSummaryChip, "badge" | "label"> & {
   readonly badge: string | undefined;
   readonly noun: string;
 };
-
-const countChip = (
-  icon: keyof typeof COUNT_ICONS,
-  value: number,
-  rest: Pick<SummaryCount, "noun" | "tone">,
-): SummaryCount => ({
-  id: icon,
-  icon,
-  badge: formatSendBadgeCount(value),
-  ...rest,
-});
 
 export function buildDockSummaryChips(opts: {
   readonly dockActions?: readonly DockActionConfig[];
@@ -95,29 +142,44 @@ export function buildDockSummaryChips(opts: {
   readonly reviewCount: number;
   readonly pageCommentCount: number;
 }): readonly DockSummaryChip[] {
-  const hostChips = (opts.dockActions ?? []).map((action): SummaryCount => ({
-    id: `host:${action.id}`,
-    icon: { host: action.icon },
-    badge: formatHostBadge(action.badge),
-    noun: action.label.toLowerCase(),
-    tone: "accent",
-  }));
-  return [
-    ...hostChips,
-    countChip("hubs", opts.hubsUpdateCount, {
+  const candidates: RawSummaryChip[] = [
+    ...(opts.dockActions ?? []).map((a): RawSummaryChip => ({
+      id: `host:${a.id}`,
+      icon: { host: a.icon },
+      badge: formatHostBadge(a.badge),
+      noun: a.label.toLowerCase(),
+      tone: "accent",
+    })),
+    {
+      id: "hubs",
+      icon: "hubs",
+      badge: formatSendBadgeCount(opts.hubsUpdateCount),
       noun: "hub updates",
       tone: "accent",
-    }),
-    countChip("bell", opts.unreadCount, {
+    },
+    {
+      id: "bell",
+      icon: "bell",
+      badge: formatSendBadgeCount(opts.unreadCount),
       noun: opts.bellHasWarning ? "needs retry" : "unread",
       tone: opts.bellHasWarning ? "warn" : "accent",
-    }),
-    countChip("send", opts.reviewCount, { noun: "to send", tone: "send" }),
-    countChip("comments", opts.pageCommentCount, {
+    },
+    {
+      id: "send",
+      icon: "send",
+      badge: formatSendBadgeCount(opts.reviewCount),
+      noun: "to send",
+      tone: "send",
+    },
+    {
+      id: "comments",
+      icon: "comments",
+      badge: formatSendBadgeCount(opts.pageCommentCount),
       noun: "comments",
       tone: "muted",
-    }),
-  ]
+    },
+  ];
+  return candidates
     .flatMap(({ badge, noun, ...chip }) =>
       badge && badge !== "0"
         ? [{ ...chip, badge, label: `${badge} ${noun}` }]
@@ -133,10 +195,11 @@ export const buildDockSummaryKey = (
     ? "quiet"
     : chips.map((c) => `${c.id}:${c.badge}`).join("|");
 
-function SummaryIcon(props: {
+function SummaryIcon({
+  icon,
+}: {
   readonly icon: DockSummaryChip["icon"];
 }): ReactElement {
-  const { icon } = props;
   if (typeof icon === "object") {
     return <HostActionIcon icon={icon.host} size={11} />;
   }
@@ -144,66 +207,56 @@ function SummaryIcon(props: {
   return <Icon size={11} aria-hidden="true" />;
 }
 
-function QuietChevron(props: {
-  readonly orientation: DockOrientation;
-  readonly edgeFlush: DockEdgeFlush;
-}): ReactElement {
-  const { orientation, edgeFlush } = props;
-  let Chevron = edgeFlush === "left" ? ChevronRight : ChevronLeft;
-  if (orientation === "horizontal") {
-    Chevron = edgeFlush === "top" ? ChevronDown : ChevronUp;
-  }
-  return (
-    <span className="dock-quiet-chev ov-center ov-fg-3" aria-hidden="true">
-      <Chevron size={13} aria-hidden="true" />
-    </span>
-  );
-}
+const QUIET_CHEVRON: Readonly<Record<string, LucideIcon>> = {
+  "horizontal:top": ChevronDown,
+  "horizontal:bottom": ChevronUp,
+  "vertical:left": ChevronRight,
+  "vertical:right": ChevronLeft,
+};
 
-function TuckedSummary(props: {
+function TuckedSummary({
+  orientation,
+  edgeFlush,
+  chips,
+}: {
   readonly orientation: DockOrientation;
   readonly edgeFlush: DockEdgeFlush;
   readonly chips: readonly DockSummaryChip[];
 }): ReactElement {
-  const { orientation, edgeFlush, chips } = props;
   if (chips.length === 0) {
-    return <QuietChevron orientation={orientation} edgeFlush={edgeFlush} />;
-  }
-  if (orientation === "horizontal") {
+    const Chevron =
+      QUIET_CHEVRON[`${orientation}:${edgeFlush}`] ??
+      (orientation === "horizontal" ? ChevronUp : ChevronLeft);
     return (
-      <span
-        className="dock-summary-row ov-inline ov-min0 ov-nowrap ov-gap-8"
-        aria-hidden="true"
-      >
-        {chips.map((chip) => (
-          <span
-            key={chip.id}
-            className="dock-sum-chip ov-inline ov-num ov-fg-2"
-            data-tone={chip.tone}
-          >
-            <SummaryIcon icon={chip.icon} />
-            <span>{chip.badge}</span>
-          </span>
-        ))}
+      <span className="dock-quiet-chev ov-center ov-fg-3" aria-hidden="true">
+        <Chevron size={13} aria-hidden="true" />
       </span>
     );
   }
-  return (
-    <>
-      {chips.map((chip, idx) => (
-        <Fragment key={chip.id}>
-          {idx > 0 && <span className="dock-v-sep" aria-hidden="true" />}
-          <span
-            className="dock-v-chip ov-row ov-num ov-fg-2 ov-gap-2"
-            data-tone={chip.tone}
-            aria-hidden="true"
-          >
-            <SummaryIcon icon={chip.icon} />
-            <span>{chip.badge}</span>
-          </span>
-        </Fragment>
-      ))}
-    </>
+  const isHoriz = orientation === "horizontal";
+  const cls = isHoriz
+    ? "dock-sum-chip ov-inline ov-num ov-fg-2"
+    : "dock-v-chip ov-row ov-num ov-fg-2 ov-gap-2";
+  const content = chips.map((c, idx) => (
+    <Fragment key={c.id}>
+      {!isHoriz && idx > 0 && (
+        <span className="dock-v-sep" aria-hidden="true" />
+      )}
+      <span className={cls} data-tone={c.tone} aria-hidden="true">
+        <SummaryIcon icon={c.icon} />
+        <span>{c.badge}</span>
+      </span>
+    </Fragment>
+  ));
+  return isHoriz ? (
+    <span
+      className="dock-summary-row ov-inline ov-min0 ov-nowrap ov-gap-8"
+      aria-hidden="true"
+    >
+      {content}
+    </span>
+  ) : (
+    <>{content}</>
   );
 }
 
@@ -254,7 +307,7 @@ export function DockOverflowMenu(props: {
   readonly onClose: () => void;
 }): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const measured = useOverflowMenuLifecycle({
+  const m = useOverflowMenuLifecycle({
     active: props.active,
     menuRef,
     triggerRef: props.triggerRef,
@@ -265,13 +318,12 @@ export function DockOverflowMenu(props: {
     slot: props.slot,
     coord: props.coord,
     dockSize: props.size,
-    menuSize: { w: measured.menuW, h: measured.menuH },
-    viewport: { w: measured.vw, h: measured.vh },
+    menuSize: { w: m.menuW, h: m.menuH },
+    viewport: { w: m.vw, h: m.vh },
     safe: props.safe,
-    edge: dockEdgeMargin(measured.vw),
-    triggerTop: measured.triggerTop,
+    edge: dockEdgeMargin(m.vw),
+    triggerTop: m.triggerTop,
   });
-
   return (
     <div
       ref={menuRef}
@@ -291,7 +343,7 @@ export function DockOverflowMenu(props: {
           role="menuitem"
           className={`dock-overflow-item ov-row ov-block ov-fg${item.active ? " on" : ""}`}
           data-act={item.id}
-          onMouseDown={(event) => event.preventDefault()}
+          onMouseDown={preventMouseDown}
           onClick={() => {
             props.onClose();
             item.onClick();
@@ -320,12 +372,58 @@ export function DockOverflowMenu(props: {
   );
 }
 
-const keepSelection = {
-  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>): void => {
-    if (event.pointerType === "mouse") event.preventDefault();
-  },
-  onMouseDown: (event: MouseEvent<HTMLButtonElement>): void =>
-    event.preventDefault(),
+function computeDockSelectionPillPlacement(input: {
+  readonly slot: DockSlot;
+  readonly folded: boolean;
+  readonly coord: DockCoord;
+  readonly size: DockSize;
+  readonly safe: SafeInsets;
+  readonly viewport: DockSize;
+  readonly kb: number;
+}): { style: CSSProperties; direction: "above" | "below" } {
+  const { slot, folded, coord, size, safe, viewport, kb } = input;
+  const edge = dockEdgeMargin(viewport.w);
+  const padL = edge + safe.left;
+  const padR = edge + safe.right;
+  const centered: CSSProperties = {
+    left: `${padL}px`,
+    right: `${padR}px`,
+    width: "fit-content",
+    marginInline: "auto",
+    maxWidth: `min(460px, calc(100vw - ${padL + padR}px))`,
+  };
+  const above = (bottom: number, horiz = centered) => ({
+    style: { bottom: `${bottom}px`, ...horiz },
+    direction: "above" as const,
+  });
+  if (kb > 0) return above(Math.round(kb + 12));
+  const floor = edge + safe.bottom;
+  const overDock = Math.max(floor, viewport.h - coord.y + 8);
+  const side = edgeOfSlot(slot);
+  if (folded || isVerticalEdge(side)) {
+    return above(folded && slot === "bc" ? overDock : floor);
+  }
+  let horiz = centered;
+  if (slot.endsWith("r")) {
+    horiz = { right: `${Math.max(padR, viewport.w - (coord.x + size.w))}px` };
+  } else if (slot.endsWith("l")) {
+    horiz = { left: `${Math.max(padL, coord.x)}px` };
+  }
+  return side === "top"
+    ? {
+        style: { top: `${coord.y + size.h + 8}px`, ...horiz },
+        direction: "below",
+      }
+    : above(overDock, horiz);
+}
+
+const preventMouseDown = (event: MouseEvent<HTMLButtonElement>): void =>
+  event.preventDefault();
+const preventMousePointerDown = (e: {
+  pointerType: string;
+  preventDefault: () => void;
+}): void => {
+  if (e.pointerType === "mouse") e.preventDefault();
 };
 
 export function DockSelectionPill(props: {
@@ -342,25 +440,18 @@ export function DockSelectionPill(props: {
   const isOpen = props.open !== false;
   const vp = useVisualViewport();
   const { style, direction } = computeDockSelectionPillPlacement({
-    slot: props.slot,
-    folded: props.folded,
-    coord: props.coord,
-    size: props.size,
-    safe: props.safe,
+    ...props,
     viewport: { w: vp.width, h: vp.height },
     kb: vp.keyboardOpen ? vp.kb : 0,
   });
-  const choice = (
-    mode: "note" | "ask",
-    label: string,
-    icon: ReactElement,
-  ): ReactElement => (
+  const choice = (mode: "note" | "ask", label: string, icon: ReactElement) => (
     <>
       <button
         type="button"
         className="sel-dock-btn ov-inline ov-nowrap ov-fg ov-gap-6"
         data-act={`sel-${mode}`}
-        {...keepSelection}
+        onPointerDown={preventMousePointerDown}
+        onMouseDown={preventMouseDown}
         onClick={() => props.onChoose(mode)}
       >
         <span className="ic">{icon}</span>
@@ -388,7 +479,8 @@ export function DockSelectionPill(props: {
         type="button"
         className="sel-dock-x ov-glyph ov-fg-2"
         aria-label="Clear selection"
-        {...keepSelection}
+        onPointerDown={preventMousePointerDown}
+        onMouseDown={preventMouseDown}
         onClick={props.onCancel}
       >
         <X size={15} />
@@ -397,8 +489,7 @@ export function DockSelectionPill(props: {
   );
 }
 
-/** Outline of where the dock lands if the drag ends now. */
-export function DockDragPreviewGhost(props: {
+function dockGhostBox(props: {
   readonly drag: DockDragSession;
   readonly seamSnapshot: FrameSeamSnapshot | null;
   readonly folded: boolean;
@@ -406,34 +497,31 @@ export function DockDragPreviewGhost(props: {
   readonly viewport: DockSize;
   readonly safe: SafeInsets;
   readonly settled: SettledExpandedSizes;
-}): ReactElement | null {
+}) {
   const { drag, folded, compact, seamSnapshot } = props;
   const seamEdge = seamSnapshot ? drag.previewSeamEdge : null;
-  const active = drag.active && Boolean(seamEdge || drag.previewSlot);
-  const ghostSpec = active
-    ? (() => {
-        const target = { seamEdge, effectiveSlot: drag.previewSlot ?? "rm" };
-        const { orientation } = resolveDockPlacement(target);
-        const size = settledDockSize(
-          { orientation, folded, compact },
-          props.settled,
-        );
-        const pos = resolveDockTargetCoord({
-          ...target,
-          seamSnapshot,
-          size,
-          viewport: props.viewport,
-          safe: props.safe,
-        });
-        return {
-          folded,
-          edgeFlush: resolveDockEdgeFlushState({ ...target, dragging: false }),
-          pos,
-          size,
-        };
-      })()
-    : null;
-  const presence = useFoldPresence(ghostSpec, MOTION_MENU_EXIT_MS, {
+  if (!drag.active || (!seamEdge && !drag.previewSlot)) return null;
+  const target = { seamEdge, effectiveSlot: drag.previewSlot ?? "rm" };
+  const { orientation } = resolveDockPlacement(target);
+  const size = settledDockSize({ orientation, folded, compact }, props.settled);
+  return {
+    folded,
+    edgeFlush: resolveDockEdgeFlushState({ ...target, dragging: false }),
+    pos: resolveDockTargetCoord({
+      ...target,
+      seamSnapshot,
+      size,
+      viewport: props.viewport,
+      safe: props.safe,
+    }),
+    size,
+  };
+}
+
+export function DockDragPreviewGhost(
+  props: Parameters<typeof dockGhostBox>[0],
+): ReactElement | null {
+  const presence = useFoldPresence(dockGhostBox(props), MOTION_MENU_EXIT_MS, {
     animateOnMount: true,
   });
   if (!presence.mounted || !presence.value) return null;
@@ -451,5 +539,140 @@ export function DockDragPreviewGhost(props: {
         height: value.size.h,
       }}
     />
+  );
+}
+
+function DockIconButton({
+  item,
+  folded,
+}: {
+  readonly item: DockOverflowItem;
+  readonly folded: boolean;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={item.className}
+      data-act={item.id}
+      data-tip={item.tip}
+      aria-label={item.ariaLabel}
+      aria-pressed={item.ariaPressed}
+      aria-expanded={item.ariaExpanded}
+      onMouseDown={preventMouseDown}
+      onClick={item.onClick}
+    >
+      <span className="ic">
+        {item.icon}
+        {!folded && item.badge && (
+          <span
+            className="bell-cnt"
+            data-wide={item.badge.length > 1 ? "true" : undefined}
+            data-tone={item.badgeTone}
+          >
+            {item.badge}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function DockSendButton(props: {
+  readonly reviewCount: number;
+  readonly folded: boolean;
+  readonly readOnlyNotes?: boolean;
+  readonly onOpenSend: () => void;
+}): ReactElement {
+  const readonly = props.readOnlyNotes === true;
+  const badge = readonly ? undefined : formatSendBadgeCount(props.reviewCount);
+  return (
+    <button
+      type="button"
+      className={badge ? "pill primary has-drafts" : "pill primary"}
+      data-act="send"
+      data-tip={readonly ? "Read-only snapshot" : "Send · ⌘↵"}
+      aria-label={
+        badge ? `Send feedback (${props.reviewCount})` : "Send feedback"
+      }
+      disabled={readonly}
+      onMouseDown={preventMouseDown}
+      onClick={props.onOpenSend}
+    >
+      <span className="ic">
+        <Send size={15} />
+        {!props.folded && badge && (
+          <span
+            className="bell-cnt"
+            data-wide={badge.length > 1 ? "true" : undefined}
+          >
+            {badge}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function DockItemsStrip(props: {
+  readonly folded: boolean;
+  readonly visibleItems: readonly DockOverflowItem[];
+  readonly hasOverflow: boolean;
+  readonly showOverflowMenu: boolean;
+  readonly overflowTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly reviewCount: number;
+  readonly readOnlyNotes?: boolean;
+  readonly onToggleOverflow: () => void;
+  readonly onOpenSend: () => void;
+}): ReactElement {
+  const { folded, visibleItems, showOverflowMenu } = props;
+  const startAndCore = visibleItems.filter((item) => item.slot !== "end");
+  const endItems = visibleItems.filter((item) => item.slot === "end");
+  return (
+    <div
+      className="dock-items ov-row"
+      aria-hidden={folded || undefined}
+      inert={folded || undefined}
+    >
+      <div className="dock-items-inner ov-row ov-min0 ov-gap-2">
+        {startAndCore.map((item, idx) => (
+          <Fragment key={item.id}>
+            {idx > 0 && startAndCore[idx - 1]?.group !== item.group && (
+              <span className="dock-group-sep ov-fixed" aria-hidden="true" />
+            )}
+            <DockIconButton item={item} folded={folded} />
+          </Fragment>
+        ))}
+        {props.hasOverflow && (
+          <button
+            ref={props.overflowTriggerRef}
+            type="button"
+            className={
+              showOverflowMenu ? "pill overflow-btn on" : "pill overflow-btn"
+            }
+            data-act="more"
+            data-tip="More actions"
+            aria-label="More dock actions"
+            aria-haspopup="menu"
+            aria-expanded={showOverflowMenu}
+            onMouseDown={preventMouseDown}
+            onClick={props.onToggleOverflow}
+          >
+            <span className="ic">
+              <MoreHorizontal size={16} />
+            </span>
+          </button>
+        )}
+        <span className="dock-sep" aria-hidden="true" />
+        <DockSendButton
+          reviewCount={props.reviewCount}
+          folded={folded}
+          readOnlyNotes={props.readOnlyNotes}
+          onOpenSend={props.onOpenSend}
+        />
+        {endItems.map((item) => (
+          <DockIconButton key={item.id} item={item} folded={folded} />
+        ))}
+      </div>
+    </div>
   );
 }

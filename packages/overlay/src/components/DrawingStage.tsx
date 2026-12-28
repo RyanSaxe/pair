@@ -6,57 +6,64 @@
 import {
   useRef,
   useState,
-  type CSSProperties,
+  type ComponentType,
   type KeyboardEvent,
   type PointerEvent,
   type ReactElement,
 } from "react";
-import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { useOverlayContext } from "../OverlayContext.tsx";
-import { useVisualViewport } from "../viewport.ts";
 import {
-  setStageAttachStatus,
-  useStageAttachStatus,
-} from "../drawing/stageSession.ts";
+  ArrowUpRight,
+  Maximize2,
+  MousePointer2,
+  Pencil,
+  Redo2,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
+  X,
+} from "lucide-react";
+import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { renderSvgElement } from "../drawing/render.ts";
 import {
-  cropRegionSceneForExport,
-  EMPTY_SCENE_HISTORY,
-  pushSceneHistory,
-  redoSceneHistory,
-  resolveDrawingTheme,
-  undoSceneHistory,
-  type ExcalidrawScene,
-  type SceneHistory,
   commitTextToScene,
   createDraftElement,
+  cropRegionSceneForExport,
+  EMPTY_SCENE_HISTORY,
   expandStageCanvas,
   findRenameTarget,
   hitElement,
   moveElementsWithEdges,
+  pushSceneHistory,
+  redoSceneHistory,
+  RESIZE_HANDLES,
   resizeStageScene,
+  resolveDrawingTheme,
+  undoSceneHistory,
   updateDraftElement,
   type DrawTool,
+  type ExcalidrawScene,
   type ResizeHandle,
+  type SceneHistory,
 } from "../drawing/scene.ts";
 import {
-  safeCanvasDimensions,
-  StageTextInput,
   formatStageTitle,
-  IDLE,
+  IDLE_STAGE as IDLE,
+  resolveFrameScrimPadding,
   resolveHistoryKeyAction,
-  StageBackground,
-  StageErrorBanner,
-  StageResizeHandles,
+  safeCanvasDimensions,
+  setStageAttachStatus,
   svgPoint,
+  useStageAttachStatus,
   type StageInteraction,
-  STAGE_SWATCHES,
-  StageToolbar,
-} from "../drawing/StageToolbar.tsx";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
-import { useBlurOnClose, usePresencePhase } from "../hooks/surfaceMotion.ts";
-import { useSurfacePresence } from "./OverlaySurface.tsx";
+} from "../drawing/stageSession.ts";
+import { usePresencePhase } from "../hooks/surfaceMotion.ts";
+import { capturePointer } from "../hooks/useDomPrimitives.ts";
+import { useBlurOnClose, useModalFocus } from "../hooks/useModalFocus.ts";
+import { useOverlayContext } from "../OverlayContext.tsx";
 import type { StageEdit, StageMode } from "../store/overlayStore.ts";
+import { useVisualViewport } from "../viewport.ts";
+import { useSurfacePresence } from "./OverlaySurface.tsx";
 
 interface DrawingStageProps {
   scene: ExcalidrawScene;
@@ -70,6 +77,26 @@ interface DrawingStageProps {
 
 const STAGE_RESTORE_SELECTOR =
   '.popover [aria-label="Draw"], [data-act="send"]';
+const STAGE_SWATCHES = ["#d20f39", "#df8e1d", "#1e66f5", "#40a02b"] as const;
+const STAGE_MODE_LABELS: Record<StageMode, string> = {
+  diagram: "Diagram",
+  region: "Screenshot",
+  blank: "Canvas",
+};
+const DRAW_TOOLS: readonly {
+  id: DrawTool;
+  label: string;
+  Icon: ComponentType<{ size?: number }>;
+}[] = [
+  { id: "pen", label: "Pen", Icon: Pencil },
+  { id: "arrow", label: "Arrow", Icon: ArrowUpRight },
+  { id: "rect", label: "Box", Icon: Square },
+  { id: "text", label: "Text", Icon: Type },
+  { id: "move", label: "Move", Icon: MousePointer2 },
+];
+
+const defaultTool = (mode: StageMode | undefined): DrawTool =>
+  mode === "diagram" ? "move" : "pen";
 
 function useStagePresence(
   dialogRef: { current: HTMLDialogElement | null },
@@ -94,33 +121,207 @@ function useStagePresence(
     : {};
 }
 
-function resolveFrameScrimPadding(
-  frameSelector: string | undefined,
-  vp: {
-    readonly left: number;
-    readonly width: number;
-    readonly narrow: boolean;
-  },
-  minFrameWidth: number,
-): CSSProperties | undefined {
-  if (!frameSelector || vp.narrow || typeof document === "undefined") {
-    return undefined;
-  }
-  const rect = document.querySelector(frameSelector)?.getBoundingClientRect();
-  if (!rect || rect.width < Math.min(minFrameWidth, vp.width * 0.55)) {
-    return undefined;
-  }
-  const padL = Math.max(0, Math.round(rect.left - vp.left));
-  const padR = Math.max(0, Math.round(vp.left + vp.width - rect.right));
-  if (padL < 16 && padR < 16) return undefined;
-  return {
-    paddingLeft: `${padL}px`,
-    paddingRight: `${padR}px`,
-  };
+function ToolBtn(props: {
+  label: string;
+  tip?: string;
+  pressed?: boolean;
+  disabled?: boolean;
+  Icon: ComponentType<{ size?: number }>;
+  onClick: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="tool-btn ov-fg-2"
+      aria-pressed={props.pressed}
+      disabled={props.disabled}
+      data-tip={props.tip ?? props.label}
+      aria-label={props.label}
+      onClick={props.onClick}
+    >
+      <props.Icon size={15} />
+    </button>
+  );
 }
 
-const defaultTool = (mode: StageMode | undefined): DrawTool =>
-  mode === "diagram" ? "move" : "pen";
+function StageTextInput(props: {
+  x: number;
+  y: number;
+  value: string;
+  dims: ReturnType<typeof safeCanvasDimensions>;
+  onChange: (value: string) => void;
+  onCommit: () => void;
+  onBlurCommit: () => void;
+  onCancel: () => void;
+}): ReactElement {
+  const { dims } = props;
+  const pad = 8;
+  const maxW = Math.max(64, Math.min(220, dims.frameWidth - pad * 2));
+  const width = Math.min(maxW, Math.max(128, props.value.length * 8 + 28));
+  const clamp = (at: number, room: number): number =>
+    Math.max(pad, Math.min(at, room - pad));
+  const left = clamp(
+    Math.round((props.x * dims.frameWidth) / dims.width),
+    dims.frameWidth - width,
+  );
+  const top = clamp(
+    Math.round((props.y * dims.frameHeight) / dims.height),
+    dims.frameHeight - 30,
+  );
+  return (
+    <input
+      ref={(el) => {
+        if (!el) return;
+        const root = el.getRootNode();
+        const active =
+          root instanceof ShadowRoot
+            ? root.activeElement
+            : document.activeElement;
+        if (active !== el) el.focus({ preventScroll: true });
+      }}
+      className="stage-text-input ov-fg"
+      style={{ left, top, width, maxWidth: maxW }}
+      value={props.value}
+      placeholder="Label…"
+      onChange={(e) => props.onChange(e.target.value)}
+      onBlur={props.onBlurCommit}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Enter") props.onCommit();
+        else props.onCancel();
+      }}
+    />
+  );
+}
+
+function StageToolbar(props: {
+  tool: DrawTool;
+  color: string;
+  canUndo: boolean;
+  canRedo: boolean;
+  canClear: boolean;
+  attaching: boolean;
+  stageMode?: StageMode;
+  availableModes: readonly StageMode[];
+  onSwitchStageMode: (mode: StageMode) => void;
+  onSelectTool: (tool: DrawTool) => void;
+  onSelectColor: (color: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClear: () => void;
+  onMoreCanvas: () => void;
+  onAttach: () => void;
+  onCancel: () => void;
+}): ReactElement {
+  return (
+    <div
+      className="stage-bar ov-row ov-gap-2 ink"
+      role="toolbar"
+      aria-label="Drawing tools"
+    >
+      {props.availableModes.length > 1 && (
+        <>
+          <div className="stage-row">
+            {props.availableModes.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className="pill sm"
+                disabled={props.attaching}
+                aria-pressed={props.stageMode === mode}
+                onClick={() => props.onSwitchStageMode(mode)}
+              >
+                <span className="lb">{STAGE_MODE_LABELS[mode]}</span>
+              </button>
+            ))}
+          </div>
+          <span className="sep stage-sep" aria-hidden="true" />
+        </>
+      )}
+      <div className="stage-row stage-tools">
+        {DRAW_TOOLS.map(({ id, label, Icon }) => (
+          <ToolBtn
+            key={id}
+            label={label}
+            Icon={Icon}
+            pressed={props.tool === id}
+            onClick={() => props.onSelectTool(id)}
+          />
+        ))}
+        <span className="sep stage-sep" aria-hidden="true" />
+        <ToolBtn
+          label="Undo"
+          Icon={Undo2}
+          disabled={!props.canUndo}
+          onClick={props.onUndo}
+        />
+        <ToolBtn
+          label="Redo"
+          Icon={Redo2}
+          disabled={!props.canRedo}
+          onClick={props.onRedo}
+        />
+        <ToolBtn
+          label="Clear drawing"
+          Icon={Trash2}
+          disabled={!props.canClear}
+          onClick={props.onClear}
+        />
+        <ToolBtn
+          label="More canvas"
+          Icon={Maximize2}
+          onClick={props.onMoreCanvas}
+        />
+      </div>
+      <span className="sep stage-sep" aria-hidden="true" />
+      <div className="stage-row stage-actions">
+        <div className="stage-swatches">
+          {STAGE_SWATCHES.map((swatch) => (
+            <button
+              key={swatch}
+              type="button"
+              className="tool-btn ov-fg-2 swatch"
+              aria-pressed={props.color === swatch}
+              aria-label={`Color ${swatch}`}
+              style={{ color: swatch }}
+              onClick={() => props.onSelectColor(swatch)}
+            >
+              <i style={{ background: swatch }} />
+            </button>
+          ))}
+        </div>
+        <span className="sep stage-sep" aria-hidden="true" />
+        <div className="stage-commit">
+          <button
+            type="button"
+            className="pill sm primary"
+            disabled={props.attaching}
+            onClick={props.onAttach}
+          >
+            <span className="lb">
+              {props.attaching ? (
+                "Attaching…"
+              ) : (
+                <>
+                  Attach <kbd className="k">↵</kbd>
+                </>
+              )}
+            </span>
+          </button>
+          <ToolBtn
+            label="Close drawing"
+            tip="Close"
+            Icon={X}
+            disabled={props.attaching}
+            onClick={props.onCancel}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function DrawingStage(props: DrawingStageProps): ReactElement {
   const { scene, stageMode, onEdit } = props;
@@ -148,19 +349,14 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   const scrimDownRef = useRef<{ x: number; y: number } | null>(null);
   const presenceAttrs = useStagePresence(dialogRef, scrimRef);
 
-  const showRegionFallback =
-    stageMode === "diagram" && availableModes.includes("region");
-
   const onChangeScene = (next: ExcalidrawScene): void => {
     if (attachStatus.kind === "error") setStageAttachStatus({ kind: "idle" });
     onEdit({ kind: "set_scene", scene: next });
   };
-
   const onCancel = (): void => {
     setStageAttachStatus({ kind: "idle" });
     onEdit({ kind: "cancel" });
   };
-
   const switchMode = (mode: StageMode): void => {
     setStageAttachStatus({ kind: "idle" });
     setInteraction(IDLE);
@@ -168,7 +364,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     setTool(defaultTool(mode));
     onEdit({ kind: "switch_mode", mode });
   };
-
   const attemptAttach = (target: ExcalidrawScene): void => {
     if (attaching) return;
     props.onAttach(
@@ -177,8 +372,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
         : target,
     );
   };
-
-  /** Saves an open label first, so the next step starts from what is shown. */
   const commitText = () => {
     const current = { scene, history };
     if (interaction.kind !== "text") return current;
@@ -191,27 +384,21 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     onChangeScene(updated);
     return { scene: updated, history: nextHistory };
   };
-
-  const editScene = (
-    edit: (current: ExcalidrawScene) => ExcalidrawScene,
-  ): void => {
+  const editScene = (edit: (cur: ExcalidrawScene) => ExcalidrawScene): void => {
     const current = commitText();
     setHistory(pushSceneHistory(current.history, current.scene));
     onChangeScene(edit(current.scene));
   };
-
-  // A button that disables itself drops focus to the page, so hold the dialog.
   const holdFocus = (): void =>
     dialogRef.current?.focus({ preventScroll: true });
-
-  const stepHistory = (direction: "undo" | "redo"): void => {
+  const stepHistory = (dir: "undo" | "redo"): void => {
     const current = commitText();
     const step =
-      direction === "undo"
+      dir === "undo"
         ? undoSceneHistory(current.history, current.scene)
         : redoSceneHistory(current.history, current.scene);
     if (!step) return;
-    if (step.history[direction].length === 0) holdFocus();
+    if (step.history[dir].length === 0) holdFocus();
     setHistory(step.history);
     onChangeScene(step.scene);
   };
@@ -246,7 +433,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       });
     }
   };
-
   const onSvgMove = (event: PointerEvent<SVGSVGElement>): void => {
     const pt = svgPoint(svgRef.current, event, dims);
     if (interaction.kind === "moving") {
@@ -269,7 +455,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       });
     }
   };
-
   const startResize = (
     handle: ResizeHandle,
     event: PointerEvent<HTMLElement>,
@@ -286,17 +471,17 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       changed: false,
     });
   };
-
   const onResizeMove = (event: PointerEvent<HTMLElement>): void => {
     if (interaction.kind !== "resizing") return;
     manuallyResizedRef.current = true;
-    if (!interaction.changed) {
-      setInteraction({ ...interaction, changed: true });
-    }
-    const client = { x: event.clientX, y: event.clientY };
-    onChangeScene(resizeStageScene(scene, interaction, client));
+    if (!interaction.changed) setInteraction({ ...interaction, changed: true });
+    onChangeScene(
+      resizeStageScene(scene, interaction, {
+        x: event.clientX,
+        y: event.clientY,
+      }),
+    );
   };
-
   const finishDrag = (): void => {
     if (interaction.kind === "text") return;
     if (interaction.kind === "drawing") {
@@ -310,7 +495,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     }
     setInteraction(IDLE);
   };
-
   const cancelDrag = (): void => {
     if (interaction.kind === "text") return;
     if ("beforeScene" in interaction && interaction.changed) {
@@ -318,13 +502,15 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     }
     setInteraction(IDLE);
   };
-
   const finishFromScrim = (): void => {
     if (attaching) return;
-    if (scene.elements.length > 0) attemptAttach(scene);
-    else onCancel();
+    const { scene: latest } = commitText();
+    if (latest.elements.length > 0 || manuallyResizedRef.current) {
+      attemptAttach(latest);
+    } else {
+      onCancel();
+    }
   };
-
   const onScrimKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const { target } = event;
     if (
@@ -353,6 +539,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     }
   };
 
+  const { backgroundDataUrl, backgroundRect: bg } = scene;
   return (
     <div
       ref={scrimRef}
@@ -384,11 +571,18 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
         tabIndex={-1}
       >
         {attachStatus.kind === "error" && (
-          <StageErrorBanner
-            message={attachStatus.message}
-            showRegionSwitch={showRegionFallback}
-            onSwitchToRegion={() => switchMode("region")}
-          />
+          <div className="stage-error ov-row ov-gap-8 ink" role="alert">
+            <span>{attachStatus.message}</span>
+            {stageMode === "diagram" && availableModes.includes("region") && (
+              <button
+                type="button"
+                className="pill sm"
+                onClick={() => switchMode("region")}
+              >
+                <span className="lb">Switch to Screenshot</span>
+              </button>
+            )}
+          </div>
         )}
         <div
           className="stage-frame"
@@ -398,7 +592,20 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
             backgroundColor: scene.backgroundColor,
           }}
         >
-          <StageBackground scene={scene} dims={dims} />
+          {backgroundDataUrl && bg && (
+            <img
+              className="stage-bg"
+              src={backgroundDataUrl}
+              alt=""
+              draggable={false}
+              style={{
+                left: `${(bg.x / dims.width) * 100}%`,
+                top: `${(bg.y / dims.height) * 100}%`,
+                width: `${(bg.w / dims.width) * 100}%`,
+                height: `${(bg.h / dims.height) * 100}%`,
+              }}
+            />
+          )}
           <svg
             ref={svgRef}
             className={tool === "move" ? "stage-svg move" : "stage-svg"}
@@ -439,12 +646,22 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               }}
             />
           )}
-          <StageResizeHandles
-            onStart={startResize}
-            onMove={onResizeMove}
-            onEnd={finishDrag}
-            onCancel={cancelDrag}
-          />
+          {RESIZE_HANDLES.map((handle) => (
+            <div
+              key={handle}
+              className="stage-handle"
+              data-h={handle}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                capturePointer(event.currentTarget, event.pointerId);
+                startResize(handle, event);
+              }}
+              onPointerMove={onResizeMove}
+              onPointerUp={finishDrag}
+              onPointerCancel={cancelDrag}
+              onLostPointerCapture={finishDrag}
+            />
+          ))}
         </div>
         <StageToolbar
           tool={tool}

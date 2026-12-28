@@ -1,167 +1,313 @@
-import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  clipRectToAncestors,
-  hasArea,
-  toPlainRect,
-  unionDomRects,
-  nodeToElement,
-} from "./anchorPrimitives.ts";
-import {
-  isAnchorVisibleInDom,
-  resolveAnchorRect,
-  resolveTextAnchor,
-  isRangeInsideMath,
-  multiCellTableRects,
-} from "./anchors.ts";
-import { splitCodeViewRanges } from "./highlights.ts";
-import { anchorMatchesRoute } from "./route.ts";
-import type { PopoverTarget } from "./store/anchorReveal.ts";
-import type { BoxRect } from "./targeting/domTarget.ts";
 import type { CSSProperties } from "react";
+import { isAnchorVisibleInDom, resolveAnchorRect } from "./anchors.ts";
 import {
-  computeDesktopDockPanelStyle,
-  fitFixedPanelSize,
-  readLiveDockMetrics,
-  type LiveDockMetrics,
-} from "./dock/dockAnchor.ts";
-import {
+  dockEdgeMargin,
   edgeOfSlot,
+  type DockCoord,
+  type DockSize,
   type DockSlot,
   type SafeInsets,
 } from "./dock/dockGeometry.ts";
-import type { SurfaceSize } from "./hooks/surfaceInteraction.ts";
-import { readViewportSize, readVisualViewport } from "./viewport.ts";
+import { anchorMatchesRoute } from "./route.ts";
+import {
+  anchorOfPopoverTarget,
+  readLiveDockMetrics,
+  readTopConsoleClearance,
+  type LiveDockMetrics,
+  type PopoverTarget,
+} from "./store/anchorReveal.ts";
+import type { BoxRect } from "./targeting/domTarget.ts";
+import {
+  clampEdge,
+  readSafeInsets,
+  readViewportSize,
+  readVisualViewport,
+  viewportSafeBounds,
+} from "./viewport.ts";
 
-const isNonEmptyRect = (rect: BoxRect | null): rect is BoxRect =>
-  rect !== null && (rect.width > 0 || rect.height > 0);
-
-const anchorOfTarget = (target: PopoverTarget): Anchor => {
-  if (target.kind === "new") return target.anchor;
-  return target.kind === "note" ? target.note.anchor : target.thread.anchor;
-};
-
-const isOffRouteAnchor = (
-  anchor: Anchor,
-  currentRoute?: string,
-  artifactId?: string,
-): boolean =>
-  currentRoute !== undefined &&
-  !anchorMatchesRoute(anchor, currentRoute, artifactId);
-
-function clipSingleBox(containerEl: Element | null, raw: DOMRect): BoxRect[] {
-  if (raw.width <= 0 || raw.height <= 0) return [];
-  const clipped = clipRectToAncestors(containerEl, raw, true);
-  return hasArea(clipped) ? [toPlainRect(clipped)] : [];
+export interface SurfaceSize {
+  readonly width?: number;
+  readonly height?: number;
 }
 
-function mergeSameLineRects(rects: readonly BoxRect[]): BoxRect[] {
-  if (rects.length < 2) return [...rects];
-  const sorted = rects.toSorted((a, b) =>
-    Math.abs(a.top - b.top) <= 4 ? a.left - b.left : a.top - b.top,
+const PANEL_GAP = 12;
+const PANEL_MIN_W = 240;
+const PANEL_MIN_H = 180;
+const PANEL_DEFAULT_MAX_H = 520;
+const HIDDEN_SAFE_BOTTOM = 112;
+const VIEWPORT_PAD = 12;
+const MIN_TRIMMED_CARD_H = 180;
+
+interface PanelInput {
+  readonly dock: LiveDockMetrics;
+  readonly width: number;
+  readonly safe: SafeInsets;
+  readonly viewport: DockSize;
+  readonly maxHeightCap: number;
+}
+
+const px = (value: number): string => `${Math.round(value)}px`;
+
+const panelMaxHeight = (cap: number, room: number): string =>
+  px(Math.min(cap, Math.max(PANEL_MIN_H, room)));
+
+const chooseSecondarySide = (
+  primary: number,
+  secondary: number,
+  needed: number,
+): boolean =>
+  primary >= needed === secondary >= needed
+    ? secondary > primary
+    : secondary >= needed;
+
+function besideRailStyle(input: PanelInput): CSSProperties {
+  const { dock, viewport, maxHeightCap } = input;
+  const b = viewportSafeBounds(
+    viewport,
+    input.safe,
+    dockEdgeMargin(viewport.w),
   );
-  const merged: BoxRect[] = [];
-  for (const rect of sorted) {
-    const prev = merged.at(-1);
-    const prevRight = prev ? prev.left + prev.width : 0;
-    const prevBottom = prev ? prev.top + prev.height : 0;
-    const rectBottom = rect.top + rect.height;
-    if (
-      !prev ||
-      Math.abs(prev.top - rect.top) > 4 ||
-      Math.abs(prevBottom - rectBottom) > 6 ||
-      rect.left > prevRight + 4
-    ) {
-      merged.push(rect);
-      continue;
-    }
-    const left = Math.min(prev.left, rect.left);
-    const top = Math.min(prev.top, rect.top);
-    merged[merged.length - 1] = {
-      left,
-      top,
-      width: Math.max(prevRight, rect.left + rect.width) - left,
-      height: Math.max(prevBottom, rectBottom) - top,
+  const sL = dock.left - PANEL_GAP - b.left;
+  const sR = b.right - (dock.right + PANEL_GAP);
+  const wanted = Math.min(input.width, Math.max(PANEL_MIN_W, b.right - b.left));
+  const placeRight = chooseSecondarySide(sL, sR, wanted);
+  const space = placeRight ? sR : sL;
+  const width =
+    space >= PANEL_MIN_W ? Math.min(wanted, Math.floor(space)) : wanted;
+  const headroom = Math.min(360, Math.max(PANEL_MIN_H, b.bottom - b.top));
+  const bottom = clampEdge(
+    viewport.h - dock.bottom,
+    viewport.h - b.bottom,
+    viewport.h - b.top - headroom,
+  );
+  return {
+    position: "fixed",
+    width: px(width),
+    top: "auto",
+    bottom: px(bottom),
+    maxHeight: panelMaxHeight(maxHeightCap, viewport.h - bottom - b.top),
+    left: placeRight
+      ? px(clampEdge(dock.right + PANEL_GAP, b.left, b.right - width))
+      : "auto",
+    right: placeRight
+      ? "auto"
+      : px(
+          clampEdge(
+            viewport.w - (dock.left - PANEL_GAP),
+            viewport.w - b.right,
+            viewport.w - b.left - width,
+          ),
+        ),
+  };
+}
+
+function overBarStyle(input: PanelInput): CSSProperties {
+  const { dock, viewport, maxHeightCap } = input;
+  const b = viewportSafeBounds(
+    viewport,
+    input.safe,
+    dockEdgeMargin(viewport.w),
+  );
+  const width = Math.min(input.width, Math.max(PANEL_MIN_W, b.right - b.left));
+  const base: CSSProperties = {
+    position: "fixed",
+    left: px(
+      clampEdge((dock.left + dock.right - width) / 2, b.left, b.right - width),
+    ),
+    right: "auto",
+    width: px(width),
+  };
+  if (
+    chooseSecondarySide(
+      dock.top - PANEL_GAP - b.top,
+      b.bottom - (dock.bottom + PANEL_GAP),
+      Math.min(360, maxHeightCap),
+    )
+  ) {
+    const top = clampEdge(
+      dock.bottom + PANEL_GAP,
+      b.top,
+      b.bottom - PANEL_MIN_H,
+    );
+    return {
+      ...base,
+      top: px(top),
+      bottom: "auto",
+      maxHeight: panelMaxHeight(maxHeightCap, b.bottom - top),
     };
   }
-  return merged;
+  const bottom = clampEdge(
+    viewport.h - dock.top + PANEL_GAP,
+    viewport.h - b.bottom,
+    viewport.h - b.top - PANEL_MIN_H,
+  );
+  return {
+    ...base,
+    top: "auto",
+    bottom: px(bottom),
+    maxHeight: panelMaxHeight(maxHeightCap, viewport.h - bottom - b.top),
+  };
 }
 
-function clipRangeLineRects(range: Range): BoxRect[] {
-  const containerEl = nodeToElement(range.commonAncestorContainer);
-  if (isRangeInsideMath(range)) {
-    return clipSingleBox(
-      containerEl,
-      unionDomRects(Array.from(range.getClientRects())) ??
-        range.getBoundingClientRect(),
+function fitInset(
+  inset: CSSProperties["top"],
+  extent: number | undefined,
+  viewportExtent: number,
+): CSSProperties["top"] {
+  if (extent === undefined || inset === undefined || inset === "auto") {
+    return inset;
+  }
+  return `${Math.max(12, Math.min(Number.parseFloat(String(inset)), viewportExtent - 12 - extent))}px`;
+}
+
+function fitFixedPanelSize(
+  base: CSSProperties,
+  size?: SurfaceSize,
+): CSSProperties {
+  if (!size) return base;
+  const vp = readViewportSize();
+  return {
+    ...base,
+    left: fitInset(base.left, size.width, vp.width),
+    right: fitInset(base.right, size.width, vp.width),
+    top: fitInset(base.top, size.height, vp.height),
+    bottom: fitInset(base.bottom, size.height, vp.height),
+    ...(size.width ? { width: `${size.width}px` } : {}),
+    ...(size.height
+      ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
+      : {}),
+  };
+}
+
+function resolveFallbackVertical(
+  side: "top" | "right" | "bottom" | "left",
+  edge: number,
+  safe: SafeInsets,
+): CSSProperties {
+  if (side === "left" || side === "right") {
+    return { top: "50%", bottom: "auto", translate: "0 -50%" };
+  }
+  return side === "top"
+    ? { top: `${edge + safe.top + 54}px`, bottom: "auto" }
+    : { top: "auto", bottom: `${edge + safe.bottom + 54}px` };
+}
+
+function desktopFallbackPanelStyle(opts: {
+  readonly dockSlot: DockSlot;
+  readonly dockFolded: boolean;
+  readonly defaultWidth: number;
+  readonly safe: SafeInsets;
+  readonly vpW: number;
+}): CSSProperties {
+  const { dockSlot, dockFolded, defaultWidth, safe, vpW } = opts;
+  const edge = dockEdgeMargin(vpW);
+  const side = edgeOfSlot(dockSlot);
+  const railOffset = dockFolded ? 56 : 68;
+  let horiz: CSSProperties;
+  if (side === "right") {
+    horiz = { left: "auto", right: `${railOffset + safe.right}px` };
+  } else if (side === "left") {
+    horiz = { left: `${railOffset + safe.left}px`, right: "auto" };
+  } else if (dockSlot === "tc" || dockSlot === "bc") {
+    horiz = {
+      left: `${Math.round((vpW - Math.min(defaultWidth, vpW - 24)) / 2)}px`,
+      right: "auto",
+    };
+  } else {
+    horiz =
+      dockSlot === "tl" || dockSlot === "bl"
+        ? { left: `${edge + safe.left}px`, right: "auto" }
+        : { left: "auto", right: `${edge + safe.right}px` };
+  }
+  return { ...horiz, ...resolveFallbackVertical(side, edge, safe) };
+}
+
+export function computeDesktopDockPanelStyle(opts: {
+  readonly dockSlot: DockSlot;
+  readonly dockFolded: boolean;
+  readonly defaultWidth: number;
+  readonly maxHeightCap?: number;
+  readonly dockSafe?: SafeInsets;
+  readonly size?: SurfaceSize;
+}): CSSProperties {
+  const safe = opts.dockSafe ?? readSafeInsets();
+  const vp = readViewportSize();
+  const width = opts.size?.width ?? Math.min(opts.defaultWidth, vp.width - 24);
+  const cap = opts.maxHeightCap ?? PANEL_DEFAULT_MAX_H;
+  const liveDock = readLiveDockMetrics(opts.dockSlot);
+  if (liveDock) {
+    const input = {
+      dock: liveDock,
+      width,
+      safe,
+      viewport: { w: vp.width, h: vp.height },
+      maxHeightCap: cap,
+    };
+    return fitFixedPanelSize(
+      liveDock.isVertical ? besideRailStyle(input) : overBarStyle(input),
+      opts.size,
     );
   }
-  const tableBoxes = multiCellTableRects(range);
-  if (tableBoxes) return tableBoxes;
-  const lines = splitCodeViewRanges(range)
-    .flatMap((sub) => Array.from(sub.getClientRects()))
-    .filter((r) => r.width > 0 && r.height > 0)
-    .map((r) => clipRectToAncestors(containerEl, r, true))
-    .filter(hasArea)
-    .map(toPlainRect);
-  return lines.length > 0
-    ? mergeSameLineRects(lines)
-    : clipSingleBox(containerEl, range.getBoundingClientRect());
-}
-
-export function isTargetAnchorHidden(
-  target: PopoverTarget,
-  currentRoute?: string,
-  artifactId?: string,
-): boolean {
-  const anchor = anchorOfTarget(target);
-  if (anchor.kind === "page") return false;
-  return (
-    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
-    !isAnchorVisibleInDom(anchor)
+  return fitFixedPanelSize(
+    {
+      position: "fixed",
+      width: `${width}px`,
+      maxHeight: `min(${cap}px, calc(var(--vv-h, 100dvh) - 96px))`,
+      ...desktopFallbackPanelStyle({
+        dockSlot: opts.dockSlot,
+        dockFolded: opts.dockFolded,
+        defaultWidth: opts.defaultWidth,
+        safe,
+        vpW: vp.width,
+      }),
+    },
+    opts.size,
   );
 }
 
-export function resolveTargetLineRects(
-  target: PopoverTarget,
-  currentRoute?: string,
-  artifactId?: string,
-): BoxRect[] {
-  const anchor = anchorOfTarget(target);
-  if (
-    anchor.kind === "page" ||
-    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
-    !isAnchorVisibleInDom(anchor)
-  ) {
-    return [];
+export function computeOverflowMenuPosition(input: {
+  readonly slot: DockSlot;
+  readonly coord: DockCoord;
+  readonly dockSize: DockSize;
+  readonly menuSize: DockSize;
+  readonly viewport: DockSize;
+  readonly safe: SafeInsets;
+  readonly edge: number;
+  readonly triggerTop?: number;
+}): CSSProperties {
+  const {
+    slot,
+    coord,
+    dockSize,
+    menuSize: m,
+    viewport: vp,
+    safe,
+    edge,
+  } = input;
+  const [l, r, t, b] = [
+    edge + safe.left,
+    edge + safe.right,
+    edge + safe.top,
+    edge + safe.bottom,
+  ];
+  const side = edgeOfSlot(slot);
+  if (side === "left" || side === "right") {
+    const top = clampEdge(
+      input.triggerTop === undefined ? coord.y : input.triggerTop - 6,
+      t,
+      vp.h - b - m.h,
+    );
+    return side === "left"
+      ? { left: clampEdge(coord.x + dockSize.w + 8, l, vp.w - r - m.w), top }
+      : { right: clampEdge(vp.w - coord.x + 8, r, vp.w - l - m.w), top };
   }
-  if (anchor.kind === "text") {
-    const range = resolveTextAnchor(anchor);
-    return range ? clipRangeLineRects(range) : [];
-  }
-  const rect = resolveAnchorRect(anchor);
-  return isNonEmptyRect(rect) ? [toPlainRect(rect)] : [];
+  const right = clampEdge(vp.w - (coord.x + dockSize.w), r, vp.w - l - m.w);
+  return side === "top"
+    ? { right, top: clampEdge(coord.y + dockSize.h + 8, t, vp.h - b - m.h) }
+    : { right, bottom: clampEdge(vp.h - coord.y + 8, b, vp.h - t - m.h) };
 }
 
-function resolveTargetRect(
-  target: PopoverTarget,
-  currentRoute?: string,
-  artifactId?: string,
-): BoxRect | null {
-  const anchor = anchorOfTarget(target);
-  if (
-    anchor.kind === "page" ||
-    isOffRouteAnchor(anchor, currentRoute, artifactId)
-  ) {
-    return null;
-  }
-  const live = resolveAnchorRect(anchor);
-  if (isNonEmptyRect(live)) return live;
-  return target.kind === "new" &&
-    isAnchorVisibleInDom(anchor) &&
-    isNonEmptyRect(target.rect)
-    ? target.rect
-    : null;
-}
+// ── Anchored popover placement & metadata ──
 
 type DesktopPlacementSide = "above" | "below";
 
@@ -174,14 +320,6 @@ interface PopoverPlacement {
   artifactId?: string;
   wide?: boolean;
   size?: SurfaceSize;
-}
-
-interface PopoverMeta {
-  mode: "note" | "ask";
-  anchor: Anchor;
-  title: string;
-  placeholder: string;
-  submitLabel: string;
 }
 
 export interface LockedDesktopLayout {
@@ -200,80 +338,57 @@ interface LockedLayoutInput extends PopoverPlacement {
   wide: boolean;
 }
 
-const HIDDEN_SAFE_BOTTOM = 112;
+const isNonEmptyRect = (rect: BoxRect | null): rect is BoxRect =>
+  rect !== null && (rect.width > 0 || rect.height > 0);
 
-const VIEWPORT_PAD = 12;
-
-export function readTopConsoleClearance(): number {
-  if (typeof document === "undefined") return VIEWPORT_PAD;
-  const raw =
-    document.documentElement.style.getPropertyValue("--pair-status-top");
-  const px = Number.parseFloat(raw);
-  return Number.isFinite(px) && px > 0
-    ? Math.max(VIEWPORT_PAD, Math.ceil(px) + 8)
-    : VIEWPORT_PAD;
+function resolveTargetRect(
+  target: PopoverTarget,
+  currentRoute?: string,
+  artifactId?: string,
+): BoxRect | null {
+  const anchor = anchorOfPopoverTarget(target);
+  if (
+    anchor.kind === "page" ||
+    (currentRoute !== undefined &&
+      !anchorMatchesRoute(anchor, currentRoute, artifactId))
+  ) {
+    return null;
+  }
+  const live = resolveAnchorRect(anchor);
+  if (isNonEmptyRect(live)) return live;
+  return target.kind === "new" &&
+    isAnchorVisibleInDom(anchor) &&
+    isNonEmptyRect(target.rect)
+    ? target.rect
+    : null;
 }
 
-function minCardHeight(target: PopoverTarget, size?: SurfaceSize): number {
-  if (size?.height) return size.height;
-  return Math.min(
+const minCardHeight = (target: PopoverTarget, size?: SurfaceSize): number =>
+  size?.height ??
+  Math.min(
     target.kind === "thread" ? 380 : 220,
     Math.max(180, readViewportSize().height - 96),
   );
-}
 
 function sideDockClearance(
   dockSlot: DockSlot,
   side: "left" | "right",
   dockFolded: boolean,
 ): number {
-  if (edgeOfSlot(dockSlot) !== side) return 12;
-  return dockFolded ? 56 : 68;
-}
-
-export function popoverMeta(target: PopoverTarget): PopoverMeta {
-  if (target.kind === "new") {
-    const isAsk = target.mode === "ask";
-    return {
-      mode: target.mode,
-      anchor: target.anchor,
-      title: isAsk ? "Ask" : "Note",
-      placeholder: isAsk ? "Ask the agent…" : "Write a note…",
-      submitLabel: isAsk ? "Ask" : "Add note",
-    };
-  }
-  if (target.kind === "thread") {
-    return {
-      mode: "ask",
-      anchor: target.thread.anchor,
-      title: `Thread ${target.number}`,
-      placeholder: "Reply…",
-      submitLabel: "Reply",
-    };
-  }
-  return {
-    mode: "note",
-    anchor: target.note.anchor,
-    title: target.note.draft
-      ? `Draft ${target.number}`
-      : `Note ${target.number}`,
-    placeholder: "Edit note…",
-    submitLabel: "Save",
-  };
+  if (edgeOfSlot(dockSlot) === side) return dockFolded ? 56 : 68;
+  return 12;
 }
 
 function verticalSpaceAround(
   rect: BoxRect,
   topClear = readTopConsoleClearance(),
-): { above: number; below: number } {
+) {
   const maxBottom = Math.max(220, readViewportSize().height - 76);
   return {
     above: Math.max(0, rect.top - (topClear + 10)),
     below: Math.max(0, maxBottom - (rect.top + rect.height + 10)),
   };
 }
-
-const MIN_TRIMMED_CARD_H = 180;
 
 function pickDesktopSide(
   target: PopoverTarget,
@@ -310,15 +425,15 @@ function resolveBelowTop(
 ): number {
   const { maxBottom, minH, topClear } = limits;
   const preferred = rawRect.top + rawRect.height + 10;
-  if (preferred + minH <= maxBottom) {
-    return Math.max(topClear, preferred);
-  }
-  if (maxBottom - preferred >= Math.min(minH, MIN_TRIMMED_CARD_H)) {
+  if (
+    preferred + minH <= maxBottom ||
+    maxBottom - preferred >= Math.min(minH, MIN_TRIMMED_CARD_H)
+  ) {
     return Math.max(topClear, preferred);
   }
   const pinBelow = Math.max(topClear, rawRect.top + 36);
   if (
-    anchorOfTarget(target).kind !== "text" &&
+    anchorOfPopoverTarget(target).kind !== "text" &&
     rawRect.height > 120 &&
     pinBelow + Math.min(minH, MIN_TRIMMED_CARD_H) <= maxBottom
   ) {
@@ -360,21 +475,42 @@ function clampHorizontalWithDock(
   return Math.min(Math.max(leftMargin, rawRect.left), maxLeft);
 }
 
-function clampSurfaceHeight(
-  height: number | undefined,
-  maxVpHeight: number,
-): number | undefined {
-  return height === undefined ? undefined : Math.min(height, maxVpHeight);
+function resolveAboveStyle(opts: {
+  readonly base: CSSProperties;
+  readonly rawRect: BoxRect;
+  readonly vpHeight: number;
+  readonly topClear: number;
+  readonly bottomMargin: number;
+  readonly maxHCap: number;
+  readonly height: number | undefined;
+}): CSSProperties {
+  const defaultMaxH = Math.min(
+    opts.maxHCap,
+    Math.max(160, Math.round(opts.rawRect.top - (opts.topClear + 10))),
+  );
+  const maxHeight =
+    opts.height === undefined
+      ? defaultMaxH
+      : Math.max(opts.height, defaultMaxH);
+  const docBottomY = Math.round(
+    Math.max(
+      Math.min(opts.vpHeight - opts.bottomMargin, opts.topClear + maxHeight),
+      opts.rawRect.top - 10,
+    ) + window.scrollY,
+  );
+  return {
+    ...opts.base,
+    top: "auto",
+    bottom: `${-docBottomY}px`,
+    maxHeight: `${maxHeight}px`,
+  };
 }
 
-function resolveAnchoredMaxHeight(
-  available: number,
-  maxHCap: number,
+const clampSurfaceHeight = (
   height: number | undefined,
-): number {
-  const defaultMaxH = Math.min(maxHCap, Math.max(160, Math.round(available)));
-  return height === undefined ? defaultMaxH : Math.max(height, defaultMaxH);
-}
+  maxVpHeight: number,
+): number | undefined =>
+  height === undefined ? undefined : Math.min(height, maxVpHeight);
 
 function desktopAnchoredStyle(
   target: PopoverTarget,
@@ -397,7 +533,6 @@ function desktopAnchoredStyle(
   );
   const maxVpHeight = Math.max(180, vp.height - topClear - VIEWPORT_PAD);
   const height = clampSurfaceHeight(placement.size?.height, maxVpHeight);
-  const minH = Math.min(minCardHeight(target, placement.size), maxVpHeight);
   const maxHCap =
     height ?? Math.max(180, vp.height - Math.max(96, topClear + 84));
   const base: CSSProperties = {
@@ -408,36 +543,24 @@ function desktopAnchoredStyle(
   };
   const bottomMargin = height === undefined ? 76 : VIEWPORT_PAD;
   if (placement.side === "above") {
-    const maxHeight = resolveAnchoredMaxHeight(
-      rawRect.top - (topClear + 10),
+    return resolveAboveStyle({
+      base,
+      rawRect,
+      vpHeight: vp.height,
+      topClear,
+      bottomMargin,
       maxHCap,
       height,
-    );
-    const minBottomVp = Math.min(
-      vp.height - bottomMargin,
-      topClear + maxHeight,
-    );
-    const docBottomY = Math.round(
-      Math.max(minBottomVp, rawRect.top - 10) + window.scrollY,
-    );
-    return {
-      ...base,
-      top: "auto",
-      bottom: `${-docBottomY}px`,
-      maxHeight: `${maxHeight}px`,
-    };
+    });
   }
+  const minH = Math.min(minCardHeight(target, placement.size), maxVpHeight);
   const maxBottom = Math.max(220, vp.height - bottomMargin);
   const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH, topClear });
-  const maxHeight = Math.min(
-    maxHCap,
-    Math.max(160, Math.round(maxBottom - vpTop)),
-  );
   return {
     ...base,
     top: `${Math.round(vpTop + window.scrollY)}px`,
     bottom: "auto",
-    maxHeight: `${maxHeight}px`,
+    maxHeight: `${Math.min(maxHCap, Math.max(160, Math.round(maxBottom - vpTop)))}px`,
   };
 }
 
@@ -447,7 +570,7 @@ function buildPopoverStyle(
   rawRect: BoxRect | null,
 ): CSSProperties {
   if (readVisualViewport().surfaceMode === "sheet") return {};
-  if (anchorOfTarget(target).kind === "page") {
+  if (anchorOfPopoverTarget(target).kind === "page") {
     return computeDesktopDockPanelStyle({
       dockSlot: placement.dockSlot ?? "rm",
       dockFolded: placement.dockFolded ?? false,
@@ -484,9 +607,9 @@ function buildPopoverStyle(
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
   const vp = readViewportSize();
-  const liveDock = readLiveDockMetrics(input.dockSlot);
-  const dockTag = liveDock
-    ? `${Math.round(liveDock.left)},${Math.round(liveDock.right)},${liveDock.isVertical ? 1 : 0}`
+  const dock = readLiveDockMetrics(input.dockSlot);
+  const dockTag = dock
+    ? `${Math.round(dock.left)},${Math.round(dock.right)},${dock.isVertical ? 1 : 0}`
     : "";
   return [
     input.idKey,
@@ -503,34 +626,15 @@ function buildDesktopFingerprint(input: LockedLayoutInput): string {
   ].join("|");
 }
 
-function isLockedCurrent(
+const isLockedCurrent = (
   prev: LockedDesktopLayout,
   anchorRect: BoxRect,
   fingerprint: string,
-): boolean {
-  return (
-    prev.fingerprint === fingerprint &&
-    Math.abs(prev.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
-    Math.abs(prev.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
-    Math.abs(prev.anchorHeight - anchorRect.height) <= 2
-  );
-}
-
-function resolveNextSide(
-  input: LockedLayoutInput,
-  prev: LockedDesktopLayout | null,
-  anchorRect: BoxRect,
-): DesktopPlacementSide {
-  if (prev?.idKey === input.idKey) {
-    const space = verticalSpaceAround(anchorRect);
-    const shouldFlip =
-      prev.side === "above" &&
-      space.above < minCardHeight(input.target, input.size) &&
-      space.below > space.above;
-    if (!shouldFlip) return prev.side;
-  }
-  return pickDesktopSide(input.target, anchorRect, input.size);
-}
+): boolean =>
+  prev.fingerprint === fingerprint &&
+  Math.abs(prev.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
+  Math.abs(prev.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
+  Math.abs(prev.anchorHeight - anchorRect.height) <= 2;
 
 export function resolveLockedPopoverLayout(
   input: LockedLayoutInput,
@@ -551,7 +655,19 @@ export function resolveLockedPopoverLayout(
   if (prev && isLockedCurrent(prev, anchorRect, fingerprint)) {
     return { style: prev.style, nextLocked: prev };
   }
-  const side = resolveNextSide(input, prev, anchorRect);
+  let side: DesktopPlacementSide;
+  if (prev?.idKey === input.idKey) {
+    const space = verticalSpaceAround(anchorRect);
+    const shouldFlip =
+      prev.side === "above" &&
+      space.above < minCardHeight(input.target, input.size) &&
+      space.below > space.above;
+    side = shouldFlip
+      ? pickDesktopSide(input.target, anchorRect, input.size)
+      : prev.side;
+  } else {
+    side = pickDesktopSide(input.target, anchorRect, input.size);
+  }
   const style = buildPopoverStyle(
     input.target,
     { ...input, desktopSide: side },

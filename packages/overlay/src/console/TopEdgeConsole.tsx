@@ -5,12 +5,12 @@
  */
 import { type ReactElement, useMemo, useRef, useState } from "react";
 import { ChevronDown, Minus } from "lucide-react";
-import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
+import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
+import { useSyncStatusClearanceVars } from "../hooks/useDockLifecycle.ts";
 import {
   useConsoleLifecycle,
   useShownConsole,
-  useSyncStatusClearanceVars,
-} from "../hooks/useConsoleLifecycle.ts";
+} from "../hooks/useModalFocus.ts";
 import { flagAttr } from "../lib/dom.ts";
 import { useLiveClock } from "../state/liveClock.ts";
 import {

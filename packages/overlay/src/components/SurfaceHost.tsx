@@ -8,12 +8,8 @@ import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import { useNavProgressState } from "../hooks/useSurfaceLifecycle.ts";
+import { useNavProgressState } from "../hooks/useOverlayEffects.ts";
 import { MessageSquare, Sparkles } from "lucide-react";
-import {
-  computeSelectionBarPosition,
-  type SelectionBarRect,
-} from "../dock/dockAnchor.ts";
 import { readVisualViewport } from "../viewport.ts";
 import * as stageOps from "../drawing/stageSession.ts";
 import type { ShieldPointerHandlers } from "../hooks/usePointerLifecycle.ts";
@@ -67,6 +63,38 @@ function preventMousePointerDown(
   event: ReactPointerEvent<HTMLButtonElement>,
 ): void {
   if (event.pointerType === "mouse") event.preventDefault();
+}
+
+interface SelectionBarRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  docLeft?: number;
+  docTop?: number;
+}
+
+function computeSelectionBarPosition(input: {
+  rect: SelectionBarRect;
+  scrollX: number;
+  scrollY: number;
+  docWidth: number;
+  readOnlyNotes?: boolean;
+}): { left: number; top: number; placement: "above" | "below" } {
+  const { rect } = input;
+  const docLeft = rect.docLeft ?? rect.left + input.scrollX;
+  const docTop = rect.docTop ?? rect.top + input.scrollY;
+  const halfW = input.readOnlyNotes ? 38 : 78;
+  const maxRightPad = input.readOnlyNotes ? 96 : 172;
+  const preferAbove = rect.top > 52 && docTop > 52;
+  return {
+    left: Math.min(
+      Math.max(12, docLeft + rect.width / 2 - halfW),
+      Math.max(12, input.docWidth - maxRightPad),
+    ),
+    top: Math.max(12, preferAbove ? docTop - 44 : docTop + rect.height + 8),
+    placement: preferAbove ? "above" : "below",
+  };
 }
 
 interface SelectionBarProps {

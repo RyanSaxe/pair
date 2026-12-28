@@ -13,7 +13,7 @@ import type {
   LiveRun,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
+import { useThreadLiveMotion } from "../hooks/threadScroll.ts";
 import { useThreadSearchHighlight } from "../hooks/usePinLifecycle.ts";
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import { hasSubstantiveContent } from "../state/notifications.ts";
@@ -33,8 +33,8 @@ import {
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
-  resolveActiveThreadOptions,
 } from "../workbench/workbenchModel.ts";
+import { resolveActiveThreadOptions } from "../workbench/workbenchSnippets.ts";
 import {
   AttachmentStrip,
   MessageRichFrames,

@@ -5,24 +5,27 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
-  useMemo,
 } from "react";
-import { measureSafeRect } from "../dock/dockAnchor.ts";
-import { capturePointer, releasePointer } from "./pointerTapSelection.ts";
-import {
-  readViewportSize,
-  subscribeVisualViewport,
-  type SafeInsets,
-  type VisualViewportSnapshot,
-} from "../viewport.ts";
+import { measureSafeRect } from "../dock/dockMachine.ts";
 import { readFiniteNumber, toRecord } from "../lib/decode.ts";
+import type { SurfaceSize } from "../popoverLayout.ts";
 import {
   readStorageJson,
   removeStorageKey,
   writeStorageJson,
 } from "../state/storeUtils.ts";
+import {
+  clampRange,
+  readViewportSize,
+  subscribeVisualViewport,
+  useVisualViewport,
+  type SafeInsets,
+  type VisualViewportSnapshot,
+} from "../viewport.ts";
+import { capturePointer, releasePointer } from "./useDomPrimitives.ts";
 
 export type SurfaceKey =
   | "popover"
@@ -35,11 +38,6 @@ export type SurfaceKey =
   | "comments";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
-
-export interface SurfaceSize {
-  readonly width?: number;
-  readonly height?: number;
-}
 
 export interface SurfaceOffset {
   readonly x: number;
@@ -77,31 +75,18 @@ export interface SurfaceInteraction {
   readonly resizeHandles: ResizeHandleControl;
 }
 
-export interface SurfaceInteractionOptions {
-  readonly key: SurfaceKey;
-  readonly surfaceRef: RefObject<HTMLElement | null>;
-  readonly resetKey?: string;
-  readonly clampTag?: string;
-}
-
-export const NO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
-
+const NO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
 const INTERACTIVE_HEADER_SELECTOR =
   'button, a, input, textarea, select, option, label, [role="button"], [role="tab"], [role="menuitem"], [role="menu"], [role="combobox"], [contenteditable="true"], .pop-whisper-actions, .icon-btn, .seg, .cw-seg, .cw-q, .cw-menu';
 
-/** Whether a header press belongs to a control inside it, not to dragging. */
-export function isInteractiveHeaderTarget(
+const isInteractiveHeaderTarget = (
   target: EventTarget | null,
   header: HTMLElement,
-): boolean {
+): boolean => {
   if (!(target instanceof Element)) return false;
   const hit = target.closest(INTERACTIVE_HEADER_SELECTOR);
   return hit !== null && header.contains(hit);
-}
-
-function clampRange(value: number, min: number, max: number): number {
-  return Math.round(Math.min(max, Math.max(min, value)));
-}
+};
 
 interface ActiveHeaderDrag {
   pointerId: number;
@@ -140,16 +125,22 @@ function resolveHeaderMove(
   clientX: number,
   clientY: number,
 ): SurfaceOffset {
-  const curVp = readViewportSize();
+  const vp = readViewportSize();
   const left = clampAxisPos(
     drag.startRect.left + (clientX - drag.startX),
     drag.startRect.width,
-    { viewport: curVp.width, center: true },
+    {
+      viewport: vp.width,
+      center: true,
+    },
   );
   const top = clampAxisPos(
     drag.startRect.top + (clientY - drag.startY),
     drag.startRect.height,
-    { viewport: curVp.height, center: false },
+    {
+      viewport: vp.height,
+      center: false,
+    },
   );
   return {
     x: Math.round(drag.startOffset.x + (left - drag.startRect.left)),
@@ -162,9 +153,8 @@ function computeClampAdjustment(
   vp: VisualViewportSnapshot,
   safe: SafeInsets,
 ): SurfaceOffset | null {
-  if (!surface) return null;
-  const rect = surface.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
+  const rect = surface?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
   const dx =
     clampAxisPos(rect.left, rect.width, {
       viewport: vp.width,
@@ -184,7 +174,7 @@ function computeClampAdjustment(
     : { x: Math.round(dx), y: Math.round(dy) };
 }
 
-export function useDesktopHeaderDrag(opts: {
+function useDesktopHeaderDrag(opts: {
   surfaceRef: RefObject<HTMLElement | null>;
   vp: VisualViewportSnapshot;
   resetKey?: string;
@@ -203,19 +193,28 @@ export function useDesktopHeaderDrag(opts: {
   const activeDragKey = resetKey ?? "__default__";
   const dragging = floating && draggingKey === activeDragKey;
   const offset = floating && state.key === resetKey ? state.offset : NO_OFFSET;
-  const finishDrag = useCallback((revert: boolean): void => {
+
+  const dropActiveDrag = useCallback((): ActiveHeaderDrag | null => {
     listenersRef.current?.abort();
     const drag = dragRef.current;
     dragRef.current = null;
     if (drag?.captured) releasePointer(drag.header, drag.pointerId);
-    setDraggingKey(null);
-    if (!drag?.engaged) return;
-    if (revert) setState({ key: drag.resetKey, offset: drag.startOffset });
-    suppressClickRef.current = true;
-    window.setTimeout(() => {
-      suppressClickRef.current = false;
-    }, 0);
+    return drag;
   }, []);
+
+  const finishDrag = useCallback(
+    (revert: boolean): void => {
+      const drag = dropActiveDrag();
+      setDraggingKey(null);
+      if (!drag?.engaged) return;
+      if (revert) setState({ key: drag.resetKey, offset: drag.startOffset });
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+    },
+    [dropActiveDrag],
+  );
 
   const resetDrag = useCallback((): void => {
     finishDrag(false);
@@ -225,10 +224,7 @@ export function useDesktopHeaderDrag(opts: {
 
   useEffect(() => {
     if (dragRef.current && dragRef.current.resetKey !== resetKey) {
-      listenersRef.current?.abort();
-      const stale = dragRef.current;
-      dragRef.current = null;
-      if (stale.captured) releasePointer(stale.header, stale.pointerId);
+      dropActiveDrag();
     }
     const unsub = subscribeVisualViewport((next) => {
       if (next.surfaceMode !== "floating") {
@@ -238,12 +234,9 @@ export function useDesktopHeaderDrag(opts: {
     });
     return (): void => {
       unsub();
-      listenersRef.current?.abort();
-      const drag = dragRef.current;
-      dragRef.current = null;
-      if (drag?.captured) releasePointer(drag.header, drag.pointerId);
+      dropActiveDrag();
     };
-  }, [finishDrag, resetKey]);
+  }, [dropActiveDrag, finishDrag, resetKey]);
 
   const clampToken = `${vp.width}x${vp.height}:${clampKey}:${resetSeq}`;
   const lastClampRef = useRef(clampToken);
@@ -273,9 +266,7 @@ export function useDesktopHeaderDrag(opts: {
         });
       }
     });
-    return (): void => {
-      cancelAnimationFrame(rafId);
-    };
+    return (): void => cancelAnimationFrame(rafId);
   }, [
     vp,
     canClamp,
@@ -305,40 +296,49 @@ export function useDesktopHeaderDrag(opts: {
         engaged: false,
         captured: false,
       };
-      const onMove = (ev: PointerEvent): void => {
-        const drag = dragRef.current;
-        if (!drag || drag.pointerId !== ev.pointerId) return;
-        if (!drag.engaged) {
-          if (
-            Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) < 4
-          ) {
-            return;
-          }
-          drag.engaged = true;
-          drag.captured = capturePointer(drag.header, drag.pointerId);
-          setDraggingKey(activeDragKey);
-        }
-        const next = resolveHeaderMove(drag, ev.clientX, ev.clientY);
-        setState((prev) =>
-          prev.key === drag.resetKey &&
-          prev.offset.x === next.x &&
-          prev.offset.y === next.y
-            ? prev
-            : { key: drag.resetKey, offset: next },
-        );
-      };
-      const onUp = (ev: PointerEvent): void => {
-        if (dragRef.current?.pointerId === ev.pointerId) finishDrag(false);
-      };
-      const onCancel = (ev: PointerEvent): void => {
-        if (dragRef.current?.pointerId === ev.pointerId) finishDrag(true);
-      };
       const listeners = new AbortController();
       const { signal } = listeners;
       listenersRef.current = listeners;
-      window.addEventListener("pointermove", onMove, { signal });
-      window.addEventListener("pointerup", onUp, { signal });
-      window.addEventListener("pointercancel", onCancel, { signal });
+      window.addEventListener(
+        "pointermove",
+        (ev) => {
+          const drag = dragRef.current;
+          if (!drag || drag.pointerId !== ev.pointerId) return;
+          if (!drag.engaged) {
+            if (
+              Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) < 4
+            ) {
+              return;
+            }
+            drag.engaged = true;
+            drag.captured = capturePointer(drag.header, drag.pointerId);
+            setDraggingKey(activeDragKey);
+          }
+          const next = resolveHeaderMove(drag, ev.clientX, ev.clientY);
+          setState((prev) =>
+            prev.key === drag.resetKey &&
+            prev.offset.x === next.x &&
+            prev.offset.y === next.y
+              ? prev
+              : { key: drag.resetKey, offset: next },
+          );
+        },
+        { signal },
+      );
+      window.addEventListener(
+        "pointerup",
+        (ev) => {
+          if (dragRef.current?.pointerId === ev.pointerId) finishDrag(false);
+        },
+        { signal },
+      );
+      window.addEventListener(
+        "pointercancel",
+        (ev) => {
+          if (dragRef.current?.pointerId === ev.pointerId) finishDrag(true);
+        },
+        { signal },
+      );
       window.addEventListener("blur", () => finishDrag(false), { signal });
     },
     [activeDragKey, floating, surfaceRef, offset, resetKey, finishDrag],
@@ -397,16 +397,15 @@ interface ActiveResize {
 }
 
 const sizeStorageKey = (key: SurfaceKey): string => `pair-overlay:size:${key}`;
-
-function readPositiveNumber(raw: unknown): number | undefined {
-  const value = readFiniteNumber(raw);
-  return value !== null && value > 0 ? value : undefined;
-}
+const readPos = (v: unknown): number | undefined => {
+  const n = readFiniteNumber(v);
+  return n !== null && n > 0 ? n : undefined;
+};
 
 function readStoredSize(key: SurfaceKey): SurfaceSize | null {
   const raw = toRecord(readStorageJson("local", sizeStorageKey(key)));
-  const width = readPositiveNumber(raw?.width);
-  const height = readPositiveNumber(raw?.height);
+  const width = readPos(raw?.width);
+  const height = readPos(raw?.height);
   return width || height ? { width, height } : null;
 }
 
@@ -486,7 +485,7 @@ function resolveResizeDrag(
   };
 }
 
-export function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
+function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
   const limits = LIMITS[key];
   const floating = vp.surfaceMode === "floating";
   const [preferred, setPreferred] = useState(() => readStoredSize(key));
@@ -498,7 +497,6 @@ export function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
   } | null>(null);
   const surfaceRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<ActiveResize | null>(null);
-
   const vpKey = `${vp.width}x${vp.height}:${floating ? 1 : 0}`;
   const shift =
     floating && shiftState.vpKey === vpKey ? shiftState.value : NO_OFFSET;
@@ -551,9 +549,7 @@ export function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
         };
       });
     });
-    return (): void => {
-      cancelAnimationFrame(rafId);
-    };
+    return (): void => cancelAnimationFrame(rafId);
   }, [dragged, vpKey]);
 
   const resetResize = useCallback((): void => {
@@ -581,88 +577,93 @@ export function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
     }
   };
 
-  const handles: Omit<ResizeHandleControl, "onReset"> = {
-    enabled: floating,
-    activeEdge,
-    onPointerDown: (edge, event) => {
-      const surface = event.currentTarget.parentElement;
-      if (event.button !== 0 || !surface || !floating) return;
-      capturePointer(event.currentTarget, event.pointerId);
-      surface.setAttribute("data-resizing", "true");
-      surfaceRef.current = surface;
-      dragRef.current = {
-        pointerId: event.pointerId,
-        edge,
-        surface,
-        startX: event.clientX,
-        startY: event.clientY,
-        startRect: surface.getBoundingClientRect(),
-        startSize: preferred,
-        next: null,
-      };
-      setActiveEdge(edge);
-    },
-    onPointerMove: (event) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      if (
-        !drag.next &&
-        event.clientX === drag.startX &&
-        event.clientY === drag.startY
-      ) {
-        return;
-      }
-      drag.next = resolveResizeDrag(drag, event, { limits, vp });
-      setPreferred(drag.next.size);
-      setDragged({ vpKey, box: drag.next });
-    },
-    onPointerUp: (ev) => endPointer(ev, false),
-    onPointerCancel: (ev) => endPointer(ev, true),
-  };
-
   return {
     size,
     shift: floating ? shift : NO_OFFSET,
     resizing: activeEdge !== null,
-    handles,
     resetResize,
+    handles: {
+      enabled: floating,
+      activeEdge,
+      onPointerDown: (
+        edge: ResizeEdge,
+        event: ReactPointerEvent<HTMLElement>,
+      ) => {
+        const surface = event.currentTarget.parentElement;
+        if (event.button !== 0 || !surface || !floating) return;
+        capturePointer(event.currentTarget, event.pointerId);
+        surface.setAttribute("data-resizing", "true");
+        surfaceRef.current = surface;
+        dragRef.current = {
+          pointerId: event.pointerId,
+          edge,
+          surface,
+          startX: event.clientX,
+          startY: event.clientY,
+          startRect: surface.getBoundingClientRect(),
+          startSize: preferred,
+          next: null,
+        };
+        setActiveEdge(edge);
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        if (
+          !drag.next &&
+          event.clientX === drag.startX &&
+          event.clientY === drag.startY
+        ) {
+          return;
+        }
+        drag.next = resolveResizeDrag(drag, event, { limits, vp });
+        setPreferred(drag.next.size);
+        setDragged({ vpKey, box: drag.next });
+      },
+      onPointerUp: (ev?: ReactPointerEvent<HTMLElement>) =>
+        endPointer(ev, false),
+      onPointerCancel: (ev?: ReactPointerEvent<HTMLElement>) =>
+        endPointer(ev, true),
+    },
   };
 }
 
-/** Keeps the focused form field inside a scrollable modal body above the footer when the keyboard shrinks visualViewport. */
-export function useKeepFocusedFieldInView(
-  containerRef: RefObject<HTMLElement | null>,
-): void {
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return undefined;
-    let rafId = 0;
-    const scrollFocused = (): void => {
-      const root = el.getRootNode();
-      const active =
-        root instanceof ShadowRoot
-          ? root.activeElement
-          : document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        el.contains(active) &&
-        (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
-      ) {
-        active.scrollIntoView({ block: "nearest" });
-      }
-    };
-    const schedule = (): void => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(scrollFocused);
-    };
-    const unsub = subscribeVisualViewport((snap) => {
-      if (snap.keyboardOpen || snap.short) schedule();
-    });
-    el.addEventListener("focusin", schedule);
-    return (): void => {
-      cancelAnimationFrame(rafId);
-      unsub();
-      el.removeEventListener("focusin", schedule);
-    };
-  }, [containerRef]);
+export function useSurfaceInteraction(opts: {
+  readonly key: SurfaceKey;
+  readonly surfaceRef: RefObject<HTMLElement | null>;
+  readonly resetKey?: string;
+  readonly clampTag?: string;
+}): SurfaceInteraction {
+  const vp = useVisualViewport();
+  const resize = useDesktopResize(opts.key, vp);
+  const drag = useDesktopHeaderDrag({
+    surfaceRef: opts.surfaceRef,
+    vp,
+    resetKey: opts.resetKey,
+    clampKey: `${opts.clampTag ?? ""}:${resize.size?.width ?? ""}:${resize.size?.height ?? ""}`,
+    pauseClamp: resize.resizing,
+  });
+  const resetAll = (): void => {
+    resize.resetResize();
+    drag.resetDrag();
+  };
+  return {
+    size: resize.size,
+    shift: resize.shift,
+    dragOffset: drag.offset,
+    resizing: resize.resizing,
+    draggingAttr: drag.dragging ? "true" : undefined,
+    dragHandleProps:
+      vp.surfaceMode === "floating"
+        ? {
+            ...drag.handleProps,
+            onDoubleClick: (ev) => {
+              if (!isInteractiveHeaderTarget(ev.target, ev.currentTarget)) {
+                resetAll();
+              }
+            },
+          }
+        : {},
+    resizeHandles: { ...resize.handles, onReset: resetAll },
+  };
 }

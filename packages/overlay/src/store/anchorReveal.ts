@@ -6,10 +6,27 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  clipRectToAncestors,
+  hasArea,
+  nodeToElement,
+  toPlainRect,
+  unionDomRects,
+} from "../anchorPrimitives.ts";
+import {
+  isAnchorVisibleInDom,
+  isRangeInsideMath,
+  multiCellTableRects,
   resolveAnchorGeometry,
-  resolveUnclippedAnchorGeometry,
   resolveAnchorRect,
+  resolveTextAnchor,
+  resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
+import {
+  edgeOfSlot,
+  orientationOfSlot,
+  type DockSlot,
+} from "../dock/dockGeometry.ts";
+import { splitCodeViewRanges } from "../highlights.ts";
 import { prefersReducedMotion } from "../hooks/surfaceMotion.ts";
 import {
   collectTopStickyBars,
@@ -19,7 +36,12 @@ import {
   computeItemNumbers,
   subscribeHostMutations,
 } from "../lib/dom.ts";
-import { readLayoutViewportSize } from "../viewport.ts";
+import {
+  anchorMatchesRoute,
+  buildArtifactRouteUrl,
+  resolveAnchorRoute,
+} from "../route.ts";
+import { readLayoutViewportSize, readVisualViewport } from "../viewport.ts";
 import { toRecord } from "../lib/decode.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
 import type { OverlayTransport } from "../transport.ts";
@@ -333,5 +355,308 @@ export function openFeedbackSelection(
   return {
     selection: { kind: "thread", threadId: id },
     draft: { text: "", attachments: [] },
+  };
+}
+
+export const anchorOfPopoverTarget = (target: PopoverTarget): Anchor => {
+  if (target.kind === "new") return target.anchor;
+  return target.kind === "note" ? target.note.anchor : target.thread.anchor;
+};
+
+const isOffRouteAnchor = (
+  anchor: Anchor,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean =>
+  currentRoute !== undefined &&
+  !anchorMatchesRoute(anchor, currentRoute, artifactId);
+
+function clipSingleBox(containerEl: Element | null, raw: DOMRect): BoxRect[] {
+  if (raw.width <= 0 || raw.height <= 0) return [];
+  const clipped = clipRectToAncestors(containerEl, raw, true);
+  return hasArea(clipped) ? [toPlainRect(clipped)] : [];
+}
+
+function mergeSameLineRects(rects: readonly BoxRect[]): BoxRect[] {
+  if (rects.length < 2) return [...rects];
+  const sorted = rects.toSorted((a, b) =>
+    Math.abs(a.top - b.top) <= 4 ? a.left - b.left : a.top - b.top,
+  );
+  const merged: BoxRect[] = [];
+  for (const rect of sorted) {
+    const prev = merged.at(-1);
+    const prevRight = prev ? prev.left + prev.width : 0;
+    const prevBottom = prev ? prev.top + prev.height : 0;
+    const rectBottom = rect.top + rect.height;
+    if (
+      !prev ||
+      Math.abs(prev.top - rect.top) > 4 ||
+      Math.abs(prevBottom - rectBottom) > 6 ||
+      rect.left > prevRight + 4
+    ) {
+      merged.push(rect);
+      continue;
+    }
+    const left = Math.min(prev.left, rect.left);
+    const top = Math.min(prev.top, rect.top);
+    merged[merged.length - 1] = {
+      left,
+      top,
+      width: Math.max(prevRight, rect.left + rect.width) - left,
+      height: Math.max(prevBottom, rectBottom) - top,
+    };
+  }
+  return merged;
+}
+
+function clipRangeLineRects(range: Range): BoxRect[] {
+  const containerEl = nodeToElement(range.commonAncestorContainer);
+  if (isRangeInsideMath(range)) {
+    return clipSingleBox(
+      containerEl,
+      unionDomRects(Array.from(range.getClientRects())) ??
+        range.getBoundingClientRect(),
+    );
+  }
+  const tableBoxes = multiCellTableRects(range);
+  if (tableBoxes) return tableBoxes;
+  const lines = splitCodeViewRanges(range)
+    .flatMap((sub) => Array.from(sub.getClientRects()))
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => clipRectToAncestors(containerEl, r, true))
+    .filter(hasArea)
+    .map(toPlainRect);
+  return lines.length > 0
+    ? mergeSameLineRects(lines)
+    : clipSingleBox(containerEl, range.getBoundingClientRect());
+}
+
+export function isTargetAnchorHidden(
+  target: PopoverTarget,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean {
+  const anchor = anchorOfPopoverTarget(target);
+  if (anchor.kind === "page") return false;
+  return (
+    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
+    !isAnchorVisibleInDom(anchor)
+  );
+}
+
+export function resolveTargetLineRects(
+  target: PopoverTarget,
+  currentRoute?: string,
+  artifactId?: string,
+): BoxRect[] {
+  const anchor = anchorOfPopoverTarget(target);
+  if (
+    anchor.kind === "page" ||
+    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
+    !isAnchorVisibleInDom(anchor)
+  ) {
+    return [];
+  }
+  if (anchor.kind === "text") {
+    const range = resolveTextAnchor(anchor);
+    return range ? clipRangeLineRects(range) : [];
+  }
+  const rect = resolveAnchorRect(anchor);
+  return rect && (rect.width > 0 || rect.height > 0) ? [toPlainRect(rect)] : [];
+}
+
+export function popoverMeta(target: PopoverTarget): {
+  mode: "note" | "ask";
+  anchor: Anchor;
+  title: string;
+  placeholder: string;
+  submitLabel: string;
+} {
+  if (target.kind === "new") {
+    const isAsk = target.mode === "ask";
+    return {
+      mode: target.mode,
+      anchor: target.anchor,
+      title: isAsk ? "Ask" : "Note",
+      placeholder: isAsk ? "Ask the agent…" : "Write a note…",
+      submitLabel: isAsk ? "Ask" : "Add note",
+    };
+  }
+  if (target.kind === "thread") {
+    return {
+      mode: "ask",
+      anchor: target.thread.anchor,
+      title: `Thread ${target.number}`,
+      placeholder: "Reply…",
+      submitLabel: "Reply",
+    };
+  }
+  return {
+    mode: "note",
+    anchor: target.note.anchor,
+    title: target.note.draft
+      ? `Draft ${target.number}`
+      : `Note ${target.number}`,
+    placeholder: "Edit note…",
+    submitLabel: "Save",
+  };
+}
+
+export function readTopConsoleClearance(): number {
+  if (typeof document === "undefined") return 12;
+  const pxVal = Number.parseFloat(
+    document.documentElement.style.getPropertyValue("--pair-status-top"),
+  );
+  return Number.isFinite(pxVal) && pxVal > 0
+    ? Math.max(12, Math.ceil(pxVal) + 8)
+    : 12;
+}
+
+export function resolvePinOriginVars(opts: {
+  readonly target: PopoverTarget;
+  readonly locked: {
+    readonly side: "above" | "below";
+    readonly style: {
+      position?: string;
+      left?: string | number;
+      width?: string | number;
+    };
+  } | null;
+  readonly currentRoute: string;
+  readonly artifactId: string;
+}): Record<string, string> {
+  const { target, locked, currentRoute, artifactId } = opts;
+  if (!locked || locked.style.position !== "absolute") return {};
+  const originY = locked.side === "above" ? "100%" : "0px";
+  const popLeft = Number.parseFloat(String(locked.style.left ?? ""));
+  const popW = Number.parseFloat(String(locked.style.width ?? ""));
+  const firstRect = resolveTargetLineRects(target, currentRoute, artifactId)[0];
+  if (!firstRect || !Number.isFinite(popLeft) || !Number.isFinite(popW)) {
+    return { "--pop-origin-x": "50%", "--pop-origin-y": originY };
+  }
+  const anchorDocX =
+    target.kind === "new"
+      ? firstRect.left + firstRect.width / 2 + window.scrollX
+      : firstRect.left + firstRect.width + window.scrollX;
+  const clamped = Math.max(
+    16,
+    Math.min(Math.max(16, popW - 16), anchorDocX - popLeft),
+  );
+  return {
+    "--pop-origin-x": `${Math.round(clamped)}px`,
+    "--pop-origin-y": originY,
+  };
+}
+
+export function resolveSheetClear(
+  dockSlot: DockSlot,
+  dockFolded: boolean,
+): { readonly topClear: number; readonly bottomClear: number } {
+  const side = edgeOfSlot(dockSlot);
+  const tight = readVisualViewport().height <= 260;
+  const statusTop = tight ? 0 : Math.max(0, readTopConsoleClearance() - 12);
+  if (side === "top") {
+    return { topClear: tight ? 48 : Math.max(58, statusTop), bottomClear: 0 };
+  }
+  if (side !== "bottom") return { topClear: statusTop, bottomClear: 0 };
+  const normalBottom = dockFolded ? 56 : 64;
+  return { topClear: statusTop, bottomClear: tight ? 48 : normalBottom };
+}
+
+function decodeOriginSlug(route: string): string {
+  const slug = /\/p\/([^/?#]+)$/.exec(route)?.[1];
+  if (!slug) return route;
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
+}
+
+export function buildHiddenOrigin(opts: {
+  readonly anchor: Anchor;
+  readonly targetKind: PopoverTarget["kind"];
+  readonly itemId?: string;
+  readonly currentRoute: string;
+  readonly artifactId: string;
+}): { label: string; href: string } | null {
+  const { anchor, targetKind, itemId, currentRoute, artifactId } = opts;
+  if (
+    anchor.kind === "page" ||
+    anchorMatchesRoute(anchor, currentRoute, artifactId)
+  ) {
+    return null;
+  }
+  const route = resolveAnchorRoute(anchor, artifactId);
+  if (!route) return null;
+  const hash = itemId ? `#${targetKind}=${encodeURIComponent(itemId)}` : "";
+  return {
+    label: anchor.pageId ?? decodeOriginSlug(route),
+    href: `${buildArtifactRouteUrl(artifactId, route)}${hash}`,
+  };
+}
+
+export interface LiveDockMetrics {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly isVertical: boolean;
+}
+
+const readTransformTranslation = (
+  el: HTMLElement,
+): { x: number; y: number } => {
+  if (
+    typeof getComputedStyle === "undefined" ||
+    typeof DOMMatrixReadOnly === "undefined"
+  ) {
+    return { x: 0, y: 0 };
+  }
+  const raw = getComputedStyle(el).transform;
+  if (!raw || raw === "none") return { x: 0, y: 0 };
+  try {
+    const m = new DOMMatrixReadOnly(raw);
+    if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1) {
+      return { x: m.e, y: m.f };
+    }
+  } catch {
+    // Non-browser stubs
+  }
+  return { x: 0, y: 0 };
+};
+
+const isLiveDockVertical = (
+  dock: HTMLElement,
+  rect: DOMRect,
+  dockSlot?: DockSlot,
+): boolean =>
+  dock.classList.contains("rail") ||
+  rect.height > rect.width * 1.2 ||
+  (dockSlot !== undefined &&
+    rect.width <= rect.height * 1.2 &&
+    orientationOfSlot(dockSlot) === "vertical");
+
+export function readLiveDockMetrics(
+  dockSlot?: DockSlot,
+): LiveDockMetrics | null {
+  if (typeof document === "undefined") return null;
+  const dock = document
+    .getElementById(OVERLAY_HOST_ID)
+    ?.shadowRoot?.querySelector(".dock");
+  if (!(dock instanceof HTMLElement) || dock.dataset.dockHidden === "true") {
+    return null;
+  }
+  const rect = dock.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const shift = readTransformTranslation(dock);
+  const left = rect.left - shift.x;
+  const top = rect.top - shift.y;
+  return {
+    left,
+    top,
+    right: left + rect.width,
+    bottom: top + rect.height,
+    isVertical: isLiveDockVertical(dock, rect, dockSlot),
   };
 }

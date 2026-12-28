@@ -1,17 +1,15 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type RefObject,
-  useLayoutEffect,
 } from "react";
-import {
-  type PageTheme,
-  detectDocumentTheme,
-  subscribeDocumentTheme,
-} from "@ryansaxe/pair-protocol/page-theme";
+import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
+import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import { onUserEngaged, onVisibilityChange } from "../hub/hubConnection.ts";
 import { readFiniteNumber, readFiniteOr, toRecord } from "../lib/decode.ts";
 import {
   PREVIEW_ESCAPE_MSG,
@@ -23,21 +21,52 @@ import {
   type PreviewStepMessage,
 } from "../previewBridge.ts";
 import {
-  buildCanonicalPreviewSrc,
-  type PageVersionEntry,
-  type WorkbenchPageItem,
-  applyDomSearchHighlights,
-  centerMatchInsideScroll,
-  setActiveDomHighlight,
-} from "../workbench/workbenchModel.ts";
+  isExplicitPreviewUrl,
+  isReadOnlyPreviewEnvironment,
+} from "../route.ts";
 import {
-  useWindowEvents,
-  readEventDetail,
+  computeTotalHubUnseenCount,
+  isDocumentVisibleAndFocused,
+  markAllHubsSeen,
+  recordHubSeen,
+  syncHubSeenToServer,
+  useHubSeenMap,
+  type HubUnseenSummary,
+} from "../state/seenStore.ts";
+import type { UnreadJumpScope } from "../state/threadCycle.ts";
+import {
+  fetchPageVersions,
+  getHubDataClient,
+  useHubsSnapshot,
+  useInboxSnapshot,
+  type NotificationsController,
+} from "../workbench/hubDataClient.ts";
+import {
+  clearAnimatingKey,
+  createInboxOrderState,
+  flushDeferredInboxUnread,
+  isPaneReturnSearchKey,
+  projectInboxOrderSections,
+  reconcileInboxOrderState,
+  type InboxOrderState,
+} from "../workbench/workbenchKeys.ts";
+import {
+  buildCanonicalPreviewSrc,
+  isNeedsAnswerItem,
+  isReviewAttentionItem,
+  type PageVersionEntry,
+  type WorkbenchItem,
+  type WorkbenchListSection,
+  type WorkbenchPageItem,
+} from "../workbench/workbenchModel.ts";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
+import { prefersReducedMotion } from "./surfaceMotion.ts";
+import {
+  createSingleTimer,
+  useHandlerRef,
   useSingleTimer,
+  useWindowEvents,
 } from "./useDomPrimitives.ts";
-import { fetchPageVersions } from "../workbench/hubDataClient.ts";
-import { isPaneReturnSearchKey } from "../workbench/workbenchStore.ts";
-import { OVERLAY_THEME_CHANGED_EVENT } from "../store/overlayTheme.ts";
 
 const MAX_WARM_FRAMES = 3;
 const UNCACHED_DEBOUNCE_MS = 65;
@@ -72,35 +101,6 @@ function postToFrame(
   }
 }
 
-interface PreviewRequest {
-  readonly key: string;
-  readonly id: number;
-}
-
-/** Starts a new request; a frame answering an older one is then ignored. */
-const nextRequest = (prev: PreviewRequest, key: string): PreviewRequest => ({
-  key,
-  id: prev.id + 1,
-});
-
-function requestHighlight(
-  refs: {
-    readonly iframeRefs: RefObject<Map<string, HTMLIFrameElement>>;
-    readonly activeReqRef: RefObject<PreviewRequest>;
-  },
-  key: string,
-  search: { readonly searchText: string; readonly snippet: string },
-): void {
-  const request = nextRequest(refs.activeReqRef.current, key);
-  refs.activeReqRef.current = request;
-  postToFrame(refs.iframeRefs.current.get(key), {
-    type: PREVIEW_HIGHLIGHT_MSG,
-    requestId: request.id,
-    query: search.searchText,
-    snippet: search.snippet,
-  });
-}
-
 function isKnownPreviewFrame(
   source: MessageEventSource | null,
   refs: ReadonlyMap<string, HTMLIFrameElement>,
@@ -112,17 +112,6 @@ function isKnownPreviewFrame(
   return false;
 }
 
-interface MatchState {
-  readonly total: number;
-  readonly active: number;
-}
-
-function readMatchState(msg: Record<string, unknown>): MatchState | null {
-  const total = readFiniteNumber(msg.matchCount);
-  if (total === null) return null;
-  return { total, active: Math.max(0, readFiniteOr(msg.activeIndex, 0)) };
-}
-
 export function useLivePagePreview(opts: {
   readonly href: string;
   readonly title: string;
@@ -130,12 +119,14 @@ export function useLivePagePreview(opts: {
   readonly searchText: string;
   readonly snippet: string;
   readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
-  readonly onMatchStateChange?: (state: MatchState) => void;
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
   readonly onMoveList?: (delta: -1 | 1) => void;
   readonly onReturnToSearch?: () => void;
 }) {
   const { href, title, theme, searchText, snippet, matchStep } = opts;
-  // One canonical URL is both the frame's source and its cache key.
   const targetKey = buildCanonicalPreviewSrc(href, theme);
   const [frames, setFrames] = useState<readonly WarmFrameEntry[]>(() => [
     { key: targetKey, src: targetKey, title },
@@ -146,7 +137,7 @@ export function useLivePagePreview(opts: {
   const [shownKey, setShownKey] = useState("");
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const loadedKeysRef = useRef<Set<string>>(new Set());
-  const activeReqRef = useRef<PreviewRequest>({ key: targetKey, id: 0 });
+  const activeReqRef = useRef({ key: targetKey, id: 0 });
   const revealFallback = useSingleTimer();
   const lastStepSeqRef = useRef(matchStep?.seq ?? 0);
 
@@ -154,77 +145,105 @@ export function useLivePagePreview(opts: {
     loadedKeysRef.current.add(key);
     setLoadedKeys((prev) => (prev.has(key) ? prev : new Set([...prev, key])));
   };
-  const requestLatest = useEffectEvent((key: string): void =>
-    requestHighlight({ iframeRefs, activeReqRef }, key, {
-      searchText,
-      snippet,
-    }),
+  const postHighlight = useCallback(
+    (key: string, query: string, snip: string): void => {
+      const request = { key, id: activeReqRef.current.id + 1 };
+      activeReqRef.current = request;
+      postToFrame(iframeRefs.current.get(key), {
+        type: PREVIEW_HIGHLIGHT_MSG,
+        requestId: request.id,
+        query,
+        snippet: snip,
+      });
+    },
+    [],
+  );
+  const sendLatestHighlight = useEffectEvent((key: string): void =>
+    postHighlight(key, searchText, snippet),
   );
 
   useEffect(() => {
     revealFallback.clear();
-    const isWarm = loadedKeysRef.current.has(targetKey);
     const timer = window.setTimeout(
       () => {
-        activeReqRef.current = nextRequest(activeReqRef.current, targetKey);
+        activeReqRef.current = {
+          key: targetKey,
+          id: activeReqRef.current.id + 1,
+        };
         setFrames((prev) =>
           touchWarmCache(prev, { key: targetKey, src: targetKey, title }),
         );
         if (!loadedKeysRef.current.has(targetKey)) return;
         setShownKey(targetKey);
-        requestLatest(targetKey);
+        sendLatestHighlight(targetKey);
       },
-      isWarm ? 0 : UNCACHED_DEBOUNCE_MS,
+      loadedKeysRef.current.has(targetKey) ? 0 : UNCACHED_DEBOUNCE_MS,
     );
     return (): void => window.clearTimeout(timer);
   }, [targetKey, title, revealFallback]);
 
   useEffect(() => {
-    if (!loadedKeys.has(targetKey)) return;
-    requestHighlight({ iframeRefs, activeReqRef }, targetKey, {
-      searchText,
-      snippet,
-    });
-  }, [searchText, snippet, targetKey, loadedKeys]);
+    if (loadedKeys.has(targetKey)) {
+      postHighlight(targetKey, searchText, snippet);
+    }
+  }, [postHighlight, searchText, snippet, targetKey, loadedKeys]);
 
   useEffect(() => {
     if (!matchStep || matchStep.seq === lastStepSeqRef.current) return;
     lastStepSeqRef.current = matchStep.seq;
-    if (!loadedKeysRef.current.has(targetKey)) return;
-    postToFrame(iframeRefs.current.get(targetKey), {
-      type: PREVIEW_STEP_MSG,
-      delta: matchStep.delta,
-    });
+    if (loadedKeysRef.current.has(targetKey)) {
+      postToFrame(iframeRefs.current.get(targetKey), {
+        type: PREVIEW_STEP_MSG,
+        delta: matchStep.delta,
+      });
+    }
   }, [matchStep, targetKey]);
 
-  const onFrameKey = (msg: Record<string, unknown>): void => {
-    const { action, delta } = msg;
-    if (delta !== 1 && delta !== -1) return;
-    if (action === "move-list") opts.onMoveList?.(delta);
-    if (action === "step-match") {
+  const handleFrameKey = (msg: Record<string, unknown>): void => {
+    if (msg.delta !== 1 && msg.delta !== -1) return;
+    if (msg.action === "move-list") opts.onMoveList?.(msg.delta);
+    if (msg.action === "step-match") {
       postToFrame(iframeRefs.current.get(activeReqRef.current.key), {
         type: PREVIEW_STEP_MSG,
-        delta,
+        delta: msg.delta,
       });
     }
   };
-  const onFrameReady = (msg: Record<string, unknown>, source: unknown) => {
+  const handleFrameReady = (
+    msg: Record<string, unknown>,
+    source: unknown,
+  ): void => {
     const { key, id } = activeReqRef.current;
-    const activeWin = iframeRefs.current.get(key)?.contentWindow;
-    if (msg.requestId !== id && source !== activeWin) return;
-    const matches = readMatchState(msg);
-    if (matches) opts.onMatchStateChange?.(matches);
+    if (
+      msg.requestId !== id &&
+      source !== iframeRefs.current.get(key)?.contentWindow
+    ) {
+      return;
+    }
+    const total = readFiniteNumber(msg.matchCount);
+    if (total !== null) {
+      opts.onMatchStateChange?.({
+        total,
+        active: Math.max(0, readFiniteOr(msg.activeIndex, 0)),
+      });
+    }
     revealFallback.clear();
     markLoaded(key);
     setShownKey(key);
   };
   useWindowEvents(["message"], (event) => {
-    if (!(event instanceof MessageEvent)) return;
-    if (!isKnownPreviewFrame(event.source, iframeRefs.current)) return;
+    if (
+      !(event instanceof MessageEvent) ||
+      !isKnownPreviewFrame(event.source, iframeRefs.current)
+    ) {
+      return;
+    }
     const msg = toRecord(event.data);
     if (msg?.type === PREVIEW_ESCAPE_MSG) opts.onReturnToSearch?.();
-    else if (msg?.type === PREVIEW_KEY_MSG) onFrameKey(msg);
-    else if (msg?.type === PREVIEW_READY_MSG) onFrameReady(msg, event.source);
+    else if (msg?.type === PREVIEW_KEY_MSG) handleFrameKey(msg);
+    else if (msg?.type === PREVIEW_READY_MSG) {
+      handleFrameReady(msg, event.source);
+    }
   });
 
   return {
@@ -239,27 +258,12 @@ export function useLivePagePreview(opts: {
     handleFrameLoad: (key: string): void => {
       markLoaded(key);
       if (key !== activeReqRef.current.key) return;
-      requestHighlight({ iframeRefs, activeReqRef }, key, {
-        searchText,
-        snippet,
-      });
+      postHighlight(key, searchText, snippet);
       revealFallback.start(() => {
         if (activeReqRef.current.key === key) setShownKey(key);
       }, LOAD_REVEAL_FALLBACK_MS);
     },
   };
-}
-
-function subscribeDocumentThemeStore(onStoreChange: () => void): () => void {
-  return subscribeDocumentTheme(() => onStoreChange());
-}
-
-export function useDocumentThemeState(): PageTheme {
-  return useSyncExternalStore(
-    subscribeDocumentThemeStore,
-    detectDocumentTheme,
-    () => "light",
-  );
 }
 
 export function usePaneReturnKey(
@@ -279,107 +283,6 @@ export function usePaneReturnKey(
     pane.addEventListener("keydown", onKeyDown);
     return (): void => pane.removeEventListener("keydown", onKeyDown);
   }, [paneRef, onReturnToSearch]);
-}
-
-function scheduleCenterHighlight(
-  scrollEl: HTMLElement,
-  activeEl: HTMLElement | null,
-): number {
-  if (!activeEl) return 0;
-  return window.requestAnimationFrame(() => {
-    if (activeEl.isConnected && scrollEl.isConnected) {
-      centerMatchInsideScroll(scrollEl, activeEl);
-    }
-  });
-}
-
-function mountDomSearchHighlights(opts: {
-  readonly el: HTMLElement;
-  readonly query: string;
-  readonly activeIndex: number;
-  readonly shouldCenter: boolean;
-  readonly onCentered: () => void;
-  readonly onReport: (total: number, active: number) => void;
-}): () => void {
-  const { el, query, activeIndex, shouldCenter, onCentered, onReport } = opts;
-  const { total, activeEl, cleanup } = applyDomSearchHighlights(
-    el,
-    query,
-    activeIndex,
-  );
-  onReport(total, total > 0 ? Math.min(activeIndex, total - 1) : 0);
-  const rafId = shouldCenter ? scheduleCenterHighlight(el, activeEl) : 0;
-  if (rafId) onCentered();
-  return (): void => {
-    if (rafId) window.cancelAnimationFrame(rafId);
-    cleanup();
-  };
-}
-
-export function useDomSearchMatchStepper(opts: {
-  readonly scrollRef: RefObject<HTMLDivElement | null>;
-  readonly enabled: boolean;
-  readonly itemKey: string;
-  readonly query: string;
-  readonly contentVersion: number;
-  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
-  readonly onMatchStateChange?: (state: {
-    readonly total: number;
-    readonly active: number;
-  }) => void;
-}): void {
-  const {
-    scrollRef,
-    enabled,
-    itemKey,
-    query,
-    contentVersion,
-    matchStep,
-    onMatchStateChange,
-  } = opts;
-  const matchesRef = useRef({ total: 0, active: 0 });
-  const lastSeqRef = useRef(matchStep?.seq ?? 0);
-  const centeredScopeRef = useRef<string | null>(null);
-  const report = useEffectEvent((total: number, active: number): void => {
-    matchesRef.current = { total, active };
-    onMatchStateChange?.({ total, active });
-  });
-  const trimmed = query.trim();
-  const canHighlight = enabled && trimmed.length > 0 && itemKey.length > 0;
-
-  useEffect(() => {
-    const el = canHighlight && contentVersion >= 0 ? scrollRef.current : null;
-    if (!el) {
-      matchesRef.current = { total: 0, active: 0 };
-      centeredScopeRef.current = null;
-      if (enabled || !itemKey) report(0, 0);
-      return undefined;
-    }
-    const scopeKey = `${itemKey}\0${trimmed}`;
-    const shouldCenter = centeredScopeRef.current !== scopeKey;
-    return mountDomSearchHighlights({
-      el,
-      query: trimmed,
-      activeIndex: shouldCenter ? 0 : matchesRef.current.active,
-      shouldCenter,
-      onCentered: () => {
-        centeredScopeRef.current = scopeKey;
-      },
-      onReport: report,
-    });
-  }, [scrollRef, canHighlight, enabled, itemKey, trimmed, contentVersion]);
-
-  useEffect(() => {
-    if (!enabled || !matchStep || matchStep.seq === lastSeqRef.current) return;
-    lastSeqRef.current = matchStep.seq;
-    const el = scrollRef.current;
-    const { total, active } = matchesRef.current;
-    if (!el || total <= 0) return;
-    const next = (active + matchStep.delta + total) % total;
-    const activeEl = setActiveDomHighlight(el, next);
-    if (activeEl) centerMatchInsideScroll(el, activeEl);
-    report(total, next);
-  }, [scrollRef, enabled, matchStep]);
 }
 
 export function usePageVersions(opts: {
@@ -406,114 +309,318 @@ export function usePageVersions(opts: {
   return proxy ? [] : versions;
 }
 
-const REPLY_FALLBACK_TIMEOUT_MS = 12_000;
+// ── Inbox sticky ordering, hub data sync & Workbench lifecycle ──
 
-export function isReplyEscapeMessage(data: unknown): boolean {
-  return toRecord(data)?.type === "pair-reply-escape";
-}
+const TOP_SCROLL_THRESHOLD_PX = 8;
+const INCOMING_ANIM_CLEAR_MS = 1150;
+const PASSIVE_READ_DWELL_MS = 800;
 
-function parseReplyHeight(data: unknown, frameId: string): number | null {
-  const rec = toRecord(data);
-  if (rec?.type !== "pair-reply-height" || rec.frameId !== frameId) return null;
-  const h = readFiniteNumber(rec.height);
-  if (h === null || h <= 0) return null;
-  return Math.min(2400, Math.max(24, Math.ceil(h)));
-}
+export function useInboxIncomingSections(opts: {
+  readonly rawSections: readonly WorkbenchListSection[];
+  readonly epochKey: string;
+  readonly trackIncomingUnread: boolean;
+}) {
+  const listScrollRef = useRef<HTMLElement | null>(null);
+  const [orderState, setOrderState] = useState<InboxOrderState>(() =>
+    createInboxOrderState(opts.epochKey, opts.rawSections),
+  );
+  const clearTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
 
-type ReplyFramePhase = "loading" | "ready" | "fallback";
+  const settled = reconcileInboxOrderState(orderState, opts.rawSections, {
+    epochKey: opts.epochKey,
+    trackIncomingUnread: opts.trackIncomingUnread,
+  });
+  if (settled !== orderState) setOrderState(settled);
 
-interface ReplyFrameState {
-  readonly frameId: string;
-  readonly phase: ReplyFramePhase;
-  readonly height: number;
-}
+  useEffect(
+    () => () => {
+      for (const timer of clearTimersRef.current.values()) clearTimeout(timer);
+      clearTimersRef.current.clear();
+    },
+    [],
+  );
 
-const MAX_CACHED_REPLY_FRAMES = 128;
-const replyFrameHeights = new Map<string, number>();
+  useEffect(() => {
+    if (settled.lastSurfacedSeq === 0) return;
+    for (const key of settled.lastSurfacedKeys) {
+      const existing = clearTimersRef.current.get(key);
+      if (existing !== undefined) clearTimeout(existing);
+      clearTimersRef.current.set(
+        key,
+        setTimeout(() => {
+          clearTimersRef.current.delete(key);
+          setOrderState((prev) => clearAnimatingKey(prev, key));
+        }, INCOMING_ANIM_CLEAR_MS),
+      );
+    }
+  }, [settled.lastSurfacedSeq, settled.lastSurfacedKeys]);
 
-function rememberReplyFrameHeight(frameId: string, height: number): void {
-  replyFrameHeights.delete(frameId);
-  replyFrameHeights.set(frameId, height);
-  if (replyFrameHeights.size > MAX_CACHED_REPLY_FRAMES) {
-    const oldest = replyFrameHeights.keys().next().value;
-    if (typeof oldest === "string") replyFrameHeights.delete(oldest);
-  }
-}
+  const onListMount = useCallback((el: HTMLElement | null) => {
+    listScrollRef.current = el;
+  }, []);
 
-function initialFrameState(frameId: string): ReplyFrameState {
+  const onListScrollTop = useCallback(
+    (scrollTop: number) => {
+      const nowDown = scrollTop > TOP_SCROLL_THRESHOLD_PX;
+      setOrderState((prev) => {
+        if (prev.scrolledDown === nowDown) return prev;
+        const next: InboxOrderState = { ...prev, scrolledDown: nowDown };
+        return !nowDown && prev.deferredUnreadKeys.size > 0
+          ? flushDeferredInboxUnread(next, opts.rawSections, {
+              fromRevealPill: false,
+            })
+          : next;
+      });
+    },
+    [opts.rawSections],
+  );
+
+  const onRevealIncoming = useCallback(() => {
+    setOrderState((prev) =>
+      flushDeferredInboxUnread(prev, opts.rawSections, {
+        fromRevealPill: true,
+      }),
+    );
+    const scrollEl = listScrollRef.current;
+    if (!scrollEl) return;
+    requestAnimationFrame(() =>
+      scrollEl.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      }),
+    );
+  }, [opts.rawSections]);
+
+  const sections = useMemo(
+    () => projectInboxOrderSections(opts.rawSections, settled),
+    [opts.rawSections, settled],
+  );
   return {
-    frameId,
-    phase: "loading",
-    height: replyFrameHeights.get(frameId) ?? 0,
+    sections,
+    deferredUnreadCount: opts.trackIncomingUnread
+      ? settled.deferredUnreadKeys.size
+      : 0,
+    pillPulseSeq: settled.pillPulseSeq,
+    revealSeq: settled.lastRevealSeq,
+    incomingAnimKeys: settled.animatingKeys,
+    onListMount,
+    onListScrollTop,
+    onRevealIncoming,
   };
 }
 
-export function useReplyFrame(
-  iframeRef: RefObject<HTMLIFrameElement | null>,
-  frameId: string,
-  opts: { readonly theme: "light" | "dark" },
-): {
-  readonly height: number;
-  readonly measured: boolean;
-  readonly failed: boolean;
-} {
-  const { theme } = opts;
-  const [state, setState] = useState(() => initialFrameState(frameId));
-  const effective =
-    state.frameId === frameId ? state : initialFrameState(frameId);
-  if (state.frameId !== frameId) setState(effective);
+export function useInboxDataSync(options: {
+  readonly hubBase: string;
+  readonly artifactId: string;
+  readonly refreshSignal: number;
+}): NotificationsController {
+  const { hubBase, artifactId, refreshSignal } = options;
+  const client = getHubDataClient(hubBase);
+  const { notifications, remoteThreads } = useInboxSnapshot(
+    hubBase,
+    artifactId,
+  );
+  useEffect(() => {
+    if (refreshSignal >= 0) client.refreshInbox(artifactId, false);
+  }, [client, artifactId, refreshSignal]);
+  return useMemo(
+    () => ({
+      notifications,
+      remoteThreads,
+      markRead: (id) => client.markNotificationRead(artifactId, id),
+      upsertRemoteThread: (thread) =>
+        client.upsertRemoteThread(artifactId, thread),
+      refresh: () => client.refreshInbox(artifactId, false),
+    }),
+    [client, artifactId, notifications, remoteThreads],
+  );
+}
 
-  useLayoutEffect(() => {
-    const onMessage = (event: MessageEvent): void => {
-      const height = parseReplyHeight(event.data, frameId);
-      if (height === null) return;
-      rememberReplyFrameHeight(frameId, height);
-      setState((prev) =>
-        prev.frameId === frameId &&
-        prev.phase === "ready" &&
-        prev.height === height
-          ? prev
-          : { frameId, phase: "ready", height },
-      );
+export function useRecordCurrentHubSeen(
+  current: ArtifactIndexEntry | undefined,
+  hubBase = "",
+): void {
+  const engagedRef = useRef(false);
+  const maybeRecord = useEffectEvent((): void => {
+    if (current && engagedRef.current && isDocumentVisibleAndFocused()) {
+      recordHubSeen(current);
+      syncHubSeenToServer(hubBase, current);
+    }
+  });
+  useEffect(() => {
+    if (isReadOnlyPreviewEnvironment()) return undefined;
+    const unsubEngaged = onUserEngaged(() => {
+      if (!isDocumentVisibleAndFocused()) return;
+      engagedRef.current = true;
+      maybeRecord();
+    });
+    const unsubVisibility = onVisibilityChange(({ visible }) => {
+      if (!visible) engagedRef.current = false;
+      maybeRecord();
+    });
+    window.addEventListener("focus", maybeRecord);
+    return (): void => {
+      unsubEngaged();
+      unsubVisibility();
+      window.removeEventListener("focus", maybeRecord);
     };
-    window.addEventListener("message", onMessage);
-    return (): void => window.removeEventListener("message", onMessage);
-  }, [frameId]);
+  }, []);
+  useEffect(() => {
+    if (current && !isReadOnlyPreviewEnvironment()) maybeRecord();
+  }, [current]);
+}
+
+export function useHubUnseenSummary(opts: {
+  readonly hubBase: string;
+  readonly currentArtifactId: string;
+  readonly refreshSignal: number;
+}): HubUnseenSummary {
+  const { hubBase, currentArtifactId, refreshSignal } = opts;
+  const client = getHubDataClient(hubBase);
+  const { hubs } = useHubsSnapshot(hubBase);
+  const seenMap = useHubSeenMap();
 
   useEffect(() => {
-    if (effective.phase !== "loading") return undefined;
-    const timer = window.setTimeout(() => {
-      setState((prev) =>
-        prev.frameId === frameId && prev.phase === "loading"
-          ? { frameId, phase: "fallback", height: 0 }
-          : prev,
-      );
-    }, REPLY_FALLBACK_TIMEOUT_MS);
-    return (): void => window.clearTimeout(timer);
-  }, [effective.phase, frameId]);
+    if (refreshSignal >= 0) client.refreshHubs(false);
+  }, [client, refreshSignal]);
+  useWindowEvents(["focus"], () => client.refreshHubs(false));
+
+  useRecordCurrentHubSeen(
+    useMemo(
+      () => hubs.find((e) => e.artifactId === currentArtifactId),
+      [hubs, currentArtifactId],
+    ),
+    hubBase,
+  );
+  const updateCount = useMemo(
+    () => computeTotalHubUnseenCount(hubs, seenMap, currentArtifactId),
+    [hubs, seenMap, currentArtifactId],
+  );
+  return {
+    hubs,
+    seenMap,
+    updateCount,
+    markAllSeen: () => markAllHubsSeen(hubs, hubBase),
+    refresh: () => client.refreshHubs(false),
+  };
+}
+
+export function useHubSearchSync(opts: {
+  readonly hubBase: string;
+  readonly query: string;
+  readonly namespace: string | null;
+  readonly defaultNamespace?: string;
+}): void {
+  const { hubBase, query, namespace, defaultNamespace } = opts;
+  useEffect(() => {
+    getHubDataClient(hubBase).querySearch({
+      query,
+      namespace,
+      defaultNamespace,
+    });
+  }, [hubBase, query, namespace, defaultNamespace]);
+}
+
+export function useHubsRefreshSignal(
+  hubBase: string,
+  refreshSignal: number | undefined,
+): void {
+  useEffect(() => {
+    if (refreshSignal === undefined || refreshSignal >= 0) {
+      getHubDataClient(hubBase).refreshHubs(false);
+    }
+  }, [hubBase, refreshSignal]);
+}
+
+const isAutoReadBlocked = (
+  paneVisible: boolean,
+  allowAutoMarkRead: boolean,
+  selected: WorkbenchItem | null,
+): boolean =>
+  !paneVisible ||
+  !allowAutoMarkRead ||
+  !selected ||
+  isNeedsAnswerItem(selected) ||
+  isReviewAttentionItem(selected);
+
+export function useWorkbenchLifecycle(opts: {
+  readonly store: WorkbenchStore;
+  readonly openKey: string;
+  readonly focusSearchOnSessionChange: boolean;
+  readonly dialogRef?: RefObject<HTMLDialogElement | null>;
+  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
+  readonly onEscape: () => boolean;
+  readonly onCycleUnread: (scope: UnreadJumpScope) => void;
+  readonly paneVisible: boolean;
+  readonly allowAutoMarkRead: boolean;
+  readonly selected: WorkbenchItem | null;
+  readonly markItemRead: (item: WorkbenchItem) => void;
+  readonly onActiveThreadChange?: (threadId: string | null) => void;
+  readonly onRestoreSearchFocus?: () => void;
+}): void {
+  const { store, openKey, paneVisible, allowAutoMarkRead, selected } = opts;
+  const unboundEscapeRef = useRef<(() => boolean) | null>(null);
+  useHandlerRef(opts.escapeHandlerRef ?? unboundEscapeRef, opts.onEscape);
+  const cycleUnread = useEffectEvent(opts.onCycleUnread);
+  const reportActiveThread = useEffectEvent((id: string | null) =>
+    opts.onActiveThreadChange?.(id),
+  );
+  const restoreSearchFocus = useEffectEvent(() =>
+    opts.onRestoreSearchFocus?.(),
+  );
+  const prevOpenKeyRef = useRef(openKey);
+  useEffect(() => {
+    if (prevOpenKeyRef.current === openKey) return;
+    prevOpenKeyRef.current = openKey;
+    if (opts.focusSearchOnSessionChange) restoreSearchFocus();
+  }, [openKey, opts.focusSearchOnSessionChange]);
+  useEffect(() => (): void => store.clearSession(), [store]);
+  useEffect(() => {
+    store.bindCycleUnreadHandler((scope) => cycleUnread(scope));
+    return (): void => store.bindCycleUnreadHandler(null);
+  }, [store]);
+
+  const blocked = isAutoReadBlocked(paneVisible, allowAutoMarkRead, selected);
+  const shouldAutoRead = !blocked && selected?.unread === true;
+  const activeThreadId =
+    !blocked && selected?.kind === "thread" ? selected.threadId : null;
+  const selectedItemKey = selected?.key ?? null;
 
   useEffect(() => {
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: "pair-reply-theme", theme },
-      "*",
-    );
-    const onThemeChange = (event: Event): void => {
-      const themeCss = readEventDetail(event)?.themeCss;
-      if (typeof themeCss === "string" && themeCss.trim()) {
-        iframeRef.current?.contentWindow?.postMessage(
-          { type: "pair-reply-theme", theme, themeCss },
-          "*",
+    if (paneVisible && selected && store.getState().selectedKey === null) {
+      store.dispatch({ type: "latch_selection", key: selected.key });
+    }
+  }, [paneVisible, selected, store]);
+
+  const markSelectedRead = useEffectEvent((key: string): void => {
+    if (document.visibilityState === "visible" && selected?.key === key) {
+      opts.markItemRead(selected);
+    }
+  });
+  useEffect(() => {
+    if (!shouldAutoRead || !selectedItemKey || isExplicitPreviewUrl()) {
+      return undefined;
+    }
+    const timer = createSingleTimer();
+    const schedule = (): void => {
+      timer.clear();
+      if (document.visibilityState === "visible") {
+        timer.start(
+          () => markSelectedRead(selectedItemKey),
+          PASSIVE_READ_DWELL_MS,
         );
       }
     };
-    window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
-    return (): void =>
-      window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
-  }, [iframeRef, theme]);
+    schedule();
+    const unsub = onVisibilityChange(schedule);
+    return (): void => {
+      timer.clear();
+      unsub();
+    };
+  }, [shouldAutoRead, selectedItemKey]);
 
-  return {
-    height: effective.height,
-    measured: effective.phase === "ready",
-    failed: effective.phase === "fallback",
-  };
+  useEffect(() => reportActiveThread(activeThreadId), [activeThreadId]);
+  useEffect(() => (): void => reportActiveThread(null), []);
 }

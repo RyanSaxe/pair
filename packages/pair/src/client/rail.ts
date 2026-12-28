@@ -4,7 +4,9 @@ import {
 } from "../shared/routes.ts";
 import type { ParsedSessionRoute } from "../shared/routes.ts";
 import {
+  createHostLayerSlot,
   dispatchOverlayEvent,
+  isEventInsideOverlayHost,
   isMobileViewport,
   sendOverlayStatus,
   setOverlayDockActionActive,
@@ -66,6 +68,7 @@ function storeClosed(closed: boolean): void {
 }
 
 function preventBackgroundScroll(evt: Event): void {
+  if (isEventInsideOverlayHost(evt)) return;
   const scroller =
     evt.target instanceof Element
       ? evt.target.closest<HTMLElement>(".pair-nav, .pair-pop")
@@ -150,6 +153,15 @@ export function createRailController(deps: RailControllerDeps) {
   let resizeTimer: number | undefined;
   let roundState: RoundState = boot;
   let scrollLocked = false;
+  const sidebarLayer = createHostLayerSlot({
+    id: "pair-sidebar",
+    onClose: () => setCollapsed(true, false),
+    lockScroll: true,
+  });
+  const popLayer = createHostLayerSlot({
+    id: "pair-rail-pop",
+    onClose: () => showPop(null),
+  });
 
   function syncScrollLock(locked: boolean): void {
     if (locked === scrollLocked) return;
@@ -220,6 +232,7 @@ export function createRailController(deps: RailControllerDeps) {
     const open = isMobileViewport() && !isCollapsed();
     app?.classList.toggle("collapsed", isCollapsed());
     root.toggleAttribute("data-pair-sidebar-open", open);
+    sidebarLayer.sync(open);
     syncScrollLock(open);
     syncHostDrawerPins();
     dispatchOverlayEvent("pair-overlay:sidebar-toggled", { open });
@@ -234,6 +247,7 @@ export function createRailController(deps: RailControllerDeps) {
     for (const [name, el] of Object.entries(popMap)) {
       if (el) setPopVisible(el, name === key);
     }
+    popLayer.sync(key !== null);
     syncHostDrawerPins();
   }
 

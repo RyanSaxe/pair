@@ -3,6 +3,7 @@
  * `useSyncExternalStore` store (`createConsoleStore`), direct shortcut trigger,
  * and pure view-model derivation (`deriveConsoleModel`).
  */
+import { useCallback, useState } from "react";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import { readLiveClock } from "../state/liveClock.ts";
 import type { StatusVisibility } from "../state/overlayPrefs.ts";
@@ -412,4 +413,67 @@ export function deriveConsoleModel(opts: {
     shellTone: status?.tone ?? "warn",
   } satisfies Omit<ConsoleViewModel, "morphKey">;
   return { ...view, morphKey: buildMorphKey(view) };
+}
+
+interface TrackedSlot {
+  readonly key: string;
+  readonly animateOnMount: boolean;
+}
+
+function pushExitingPrefix(
+  ctx: {
+    readonly prev: readonly TrackedSlot[];
+    readonly startIdx: number;
+    readonly activeSet: ReadonlySet<string>;
+  },
+  out: TrackedSlot[],
+): number {
+  let idx = ctx.startIdx;
+  while (idx < ctx.prev.length) {
+    const slot = ctx.prev[idx];
+    if (!slot || ctx.activeSet.has(slot.key)) break;
+    out.push(slot);
+    idx += 1;
+  }
+  return idx;
+}
+
+function mergeTrackedSlots(
+  prev: readonly TrackedSlot[],
+  keys: readonly string[],
+): readonly TrackedSlot[] | null {
+  const prevByKey = new Map(prev.map((slot) => [slot.key, slot]));
+  const activeSet = new Set(keys);
+  const next: TrackedSlot[] = [];
+  let prevIdx = 0;
+  for (const key of keys) {
+    prevIdx = pushExitingPrefix({ prev, startIdx: prevIdx, activeSet }, next);
+    next.push(prevByKey.get(key) ?? { key, animateOnMount: true });
+    if (prev[prevIdx]?.key === key) prevIdx += 1;
+  }
+  pushExitingPrefix({ prev, startIdx: prevIdx, activeSet }, next);
+  const same =
+    next.length === prev.length &&
+    next.every((slot, i) => slot.key === prev[i]?.key);
+  return same ? null : next;
+}
+
+export function useTrackedSlots<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): {
+  readonly slots: readonly TrackedSlot[];
+  readonly activeByKey: ReadonlyMap<string, T>;
+  readonly prune: (key: string) => void;
+} {
+  const [slots, setSlots] = useState<readonly TrackedSlot[]>(() =>
+    items.map((item) => ({ key: keyOf(item), animateOnMount: false })),
+  );
+  const merged = mergeTrackedSlots(slots, items.map(keyOf));
+  if (merged !== null) setSlots(merged);
+  const activeByKey = new Map(items.map((item) => [keyOf(item), item]));
+  const prune = useCallback((key: string): void => {
+    setSlots((prev) => prev.filter((slot) => slot.key !== key));
+  }, []);
+  return { slots: merged ?? slots, activeByKey, prune };
 }

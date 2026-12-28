@@ -15,10 +15,8 @@ import type {
   StatusPillTone,
   StatusShelfItem,
 } from "./statusTypes.ts";
-import {
-  useHeightFold,
-  useTrackedSlots,
-} from "../hooks/useConsoleLifecycle.ts";
+import { useHeightFold } from "../hooks/surfaceMotion.ts";
+import { useTrackedSlots } from "./consoleMachine.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import { shelfItemKey, type ReplyShelfData } from "./consoleMachine.ts";
 

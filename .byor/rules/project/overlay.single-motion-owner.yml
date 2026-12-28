@@ -1,0 +1,47 @@
+id: overlay.single-motion-owner
+language: TypeScript
+severity: error
+message: Route direct Web Animations API (`.animate()`) calls in overlay code through the unified motion core (`surfaceMotion.ts`, `listMotion.ts`, or `useDomPrimitives.ts`).
+files:
+  - "packages/overlay/src/**/*.ts"
+ignores:
+  - "packages/overlay/src/hooks/surfaceMotion.ts"
+  - "packages/overlay/src/hooks/listMotion.ts"
+  - "packages/overlay/src/hooks/useDomPrimitives.ts"
+rule:
+  pattern: $EL.animate($$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Centralizing `.animate()` inside the unified motion core ensures
+      `prefers-reduced-motion` guards and in-flight animation cancellation stay
+      consistent across every overlay surface and list transition.
+    agent_prompt: >
+      Move the animation primitive into `packages/overlay/src/hooks/surfaceMotion.ts`
+      or `packages/overlay/src/hooks/listMotion.ts` and call that helper instead
+      of invoking `.animate()` directly.
+    tags:
+      - overlay
+      - motion
+---
+id: overlay.single-motion-owner-tsx
+language: Tsx
+severity: error
+message: Route direct Web Animations API (`.animate()`) calls in overlay code through the unified motion core (`surfaceMotion.ts`, `listMotion.ts`, or `useDomPrimitives.ts`).
+files:
+  - "packages/overlay/src/**/*.tsx"
+rule:
+  pattern: $EL.animate($$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Centralizing `.animate()` inside the unified motion core ensures
+      `prefers-reduced-motion` guards and in-flight animation cancellation stay
+      consistent across every overlay surface and list transition.
+    agent_prompt: >
+      Move the animation primitive into `packages/overlay/src/hooks/surfaceMotion.ts`
+      or `packages/overlay/src/hooks/listMotion.ts` and call that helper instead
+      of invoking `.animate()` directly.
+    tags:
+      - overlay
+      - motion

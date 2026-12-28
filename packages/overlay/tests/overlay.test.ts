@@ -612,7 +612,7 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   assert.equal(resolveUnsuppressedStatus(null, idlePill, "active"), null);
 });
 
-void test("reduceKeyboardState animates single-jump keyboard transitions and applies stepped updates directly", () => {
+void test("reduceKeyboardState animates single-jump and multi-frame stepped opens monotonically without snapping to 0ms mid-open", () => {
   // Single-jump open -> settle -> single-jump close -> settle
   let kb = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
     type: "sample",
@@ -639,27 +639,78 @@ void test("reduceKeyboardState animates single-jump keyboard transitions and app
   kb = reduceKeyboardState(kb, { type: "settle" });
   assert.deepEqual(kb, INITIAL_KEYBOARD_STATE);
 
-  // Stepped keyboard updates switch to direct tracking (0ms) and close cleanly
+  // Multi-frame stepped open keeps KEYBOARD_INSET_ANIM_MS and stays monotonic
   let stepped = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 64,
+  });
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 64);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  stepped = reduceKeyboardState(stepped, {
     type: "sample",
     keyboardOpen: true,
     rawInset: 144,
   });
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 144);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  // Transient downward dip mid-open is ignored so the sheet never shrinks/snaps
+  const dipped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 120,
+  });
+  assert.equal(dipped, stepped);
+
   stepped = reduceKeyboardState(stepped, {
     type: "sample",
     keyboardOpen: true,
     rawInset: 284,
   });
-  assert.equal(stepped.phase, "open");
-  assert.equal(stepped.transitionMs, 0);
-  assert.equal(stepped.stepping, true);
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 284);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
 
+  stepped = reduceKeyboardState(stepped, { type: "settle" });
+  assert.equal(stepped.phase, "open");
+  assert.equal(stepped.inset, 284);
+  assert.equal(stepped.transitionMs, 0);
+
+  // Closing animates smoothly then settles to closed
   stepped = reduceKeyboardState(stepped, {
     type: "sample",
     keyboardOpen: false,
     rawInset: 0,
   });
+  assert.equal(stepped.phase, "closing");
+  assert.equal(stepped.inset, 0);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  stepped = reduceKeyboardState(stepped, { type: "settle" });
   assert.deepEqual(stepped, INITIAL_KEYBOARD_STATE);
+
+  // Reduced motion drops transitionMs to 0 immediately on open and close
+  let reduced = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 284,
+    reducedMotion: true,
+  });
+  assert.equal(reduced.phase, "open");
+  assert.equal(reduced.inset, 284);
+  assert.equal(reduced.transitionMs, 0);
+
+  reduced = reduceKeyboardState(reduced, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+    reducedMotion: true,
+  });
+  assert.deepEqual(reduced, INITIAL_KEYBOARD_STATE);
 });
 
 void test("reducePointerPhase transitions hover, drag-box, and selection cleanly without leaking stale rects", () => {

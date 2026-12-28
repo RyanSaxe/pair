@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type {
   Anchor,
   Note,
@@ -394,5 +395,94 @@ export function createPinEngine(): PinEngine {
       stickyRafId = null;
       repaintTimer = null;
     },
+  };
+}
+
+export function usePinEngineTick(engine: PinEngine): number {
+  return useSyncExternalStore(engine.subscribe, engine.getTick, engine.getTick);
+}
+
+// ── Pure pin cluster presence state machine ──
+
+interface ClusterLike {
+  readonly items: readonly [{ readonly id: string }, ...unknown[]];
+}
+
+export interface PinPresenceState<T extends ClusterLike> {
+  readonly routeKey: string;
+  readonly hydrated: boolean;
+  readonly known: ReadonlySet<string>;
+  readonly entering: ReadonlySet<string>;
+  readonly exiting: ReadonlyMap<string, T>;
+}
+
+export const clusterKeyOf = (
+  cluster: ClusterLike,
+  keyForId?: (id: string) => string,
+): string => {
+  const id = cluster.items[0].id;
+  return keyForId ? keyForId(id) : id;
+};
+
+export function initialPinPresence<T extends ClusterLike>(
+  clusters: readonly T[],
+  routeKey: string,
+  keyForId?: (id: string) => string,
+): PinPresenceState<T> {
+  return {
+    routeKey,
+    hydrated: clusters.length > 0,
+    known: new Set(clusters.map((c) => clusterKeyOf(c, keyForId))),
+    entering: new Set(),
+    exiting: new Map(),
+  };
+}
+
+function computePinTransitions<T extends ClusterLike>(
+  prev: PinPresenceState<T>,
+  liveKeys: ReadonlySet<string>,
+  prevClusters: ReadonlyMap<string, T>,
+) {
+  const reduced = prefersReducedMotion();
+  const entering = new Set([...prev.entering].filter((k) => liveKeys.has(k)));
+  const exiting = new Map(prev.exiting);
+  for (const k of liveKeys) exiting.delete(k);
+  if (!reduced) {
+    for (const k of liveKeys) {
+      if (!prev.known.has(k) && !prev.exiting.has(k)) entering.add(k);
+    }
+    for (const k of prev.known) {
+      const last = liveKeys.has(k) ? undefined : prevClusters.get(k);
+      if (last) exiting.set(k, last);
+    }
+  }
+  return { entering, exiting };
+}
+
+export function nextPinPresenceState<T extends ClusterLike>(
+  prev: PinPresenceState<T>,
+  opts: {
+    readonly clusters: readonly T[];
+    readonly prevClusters: ReadonlyMap<string, T>;
+    readonly routeKey: string;
+    readonly keyForId?: (id: string) => string;
+  },
+): PinPresenceState<T> {
+  const { clusters, prevClusters, routeKey, keyForId } = opts;
+  if (prev.routeKey !== routeKey || !prev.hydrated) {
+    return prev.routeKey === routeKey && clusters.length === 0
+      ? prev
+      : initialPinPresence(clusters, routeKey, keyForId);
+  }
+  const liveKeys = new Set(clusters.map((c) => clusterKeyOf(c, keyForId)));
+  const changed =
+    [...liveKeys].some((k) => !prev.known.has(k) || prev.exiting.has(k)) ||
+    [...prev.known].some((k) => !liveKeys.has(k));
+  if (!changed) return prev;
+  return {
+    routeKey,
+    hydrated: true,
+    known: liveKeys,
+    ...computePinTransitions(prev, liveKeys, prevClusters),
   };
 }

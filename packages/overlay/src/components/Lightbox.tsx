@@ -2,12 +2,19 @@
  * Full-screen image and drawing preview with click-to-zoom (fit vs zoomed) and
  * a direct edit/annotate action for attachments that can be redrawn.
  */
-import { type ReactElement, type ReactNode, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useRef,
+  useState,
+} from "react";
 import { Pencil, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { isExcalidrawScene } from "../drawing/scene.ts";
 import { launchEditStage } from "../drawing/stageSession.ts";
-import { useLightboxZoom } from "../hooks/useSurfaceLifecycle.ts";
+import { useWindowEvents } from "../hooks/useDomPrimitives.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import type {
   LightboxReturn,
@@ -18,6 +25,49 @@ import { attachmentUrl, resolveTargetApiBase } from "../transport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 
 type LightboxSurface = Extract<SurfaceState, { kind: "lightbox" }>;
+
+const ZOOM_IN_KEYS = new Set(["+", "="]);
+const ZOOM_OUT_KEYS = new Set(["-", "0"]);
+
+function useLightboxZoom(imgRef: RefObject<HTMLImageElement | null>): {
+  readonly zoomed: boolean;
+  readonly style: CSSProperties | undefined;
+  readonly toggle: () => void;
+} {
+  const [zoomWidth, setZoomWidth] = useState<number | null>(null);
+  const zoomed = zoomWidth !== null;
+  const setZoomed = (next: boolean): void => {
+    if (next === zoomed) return;
+    const img = next ? imgRef.current : null;
+    if (!img) {
+      setZoomWidth(null);
+      return;
+    }
+    const { width } = img.getBoundingClientRect();
+    setZoomWidth(
+      Math.max(
+        320,
+        img.naturalWidth > width * 1.15
+          ? img.naturalWidth
+          : Math.round(width * 1.8),
+      ),
+    );
+  };
+  useWindowEvents(["keydown"], (event) => {
+    if (!(event instanceof KeyboardEvent)) return;
+    const zoomIn = ZOOM_IN_KEYS.has(event.key);
+    if (!zoomIn && !ZOOM_OUT_KEYS.has(event.key)) return;
+    event.preventDefault();
+    setZoomed(zoomIn);
+  });
+  return {
+    zoomed,
+    style: zoomed
+      ? { width: `${zoomWidth}px`, maxWidth: "none", maxHeight: "none" }
+      : undefined,
+    toggle: () => setZoomed(!zoomed),
+  };
+}
 
 /** The lightbox is a bare frame around the image, without the surface card. */
 const BARE_FRAME = { boxShadow: "none", overflow: "visible" } as const;

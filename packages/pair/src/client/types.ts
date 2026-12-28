@@ -92,6 +92,12 @@ export interface OverlayModalSubmitResult {
   readonly error?: string;
 }
 
+export interface HostLayerOptions {
+  readonly id: string;
+  readonly onClose: () => void;
+  readonly lockScroll?: boolean;
+}
+
 export interface OverlayApi {
   readonly pushStatus?: (detail: OverlayStatusPayload) => void;
   readonly setDockActionActive?: (id: string, active: boolean) => void;
@@ -99,6 +105,7 @@ export interface OverlayApi {
   readonly setDockHidden?: (hidden: boolean) => void;
   readonly openModal?: (spec: Record<string, unknown>) => void;
   readonly closeModal?: (id: string) => void;
+  readonly pushHostLayer?: (opts: HostLayerOptions) => () => void;
 }
 
 export interface OverlayRuntimeConfig {

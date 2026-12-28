@@ -21,10 +21,9 @@ import {
   type DropdownMenuProps,
   HighlightedText,
 } from "../components/OverlayControls.tsx";
-import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
-import { useListMotion } from "../hooks/listMotion.ts";
+import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
+import { useListMotion, useListSelectionSync } from "../hooks/listMotion.ts";
 import { useLatestRef } from "../hooks/useDomPrimitives.ts";
-import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import { type LiveClockSnapshot, useLiveClock } from "../state/liveClock.ts";
 import {
   activeThreadStatus,
@@ -39,7 +38,7 @@ import {
 import {
   sliceSectionsToLimit,
   useProgressiveRowWindow,
-} from "./workbenchWindowing.ts";
+} from "./workbenchSnippets.ts";
 import { pluralizeKind } from "./workbenchItems.ts";
 import {
   type OpenFilterMenu,
@@ -582,7 +581,6 @@ export function WorkbenchListContent(props: {
     listRef,
     scrollContainerRef: props.navRef,
     resetScrollKey: `${sheet.openKey}:${state.view}`,
-    onResetScroll: () => inboxOrder.onListScrollTop(0),
     revealSeq: state.revealSeq,
     pillRef,
     incomingCount,

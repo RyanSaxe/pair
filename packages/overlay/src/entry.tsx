@@ -40,27 +40,7 @@ import { registerRootScrollLockProvider } from "./state/surfaceStack.ts";
 import { consumeCrossDocNavTransition, navigateHostOrAssign } from "./route.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
 import { initOverlayPrefs } from "./state/overlayPrefs.ts";
-import baseCss from "./styles/base.css";
-import commentsCss from "./styles/comments.css";
-import composerCss from "./styles/composer.css";
-import consoleCss from "./styles/console.css";
-import consoleDrawerCss from "./styles/console-drawer.css";
-import dockCss from "./styles/dock.css";
-import dockMenusCss from "./styles/dock-menus.css";
-import marksCss from "./styles/marks.css";
-import popoverCss from "./styles/popover.css";
-import replyInlineCss from "./styles/reply-inline.css";
-import sendCss from "./styles/send.css";
-import swipeActionsCss from "./styles/swipe-actions.css";
-import settingsCss from "./styles/settings.css";
-import stageCss from "./styles/stage.css";
-import surfacesCss from "./styles/surfaces.css";
-import threadCss from "./styles/thread.css";
-import tokensCss from "./styles/tokens.css";
-import workbenchCss from "./styles/workbench.css";
-import workbenchControlsCss from "./styles/workbench-controls.css";
-import workbenchHubsCss from "./styles/workbench-hubs.css";
-import workbenchPaneCss from "./styles/workbench-pane.css";
+import { OVERLAY_CSS } from "./styles/overlayCss.ts";
 import { createHttpTransport } from "./transport.ts";
 
 // Flush passive effects right after commit instead of waiting a full rAF+timer
@@ -183,30 +163,6 @@ function isNestedInsidePairFrame(): boolean {
   return false;
 }
 
-const OVERLAY_STYLES = [
-  tokensCss,
-  baseCss,
-  surfacesCss,
-  dockCss,
-  dockMenusCss,
-  consoleCss,
-  consoleDrawerCss,
-  popoverCss,
-  threadCss,
-  replyInlineCss,
-  composerCss,
-  workbenchCss,
-  workbenchPaneCss,
-  workbenchControlsCss,
-  workbenchHubsCss,
-  commentsCss,
-  sendCss,
-  swipeActionsCss,
-  settingsCss,
-  marksCss,
-  stageCss,
-].join("\n");
-
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
   try {
@@ -241,7 +197,7 @@ function mountOverlay(): void {
     shadow.addEventListener(type, (ev) => ev.stopPropagation());
   }
   const style = document.createElement("style");
-  style.textContent = OVERLAY_STYLES;
+  style.textContent = OVERLAY_CSS;
   const themeStyle = bootstrapOverlayTheme(config, host, shadow);
   const container = document.createElement("div");
   shadow.append(style, themeStyle, container);

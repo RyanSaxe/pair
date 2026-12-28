@@ -4,10 +4,8 @@ import type {
   DeliveryReceipt,
   LiveRun,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  useHeightFold,
-  useRevealAfterDelay,
-} from "../hooks/useConsoleLifecycle.ts";
+import { useHeightFold } from "../hooks/surfaceMotion.ts";
+import { useRevealAfterDelay } from "../hooks/useDomPrimitives.ts";
 import {
   MOTION_FOLD_EXIT_MS,
   useFoldPresence,

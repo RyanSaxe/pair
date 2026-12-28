@@ -1,107 +1,87 @@
 import {
   useCallback,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
-import { prefersReducedMotion } from "./surfaceMotion.ts";
+import { readFiniteNumber, toRecord } from "../lib/decode.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
+import { OVERLAY_THEME_CHANGED_EVENT } from "../store/overlayTheme.ts";
+import {
+  applyDomSearchHighlights,
+  centerMatchInsideScroll,
+  setActiveDomHighlight,
+} from "../workbench/workbenchModel.ts";
+import { animateMessageReveal, prefersReducedMotion } from "./surfaceMotion.ts";
+import {
+  activeElementInRoot,
+  readEventDetail,
+  useWindowEvents,
+} from "./useDomPrimitives.ts";
 
-interface ThreadScrollController {
-  readonly followNow: () => void;
-  readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
-  readonly syncIfFollowing: () => void;
-  readonly preservePrepend: (
-    prevFirstEl: HTMLElement | null,
-    prevOffsetTop: number | null,
-  ) => void;
-  readonly jumpToLatest: () => void;
-  readonly resetForThread: (scrollToBottom: boolean) => void;
-  readonly checkPrefetch: () => void;
-  readonly destroy: () => void;
+interface ThreadMotionEntry {
+  readonly id: string;
+  readonly author: "reviewer" | "agent";
 }
 
-interface UseThreadScrollOptions {
+interface UseThreadMotionOptions {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly threadKey: string;
-  readonly initialFollow: boolean;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly pendingCount: number;
+  readonly statusText?: string;
+  readonly visible?: boolean;
+  readonly scrollToBottomOnOpen?: boolean;
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
   readonly loadFailed?: boolean;
   readonly onLoadOlder?: () => void;
 }
 
-interface ThreadScrollHandle {
-  readonly hasNewBelow: boolean;
-  readonly followNow: () => void;
-  readonly notifyArrival: (opts: { readonly fromReviewer: boolean }) => void;
-  readonly syncIfFollowing: () => void;
-  readonly preservePrepend: (
-    prevFirstEl: HTMLElement | null,
-    prevOffsetTop: number | null,
-  ) => void;
-  readonly jumpToLatest: () => void;
-  readonly resetForThread: (scrollToBottom: boolean) => void;
-}
-
 const MIN_PREFETCH_THRESHOLD_PX = 1600;
-const PREFETCH_VIEWPORT_MULTIPLIER = 2.5;
 const INITIAL_ARM_DELAY_MS = 260;
 
-function maxScrollOffset(el: HTMLElement): number {
-  return Math.max(0, el.scrollHeight - el.clientHeight);
-}
-
-function prefetchThresholdPx(el: HTMLElement): number {
-  return Math.max(
-    MIN_PREFETCH_THRESHOLD_PX,
-    Math.round(el.clientHeight * PREFETCH_VIEWPORT_MULTIPLIER),
-  );
-}
-
-function distanceFromBottom(el: HTMLElement): number {
-  return Math.max(0, maxScrollOffset(el) - el.scrollTop);
-}
-
-function distanceFromThreadTop(el: HTMLElement): number {
-  const threadList = el.querySelector<HTMLElement>(".cw-thread");
-  const headerOffset = threadList ? Math.max(0, threadList.offsetTop) : 0;
-  return Math.max(0, el.scrollTop - headerOffset);
-}
-
-function isNearBottom(el: HTMLElement): boolean {
+const isNearBottom = (el: HTMLElement): boolean => {
   const threshold = Math.min(
     24,
     Math.max(12, Math.floor(el.clientHeight * 0.2)),
   );
-  return distanceFromBottom(el) <= threshold;
-}
-
-function supportsOverflowAnchor(): boolean {
   return (
-    typeof CSS !== "undefined" &&
-    typeof CSS.supports === "function" &&
-    CSS.supports("overflow-anchor", "auto")
+    Math.max(
+      0,
+      Math.max(0, el.scrollHeight - el.clientHeight) - el.scrollTop,
+    ) <= threshold
   );
-}
+};
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
+const shouldPrefetchTop = (el: HTMLElement, state: ScrollState): boolean => {
+  if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 80) {
+    return true;
+  }
+  if (state.pinnedToBottom || !state.armedTopLoad) return false;
+  const threadList = el.querySelector<HTMLElement>(".cw-thread");
+  const dist = Math.max(
+    0,
+    el.scrollTop - (threadList ? Math.max(0, threadList.offsetTop) : 0),
   );
-}
+  return (
+    dist <=
+    Math.max(MIN_PREFETCH_THRESHOLD_PX, Math.round(el.clientHeight * 2.5))
+  );
+};
 
 function blurKeyboardOnDownwardSwipe(el: HTMLElement): void {
-  const root = el.getRootNode();
-  const active =
-    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-  if (isEditableTarget(active) && active instanceof HTMLElement) {
+  const active = activeElementInRoot(el);
+  if (
+    active &&
+    (active.isContentEditable ||
+      active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.tagName === "SELECT")
+  ) {
     active.blur();
   }
 }
@@ -116,63 +96,24 @@ interface ScrollState {
 }
 
 interface TopLoadBridge {
-  hasOlder: boolean;
-  loadingOlder: boolean;
-  loadFailed: boolean;
-  onLoadOlder?: () => void;
+  readonly hasOlder: boolean;
+  readonly loadingOlder: boolean;
+  readonly loadFailed: boolean;
+  readonly onLoadOlder?: () => void;
 }
 
-function attachTouchSwipeDismiss(
-  el: HTMLElement,
-  state: ScrollState,
-  signal: AbortSignal,
-): void {
-  el.addEventListener(
-    "touchstart",
-    (ev) => {
-      state.touchStartY = ev.touches[0]?.clientY ?? null;
-    },
-    { passive: true, signal },
-  );
-  el.addEventListener(
-    "touchmove",
-    (ev) => {
-      const y = ev.touches[0]?.clientY;
-      if (state.touchStartY === null || y === undefined) return;
-      const dy = y - state.touchStartY;
-      if (dy > 4) state.armedTopLoad = true;
-      if (dy > 24) blurKeyboardOnDownwardSwipe(el);
-    },
-    { passive: true, signal },
-  );
-  const clearTouch = (): void => {
-    state.touchStartY = null;
-  };
-  el.addEventListener("touchend", clearTouch, { passive: true, signal });
-  el.addEventListener("touchcancel", clearTouch, { passive: true, signal });
-}
-
-function observeTrackWhilePinned(
-  el: HTMLElement,
-  isPinned: () => boolean,
-  onResize: () => void,
-): ResizeObserver | null {
-  const track = el.firstElementChild;
-  if (!track || typeof ResizeObserver !== "function") return null;
-  const ro = new ResizeObserver(() => {
-    if (isPinned()) onResize();
-  });
-  ro.observe(track);
-  return ro;
-}
+const supportsOverflowAnchor = (): boolean =>
+  typeof CSS !== "undefined" &&
+  typeof CSS.supports === "function" &&
+  CSS.supports("overflow-anchor", "auto");
 
 function createThreadScrollController(opts: {
   readonly el: HTMLElement;
   readonly initialFollow: boolean;
-  readonly topLoad: TopLoadBridge;
+  readonly readTopLoad: () => TopLoadBridge;
   readonly onHasNewBelow: (next: boolean) => void;
-}): ThreadScrollController {
-  const { el, topLoad, onHasNewBelow } = opts;
+}) {
+  const { el, readTopLoad, onHasNewBelow } = opts;
   const nativeAnchor = supportsOverflowAnchor();
   const state: ScrollState = {
     pinnedToBottom: opts.initialFollow,
@@ -188,39 +129,47 @@ function createThreadScrollController(opts: {
     state.hasNewBelow = next;
     onHasNewBelow(next);
   };
-
-  const writeBottom = (): void => {
-    el.scrollTop = el.scrollHeight;
+  const writeScroll = (top: number): void => {
+    el.scrollTop = top;
     state.prevScrollTop = el.scrollTop;
   };
-
-  const writeTop = (): void => {
-    el.scrollTop = 0;
-    state.prevScrollTop = el.scrollTop;
-  };
-
-  const isReadyToLoadOlder = (allowRetry: boolean): boolean =>
-    topLoad.hasOlder &&
-    !topLoad.loadingOlder &&
-    (allowRetry || !topLoad.loadFailed);
-
   const maybeLoadOlder = (allowRetry = false): void => {
-    if (!isReadyToLoadOlder(allowRetry)) return;
-    const needsInitialFill =
-      el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 80;
-    if (needsInitialFill) {
-      topLoad.onLoadOlder?.();
+    const topLoad = readTopLoad();
+    if (
+      !topLoad.hasOlder ||
+      topLoad.loadingOlder ||
+      (!allowRetry && topLoad.loadFailed)
+    ) {
       return;
     }
-    if (state.pinnedToBottom || !state.armedTopLoad) return;
-    if (distanceFromThreadTop(el) <= prefetchThresholdPx(el)) {
-      topLoad.onLoadOlder?.();
-    }
+    if (shouldPrefetchTop(el, state)) topLoad.onLoadOlder?.();
   };
 
   const listeners = new AbortController();
   const { signal } = listeners;
-  attachTouchSwipeDismiss(el, state, signal);
+  const passive = { passive: true, signal };
+  el.addEventListener(
+    "touchstart",
+    (ev) => {
+      state.touchStartY = ev.touches[0]?.clientY ?? null;
+    },
+    passive,
+  );
+  el.addEventListener(
+    "touchmove",
+    (ev) => {
+      const y = ev.touches[0]?.clientY;
+      if (state.touchStartY === null || y === undefined) return;
+      if (y - state.touchStartY > 4) state.armedTopLoad = true;
+      if (y - state.touchStartY > 24) blurKeyboardOnDownwardSwipe(el);
+    },
+    passive,
+  );
+  const clearTouch = (): void => {
+    state.touchStartY = null;
+  };
+  el.addEventListener("touchend", clearTouch, passive);
+  el.addEventListener("touchcancel", clearTouch, passive);
   el.addEventListener(
     "click",
     (ev) => {
@@ -230,19 +179,19 @@ function createThreadScrollController(opts: {
     },
     { capture: true, signal },
   );
-  const trackObserver = observeTrackWhilePinned(
-    el,
-    () => state.pinnedToBottom,
-    writeBottom,
-  );
-
+  const track = el.firstElementChild;
+  const trackObserver =
+    track && typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+          if (state.pinnedToBottom) writeScroll(el.scrollHeight);
+        })
+      : null;
+  if (track) trackObserver?.observe(track);
   el.addEventListener(
     "scroll",
     () => {
       const curTop = el.scrollTop;
-      if (curTop < state.prevScrollTop - 2) {
-        state.armedTopLoad = true;
-      }
+      if (curTop < state.prevScrollTop - 2) state.armedTopLoad = true;
       state.prevScrollTop = curTop;
       if (isNearBottom(el)) {
         state.pinnedToBottom = true;
@@ -252,73 +201,57 @@ function createThreadScrollController(opts: {
       state.pinnedToBottom = false;
       maybeLoadOlder(true);
     },
-    { passive: true, signal },
+    passive,
   );
 
-  const followNow = (): void => {
-    state.pinnedToBottom = true;
-    setHasNew(false);
-    writeBottom();
-  };
-
   return {
-    followNow,
-    notifyArrival: ({ fromReviewer }): void => {
+    notifyArrival: (fromReviewer: boolean): void => {
       if (fromReviewer) {
-        followNow();
+        state.pinnedToBottom = true;
+        setHasNew(false);
+        writeScroll(el.scrollHeight);
         return;
       }
-      if (state.pinnedToBottom) {
-        writeBottom();
-      } else if (!isNearBottom(el)) {
-        setHasNew(true);
-      }
+      if (state.pinnedToBottom) writeScroll(el.scrollHeight);
+      else if (!isNearBottom(el)) setHasNew(true);
     },
     syncIfFollowing: (): void => {
-      if (state.pinnedToBottom) writeBottom();
+      if (state.pinnedToBottom) writeScroll(el.scrollHeight);
     },
-    preservePrepend: (prevFirstEl, prevOffsetTop): void => {
+    preservePrepend: (
+      prevFirstEl: HTMLElement | null,
+      prevOffsetTop: number | null,
+    ): void => {
       if (state.pinnedToBottom || !prevFirstEl || prevOffsetTop === null) {
         return;
       }
       const inserted = prevFirstEl.offsetTop - prevOffsetTop;
-      // Native CSS overflow-anchor preserves scroll position inside layout for
-      // scrollTop > 0 without touching the compositor. Only adjust manually
-      // when scrollTop hit 0 (where the spec suppresses anchoring) or when the
-      // engine does not support overflow-anchor.
       if (inserted > 0 && (!nativeAnchor || el.scrollTop <= 2)) {
-        el.scrollTop += inserted;
-        state.prevScrollTop = el.scrollTop;
+        writeScroll(el.scrollTop + inserted);
       }
     },
     jumpToLatest: (): void => {
       state.pinnedToBottom = true;
       setHasNew(false);
       if (!prefersReducedMotion() && typeof el.scrollTo === "function") {
-        el.scrollTo({
-          top: el.scrollHeight,
-          behavior: "smooth",
-        });
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
       } else {
-        writeBottom();
+        writeScroll(el.scrollHeight);
       }
     },
-    resetForThread: (scrollToBottom): void => {
+    resetForThread: (scrollToBottom: boolean): void => {
       window.clearTimeout(state.armTimerId);
       state.pinnedToBottom = scrollToBottom;
       state.armedTopLoad = false;
       setHasNew(false);
-      if (scrollToBottom) writeBottom();
-      else writeTop();
+      writeScroll(scrollToBottom ? el.scrollHeight : 0);
       maybeLoadOlder();
       state.armTimerId = window.setTimeout(() => {
         state.armedTopLoad = true;
         maybeLoadOlder();
       }, INITIAL_ARM_DELAY_MS);
     },
-    checkPrefetch: (): void => {
-      maybeLoadOlder();
-    },
+    checkPrefetch: () => maybeLoadOlder(),
     destroy: (): void => {
       window.clearTimeout(state.armTimerId);
       trackObserver?.disconnect();
@@ -327,21 +260,152 @@ function createThreadScrollController(opts: {
   };
 }
 
-export function useThreadScroll(
-  opts: UseThreadScrollOptions,
-): ThreadScrollHandle {
-  const {
-    scrollRef,
-    threadKey,
-    initialFollow,
-    hasOlder = false,
-    loadingOlder = false,
-    loadFailed = false,
-    onLoadOlder,
-  } = opts;
-  const controllerRef = useRef<ThreadScrollController | null>(null);
+type ThreadScrollController = ReturnType<typeof createThreadScrollController>;
+
+interface ThreadSnap {
+  threadKey: string | null;
+  msgIds: Set<string>;
+  firstMsgId: string | null;
+  firstMsgOffsetTop: number | null;
+  pendingCount: number;
+  workingVisible: boolean;
+}
+
+function findMessageElement(
+  container: HTMLElement,
+  id: string,
+): HTMLElement | null {
+  const key = stableItemKey(id);
+  return (
+    Array.from(container.querySelectorAll<HTMLElement>("[data-msg-id]")).find(
+      (el) => el.getAttribute("data-msg-id") === key,
+    ) ?? null
+  );
+}
+
+function updateSnap(
+  el: HTMLElement,
+  snap: ThreadSnap,
+  next: {
+    readonly threadKey: string;
+    readonly messages: readonly ThreadMotionEntry[];
+    readonly pendingCount: number;
+    readonly workingVisible: boolean;
+  },
+): void {
+  const firstId = next.messages[0]?.id ?? null;
+  const firstEl = firstId ? findMessageElement(el, firstId) : null;
+  snap.threadKey = next.threadKey;
+  snap.msgIds = new Set(next.messages.map((m) => stableItemKey(m.id)));
+  snap.firstMsgId = firstId;
+  snap.firstMsgOffsetTop = firstEl ? firstEl.offsetTop : null;
+  snap.pendingCount = next.pendingCount;
+  snap.workingVisible = next.workingVisible;
+}
+
+function revealArrivals(
+  el: HTMLElement,
+  arrivals: {
+    readonly tailAdded: ThreadMotionEntry | null;
+    readonly pendingDropped: boolean;
+    readonly workingAppeared: boolean;
+    readonly workingEl: HTMLElement | null;
+  },
+): void {
+  const { tailAdded, pendingDropped, workingAppeared, workingEl } = arrivals;
+  if (tailAdded && !(pendingDropped && tailAdded.author === "reviewer")) {
+    const targetEl = findMessageElement(el, tailAdded.id);
+    if (targetEl) animateMessageReveal(targetEl);
+  }
+  if (workingAppeared && workingEl) animateMessageReveal(workingEl);
+}
+
+function preservePrepend(opts: {
+  readonly el: HTMLElement;
+  readonly snap: ThreadSnap;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly ctrl: ThreadScrollController;
+}): void {
+  const prevFirstId = opts.snap.firstMsgId;
+  const curFirstId = opts.messages[0]?.id ?? null;
+  if (
+    prevFirstId &&
+    curFirstId &&
+    stableItemKey(prevFirstId) !== stableItemKey(curFirstId)
+  ) {
+    opts.ctrl.preservePrepend(
+      findMessageElement(opts.el, prevFirstId),
+      opts.snap.firstMsgOffsetTop,
+    );
+  }
+}
+
+function commitThreadStep(opts: {
+  readonly el: HTMLElement;
+  readonly snap: ThreadSnap;
+  readonly threadKey: string;
+  readonly messages: readonly ThreadMotionEntry[];
+  readonly pendingCount: number;
+  readonly scrollToBottom: boolean;
+  readonly ctrl: ThreadScrollController;
+}): void {
+  const { el, snap, threadKey, messages, pendingCount, ctrl } = opts;
+  const workingEl = el.querySelector<HTMLElement>("[data-working-row]");
+  const workingVisible = workingEl !== null;
+  if (snap.threadKey !== threadKey) {
+    updateSnap(el, snap, { threadKey, messages, pendingCount, workingVisible });
+    ctrl.resetForThread(opts.scrollToBottom);
+    return;
+  }
+  preservePrepend({ el, snap, messages, ctrl });
+  const lastMsg = messages.at(-1);
+  const tailAdded =
+    lastMsg && !snap.msgIds.has(stableItemKey(lastMsg.id)) ? lastMsg : null;
+  const pendingGrew = pendingCount > snap.pendingCount;
+  const pendingDropped = pendingCount < snap.pendingCount;
+  const workingAppeared = workingVisible && !snap.workingVisible;
+  updateSnap(el, snap, { threadKey, messages, pendingCount, workingVisible });
+  if (tailAdded || pendingGrew) {
+    ctrl.notifyArrival(pendingGrew || tailAdded?.author === "reviewer");
+  } else if (workingAppeared) ctrl.syncIfFollowing();
+  revealArrivals(el, { tailAdded, pendingDropped, workingAppeared, workingEl });
+}
+
+const buildContentVersion = (
+  messages: readonly ThreadMotionEntry[],
+  statusText: string | undefined,
+): string =>
+  `${messages.length}:${messages[0]?.id ?? ""}:${messages.at(-1)?.id ?? ""}:${statusText ? 1 : 0}`;
+
+export function useThreadLiveMotion(opts: UseThreadMotionOptions): {
+  readonly hasNewBelow: boolean;
+  readonly jumpToLatest: () => void;
+} {
+  const { scrollRef, threadKey, messages, pendingCount, statusText } = opts;
+  const visible = opts.visible ?? true;
+  const scrollToBottomOnOpen = opts.scrollToBottomOnOpen ?? true;
+  const hasOlder = opts.hasOlder ?? false;
+  const loadingOlder = opts.loadingOlder ?? false;
+  const loadFailed = opts.loadFailed ?? false;
+  const { onLoadOlder } = opts;
+  const ctrlRef = useRef<ThreadScrollController | null>(null);
   const [hasNewBelow, setHasNewBelow] = useState(false);
-  const readInitialFollow = useEffectEvent(() => initialFollow);
+  const openScrollRef = useRef({
+    key: threadKey,
+    scrollToBottom: scrollToBottomOnOpen,
+  });
+  const snapRef = useRef<ThreadSnap>({
+    threadKey: null,
+    msgIds: new Set(),
+    firstMsgId: null,
+    firstMsgOffsetTop: null,
+    pendingCount,
+    workingVisible: false,
+  });
+  const readCommitInputs = useEffectEvent(() => ({
+    messages,
+    scrollToBottomOnOpen,
+  }));
   const readTopLoad = useEffectEvent((): TopLoadBridge => ({
     hasOlder,
     loadingOlder,
@@ -352,84 +416,220 @@ export function useThreadScroll(
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !threadKey) return undefined;
-    const follow = readInitialFollow();
-    const topLoadBridge: TopLoadBridge = {
-      get hasOlder() {
-        return readTopLoad().hasOlder;
-      },
-      get loadingOlder() {
-        return readTopLoad().loadingOlder;
-      },
-      get loadFailed() {
-        return readTopLoad().loadFailed;
-      },
-      get onLoadOlder() {
-        return readTopLoad().onLoadOlder;
-      },
-    };
+    const follow = readCommitInputs().scrollToBottomOnOpen;
     const ctrl = createThreadScrollController({
       el,
       initialFollow: follow,
-      topLoad: topLoadBridge,
+      readTopLoad,
       onHasNewBelow: setHasNewBelow,
     });
-    controllerRef.current = ctrl;
+    ctrlRef.current = ctrl;
     ctrl.resetForThread(follow);
     return (): void => {
       ctrl.destroy();
-      if (controllerRef.current === ctrl) controllerRef.current = null;
+      if (ctrlRef.current === ctrl) ctrlRef.current = null;
     };
   }, [scrollRef, threadKey]);
 
   useLayoutEffect(() => {
     if (!loadingOlder && hasOlder && !loadFailed) {
-      controllerRef.current?.checkPrefetch();
+      ctrlRef.current?.checkPrefetch();
     }
   }, [loadingOlder, hasOlder, loadFailed]);
 
-  const followNow = useCallback((): void => {
-    controllerRef.current?.followNow();
-  }, []);
-  const notifyArrival = useCallback(
-    (arrival: { readonly fromReviewer: boolean }): void => {
-      controllerRef.current?.notifyArrival(arrival);
-    },
-    [],
-  );
-  const syncIfFollowing = useCallback((): void => {
-    controllerRef.current?.syncIfFollowing();
-  }, []);
-  const preservePrepend = useCallback(
-    (prevFirstEl: HTMLElement | null, prevOffsetTop: number | null): void => {
-      controllerRef.current?.preservePrepend(prevFirstEl, prevOffsetTop);
-    },
-    [],
-  );
-  const jumpToLatest = useCallback((): void => {
-    controllerRef.current?.jumpToLatest();
-  }, []);
-  const resetForThread = useCallback((scrollToBottom: boolean): void => {
-    controllerRef.current?.resetForThread(scrollToBottom);
-  }, []);
+  const contentVersion = buildContentVersion(messages, statusText);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const ctrl = ctrlRef.current;
+    if (!el || !ctrl || !threadKey || !visible || !contentVersion) return;
+    const cur = readCommitInputs();
+    if (openScrollRef.current.key !== threadKey) {
+      openScrollRef.current = {
+        key: threadKey,
+        scrollToBottom: cur.scrollToBottomOnOpen,
+      };
+    }
+    commitThreadStep({
+      el,
+      snap: snapRef.current,
+      threadKey,
+      messages: cur.messages,
+      pendingCount,
+      scrollToBottom: openScrollRef.current.scrollToBottom,
+      ctrl,
+    });
+  }, [scrollRef, threadKey, contentVersion, pendingCount, visible]);
 
-  return useMemo(
-    () => ({
-      hasNewBelow,
-      followNow,
-      notifyArrival,
-      syncIfFollowing,
-      preservePrepend,
-      jumpToLatest,
-      resetForThread,
-    }),
-    [
-      hasNewBelow,
-      followNow,
-      notifyArrival,
-      syncIfFollowing,
-      preservePrepend,
-      jumpToLatest,
-      resetForThread,
-    ],
+  const jumpToLatest = useCallback(
+    (): void => ctrlRef.current?.jumpToLatest(),
+    [],
   );
+  return { hasNewBelow, jumpToLatest };
+}
+
+// ── Inline reply iframe sizing & theme sync ──
+
+interface ReplyFrameState {
+  readonly frameId: string;
+  readonly phase: "loading" | "ready" | "fallback";
+  readonly height: number;
+}
+const REPLY_FALLBACK_TIMEOUT_MS = 12_000;
+const MAX_CACHED_REPLY_FRAMES = 128;
+const replyFrameHeights = new Map<string, number>();
+
+export const isReplyEscapeMessage = (data: unknown): boolean =>
+  toRecord(data)?.type === "pair-reply-escape";
+
+const initialFrameState = (frameId: string): ReplyFrameState => ({
+  frameId,
+  phase: "loading",
+  height: replyFrameHeights.get(frameId) ?? 0,
+});
+
+export function useReplyFrame(
+  iframeRef: RefObject<HTMLIFrameElement | null>,
+  frameId: string,
+  opts: { readonly theme: "light" | "dark" },
+) {
+  const { theme } = opts;
+  const [state, setState] = useState(() => initialFrameState(frameId));
+  const effective =
+    state.frameId === frameId ? state : initialFrameState(frameId);
+  if (state.frameId !== frameId) setState(effective);
+
+  useWindowEvents(["message"], (event) => {
+    if (!(event instanceof MessageEvent)) return;
+    const rec = toRecord(event.data);
+    if (rec?.type !== "pair-reply-height" || rec.frameId !== frameId) return;
+    const h = readFiniteNumber(rec.height);
+    if (h === null || h <= 0) return;
+    const height = Math.min(2400, Math.max(24, Math.ceil(h)));
+    replyFrameHeights.delete(frameId);
+    replyFrameHeights.set(frameId, height);
+    if (replyFrameHeights.size > MAX_CACHED_REPLY_FRAMES) {
+      const oldest = replyFrameHeights.keys().next().value;
+      if (typeof oldest === "string") replyFrameHeights.delete(oldest);
+    }
+    setState((prev) =>
+      prev.frameId === frameId &&
+      prev.phase === "ready" &&
+      prev.height === height
+        ? prev
+        : { frameId, phase: "ready", height },
+    );
+  });
+
+  useEffect(() => {
+    if (effective.phase !== "loading") return undefined;
+    const timer = window.setTimeout(() => {
+      setState((prev) =>
+        prev.frameId === frameId && prev.phase === "loading"
+          ? { frameId, phase: "fallback", height: 0 }
+          : prev,
+      );
+    }, REPLY_FALLBACK_TIMEOUT_MS);
+    return (): void => window.clearTimeout(timer);
+  }, [effective.phase, frameId]);
+
+  useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "pair-reply-theme", theme },
+      "*",
+    );
+  }, [iframeRef, theme]);
+
+  useWindowEvents([OVERLAY_THEME_CHANGED_EVENT], (event) => {
+    const themeCss = readEventDetail(event)?.themeCss;
+    if (typeof themeCss === "string" && themeCss.trim()) {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: "pair-reply-theme", theme, themeCss },
+        "*",
+      );
+    }
+  });
+
+  return {
+    height: effective.height,
+    measured: effective.phase === "ready",
+    failed: effective.phase === "fallback",
+  };
+}
+
+// ── DOM search highlight & match stepper ──
+
+export function useDomSearchMatchStepper(opts: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly enabled: boolean;
+  readonly itemKey: string;
+  readonly query: string;
+  readonly contentVersion: number;
+  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+}): void {
+  const {
+    scrollRef,
+    enabled,
+    itemKey,
+    query,
+    contentVersion,
+    matchStep,
+    onMatchStateChange,
+  } = opts;
+  const matchesRef = useRef({ total: 0, active: 0 });
+  const lastSeqRef = useRef(matchStep?.seq ?? 0);
+  const centeredScopeRef = useRef<string | null>(null);
+  const report = useEffectEvent((total: number, active: number): void => {
+    matchesRef.current = { total, active };
+    onMatchStateChange?.({ total, active });
+  });
+  const trimmed = query.trim();
+  const canHighlight = enabled && trimmed.length > 0 && itemKey.length > 0;
+
+  useEffect(() => {
+    const el = canHighlight && contentVersion >= 0 ? scrollRef.current : null;
+    if (!el) {
+      matchesRef.current = { total: 0, active: 0 };
+      centeredScopeRef.current = null;
+      if (enabled || !itemKey) report(0, 0);
+      return undefined;
+    }
+    const scopeKey = `${itemKey}\0${trimmed}`;
+    const shouldCenter = centeredScopeRef.current !== scopeKey;
+    const activeIdx = shouldCenter ? 0 : matchesRef.current.active;
+    const { total, activeEl, cleanup } = applyDomSearchHighlights(
+      el,
+      trimmed,
+      activeIdx,
+    );
+    report(total, total > 0 ? Math.min(activeIdx, total - 1) : 0);
+    let rafId = 0;
+    if (shouldCenter && activeEl) {
+      centeredScopeRef.current = scopeKey;
+      rafId = window.requestAnimationFrame(() => {
+        if (activeEl.isConnected && el.isConnected) {
+          centerMatchInsideScroll(el, activeEl);
+        }
+      });
+    }
+    return (): void => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      cleanup();
+    };
+  }, [scrollRef, canHighlight, enabled, itemKey, trimmed, contentVersion]);
+
+  useEffect(() => {
+    if (!enabled || !matchStep || matchStep.seq === lastSeqRef.current) return;
+    lastSeqRef.current = matchStep.seq;
+    const el = scrollRef.current;
+    const { total, active } = matchesRef.current;
+    if (!el || total <= 0) return;
+    const next = (active + matchStep.delta + total) % total;
+    const activeEl = setActiveDomHighlight(el, next);
+    if (activeEl) centerMatchInsideScroll(el, activeEl);
+    report(total, next);
+  }, [scrollRef, enabled, matchStep]);
 }

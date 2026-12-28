@@ -1,126 +1,287 @@
 import { type ReactElement, type RefObject, useRef } from "react";
-import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { Check, RotateCcw } from "lucide-react";
+import { Check, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { AttachmentStrip } from "../components/AttachmentStrip.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { Fold } from "../components/OverlayControls.tsx";
 import { ThreadConversation } from "../components/ThreadConversation.tsx";
 import { ThreadNewReplyPill } from "../components/ThreadStatusViews.tsx";
-import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
-import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
+import { useLivePagePreview } from "../hooks/useLivePagePreview.ts";
 import {
-  useDocumentThemeState,
   useDomSearchMatchStepper,
-} from "../hooks/useWorkbenchLifecycle.ts";
-import { type LiveClockSnapshot, useLiveClock } from "../state/liveClock.ts";
+  useThreadLiveMotion,
+} from "../hooks/threadScroll.ts";
+import { renderBlockMarkdown } from "../lib/markdown.tsx";
+import { useLiveClock } from "../state/liveClock.ts";
+import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
+import { formatShortAge } from "../state/storeUtils.ts";
 import {
-  activeThreadError,
-  activeThreadStatus,
-  isWakeDeliveryFailed,
-  resolveStaleRunMinutes,
-  resolveVisibleStatusText,
-} from "../state/runStatus.ts";
-import {
-  reconcileDeliveredReplyAliases,
   type ThreadHistoryView,
   useThreadHistoryState,
 } from "../state/threadStore.ts";
+import { useDocumentThemeState } from "../store/overlayTheme.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import {
   useWorkbenchContext,
   type WorkbenchContextValue,
 } from "./useCommandSheet.ts";
-import {
-  isStalledWaitingItem,
-  resolveWaitingLastActivityMs,
-} from "./workbenchItems.ts";
 import type {
-  PendingWorkbenchReply,
-  WorkbenchMessage,
+  WorkbenchNoteItem,
+  WorkbenchNotificationItem,
+  WorkbenchPageItem,
   WorkbenchThreadItem,
 } from "./workbenchModel.ts";
-import { WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
-import { WorkbenchPaneFindBar } from "./WorkbenchSearchBar.tsx";
 import {
-  NoteReadingDoc,
-  NotificationReadingDoc,
-  PageLivePreview,
-  UpdatesList,
-} from "./WorkbenchReadingDocs.tsx";
+  MatchStepButtons,
+  resolveThreadStalledSinceMs,
+} from "./workbenchRowActions.tsx";
+import {
+  cleanPagePreviewSnippet,
+  deriveThreadLiveState,
+  findOpeningMessage,
+  type ThreadLiveState,
+} from "./workbenchSnippets.ts";
+import { WorkbenchPaneHeader } from "./WorkbenchPaneHeader.tsx";
 
-interface ThreadLiveState {
-  readonly rawStatusText?: string;
-  readonly statusText?: string;
-  readonly runError?: string;
-  readonly unsent: readonly PendingWorkbenchReply[];
-  readonly undelivered?: WorkbenchMessage;
+function WorkbenchPaneFindBar(): ReactElement {
+  const { props: sheet, model, isNarrow, onStepMatch } = useWorkbenchContext();
+  const { searchText } = model.data.parsedQuery;
+  const { matchTotal, matchIndex } = model.state;
+  const active = isNarrow && model.selected !== null && searchText !== "";
+  return (
+    <Fold
+      className="cw-find-fold ov-fixed"
+      innerClassName="cw-find-fold-inner"
+      open={active}
+    >
+      <search
+        className="cw-find-bar ov-split ov-min0 ov-gap-8"
+        aria-label="In-item search matches"
+      >
+        <div className="cw-find-chip ov-inline ov-min0">
+          <button
+            type="button"
+            className="cw-find-query ov-inline ov-min0 ov-gap-6"
+            aria-label={`Search query ${searchText}, return to results`}
+            onClick={() => sheet.workbenchStore.patch({ mobileView: "list" })}
+          >
+            <Search
+              size={13}
+              className="cw-find-ic ov-fixed"
+              aria-hidden="true"
+            />
+            <span className="cw-find-term ov-truncate">{searchText}</span>
+          </button>
+          <button
+            type="button"
+            className="cw-find-clear ov-glyph ov-fg-3"
+            aria-label="Clear search"
+            onClick={() =>
+              sheet.workbenchStore.dispatch({
+                type: "set_query",
+                query: "",
+                caret: 0,
+              })
+            }
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+        <div
+          className="cw-find-stepper ov-inline ov-fixed"
+          aria-label="Search matches"
+        >
+          <span
+            className="cw-find-count ov-num ov-nowrap ov-fg-3"
+            aria-live="polite"
+          >
+            {matchTotal > 0 ? (
+              <>
+                <span className="ov-fg">{matchIndex + 1}</span>
+                <span className="cw-match-sep-ch">/</span>
+                <span>{matchTotal}</span>
+              </>
+            ) : (
+              "0/0"
+            )}
+          </span>
+          <span className="cw-match-div ov-fixed" aria-hidden="true" />
+          <MatchStepButtons
+            className="cw-find-btn ov-glyph ov-fg-2"
+            iconSize={15}
+            disabled={matchTotal <= 0 || !onStepMatch}
+            onStep={onStepMatch}
+          />
+        </div>
+      </search>
+    </Fold>
+  );
 }
 
-function deriveThreadLiveState(
-  item: WorkbenchThreadItem,
-  feedback: FeedbackState,
-  pending: readonly PendingWorkbenchReply[],
-): ThreadLiveState {
-  const { artifactId, status, runs, threads } = feedback;
-  const local = threads.find((t) => t.id === item.threadId);
-  const env = { artifactId, runs };
-  const target = local ? { kind: "thread" as const, thread: local } : null;
-  const rawStatusText = target
-    ? activeThreadStatus(target, status, env)
-    : item.activeStatusText;
-  const runError = target ? activeThreadError(target, status, env) : undefined;
-  const unsent = reconcileDeliveredReplyAliases({
-    targetId: item.targetId,
-    threadId: item.threadId,
-    messages: item.messages,
-    pending,
+// ── Reading document renderers (updates, note, page preview, notification) ──
+
+const StatusChip = ({
+  label,
+  review,
+}: {
+  readonly label: string;
+  readonly review?: boolean;
+}): ReactElement => (
+  <span
+    className="cw-status ov-fixed"
+    data-attention={review ? "review" : undefined}
+  >
+    {label}
+  </span>
+);
+
+function UpdatesList(props: {
+  readonly updates: readonly NotificationItem[];
+}): ReactElement {
+  const { props: sheet } = useWorkbenchContext();
+  return (
+    <ul className="cw-updates" aria-label="Updates">
+      {props.updates.map((update) => (
+        <li key={update.id} className="cw-update">
+          <button
+            type="button"
+            className="cw-update-open ov-block"
+            onClick={() => sheet.onJumpNotification(update)}
+          >
+            <span className="ov-row ov-gap-8">
+              <span className="cw-update-t ov-truncate ov-fill ov-fg">
+                {update.title}
+              </span>
+              {update.statusLabel && (
+                <StatusChip
+                  label={update.statusLabel}
+                  review={update.attention === "review"}
+                />
+              )}
+              <span className="cw-row-age ov-num ov-fg-3">
+                {formatShortAge(update.createdAt)}
+              </span>
+            </span>
+            <span className="cw-update-s ov-fg-2">{update.summary}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NoteReadingDoc(props: {
+  readonly item: WorkbenchNoteItem;
+}): ReactElement {
+  const { item } = props;
+  const { props: sheet, handlers } = useWorkbenchContext();
+  const { note, outcome, anchorQuote } = item;
+  let heading: string | null = null;
+  if (!note.text.trim()) heading = item.title;
+  else if (note.anchor.kind === "page") heading = "General note";
+  return (
+    <article className="">
+      {heading && <h2 className="cw-h ov-fg">{heading}</h2>}
+      {anchorQuote && (
+        <blockquote className="cw-quote ov-fg-2">{anchorQuote}</blockquote>
+      )}
+      <div className="cw-prose ov-fg">{renderBlockMarkdown(note.text)}</div>
+      <AttachmentStrip
+        attachments={note.attachments}
+        apiBase={sheet.apiBase}
+        className="atts ov-row ov-gap-8 cw-msg-atts"
+        itemClassName="att ov-fixed att-open"
+        fileIconSize={12}
+        onPreviewAttachment={handlers.previewAttachment}
+      />
+      {outcome && (
+        <div className="cw-msg ov-msg is-agent">
+          <div className="cw-msg-who ov-who">
+            <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
+            <b>Agent</b>
+          </div>
+          <div className="cw-msg-body">
+            <div className="cw-prose ov-fg">
+              {renderBlockMarkdown(outcome.text)}
+            </div>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function PageLivePreview(props: {
+  readonly item: WorkbenchPageItem;
+  readonly theme: PageTheme;
+}): ReactElement {
+  const { item, theme } = props;
+  const { model, handlers } = useWorkbenchContext();
+  const preview = useLivePagePreview({
+    href: model.active.pageVersion?.href ?? item.href,
+    title: item.title,
+    theme,
+    searchText: model.data.parsedQuery.searchText,
+    snippet: cleanPagePreviewSnippet(item.snippet, item.title),
+    matchStep: model.state.matchStep,
+    onMatchStateChange: handlers.reportMatches,
+    onMoveList: handlers.moveList,
+    onReturnToSearch: handlers.focusSearch,
   });
-  const last = unsent.length === 0 ? item.messages.at(-1) : undefined;
-  const isAcknowledged =
-    last?.author === "reviewer" && last.id === item.acknowledgedMessageId;
-  return {
-    rawStatusText,
-    statusText: resolveVisibleStatusText(item.messages, rawStatusText),
-    runError,
-    unsent,
-    undelivered:
-      !isAcknowledged && isWakeDeliveryFailed(last) ? last : undefined,
-  };
+  return (
+    <div
+      className="cw-live-preview"
+      data-loading={preview.loading ? "true" : undefined}
+    >
+      <div className="cw-preview-progress" aria-hidden={!preview.loading} />
+      {preview.frames.map((frame) => {
+        const isShown =
+          frame.key === preview.shownKey && preview.loadedKeys.has(frame.key);
+        return (
+          <iframe
+            key={frame.key}
+            ref={(el) => preview.bindFrameRef(frame.key, el)}
+            src={frame.src}
+            title={`${frame.title} preview`}
+            className="cw-live-preview-frame"
+            data-active={isShown ? "true" : undefined}
+            sandbox="allow-scripts"
+            onLoad={() => preview.handleFrameLoad(frame.key)}
+          />
+        );
+      })}
+    </div>
+  );
 }
 
-function resolveThreadStalledSinceMs(opts: {
-  readonly item: WorkbenchThreadItem;
-  readonly live: ThreadLiveState;
-  readonly feedback: FeedbackState;
-  readonly staleRunMinutes: number;
-  readonly clock: LiveClockSnapshot;
-}): number | undefined {
-  if (
-    !opts.clock.staleAllowed ||
-    opts.live.unsent.length > 0 ||
-    opts.live.undelivered ||
-    opts.live.runError
-  ) {
-    return undefined;
-  }
-  return isStalledWaitingItem(opts.item, {
-    feedback: opts.feedback,
-    staleRunMinutes: resolveStaleRunMinutes(opts.staleRunMinutes, opts.clock),
-    nowMs: opts.clock.nowMs,
-    staleAllowed: opts.clock.staleAllowed,
-  })
-    ? resolveWaitingLastActivityMs(opts.item, opts.feedback)
-    : undefined;
+function NotificationReadingDoc(props: {
+  readonly item: WorkbenchNotificationItem;
+}): ReactElement {
+  const { item } = props;
+  const showSingleStatus =
+    item.updates.length === 1 && item.notification.statusLabel;
+  return (
+    <article className="">
+      <div className="cw-notif-hd ov-row ov-gap-8">
+        <h2 className="cw-h ov-fg">{item.title}</h2>
+        {showSingleStatus && (
+          <StatusChip
+            label={showSingleStatus}
+            review={item.notification.attention === "review"}
+          />
+        )}
+      </div>
+      {item.updates.length > 1 ? (
+        <UpdatesList updates={item.updates} />
+      ) : (
+        <p className="cw-prose ov-fg">{item.notification.summary}</p>
+      )}
+    </article>
+  );
 }
 
-/** A question is its own heading, so it leads only when it says more than that. */
-function findOpening(item: WorkbenchThreadItem): WorkbenchMessage | undefined {
-  const first = item.messages[0];
-  const text = first?.markdown.trim();
-  return item.typeLabel === "Ask" && text && text !== item.title.trim()
-    ? first
-    : undefined;
-}
+// ── Thread live view, reply footer & detail pane ──
 
 function WorkbenchThreadView(props: {
   readonly item: WorkbenchThreadItem;
@@ -133,13 +294,6 @@ function WorkbenchThreadView(props: {
   const { props: sheet, handlers } = useWorkbenchContext();
   const { staleRunMinutes } = useOverlayPrefsLive();
   const clock = useLiveClock();
-  const stalledSinceMs = resolveThreadStalledSinceMs({
-    item,
-    live,
-    feedback: sheet.feedback,
-    staleRunMinutes,
-    clock,
-  });
   return (
     <ThreadConversation
       variant="workbench"
@@ -155,13 +309,19 @@ function WorkbenchThreadView(props: {
       runs={sheet.feedback.runs}
       fallbackSteps={item.activeRunSteps}
       runError={live.runError}
-      stalledSinceMs={stalledSinceMs}
+      stalledSinceMs={resolveThreadStalledSinceMs({
+        item,
+        live,
+        feedback: sheet.feedback,
+        staleRunMinutes,
+        clock,
+      })}
       unsentReplies={live.unsent}
       workbenchLead={{
         isAsk: item.typeLabel === "Ask",
         title: item.title,
         anchorQuote: item.anchorQuote,
-        opening: findOpening(item),
+        opening: findOpeningMessage(item),
         afterConversation:
           item.updates.length > 0 ? (
             <UpdatesList updates={item.updates} />
@@ -215,62 +375,17 @@ function PaneContent(props: {
   return body ? <div key={item.key}>{body}</div> : null;
 }
 
-function PaneReplyBox(props: {
-  readonly itemKey: string;
-  readonly apiBase: string;
-  readonly composerRef: RefObject<HTMLTextAreaElement | null>;
-}): ReactElement {
-  const { itemKey: key } = props;
-  const { props: sheet, model, handlers } = useWorkbenchContext();
-  const { uploadingCount, uploadError } = model.state;
-  const { draft, attachments } = model.active;
-  const { dispatch } = sheet.workbenchStore;
-  return (
-    <div className="cw-reply ov-col ov-fixed ov-gap-6">
-      {(uploadingCount > 0 || uploadError) && (
-        <div
-          className={
-            uploadError
-              ? "cw-reply-status ov-fg-3 is-err"
-              : "cw-reply-status ov-fg-3"
-          }
-        >
-          {uploadError ?? "Uploading…"}
-        </div>
-      )}
-      <Composer
-        key={key}
-        mode="ask"
-        value={draft}
-        placeholder="Reply…"
-        submitLabel="Send reply"
-        attachments={attachments}
-        apiBase={props.apiBase}
-        textareaRef={props.composerRef}
-        disabled={uploadingCount > 0}
-        focusOnOpen={false}
-        onChange={(text) => dispatch({ type: "set_draft", key, text })}
-        onSubmit={handlers.sendDraft}
-        onUploadFiles={handlers.uploadFiles}
-        onRemoveAttachment={(attachmentId) =>
-          dispatch({ type: "remove_attachment", key, attachmentId })
-        }
-        onPreviewAttachment={(att) => handlers.previewAttachment(att, true)}
-        onEditDrawing={handlers.editDrawing}
-        onOpenDraw={handlers.openDraw}
-      />
-    </div>
-  );
-}
-
-/** Smoothly cross-folds between the reply composer and resolved banner. */
 function ThreadFooterRegion(props: {
   readonly thread: WorkbenchThreadItem;
   readonly apiBase: string;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactElement {
-  const { handlers } = useWorkbenchContext();
+  const { props: sheet, model, handlers } = useWorkbenchContext();
   const { thread } = props;
+  const { uploadingCount, uploadError } = model.state;
+  const { draft, attachments } = model.active;
+  const { dispatch } = sheet.workbenchStore;
+  const key = thread.key;
   return (
     <div className="cw-footer-stack ov-fixed">
       <Fold
@@ -278,11 +393,40 @@ function ThreadFooterRegion(props: {
         innerClassName="cw-footer-fold-inner"
         open={!thread.resolved}
       >
-        <PaneReplyBox
-          itemKey={thread.key}
-          apiBase={props.apiBase}
-          composerRef={props.composerRef}
-        />
+        <div className="cw-reply ov-col ov-fixed ov-gap-6">
+          {(uploadingCount > 0 || uploadError) && (
+            <div
+              className={
+                uploadError
+                  ? "cw-reply-status ov-fg-3 is-err"
+                  : "cw-reply-status ov-fg-3"
+              }
+            >
+              {uploadError ?? "Uploading…"}
+            </div>
+          )}
+          <Composer
+            key={key}
+            mode="ask"
+            value={draft}
+            placeholder="Reply…"
+            submitLabel="Send reply"
+            attachments={attachments}
+            apiBase={props.apiBase}
+            textareaRef={props.composerRef}
+            disabled={uploadingCount > 0}
+            focusOnOpen={false}
+            onChange={(text) => dispatch({ type: "set_draft", key, text })}
+            onSubmit={handlers.sendDraft}
+            onUploadFiles={handlers.uploadFiles}
+            onRemoveAttachment={(attachmentId) =>
+              dispatch({ type: "remove_attachment", key, attachmentId })
+            }
+            onPreviewAttachment={(att) => handlers.previewAttachment(att, true)}
+            onEditDrawing={handlers.editDrawing}
+            onOpenDraw={handlers.openDraw}
+          />
+        </div>
       </Fold>
       <Fold
         className="cw-footer-fold"
@@ -312,13 +456,20 @@ interface MotionEntry {
   readonly id: string;
   readonly author: "reviewer" | "agent";
 }
-
 const EMPTY_MOTION: readonly MotionEntry[] = [];
 
-/** What the pane shows, scrolls to, and searches for the selected item. */
 function derivePane({ props, model }: WorkbenchContextValue) {
   const { selected: item, active } = model;
-  const base = {
+  const base: {
+    readonly itemKey: string;
+    readonly isPreview: boolean;
+    readonly thread: WorkbenchThreadItem | null;
+    readonly live: ThreadLiveState | null;
+    readonly motionMessages: readonly MotionEntry[];
+    readonly unsentCount: number;
+    readonly opensAtLatest: boolean;
+    readonly apiBase: string;
+  } = {
     itemKey: item?.key ?? "",
     isPreview: item?.kind === "page",
     thread: null,
@@ -358,7 +509,7 @@ function usePaneThreadHistory(pane: ReturnType<typeof derivePane>) {
           threadId: thread.threadId,
           baseMessages: thread.messages,
           hasOlderFromServer: Boolean(thread.hasOlderMessages),
-          excludeMessageId: findOpening(thread)?.id,
+          excludeMessageId: findOpeningMessage(thread)?.id,
         }
       : {
           apiBase,
@@ -389,7 +540,6 @@ export function WorkbenchDetailPaneContent(refs: {
   const pane = derivePane(ctx);
   const { itemKey, isPreview, thread, live, apiBase } = pane;
   const { history, motionMessages } = usePaneThreadHistory(pane);
-  const isThread = Boolean(thread);
 
   const threadMotion = useThreadLiveMotion({
     scrollRef,
@@ -420,7 +570,7 @@ export function WorkbenchDetailPaneContent(refs: {
       <WorkbenchPaneFindBar />
       <div
         ref={scrollRef}
-        className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}${isThread ? " is-thread" : ""}`}
+        className={`cw-scroll ov-scroll${isPreview ? " is-live-preview" : ""}${thread ? " is-thread" : ""}`}
       >
         <div className="cw-scroll-track">
           <PaneContent

@@ -1,10 +1,9 @@
-/* Shadow DOM reset, scrollbars, focus ring, keyframes, folds, and reduced motion. */
+/* Shadow DOM reset, scrollbars, keyframes, folds, reduced motion, and shared primitives. */
 
 :host {
   all: initial;
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0 auto auto 0;
   width: 0;
   height: 0;
   pointer-events: none;
@@ -58,9 +57,7 @@ mark.pair-hit[data-active="true"] {
   color: var(--cw-hit-active-fg);
   box-shadow: 0 0 0 1.5px var(--cw-hit-active-ring);
 }
-.ov-root *,
-.ov-root *::before,
-.ov-root *::after {
+.ov-root :is(*, *::before, *::after) {
   box-sizing: border-box;
 }
 @supports not selector(::-webkit-scrollbar) {
@@ -97,10 +94,8 @@ mark.pair-hit[data-active="true"] {
   background: none;
   padding: 0;
   cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
 }
-:where(.ov-root a) {
+:where(.ov-root button, .ov-root a) {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -116,18 +111,17 @@ mark.pair-hit[data-active="true"] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
-/* Catches inputs that set no size of their own, before the viewport attributes exist. */
 @media (pointer: coarse) {
   .ov-root input,
   .ov-root textarea,
   .ov-root select {
     font-size: 16px;
   }
+  kbd.k {
+    display: none;
+  }
 }
-.ov-root[data-vv-compact-w="true"] input,
-.ov-root[data-vv-compact-w="true"] textarea,
-.ov-root[data-vv-compact-w="true"] select {
+.ov-root[data-vv-compact-w="true"] :is(input, textarea, select) {
   font-size: 16px;
 }
 .ov-nav-progress {
@@ -139,6 +133,11 @@ mark.pair-hit[data-active="true"] {
   pointer-events: none;
   z-index: var(--z-nav-progress, 2147483645);
   transform-origin: left;
+}
+.ov-nav-progress[data-state="completing"] {
+  animation: none;
+  transform: scaleX(1);
+  opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .ov-nav-progress {
@@ -189,6 +188,29 @@ mark.pair-hit[data-active="true"] {
     background-position: -200% 0;
   }
 }
+@keyframes ov-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes send-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes cw-preview-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
 .tec-fold-shelf {
   overflow: hidden;
   min-width: 0;
@@ -212,8 +234,7 @@ mark.pair-hit[data-active="true"] {
   .send-msg-fold
 ) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 0fr;
+  grid-template: 0fr / minmax(0, 1fr);
   min-width: 0;
   opacity: 0;
   transition:
@@ -284,22 +305,30 @@ mark.pair-hit[data-active="true"] {
   min-height: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ov-root *,
-  .ov-root *::before,
-  .ov-root *::after,
-  .ov-root *::details-content {
+  .ov-root :is(*, *::before, *::after, *::details-content) {
     animation: none !important;
     transition: none !important;
   }
-  .ov-root .pill:active,
-  .ov-root .sel-dock-btn:active,
-  .ov-root .dock.dragging,
-  .ov-root .dock.min .dock-items-inner {
+  .ov-root
+    :is(
+      .pill:active,
+      .sel-dock-btn:active,
+      .dock.dragging,
+      .dock.min .dock-items-inner
+    ) {
     transform: none !important;
+  }
+  .cw-hub-preview-frame {
+    transition: none;
+  }
+  .cw-preview-progress::before {
+    width: 100%;
+    background: var(--accent);
+    opacity: 0.55;
   }
 }
 
-/* Shared layout, type, button, icon, and tooltip primitives. Component sheets load later and override them. */
+/* Shared layout, type, button, icon, and tooltip primitives. */
 
 .ov-split {
   display: flex;
@@ -328,10 +357,11 @@ mark.pair-hit[data-active="true"] {
   min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
 }
-.ov-glyph {
+.ov-glyph,
+.ic,
+.ov-swipe-act-ic {
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -400,9 +430,6 @@ mark.pair-hit[data-active="true"] {
   box-shadow: var(--shadow-ink);
 }
 .ic {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
   width: 16px;
   height: 16px;
 }
@@ -502,9 +529,6 @@ mark.pair-hit[data-active="true"] {
   position: absolute;
   inset: -4px;
 }
-.ov-root .rz:is([data-edge="ne"], [data-edge="se"])::after {
-  right: 5px;
-}
 a.btn {
   text-decoration: none;
 }
@@ -545,11 +569,6 @@ kbd.k {
   opacity: 0.55;
   margin-left: 7px;
 }
-@media (pointer: coarse) {
-  kbd.k {
-    display: none;
-  }
-}
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
@@ -577,5 +596,27 @@ kbd.k {
     transition:
       opacity 0.12s ease 0.4s,
       translate 0.12s ease 0.4s;
+  }
+}
+@keyframes ov-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes tec-indeterminate {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(235%);
+  }
+}
+@keyframes tec-pulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.85;
   }
 }

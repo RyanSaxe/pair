@@ -6,8 +6,10 @@ import {
   getInnerScrollPane,
   getOverlayApi,
   hasOpenDialog,
+  hasOverlayHostLayerApi,
   isEventInsideOverlayHost,
   isMobileViewport,
+  rebindOverlayHostLayers,
   tickLiveTimes,
 } from "./dom.ts";
 import { rememberServerMarkup } from "./morph.ts";
@@ -140,6 +142,7 @@ function bootPairShell(): void {
   window.setInterval(tickLiveTimes, 15_000);
 
   const syncOverlay = (): void => {
+    rebindOverlayHostLayers();
     seen.syncBadges();
     rail.syncPastRoundStatus();
     rail.syncDockActionState();
@@ -218,7 +221,7 @@ function bootPairShell(): void {
     "keydown",
     (evt) => {
       if (evt.key !== "Escape") work.handleMenuKeydown(evt);
-      else if (dismissTopLayer(evt)) swallow(evt);
+      else if (!hasOverlayHostLayerApi() && dismissTopLayer(evt)) swallow(evt);
     },
     true,
   );

@@ -673,11 +673,3 @@ export function summarizeUnifiedThreads(options: {
   }
   return joined;
 }
-
-export {
-  isDuplicateText,
-  resolveActiveThreadOptions,
-  stripInlineMarkdown,
-  stripLeadingTitle,
-  summarizeLine,
-} from "./workbenchText.ts";

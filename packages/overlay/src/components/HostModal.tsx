@@ -4,12 +4,10 @@
  */
 import { useRef, useState, type FormEvent, type ReactElement } from "react";
 import { launchBlankStage } from "../drawing/stageSession.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
-import { useKeepFocusedFieldInView } from "../hooks/surfaceDragResize.ts";
-import {
-  useFocusOnOpen,
-  useHostModalDraftSync,
-} from "../hooks/useSurfaceLifecycle.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceDragResize.ts";
+import { useKeepFocusedFieldInView } from "../hooks/useModalFocus.ts";
+import { useFocusOnOpen } from "../hooks/useDomPrimitives.ts";
+import { useHostModalDraftSync } from "../hooks/useOverlayEffects.ts";
 import type {
   HostModalAction,
   HostModalComposerField,

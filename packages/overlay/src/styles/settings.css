@@ -1,21 +1,19 @@
-/* Settings modal: rail, panes, segments, presets, rows, and buttons. */
+/* Settings modal and revision Compare modal. */
 
 .ov-root[data-vv-narrow="true"] {
   --settings-rail-w: auto;
   --settings-rail-pad: 6px 8px;
   --settings-rail-overflow: auto hidden;
   --settings-tab-pad: 6px 4px;
+  --settings-seg-btn-fs: 11.5px;
 }
 .ov-root[data-vv-coarse="true"] {
   --settings-tab-min-h: 40px;
 }
-.settings-scrim,
-.hm-scrim,
-.compare-scrim {
+:is(.settings-scrim, .hm-scrim, .compare-scrim) {
   overscroll-behavior: contain;
 }
-.settings-rows,
-.settings-vis-rows {
+:is(.settings-rows, .settings-vis-rows) {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
@@ -72,8 +70,7 @@
 .settings-pane-title {
   font: 600 13.5px/1.4 var(--sans);
 }
-.settings-pane-desc,
-.settings-qr-empty {
+:is(.settings-pane-desc, .settings-qr-empty) {
   font-size: 12px;
 }
 .settings-group-label {
@@ -128,8 +125,7 @@
   background: color-mix(in srgb, var(--accent) 10%, var(--card));
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
-.settings-preset-name,
-.settings-row-label {
+:is(.settings-preset-name, .settings-row-label) {
   font: 500 12.5px/1.4 var(--sans);
 }
 .settings-preset-card[aria-pressed="true"] .settings-preset-name {
@@ -154,8 +150,7 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
-.settings-row:last-child,
-.settings-vis-row:last-child {
+:is(.settings-row, .settings-vis-row):last-child {
   border-bottom: 0;
 }
 .settings-row-desc {
@@ -212,8 +207,7 @@
   border-radius: 6px;
   background: var(--wash);
 }
-.settings-modal .settings-btn,
-.settings-modal .settings-btn-danger {
+.settings-modal :is(.settings-btn, .settings-btn-danger) {
   flex: none;
   height: 30px;
   padding: 0 12px;
@@ -245,30 +239,6 @@
   background: color-mix(in srgb, var(--red) 12%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 30%, transparent);
   font-size: 12px;
-}
-@media (hover: hover) {
-  .settings-tab:not([aria-selected="true"]):hover,
-  .compare-ctl-btn:not(.is-active):hover {
-    background: var(--wash-2);
-    color: var(--fg);
-  }
-  .settings-seg-btn:not([aria-pressed="true"]):hover {
-    color: var(--fg);
-  }
-  .settings-preset-card:not([aria-pressed="true"]):hover {
-    background: var(--wash-2);
-    box-shadow: inset 0 0 0 1px var(--line-2);
-  }
-  .settings-modal .settings-btn:hover {
-    background: var(--wash-2);
-    border-color: color-mix(in srgb, var(--fg) 32%, transparent);
-    color: var(--fg);
-  }
-  .settings-modal .settings-btn-danger:hover {
-    background: color-mix(in srgb, var(--red) 20%, transparent);
-    border-color: color-mix(in srgb, var(--red) 44%, transparent);
-    color: var(--red);
-  }
 }
 .ov-root[data-vv-narrow="true"] .settings-layout {
   flex-direction: column;
@@ -309,11 +279,8 @@
   padding: 12px;
 }
 
-/* Settings reaction slots, shortcut keys, dock slot picker, and visibility rows. */
+/* Reaction slots, shortcuts, dock placement picker, visibility rows, and Compare modal. */
 
-.ov-root[data-vv-narrow="true"] {
-  --settings-seg-btn-fs: 11.5px;
-}
 .settings-qr-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -442,19 +409,17 @@
   color: var(--fg);
   font-weight: 600;
 }
-.settings-slot-top {
+:is(.settings-slot-top, .settings-slot-bottom) {
   position: absolute;
   inset-inline: 22px;
   display: flex;
   justify-content: space-between;
+}
+.settings-slot-top {
   top: 0;
   align-items: flex-start;
 }
 .settings-slot-bottom {
-  position: absolute;
-  inset-inline: 22px;
-  display: flex;
-  justify-content: space-between;
   bottom: 0;
   align-items: flex-end;
 }
@@ -530,15 +495,117 @@
   font-size: var(--settings-seg-btn-fs, 12px);
   border-radius: 6px;
 }
+.ov-root[data-vv-narrow="true"] .settings-vis-row .settings-seg-btn {
+  padding: 0 4px;
+}
+.compare-modal {
+  width: min(1280px, calc(var(--vv-w, 100vw) - 32px));
+  height: min(860px, calc(var(--vv-h, 100dvh) - 32px));
+  background: var(--ink);
+  font: 400 13px/1.4 var(--sans);
+}
+.compare-hd-controls {
+  margin-right: 4px;
+}
+.compare-ctl-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font: 500 12px/1 var(--sans);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.compare-ctl-btn.is-active {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.compare-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--card);
+}
+.compare-pane {
+  min-height: 0;
+}
+.compare-pane + .compare-pane {
+  border-left: 1px solid var(--line);
+}
+.compare-pane-hd {
+  height: 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.compare-rev-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  font: 600 12px/1 var(--sans);
+  cursor: pointer;
+}
+.compare-open-link {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--accent);
+  font: 500 12px/1 var(--sans);
+  text-decoration: none;
+  transition: background 120ms ease;
+}
+.compare-frame-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  background: var(--page);
+}
+.compare-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--page);
+}
 @media (hover: hover) {
-  .settings-qr-btn:hover,
-  .settings-qr-clear:hover {
+  :is(
+    .settings-tab:not([aria-selected="true"]),
+    .compare-ctl-btn:not(.is-active)
+  ):hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
+  .settings-seg-btn:not([aria-pressed="true"]):hover {
+    color: var(--fg);
+  }
+  .settings-preset-card:not([aria-pressed="true"]):hover {
+    background: var(--wash-2);
+    box-shadow: inset 0 0 0 1px var(--line-2);
+  }
+  .settings-modal .settings-btn:hover {
+    background: var(--wash-2);
+    border-color: color-mix(in srgb, var(--fg) 32%, transparent);
+    color: var(--fg);
+  }
+  .settings-modal .settings-btn-danger:hover {
+    background: color-mix(in srgb, var(--red) 20%, transparent);
+    border-color: color-mix(in srgb, var(--red) 44%, transparent);
+    color: var(--red);
+  }
+  :is(.settings-qr-btn, .settings-qr-clear):hover {
     background: var(--wash-2);
   }
   .settings-slot-btn:not(:disabled):not([aria-pressed="true"]):hover {
     background: color-mix(in srgb, var(--accent) 45%, transparent);
   }
-}
-.ov-root[data-vv-narrow="true"] .settings-vis-row .settings-seg-btn {
-  padding: 0 4px;
+  .compare-open-link:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
 }

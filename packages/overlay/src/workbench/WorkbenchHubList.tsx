@@ -14,12 +14,11 @@ import {
   HoverActionButton,
   type SwipeActionItem,
 } from "../components/SwipeRow.tsx";
-import { useListMotion } from "../hooks/listMotion.ts";
+import { useListMotion, useListSelectionSync } from "../hooks/listMotion.ts";
 import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import { computeHubUnseenDelta } from "../state/seenStore.ts";
 import {
   COLLAPSIBLE_HUB_SECTIONS,

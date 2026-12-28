@@ -1,91 +1,8 @@
-/* Overlay palettes, z-index scale, and the shared density tokens that change per viewport state. */
+/* Overlay palettes, z-index scale, motion tokens, and viewport density overrides. */
 
-.ov-root[data-theme="light"] {
-  --page: #eff1f5;
-  --card: #f8f9fb;
-  --raise: #fdfdfe;
-  --fg: #4c4f69;
-  --fg-2: #5c5f77;
-  --fg-3: #6c6f85;
-  --accent: #1e66f5;
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --on-accent: #ffffff;
-  --cw-hit-bg: #fde68a;
-  --cw-hit-fg: #1e1b18;
-  --cw-hit-active-bg: #ff9632;
-  --cw-hit-active-fg: #1a1105;
-  --cw-hit-active-ring: #d97706;
-  --note: #8839ef;
-  --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
-  --warn: #df8e1d;
-  --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
-  --on-warn: #1e1b18;
-  --ok: #40a02b;
-  --red: #d20f39;
-  --ink: #fdfdfe;
-  --pop-ring: color-mix(in srgb, var(--fg) 22%, transparent);
-  --sel-pill-ring: color-mix(in srgb, var(--fg) 26%, transparent);
-  --shadow-pop:
-    0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent),
-    0 2px 4px color-mix(in srgb, var(--fg) 6%, transparent),
-    0 8px 18px -4px color-mix(in srgb, var(--fg) 14%, transparent),
-    0 24px 48px -12px color-mix(in srgb, var(--fg) 26%, transparent);
-  --shadow-ink:
-    0 0 0 1px color-mix(in srgb, var(--fg) 26%, transparent),
-    0 2px 6px color-mix(in srgb, var(--fg) 12%, transparent),
-    0 12px 28px -6px color-mix(in srgb, var(--fg) 24%, transparent);
-  --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
-  --stage-scrim: color-mix(in srgb, var(--fg) 46%, transparent);
-  --mark-drop-shadow: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.22));
-  --tip-bg: var(--fg);
-  --tip-fg: var(--raise);
-  --tip-line: color-mix(in srgb, var(--raise) 16%, transparent);
-  color-scheme: light;
-}
-.ov-root[data-theme="dark"] {
-  --page: #1a1a27;
-  --card: #1e1e2e;
-  --raise: #262637;
-  --fg: #cdd6f4;
-  --fg-2: #a6adc8;
-  --fg-3: #868ba3;
-  --accent: #89b4fa;
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --on-accent: #1e1e2e;
-  --cw-hit-bg: #664d14;
-  --cw-hit-fg: #fef3c7;
-  --cw-hit-active-bg: #f59e0b;
-  --cw-hit-active-fg: #17120a;
-  --cw-hit-active-ring: #fbbf24;
-  --note: #cba6f7;
-  --note-fg: var(--note);
-  --warn: #f9e2af;
-  --warn-fg: var(--warn);
-  --on-warn: #1e1e2e;
-  --ok: #a6e3a1;
-  --red: #f38ba8;
-  --ink: #2b2c3d;
-  --pop-ring: color-mix(in srgb, var(--fg) 32%, transparent);
-  --sel-pill-ring: color-mix(in srgb, var(--fg) 34%, transparent);
-  --shadow-pop:
-    0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent),
-    0 6px 14px -2px rgba(0, 0, 0, 0.42), 0 24px 48px -10px rgba(0, 0, 0, 0.68);
-  --shadow-ink:
-    0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent),
-    0 4px 12px -2px rgba(0, 0, 0, 0.52), 0 16px 36px -8px rgba(0, 0, 0, 0.78);
-  --scrim: rgba(10, 10, 16, 0.55);
-  --stage-scrim: rgba(10, 10, 16, 0.72);
-  --mark-drop-shadow: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
-  --tip-bg: var(--raise);
-  --tip-fg: var(--fg);
-  --tip-line: var(--line-2);
-  color-scheme: dark;
-}
 .ov-root {
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0 auto auto 0;
   width: 0;
   height: 0;
   direction: ltr;
@@ -99,10 +16,30 @@
   -webkit-font-smoothing: antialiased;
   color: var(--ov-ink);
   --ov-ink: var(--fg);
+  --page: light-dark(#eff1f5, #1a1a27);
+  --card: light-dark(#f8f9fb, #1e1e2e);
+  --raise: light-dark(#fdfdfe, #262637);
+  --fg: light-dark(#4c4f69, #cdd6f4);
+  --fg-2: light-dark(#5c5f77, #a6adc8);
+  --fg-3: light-dark(#6c6f85, #8f95ad);
+  --accent: light-dark(#1e66f5, #89b4fa);
+  --on-accent: light-dark(#ffffff, #1e1e2e);
+  --cw-hit-bg: light-dark(#fde68a, #664d14);
+  --cw-hit-fg: light-dark(#1e1b18, #fef3c7);
+  --cw-hit-active-bg: light-dark(#ff9632, #f59e0b);
+  --cw-hit-active-fg: light-dark(#1a1105, #17120a);
+  --cw-hit-active-ring: light-dark(#d97706, #fbbf24);
+  --note: light-dark(#8839ef, #cba6f7);
+  --warn: light-dark(#df8e1d, #f9e2af);
+  --on-warn: light-dark(#1e1b18, #1e1e2e);
+  --ok: light-dark(#40a02b, #a6e3a1);
+  --red: light-dark(#d20f39, #f38ba8);
+  --ink: light-dark(#fdfdfe, #2b2c3d);
+  --tip-bg: light-dark(var(--fg), var(--raise));
+  --tip-fg: light-dark(var(--raise), var(--fg));
   --thumb-btn-bg: rgba(17, 17, 27, 0.8);
   --thumb-btn-bg-hover: rgba(17, 17, 27, 0.95);
   --thumb-btn-fg: #ffffff;
-  --specular-hi: color-mix(in srgb, #ffffff 22%, transparent);
   --swatch-ring: rgba(128, 128, 128, 0.35);
   --switch-thumb: #ffffff;
   --z-pins: 2147482970;
@@ -129,11 +66,7 @@
   --line-subtle: color-mix(in srgb, var(--fg) 8%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
   --wash-2: color-mix(in srgb, var(--fg) 10%, transparent);
-  --radius-xs: 4px;
-  --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
   --ov-radius: 16px;
   --ov-hd-h: 44px;
@@ -172,8 +105,47 @@
   --ov-pane-px: 28px;
   --ov-ft-r: 0 0 calc(var(--ov-radius) - 1px) calc(var(--ov-radius) - 1px);
 }
-
-/* iOS Safari zooms the page when a focused input is under 16px, so inputs use max(<size>, var(--ov-input-fs)). */
+.ov-root[data-theme="light"] {
+  color-scheme: light;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
+  --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
+  --pop-ring: color-mix(in srgb, var(--fg) 22%, transparent);
+  --sel-pill-ring: color-mix(in srgb, var(--fg) 26%, transparent);
+  --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
+  --stage-scrim: color-mix(in srgb, var(--fg) 46%, transparent);
+  --tip-line: color-mix(in srgb, var(--raise) 16%, transparent);
+  --shadow-pop:
+    0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent),
+    0 2px 4px color-mix(in srgb, var(--fg) 6%, transparent),
+    0 8px 18px -4px color-mix(in srgb, var(--fg) 14%, transparent),
+    0 24px 48px -12px color-mix(in srgb, var(--fg) 26%, transparent);
+  --shadow-ink:
+    0 0 0 1px color-mix(in srgb, var(--fg) 26%, transparent),
+    0 2px 6px color-mix(in srgb, var(--fg) 12%, transparent),
+    0 12px 28px -6px color-mix(in srgb, var(--fg) 24%, transparent);
+  --mark-drop-shadow: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.22));
+}
+.ov-root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --note-fg: var(--note);
+  --warn-fg: var(--warn);
+  --pop-ring: color-mix(in srgb, var(--fg) 32%, transparent);
+  --sel-pill-ring: color-mix(in srgb, var(--fg) 34%, transparent);
+  --scrim: rgba(10, 10, 16, 0.55);
+  --stage-scrim: rgba(10, 10, 16, 0.72);
+  --tip-line: var(--line-2);
+  --shadow-pop:
+    0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent),
+    0 6px 14px -2px rgba(0, 0, 0, 0.42), 0 24px 48px -10px rgba(0, 0, 0, 0.68);
+  --shadow-ink:
+    0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent),
+    0 4px 12px -2px rgba(0, 0, 0, 0.52), 0 16px 36px -8px rgba(0, 0, 0, 0.78);
+  --mark-drop-shadow: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
+}
+/* iOS Safari zooms inputs under 16px, so inputs use max(<size>, var(--ov-input-fs)). */
 .ov-root:is([data-vv-coarse="true"], [data-vv-compact-w="true"]) {
   --ov-input-fs: 16px;
   --ov-input-lh: 22px;

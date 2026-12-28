@@ -23,16 +23,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import {
-  SEARCH_SNIPPET_MARK_CLOSE,
-  SEARCH_SNIPPET_MARK_OPEN,
-} from "@ryansaxe/pair-protocol";
 import { HighlightedText } from "../components/OverlayControls.tsx";
 import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
   isDeliveryFailedItem,
-  isDuplicateText,
-  stripLeadingTitle,
   VIEWS,
   type PageVersionEntry,
   type WorkbenchItem,
@@ -45,26 +39,11 @@ import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import {
-  useMenuDismiss,
-  usePageVersions,
-} from "../hooks/useWorkbenchLifecycle.ts";
+import { useMenuDismiss } from "../hooks/useDomPrimitives.ts";
+import { usePageVersions } from "../hooks/useLivePagePreview.ts";
 import { triggerUndoToast, useUndoToast } from "../state/undoStore.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { useWorkbenchContext } from "./useCommandSheet.ts";
-
-export function cleanPagePreviewSnippet(
-  snippet: string,
-  title: string,
-): string {
-  const plain = snippet
-    .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
-    .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "");
-  const cleaned = stripLeadingTitle(plain, title)
-    .replace(/\s+\.{3}$/, "…")
-    .trim();
-  return isDuplicateText(cleaned, title) ? "" : cleaned;
-}
 
 export function ListRow(props: {
   readonly rowRef?: RefObject<HTMLButtonElement | null>;

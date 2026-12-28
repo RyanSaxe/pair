@@ -13,7 +13,7 @@ import type {
 import {
   useCompareMinWidthClose,
   useSyncedCompareFrames,
-} from "../hooks/useSurfaceLifecycle.ts";
+} from "../hooks/useOverlayEffects.ts";
 import { navigateHostOrAssign, appendPreviewParam } from "../route.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { revisionHref } from "../store/syncEffects.ts";

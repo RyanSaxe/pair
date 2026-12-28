@@ -1,4 +1,9 @@
-import { useSyncExternalStore, type Dispatch } from "react";
+import {
+  useSyncExternalStore,
+  type CSSProperties,
+  type Dispatch,
+  type KeyboardEvent,
+} from "react";
 import { createListenerSet } from "../state/storeUtils.ts";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import type {
@@ -37,6 +42,8 @@ import {
   fitSizeToViewport,
   isExcalidrawScene,
   type ExcalidrawScene,
+  type ResizeOrigin,
+  type SceneElement,
 } from "./scene.ts";
 
 type StageAttachStatus =
@@ -452,4 +459,105 @@ export function attachStageAndUpload(
       deliverAttachment(stage.origin, attachment, env);
     })
     .catch(fail);
+}
+
+// ── Stage interaction types & pure layout/key helpers ──
+
+export type StageInteraction =
+  | { kind: "idle" }
+  | { kind: "drawing"; element: SceneElement }
+  | {
+      kind: "moving";
+      id: string;
+      startX: number;
+      startY: number;
+      origX: number;
+      origY: number;
+      beforeScene: ExcalidrawScene;
+      changed: boolean;
+    }
+  | ({
+      kind: "resizing";
+      beforeScene: ExcalidrawScene;
+      changed: boolean;
+    } & ResizeOrigin)
+  | { kind: "text"; x: number; y: number; value: string; renameId?: string };
+
+export const IDLE_STAGE: StageInteraction = { kind: "idle" };
+
+export function safeCanvasDimensions(scene: ExcalidrawScene) {
+  const width =
+    Number.isFinite(scene.canvasWidth) && scene.canvasWidth >= 1
+      ? scene.canvasWidth
+      : 520;
+  const height =
+    Number.isFinite(scene.canvasHeight) && scene.canvasHeight >= 1
+      ? scene.canvasHeight
+      : 320;
+  const fitted = fitSizeToViewport({ width, height }, { x: 24, y: 190 });
+  return {
+    width,
+    height,
+    frameWidth: fitted.width,
+    frameHeight: fitted.height,
+  };
+}
+
+export function svgPoint(
+  svg: SVGSVGElement | null,
+  event: { readonly clientX: number; readonly clientY: number },
+  canvas: { readonly width: number; readonly height: number },
+): { x: number; y: number } {
+  const rect = svg?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  return {
+    x: Math.round(((event.clientX - rect.left) * canvas.width) / rect.width),
+    y: Math.round(((event.clientY - rect.top) * canvas.height) / rect.height),
+  };
+}
+
+export function formatStageTitle(
+  stageMode: StageMode | undefined,
+  title?: string,
+): string {
+  const name = title?.trim();
+  if (stageMode === "diagram") return `Diagram · ${name || "Flowchart"}`;
+  if (stageMode === "blank") return `Canvas · ${name || "Sketch"}`;
+  return `Screenshot · ${name || "Selection"}`;
+}
+
+export function resolveHistoryKeyAction(
+  event: KeyboardEvent<HTMLDivElement>,
+): "undo" | "redo" | null {
+  if (event.altKey) return null;
+  const key = event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && key === "z") {
+    return event.shiftKey ? "redo" : "undo";
+  }
+  return event.ctrlKey && !event.metaKey && !event.shiftKey && key === "y"
+    ? "redo"
+    : null;
+}
+
+export function resolveFrameScrimPadding(
+  frameSelector: string | undefined,
+  vp: {
+    readonly left: number;
+    readonly width: number;
+    readonly narrow: boolean;
+  },
+  minFrameWidth: number,
+): CSSProperties | undefined {
+  if (!frameSelector || vp.narrow || typeof document === "undefined") {
+    return undefined;
+  }
+  const rect = document.querySelector(frameSelector)?.getBoundingClientRect();
+  if (!rect || rect.width < Math.min(minFrameWidth, vp.width * 0.55)) {
+    return undefined;
+  }
+  const padL = Math.max(0, Math.round(rect.left - vp.left));
+  const padR = Math.max(0, Math.round(vp.left + vp.width - rect.right));
+  return padL < 16 && padR < 16
+    ? undefined
+    : { paddingLeft: `${padL}px`, paddingRight: `${padR}px` };
 }

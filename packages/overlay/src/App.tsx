@@ -8,19 +8,18 @@ import {
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { createConsoleStore } from "./console/consoleMachine.ts";
 import { nextCalmClockDelayMs } from "./console/statusModel.ts";
+import { frameSeamEdgeToSlot } from "./dock/dockGeometry.ts";
 import {
   createDockStore,
-  useActiveDockSlot,
   useDockStore,
+  useSafeRect,
 } from "./dock/dockMachine.ts";
-import { frameSeamEdgeToSlot } from "./dock/dockSlots.ts";
-import { useSafeRect } from "./dock/dockAnchor.ts";
+import { useActiveDockSlot } from "./state/overlayPrefs.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import {
   useHashTarget,
   useHostModalCommands,
   usePendingOpen,
-  useSendFileUploads,
   useCloseDockPopoverOnRouteChange,
   useMarkOutlineSeen,
   useOverlayShortcuts,
@@ -34,11 +33,19 @@ import {
 import {
   useHubUnseenSummary,
   useInboxDataSync,
-} from "./hooks/useWorkbenchLifecycle.ts";
-import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
+} from "./hooks/useLivePagePreview.ts";
+import {
+  useDockActionsState,
+  useHostDrawerOpen,
+  type DockActionRegistry,
+} from "./hostBridge.ts";
 import { useRoutePath } from "./lib/navigation.ts";
 import { createOverlayActions } from "./overlayActions.ts";
-import { type OverlayContextValue, OverlayContext } from "./OverlayContext.tsx";
+import {
+  type OverlayContextValue,
+  OverlayContext,
+  useSendFileUploads,
+} from "./OverlayContext.tsx";
 import {
   createPinEngine,
   countCurrentRouteComments,
@@ -97,10 +104,7 @@ import {
 import { TopEdgeConsole } from "./console/TopEdgeConsole.tsx";
 import { Dock } from "./dock/Dock.tsx";
 import * as stageOps from "./drawing/stageSession.ts";
-import {
-  useHostDrawerOpen,
-  usePinEngineLifecycle,
-} from "./hooks/usePinLifecycle.ts";
+import { usePinEngineLifecycle } from "./hooks/usePinLifecycle.ts";
 import { usePointerLifecycle } from "./hooks/usePointerLifecycle.ts";
 import { PinsLayer } from "./pins/PinsLayer.tsx";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";

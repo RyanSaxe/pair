@@ -1,51 +1,188 @@
 import type { ReactElement } from "react";
+import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   MailOpen,
   Pin,
   Radio,
   RotateCw,
+  X,
 } from "lucide-react";
 import {
   HoverActionButton,
   type SwipeActionItem,
 } from "../components/SwipeRow.tsx";
+import {
+  MOTION_MENU_EXIT_MS,
+  useFoldPresence,
+} from "../hooks/surfaceMotion.ts";
 import type { LiveClockSnapshot } from "../state/liveClock.ts";
-import { canShowWakeRetry, useRunAction } from "../state/runStatus.ts";
+import {
+  canShowWakeRetry,
+  resolveStaleRunMinutes,
+  useRunAction,
+} from "../state/runStatus.ts";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import {
+  useWorkbenchContext,
+  type WorkbenchContextValue,
+} from "./useCommandSheet.ts";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
 import {
   isStalledWaitingItem,
   resolveWaitingLastActivityMs,
 } from "./workbenchItems.ts";
-import { isDeliveryFailedItem, type WorkbenchItem } from "./workbenchModel.ts";
+import {
+  isDeliveryFailedItem,
+  type WorkbenchItem,
+  type WorkbenchThreadItem,
+} from "./workbenchModel.ts";
+import type { ThreadLiveState } from "./workbenchSnippets.ts";
+import { keepSearchFocus } from "./workbenchStore.ts";
 import { isAnswerOnlyItem } from "./WorkbenchPaneHeader.tsx";
 
-interface RowDeliveryWarning {
-  readonly label: string;
-  readonly retryTarget: WakeRetryRequest;
+export function hasHeaderMatchNav(ctx: WorkbenchContextValue): boolean {
+  return (
+    !ctx.isNarrow &&
+    ctx.paneVisible &&
+    ctx.model.state.matchTotal > 0 &&
+    Boolean(ctx.onStepMatch)
+  );
 }
 
-function resolveDeliveryWarning(
-  item: WorkbenchItem,
-): RowDeliveryWarning | null {
-  if (!isDeliveryFailedItem(item) || item.kind !== "thread") return null;
-  const last = item.messages.at(-1);
-  if (!last) return null;
-  return {
-    label:
-      last.delivery?.state === "wake_unavailable"
-        ? "Agent not connected"
-        : "Couldn't reach agent",
-    retryTarget: {
-      targetKind: "thread",
-      targetId: item.threadId,
-      messageId: last.id,
-      artifactId: item.targetId,
-    },
-  };
+export function SearchClearButton(props: {
+  readonly visible: boolean;
+}): ReactElement | null {
+  const { props: sheet, handlers } = useWorkbenchContext();
+  if (!props.visible) return null;
+  return (
+    <span className="cw-q-clear-wrap ov-inline ov-fixed">
+      <button
+        type="button"
+        className="cw-q-clear ov-glyph ov-fg-3"
+        tabIndex={-1}
+        aria-label="Clear search"
+        data-tip="Clear search"
+        onMouseDown={keepSearchFocus}
+        onClick={() => {
+          sheet.workbenchStore.dispatch({
+            type: "set_query",
+            query: "",
+            caret: 0,
+          });
+          handlers.focusSearch();
+        }}
+      >
+        <X size={13} aria-hidden="true" />
+      </button>
+      <span className="cw-q-clear-sep ov-fixed" aria-hidden="true" />
+    </span>
+  );
+}
+
+export function MatchStepButtons(props: {
+  readonly className: string;
+  readonly iconSize: number;
+  readonly disabled?: boolean;
+  readonly keepFocus?: boolean;
+  readonly withShortcutTip?: boolean;
+  readonly onStep?: (delta: -1 | 1) => void;
+}): ReactElement {
+  return (
+    <>
+      {([-1, 1] as const).map((delta) => {
+        const label = delta < 0 ? "Previous match" : "Next match";
+        return (
+          <button
+            key={delta}
+            type="button"
+            className={props.className}
+            aria-label={label}
+            data-tip={
+              props.withShortcutTip
+                ? `${label} (Ctrl+${delta < 0 ? "P" : "N"})`
+                : undefined
+            }
+            disabled={props.disabled}
+            onMouseDown={props.keepFocus ? keepSearchFocus : undefined}
+            onClick={() => props.onStep?.(delta)}
+          >
+            {delta < 0 ? (
+              <ChevronUp size={props.iconSize} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={props.iconSize} aria-hidden="true" />
+            )}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+export function WorkbenchMatchNav(props: {
+  readonly visible: boolean;
+}): ReactElement | null {
+  const { model, onStepMatch } = useWorkbenchContext();
+  const { matchTotal, matchIndex } = model.state;
+  const presence = useFoldPresence(
+    props.visible ? { matchTotal, matchIndex } : null,
+    MOTION_MENU_EXIT_MS,
+    { animateOnMount: true },
+  );
+  if (!presence.mounted || !presence.value || !onStepMatch) return null;
+  const active = presence.value;
+  return (
+    <div
+      className="cw-match-nav ov-inline ov-fixed ov-fg-2"
+      aria-label="Search matches"
+      data-open={presence.open ? "true" : "false"}
+      aria-hidden={!props.visible || undefined}
+      inert={!props.visible || undefined}
+    >
+      <span className="cw-match-count ov-num ov-nowrap ov-fg-3">
+        <span className="ov-fg">{active.matchIndex + 1}</span>
+        <span className="cw-match-sep-ch">/</span>
+        <span>{active.matchTotal}</span>
+      </span>
+      <span className="cw-match-div ov-fixed" aria-hidden="true" />
+      <MatchStepButtons
+        className="cw-match-btn ov-glyph ov-fg-2"
+        iconSize={13}
+        keepFocus
+        withShortcutTip
+        onStep={onStepMatch}
+      />
+    </div>
+  );
+}
+
+export function resolveThreadStalledSinceMs(opts: {
+  readonly item: WorkbenchThreadItem;
+  readonly live: ThreadLiveState;
+  readonly feedback: FeedbackState;
+  readonly staleRunMinutes: number;
+  readonly clock: LiveClockSnapshot;
+}): number | undefined {
+  if (
+    !opts.clock.staleAllowed ||
+    opts.live.unsent.length > 0 ||
+    opts.live.undelivered ||
+    opts.live.runError
+  ) {
+    return undefined;
+  }
+  return isStalledWaitingItem(opts.item, {
+    feedback: opts.feedback,
+    staleRunMinutes: resolveStaleRunMinutes(opts.staleRunMinutes, opts.clock),
+    nowMs: opts.clock.nowMs,
+    staleAllowed: opts.clock.staleAllowed,
+  })
+    ? resolveWaitingLastActivityMs(opts.item, opts.feedback)
+    : undefined;
 }
 
 export function WorkbenchRowMarks(props: {
@@ -86,23 +223,35 @@ export function resolveRowWarningAction(opts: {
     targetId?: string,
   ) => Promise<void> | void;
 }): RowWarningAction | null {
-  const delivery = canShowWakeRetry(opts.clock)
-    ? resolveDeliveryWarning(opts.item)
-    : null;
-  if (delivery) {
-    return {
-      kind: "retry",
-      label: delivery.label,
-      buttonIdle: "Retry",
-      buttonBusy: "Retrying…",
-      available: Boolean(opts.onRetryWake),
-      run: () => Promise.resolve(opts.onRetryWake?.(delivery.retryTarget)),
-    };
+  const { item } = opts;
+  if (item.kind !== "thread") return null;
+  if (canShowWakeRetry(opts.clock) && isDeliveryFailedItem(item)) {
+    const last = item.messages.at(-1);
+    if (last) {
+      return {
+        kind: "retry",
+        label:
+          last.delivery?.state === "wake_unavailable"
+            ? "Agent not connected"
+            : "Couldn't reach agent",
+        buttonIdle: "Retry",
+        buttonBusy: "Retrying…",
+        available: Boolean(opts.onRetryWake),
+        run: () =>
+          Promise.resolve(
+            opts.onRetryWake?.({
+              targetKind: "thread",
+              targetId: item.threadId,
+              messageId: last.id,
+              artifactId: item.targetId,
+            }),
+          ),
+      };
+    }
   }
   if (
     opts.view !== "waiting" ||
-    opts.item.kind !== "thread" ||
-    !isStalledWaitingItem(opts.item, {
+    !isStalledWaitingItem(item, {
       feedback: opts.feedback,
       staleRunMinutes: opts.staleRunMinutes,
       nowMs: opts.clock.nowMs,
@@ -111,12 +260,10 @@ export function resolveRowWarningAction(opts: {
   ) {
     return null;
   }
-  const lastMs = resolveWaitingLastActivityMs(opts.item, opts.feedback);
   const quiet = formatQuietDuration(
-    new Date(lastMs).toISOString(),
+    new Date(resolveWaitingLastActivityMs(item, opts.feedback)).toISOString(),
     opts.clock.nowMs,
   );
-  const { threadId, targetId } = opts.item;
   return {
     kind: "ping",
     label: quiet ? `${quiet} · No update yet` : "No update yet",
@@ -125,7 +272,9 @@ export function resolveRowWarningAction(opts: {
     buttonDone: "Pinged",
     available: Boolean(opts.onPingRun),
     run: () =>
-      Promise.resolve(opts.onPingRun?.(`thread:${threadId}`, targetId)),
+      Promise.resolve(
+        opts.onPingRun?.(`thread:${item.threadId}`, item.targetId),
+      ),
   };
 }
 
@@ -137,7 +286,7 @@ interface RowWarningTrigger {
   readonly trigger: () => void;
 }
 
-function resolveWarningIcon(
+function warningIcon(
   kind: "ping" | "retry",
   done: boolean,
   size: number,
@@ -146,12 +295,13 @@ function resolveWarningIcon(
   return kind === "ping" ? <Radio size={size} /> : <RotateCw size={size} />;
 }
 
-function resolveWarningLabel(
+function warningLabel(
   warning: RowWarningAction,
-  action: { readonly busy: boolean; readonly done: boolean },
+  busy: boolean,
+  done: boolean,
 ): string {
-  if (action.busy) return warning.buttonBusy;
-  if (action.done && warning.buttonDone) return warning.buttonDone;
+  if (busy) return warning.buttonBusy;
+  if (done && warning.buttonDone) return warning.buttonDone;
   return warning.buttonIdle;
 }
 
@@ -163,12 +313,12 @@ export function useRowWarningTrigger(
     run: warning?.available ? warning.run : undefined,
     holdDone: Boolean(warning?.buttonDone),
   });
-  if (!warning || !warning.available) return null;
+  if (!warning?.available) return null;
   return {
     kind: warning.kind,
-    label: resolveWarningLabel(warning, action),
+    label: warningLabel(warning, action.busy, action.done),
     disabled: action.busy || action.done,
-    icon: (size: number) => resolveWarningIcon(warning.kind, action.done, size),
+    icon: (size) => warningIcon(warning.kind, action.done, size),
     trigger: () => action.trigger(),
   };
 }
@@ -178,44 +328,72 @@ export type WorkbenchRowHandlers = Pick<
   "selectRow" | "activateItem" | "markItemRead" | "resolveThread" | "openItem"
 >;
 
-export function buildWorkbenchSwipeActions(
+interface RowActionSpec {
+  readonly key: string;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly tone?: SwipeActionItem["tone"];
+  readonly icon: (size: number) => ReactElement;
+  readonly hoverSize?: number;
+  readonly disabled?: boolean;
+  readonly onAction: () => void;
+}
+
+function listSharedRowActions(
   item: WorkbenchItem,
   handlers: WorkbenchRowHandlers,
   warningTrigger: RowWarningTrigger | null,
-): readonly SwipeActionItem[] {
-  const actions: SwipeActionItem[] = [];
+): RowActionSpec[] {
+  const specs: RowActionSpec[] = [];
   if (warningTrigger) {
-    actions.push({
+    specs.push({
       key: warningTrigger.kind,
       label: warningTrigger.label,
       ariaLabel: `${warningTrigger.label} ${item.title}`,
       tone: "warn",
-      icon: warningTrigger.icon(15),
+      icon: warningTrigger.icon,
       disabled: warningTrigger.disabled,
       onAction: warningTrigger.trigger,
     });
   }
   if (item.unread) {
-    actions.push({
+    specs.push({
       key: "read",
       label: "Mark read",
       ariaLabel: `Mark ${item.title} read`,
       tone: "accent",
-      icon: <MailOpen size={15} />,
+      icon: (s) => <MailOpen size={s} />,
       onAction: () => handlers.markItemRead(item, { explicit: true }),
     });
   }
   if (item.kind === "thread" && !item.resolved) {
-    actions.push({
+    specs.push({
       key: "resolve",
       label: "Resolve",
       ariaLabel: `Resolve ${item.title}`,
       tone: "ok",
-      icon: <Check size={15} />,
+      icon: (s) => <Check size={s} />,
+      hoverSize: 14,
       onAction: () => handlers.resolveThread(item),
     });
   }
-  return actions;
+  return specs;
+}
+
+export function buildWorkbenchSwipeActions(
+  item: WorkbenchItem,
+  handlers: WorkbenchRowHandlers,
+  warningTrigger: RowWarningTrigger | null,
+): readonly SwipeActionItem[] {
+  return listSharedRowActions(item, handlers, warningTrigger).map((a) => ({
+    key: a.key,
+    label: a.label,
+    ariaLabel: a.ariaLabel,
+    tone: a.tone ?? "neutral",
+    icon: a.icon(15),
+    disabled: a.disabled,
+    onAction: a.onAction,
+  }));
 }
 
 export function renderWorkbenchHoverActions(
@@ -223,49 +401,30 @@ export function renderWorkbenchHoverActions(
   handlers: WorkbenchRowHandlers,
   warningTrigger: RowWarningTrigger | null,
 ): ReactElement | null {
-  const canRead = item.unread;
-  const canResolve = item.kind === "thread" && !item.resolved;
-  const canOpen = !isAnswerOnlyItem(item);
-  if (!warningTrigger && !canRead && !canResolve && !canOpen) return null;
+  const specs = listSharedRowActions(item, handlers, warningTrigger);
+  if (!isAnswerOnlyItem(item)) {
+    specs.push({
+      key: "open",
+      label: "Open",
+      ariaLabel: `Open ${item.title}`,
+      icon: (s) => <ArrowUpRight size={s} />,
+      onAction: () => handlers.openItem(item),
+    });
+  }
+  if (specs.length === 0) return null;
   return (
     <>
-      {warningTrigger && (
+      {specs.map((a) => (
         <HoverActionButton
-          label={`${warningTrigger.label} ${item.title}`}
-          tip={warningTrigger.label}
-          icon={warningTrigger.icon(13)}
-          disabled={warningTrigger.disabled}
+          key={a.key}
+          label={a.ariaLabel}
+          tip={a.label}
+          icon={a.icon(a.hoverSize ?? 13)}
+          disabled={a.disabled}
           preventFocusSteal
-          onClick={warningTrigger.trigger}
+          onClick={a.onAction}
         />
-      )}
-      {canRead && (
-        <HoverActionButton
-          label={`Mark ${item.title} read`}
-          tip="Mark read"
-          icon={<MailOpen size={13} />}
-          preventFocusSteal
-          onClick={() => handlers.markItemRead(item, { explicit: true })}
-        />
-      )}
-      {canResolve && (
-        <HoverActionButton
-          label={`Resolve ${item.title}`}
-          tip="Resolve"
-          icon={<Check size={14} />}
-          preventFocusSteal
-          onClick={() => handlers.resolveThread(item)}
-        />
-      )}
-      {canOpen && (
-        <HoverActionButton
-          label={`Open ${item.title}`}
-          tip="Open"
-          icon={<ArrowUpRight size={13} />}
-          preventFocusSteal
-          onClick={() => handlers.openItem(item)}
-        />
-      )}
+      ))}
     </>
   );
 }

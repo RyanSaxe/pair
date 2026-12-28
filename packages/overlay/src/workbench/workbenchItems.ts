@@ -26,8 +26,8 @@ import {
 import { findNoteOutcome } from "../store/anchorReveal.ts";
 import { type SearchSnapshot, safeHref } from "./hubDataClient.ts";
 import type { CommandSheetProps } from "./useCommandSheet.ts";
+import { summarizeLine } from "./workbenchSnippets.ts";
 import {
-  summarizeLine,
   type JoinedThread,
   type RemoteEnrichedThread,
   type WorkbenchItem,

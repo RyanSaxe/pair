@@ -13,7 +13,7 @@ import {
   useFocusOnShow,
   useHandlerRef,
   useUnmountCallback,
-} from "../hooks/useSurfaceLifecycle.ts";
+} from "../hooks/useDomPrimitives.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { triggerUndoToast, useUndoToast } from "../state/undoStore.ts";
 import {
@@ -30,15 +30,13 @@ import {
   WakeDeliveryBanner,
 } from "./OverlayControls.tsx";
 import { Paperclip, Pencil, Plus } from "lucide-react";
-import { edgeOfSlot } from "../dock/dockGeometry.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import { useTextareaAutosize } from "../hooks/useDomPrimitives.ts";
-import { sendPopoverStyle } from "../dock/dockAnchor.ts";
 import { useSurfaceMode } from "../viewport.ts";
 import {
   dockPanelFocus,
   OverlaySurface,
   SurfaceHeader,
+  useDockAnchoredSurface,
 } from "./OverlaySurface.tsx";
 import { SendQueueSections } from "./SendQueue.tsx";
 
@@ -394,18 +392,19 @@ export function SendPopover(props: {
   readonly attachments: readonly Attachment[];
 }): ReactElement {
   const ctx = useOverlayContext();
-  const { actions, route, sendUploads, state } = ctx;
-  const { dockSlot, dockFolded, dockSafe } = ctx;
+  const { actions, route, sendUploads, state, dockSlot, dockFolded } = ctx;
   const { readOnlyNotes } = route;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const surfaceMode = useSurfaceMode();
   useUnmountCallback(sendUploads.clearUploadError);
 
-  const openClear = dockFolded ? 56 : 64;
-  const bottomClear = edgeOfSlot(dockSlot) === "bottom" ? openClear : 0;
-  const interaction = useSurfaceInteraction({
-    key: "send",
-    surfaceRef: dialogRef,
+  const panel = useDockAnchoredSurface({
+    surfaceKey: "send",
+    dialogRef,
+    dockSlot,
+    dockFolded,
+    defaultWidth: 360,
+    clampTag: String(props.attachments.length),
   });
   const [selectedIntent, setSelectedIntent] = useState(() =>
     resolveDefaultIntent(route.sendIntents),
@@ -435,14 +434,10 @@ export function SendPopover(props: {
       stageZIndex="var(--z-panel, 2147483024)"
       placement="sheet-top"
       scrim="sheet"
-      stageBottomClear={bottomClear}
-      floatingStyle={sendPopoverStyle({
-        dockSlot,
-        dockFolded,
-        dockSafe,
-        size: interaction.size,
-      })}
-      interaction={interaction}
+      stageBottomClear={panel.bottomClear}
+      floatingStyle={panel.floatingStyle}
+      floatingBaseTranslate={panel.floatingBaseTranslate}
+      interaction={panel.interaction}
       ariaLabel="Send feedback"
       modalFocus={dockPanelFocus("send", surfaceMode)}
       onDismiss={actions.closeSurface}

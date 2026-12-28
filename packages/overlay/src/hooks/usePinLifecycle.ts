@@ -1,11 +1,10 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
-  type RefObject,
-  useEffectEvent,
   useState,
-  useSyncExternalStore,
+  type RefObject,
 } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import {
@@ -24,18 +23,22 @@ import {
   applyDomSearchHighlights,
   centerMatchInsideScroll,
 } from "../workbench/workbenchModel.ts";
-import { readBool } from "../lib/decode.ts";
 import {
-  readEventDetail,
+  activeElementInRoot,
+  observeResizeFrame,
   useWindowEvents,
-  createFrameTask,
 } from "./useDomPrimitives.ts";
-import { isReplyEscapeMessage } from "./useLivePagePreview.ts";
-import { afterFirstPaint, prefersReducedMotion } from "./surfaceMotion.ts";
+import { isReplyEscapeMessage } from "./threadScroll.ts";
+import { afterFirstPaint } from "./surfaceMotion.ts";
 import type { MarkCluster } from "../pins/markGeometry.ts";
-import type { HighlightSyncInput, PinEngine } from "../pins/pinEngine.ts";
-
-export { useScrollContainerSync } from "./useDomPrimitives.ts";
+import {
+  clusterKeyOf,
+  initialPinPresence,
+  nextPinPresenceState,
+  type HighlightSyncInput,
+  type PinEngine,
+  type PinPresenceState,
+} from "../pins/pinEngine.ts";
 
 export function captureExternalFocus(): HTMLElement | null {
   if (typeof document === "undefined") return null;
@@ -51,7 +54,7 @@ export function captureExternalFocus(): HTMLElement | null {
   return active;
 }
 
-function shouldRestoreExternalFocus(): boolean {
+const shouldRestoreExternalFocus = (): boolean => {
   if (typeof document === "undefined") return false;
   const cur = document.activeElement;
   return (
@@ -60,18 +63,7 @@ function shouldRestoreExternalFocus(): boolean {
     cur === document.documentElement ||
     cur.id === OVERLAY_HOST_ID
   );
-}
-
-function isEventFromDialogIframe(
-  dialog: HTMLElement | null,
-  source: MessageEventSource | null,
-): boolean {
-  if (!dialog || !source) return false;
-  for (const frame of dialog.querySelectorAll("iframe")) {
-    if (frame.contentWindow === source) return true;
-  }
-  return false;
-}
+};
 
 export function usePopoverLifecycle(opts: {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
@@ -97,30 +89,31 @@ export function usePopoverLifecycle(opts: {
     }
   }, [suppressComposerFocus, dialogRef]);
 
-  useEffect(() => {
-    return (): void => {
-      if (
-        prevExternalFocus &&
-        prevExternalFocus.isConnected &&
-        shouldRestoreExternalFocus()
-      ) {
+  useEffect(
+    () => (): void => {
+      if (prevExternalFocus?.isConnected && shouldRestoreExternalFocus()) {
         prevExternalFocus.focus({ preventScroll: true });
       }
-    };
-  }, [prevExternalFocus]);
+    },
+    [prevExternalFocus],
+  );
 
   useEffect(() => {
-    if (prevHiddenRef.current && !anchorHidden) {
-      scrollAnchorIfOffscreen(anchor);
-    }
+    if (prevHiddenRef.current && !anchorHidden) scrollAnchorIfOffscreen(anchor);
     prevHiddenRef.current = anchorHidden;
   }, [anchorHidden, anchor]);
 
   useWindowEvents(["message"], (event) => {
-    if (!(event instanceof MessageEvent)) return;
-    if (!isReplyEscapeMessage(event.data)) return;
-    if (isEventFromDialogIframe(dialogRef.current, event.source)) {
-      handleEscape();
+    if (!(event instanceof MessageEvent) || !isReplyEscapeMessage(event.data)) {
+      return;
+    }
+    const dialog = dialogRef.current;
+    if (!dialog || !event.source) return;
+    for (const frame of dialog.querySelectorAll("iframe")) {
+      if (frame.contentWindow === event.source) {
+        handleEscape();
+        return;
+      }
     }
   });
 }
@@ -137,24 +130,25 @@ export function useThreadSearchHighlight(
       centeredQueryRef.current = null;
       return undefined;
     }
-    const handle = applyDomSearchHighlights(el, highlightQuery, 0);
-    const active = handle.activeEl;
-    const shouldCenter = centeredQueryRef.current !== highlightQuery;
+    const { activeEl, cleanup } = applyDomSearchHighlights(
+      el,
+      highlightQuery,
+      0,
+    );
     let rafId = 0;
     let timerId = 0;
-    const centerActive = (): void => {
-      if (!active || !el.isConnected) return;
-      centerMatchInsideScroll(el, active);
-    };
-    if (active && shouldCenter) {
+    if (activeEl && centeredQueryRef.current !== highlightQuery) {
       centeredQueryRef.current = highlightQuery;
-      rafId = window.requestAnimationFrame(centerActive);
-      timerId = window.setTimeout(centerActive, 90);
+      const center = (): void => {
+        if (el.isConnected) centerMatchInsideScroll(el, activeEl);
+      };
+      rafId = window.requestAnimationFrame(center);
+      timerId = window.setTimeout(center, 90);
     }
     return (): void => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      if (timerId) window.clearTimeout(timerId);
-      handle.cleanup();
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      cleanup();
     };
   }, [scrollRef, highlightQuery, messageCount]);
 }
@@ -183,51 +177,31 @@ function positionPickerDialog(
   const side: PickerSide =
     lockedSide ??
     (spaceBelow >= panelH || spaceBelow >= spaceAbove ? "below" : "above");
-  const availH = side === "below" ? spaceBelow : spaceAbove;
-  const maxH = Math.min(baseMaxH, Math.max(120, Math.floor(availH)));
+  const maxH = Math.min(
+    baseMaxH,
+    Math.max(120, Math.floor(side === "below" ? spaceBelow : spaceAbove)),
+  );
   panel.style.maxHeight = `${maxH}px`;
   panel.style.maxWidth = `${Math.max(160, box.width - 16)}px`;
   const panelW = panel.offsetWidth;
-  const left = Math.max(
-    box.left + 8,
-    Math.min(rect.right - panelW, box.left + box.width - 8 - panelW),
-  );
-  panel.style.left = `${left}px`;
+  panel.style.left = `${Math.max(box.left + 8, Math.min(rect.right - panelW, box.left + box.width - 8 - panelW))}px`;
   panel.dataset.side = side;
   if (side === "above") {
     const bottomEdge = Math.min(box.top + box.height - 8, rect.top - 6);
-    const bottomPx = Math.max(8, readLayoutViewportSize().height - bottomEdge);
     panel.style.top = "auto";
-    panel.style.bottom = `${bottomPx}px`;
+    panel.style.bottom = `${Math.max(8, readLayoutViewportSize().height - bottomEdge)}px`;
     return side;
   }
-  const clampedH = Math.min(panel.offsetHeight, maxH);
   const top = Math.max(
     box.top + 8,
-    Math.min(rect.bottom + 6, box.top + box.height - 8 - clampedH),
+    Math.min(
+      rect.bottom + 6,
+      box.top + box.height - 8 - Math.min(panel.offsetHeight, maxH),
+    ),
   );
   panel.style.bottom = "auto";
   panel.style.top = `${top}px`;
   return side;
-}
-
-function syncEmojiPickerFocus(
-  panel: HTMLDialogElement,
-  anchor: HTMLButtonElement,
-  root: Node,
-): void {
-  if (!isCoarsePointer()) {
-    panel.querySelector("input")?.focus({ preventScroll: true });
-    return;
-  }
-  const active =
-    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-  if (
-    active instanceof HTMLElement &&
-    (active === anchor || active === panel || panel.contains(active))
-  ) {
-    active.blur();
-  }
 }
 
 export function useEmojiPickerPosition(
@@ -269,70 +243,35 @@ export function useEmojiPickerPosition(
     };
     position();
     const root = panel.getRootNode();
-    syncEmojiPickerFocus(panel, anchor, root);
+    if (isCoarsePointer()) {
+      const active = activeElementInRoot(panel);
+      if (
+        active &&
+        (active === anchor || active === panel || panel.contains(active))
+      ) {
+        active.blur();
+      }
+    } else {
+      panel.querySelector("input")?.focus({ preventScroll: true });
+    }
     const unsubVv = subscribeVisualViewport(() => {
       sideRef.current = null;
       position();
     });
-    const ro =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(position);
-    ro?.observe(panel);
-    root.addEventListener("scroll", position, true);
-    window.addEventListener("scroll", position, {
-      capture: true,
-      passive: true,
-    });
+    const stopResize = observeResizeFrame([panel], position);
+    const abort = new AbortController();
+    const scrollOpts = { capture: true, passive: true, signal: abort.signal };
+    root.addEventListener("scroll", position, scrollOpts);
+    window.addEventListener("scroll", position, scrollOpts);
     return (): void => {
       unsubVv();
-      ro?.disconnect();
-      root.removeEventListener("scroll", position, true);
-      window.removeEventListener("scroll", position, true);
+      stopResize();
+      abort.abort();
     };
   }, [pickerRef, anchorRef, open]);
 }
 
-const readHostDrawerOpen = (): boolean =>
-  typeof document !== "undefined" &&
-  document.documentElement.dataset.pairHostDrawerOpen === "true";
-
-let hostDrawerOverride: boolean | null = null;
-
-function getHostDrawerOpenSnapshot(): boolean {
-  return hostDrawerOverride ?? readHostDrawerOpen();
-}
-
-function subscribeHostDrawerOpen(onStoreChange: () => void): () => void {
-  const onEvent = (event: Event): void => {
-    hostDrawerOverride =
-      readBool(readEventDetail(event) ?? {}, "open") ?? readHostDrawerOpen();
-    onStoreChange();
-  };
-  window.addEventListener("pair:host-drawer", onEvent);
-  const unsubAttr = subscribeDocumentAttributes(
-    ["data-pair-host-drawer-open"],
-    () => {
-      hostDrawerOverride = null;
-      onStoreChange();
-    },
-  );
-  return (): void => {
-    window.removeEventListener("pair:host-drawer", onEvent);
-    unsubAttr();
-  };
-}
-
-/** The host reports its drawer by attribute, or by an event that carries it. */
-export function useHostDrawerOpen(): boolean {
-  return useSyncExternalStore(
-    subscribeHostDrawerOpen,
-    getHostDrawerOpenSnapshot,
-    () => false,
-  );
-}
-
-// ── Shared body-child ResizeObserver + host mutation watcher ──
+// ── Shared host layout watcher (pins + popover layout tick) ──
 
 const LAYOUT_ROOT_ATTRS = [
   "style",
@@ -349,42 +288,26 @@ const LAYOUT_BODY_ATTRS = [
   "aria-hidden",
 ] as const;
 
-function attachBodyChildResizeObserver(onResize: () => void): () => void {
-  const { schedule, cancel } = createFrameTask(onResize);
-  const ro = new ResizeObserver(schedule);
-  for (const child of document.body.children) {
-    if (child instanceof HTMLElement && child.id !== OVERLAY_HOST_ID) {
-      ro.observe(child);
-    }
-  }
-  return (): void => {
-    ro.disconnect();
-    cancel();
-  };
-}
-
-function attachMotionEvents(
-  host: HTMLElement | null,
-  onInteract: () => void,
-  onFinish: () => void,
+function subscribeHostLayout(
+  onLayout: () => void,
+  onBody: () => void,
 ): () => void {
-  const fromHost = (ev: Event): boolean =>
-    host !== null && ev.target instanceof Node && host.contains(ev.target);
-  const handleInteract = (ev: Event): void => {
-    if (!fromHost(ev)) onInteract();
+  const unsubRoot = subscribeDocumentAttributes(LAYOUT_ROOT_ATTRS, onLayout);
+  const unsubBody = subscribeHostMutations(onBody, {
+    scope: "body",
+    types: ["childList", "attributes"],
+    attributes: LAYOUT_BODY_ATTRS,
+  });
+  const bodyChildren = Array.from(document.body.children).filter(
+    (c): c is HTMLElement =>
+      c instanceof HTMLElement && c.id !== OVERLAY_HOST_ID,
+  );
+  const unsubResize = observeResizeFrame(bodyChildren, onLayout);
+  return (): void => {
+    unsubRoot();
+    unsubBody();
+    unsubResize();
   };
-  const handleFinish = (ev: Event): void => {
-    if (!fromHost(ev)) onFinish();
-  };
-  const listeners = new AbortController();
-  const capture = { capture: true, signal: listeners.signal };
-  for (const name of ["click", "transitionrun", "animationstart"]) {
-    document.addEventListener(name, handleInteract, capture);
-  }
-  for (const name of ["transitionend", "animationend"]) {
-    document.addEventListener(name, handleFinish, capture);
-  }
-  return (): void => listeners.abort();
 }
 
 // ── Pin & Highlight Engine lifecycle ──
@@ -419,7 +342,6 @@ export function usePinEngineLifecycle(
   }, [engine, notes, threads, activeId, hoveredId, currentRoute, artifactId]);
 
   const hasItems = notes.length > 0 || threads.length > 0;
-  const pinsActive = hasItems && visible;
   useEffect(() => {
     if (!hasItems) return undefined;
     return subscribeHostMutations(() => engine.scheduleHighlightRepaint(), {
@@ -428,166 +350,60 @@ export function usePinEngineLifecycle(
     });
   }, [engine, hasItems]);
 
+  const pinsActive = hasItems && visible;
   useEffect(() => {
     if (!pinsActive) return undefined;
     const host = document.getElementById(OVERLAY_HOST_ID);
-    const unsubRoot = subscribeDocumentAttributes(LAYOUT_ROOT_ATTRS, () =>
-      engine.bumpOnce(),
-    );
-    const unsubBody = subscribeHostMutations(() => engine.pulseMotion(), {
-      scope: "body",
-      types: ["childList", "attributes"],
-      attributes: LAYOUT_BODY_ATTRS,
-    });
-    const unsubResize = attachBodyChildResizeObserver(() => engine.bumpOnce());
-    const unsubMotion = attachMotionEvents(
-      host,
-      () => engine.pulseMotion(),
+    const unsubLayout = subscribeHostLayout(
       () => engine.bumpOnce(),
+      () => engine.pulseMotion(),
     );
-    const listeners = new AbortController();
-    const passive = { passive: true, signal: listeners.signal };
-    window.addEventListener("resize", () => engine.bumpOnce(), passive);
+    const abort = new AbortController();
+    const { signal } = abort;
+    const fromHost = (ev: Event): boolean =>
+      host !== null && ev.target instanceof Node && host.contains(ev.target);
+    for (const name of ["click", "transitionrun", "animationstart"]) {
+      document.addEventListener(
+        name,
+        (ev) => {
+          if (!fromHost(ev)) engine.pulseMotion();
+        },
+        { capture: true, signal },
+      );
+    }
+    for (const name of ["transitionend", "animationend"]) {
+      document.addEventListener(
+        name,
+        (ev) => {
+          if (!fromHost(ev)) engine.bumpOnce();
+        },
+        { capture: true, signal },
+      );
+    }
+    window.addEventListener("resize", () => engine.bumpOnce(), {
+      passive: true,
+      signal,
+    });
     window.addEventListener("scroll", () => checkSticky(), {
-      ...passive,
+      passive: true,
       capture: true,
+      signal,
     });
     return (): void => {
-      unsubRoot();
-      unsubBody();
-      unsubResize();
-      unsubMotion();
-      listeners.abort();
+      unsubLayout();
+      abort.abort();
       engine.stop();
     };
   }, [engine, pinsActive]);
 }
 
-export function usePinEngineTick(engine: PinEngine): number {
-  return useSyncExternalStore(engine.subscribe, engine.getTick, engine.getTick);
-}
-
-type PinPresencePhase = "entering" | "open" | "exiting";
-
 interface PinPresenceEntry {
   readonly key: string;
   readonly cluster: MarkCluster;
-  readonly phase: PinPresencePhase;
-}
-
-interface PinPresenceState {
-  readonly routeKey: string;
-  readonly hydrated: boolean;
-  readonly known: ReadonlySet<string>;
-  readonly entering: ReadonlySet<string>;
-  readonly exiting: ReadonlyMap<string, MarkCluster>;
+  readonly phase: "entering" | "open" | "exiting";
 }
 
 const PIN_EXIT_MS = 180;
-
-function clusterKeyOf(
-  cluster: MarkCluster,
-  keyForId?: (id: string) => string,
-): string {
-  const id = cluster.items[0].id;
-  return keyForId ? keyForId(id) : id;
-}
-
-function initialPinPresence(
-  clusters: readonly MarkCluster[],
-  routeKey: string,
-  keyForId?: (id: string) => string,
-): PinPresenceState {
-  return {
-    routeKey,
-    hydrated: clusters.length > 0,
-    known: new Set(clusters.map((c) => clusterKeyOf(c, keyForId))),
-    entering: new Set(),
-    exiting: new Map(),
-  };
-}
-
-function collectNextEntering(
-  prev: PinPresenceState,
-  liveKeys: ReadonlySet<string>,
-  reduced: boolean,
-): Set<string> {
-  const entering = new Set([...prev.entering].filter((k) => liveKeys.has(k)));
-  if (reduced) return entering;
-  for (const k of liveKeys) {
-    if (!prev.known.has(k) && !prev.exiting.has(k)) entering.add(k);
-  }
-  return entering;
-}
-
-function collectNextExiting(
-  prev: PinPresenceState,
-  liveKeys: ReadonlySet<string>,
-  prevClusters: ReadonlyMap<string, MarkCluster>,
-): Map<string, MarkCluster> {
-  const exiting = new Map(prev.exiting);
-  for (const k of liveKeys) exiting.delete(k);
-  if (prefersReducedMotion()) return exiting;
-  for (const k of prev.known) {
-    if (liveKeys.has(k)) continue;
-    const last = prevClusters.get(k);
-    if (last) exiting.set(k, last);
-  }
-  return exiting;
-}
-
-function hasKeySetDelta(
-  prev: PinPresenceState,
-  liveKeys: ReadonlySet<string>,
-): boolean {
-  for (const k of liveKeys) {
-    if (!prev.known.has(k) || prev.exiting.has(k)) return true;
-  }
-  for (const k of prev.known) {
-    if (!liveKeys.has(k)) return true;
-  }
-  return false;
-}
-
-function nextPinPresenceState(
-  prev: PinPresenceState,
-  opts: {
-    readonly clusters: readonly MarkCluster[];
-    readonly prevClusters: ReadonlyMap<string, MarkCluster>;
-    readonly routeKey: string;
-    readonly keyForId?: (id: string) => string;
-  },
-): PinPresenceState {
-  const { clusters, prevClusters, routeKey, keyForId } = opts;
-  if (prev.routeKey !== routeKey || !prev.hydrated) {
-    if (prev.routeKey === routeKey && clusters.length === 0) return prev;
-    return initialPinPresence(clusters, routeKey, keyForId);
-  }
-  const liveKeys = new Set(clusters.map((c) => clusterKeyOf(c, keyForId)));
-  if (!hasKeySetDelta(prev, liveKeys)) return prev;
-  return {
-    routeKey,
-    hydrated: true,
-    known: liveKeys,
-    entering: collectNextEntering(prev, liveKeys, prefersReducedMotion()),
-    exiting: collectNextExiting(prev, liveKeys, prevClusters),
-  };
-}
-
-function createClusterCache() {
-  let prev = new Map<string, MarkCluster>();
-  return {
-    read: (): ReadonlyMap<string, MarkCluster> => prev,
-    write: (
-      clusters: readonly MarkCluster[],
-      keyForId?: (id: string) => string,
-    ): void => {
-      const next = new Map<string, MarkCluster>();
-      for (const c of clusters) next.set(clusterKeyOf(c, keyForId), c);
-      prev = next;
-    },
-  };
-}
 
 export function usePinClusterPresence(opts: {
   readonly clusters: readonly MarkCluster[];
@@ -595,11 +411,21 @@ export function usePinClusterPresence(opts: {
   readonly keyForId?: (id: string) => string;
 }): readonly PinPresenceEntry[] {
   const { clusters, routeKey, keyForId } = opts;
-  const [clusterCache] = useState(createClusterCache);
-  const [state, setState] = useState<PinPresenceState>(() =>
+  const [clusterCache] = useState(() => {
+    let map = new Map<string, MarkCluster>();
+    return {
+      read: (): ReadonlyMap<string, MarkCluster> => map,
+      write: (
+        next: readonly MarkCluster[],
+        keyFn?: (id: string) => string,
+      ): void => {
+        map = new Map(next.map((c) => [clusterKeyOf(c, keyFn), c]));
+      },
+    };
+  });
+  const [state, setState] = useState<PinPresenceState<MarkCluster>>(() =>
     initialPinPresence(clusters, routeKey, keyForId),
   );
-
   const synced = nextPinPresenceState(state, {
     clusters,
     prevClusters: clusterCache.read(),
@@ -615,11 +441,11 @@ export function usePinClusterPresence(opts: {
   const hasEntering = synced.entering.size > 0;
   useEffect(() => {
     if (!hasEntering) return undefined;
-    return afterFirstPaint(() => {
+    return afterFirstPaint(() =>
       setState((prev) =>
         prev.entering.size > 0 ? { ...prev, entering: new Set() } : prev,
-      );
-    });
+      ),
+    );
   }, [hasEntering]);
 
   const exitingKey = [...synced.exiting.keys()].join("\0");
@@ -630,9 +456,7 @@ export function usePinClusterPresence(opts: {
       setState((prev) => {
         const next = new Map(prev.exiting);
         let changed = false;
-        for (const k of keys) {
-          if (next.delete(k)) changed = true;
-        }
+        for (const k of keys) if (next.delete(k)) changed = true;
         return changed ? { ...prev, exiting: next } : prev;
       });
     }, PIN_EXIT_MS);
@@ -640,58 +464,87 @@ export function usePinClusterPresence(opts: {
   }, [exitingKey]);
 
   const sameRoute = synced.routeKey === routeKey;
-  const liveEntries: PinPresenceEntry[] = clusters.map((cluster) => {
-    const key = clusterKeyOf(cluster, keyForId);
-    return {
-      key,
-      cluster,
-      phase: sameRoute && synced.entering.has(key) ? "entering" : "open",
-    };
-  });
-  const exitingEntries: PinPresenceEntry[] = sameRoute
-    ? [...synced.exiting.entries()].map(([key, cluster]) => ({
+  return [
+    ...clusters.map((cluster): PinPresenceEntry => {
+      const key = clusterKeyOf(cluster, keyForId);
+      return {
         key,
         cluster,
-        phase: "exiting",
-      }))
-    : [];
-  return [...liveEntries, ...exitingEntries];
+        phase: sameRoute && synced.entering.has(key) ? "entering" : "open",
+      };
+    }),
+    ...(sameRoute
+      ? [...synced.exiting.entries()].map(
+          ([key, cluster]): PinPresenceEntry => ({
+            key,
+            cluster,
+            phase: "exiting",
+          }),
+        )
+      : []),
+  ];
 }
 
-// ── Lightweight layout tick for Popover anchoring (0 MutationObservers) ──
+// ── Lightweight layout tick for Popover anchoring ──
 
 export function useLayoutTick(): void {
   const [, setTick] = useState(0);
   useEffect(() => {
-    const { schedule, cancel } = createFrameTask(() =>
-      setTick((prev) => prev + 1),
-    );
-    const unsubRoot = subscribeDocumentAttributes(LAYOUT_ROOT_ATTRS, schedule);
-    const unsubBody = subscribeHostMutations(schedule, {
-      scope: "body",
-      types: ["childList", "attributes"],
-      attributes: LAYOUT_BODY_ATTRS,
-    });
-    const unsubResize = attachBodyChildResizeObserver(schedule);
-    const listeners = new AbortController();
-    const passive = { passive: true, signal: listeners.signal };
+    let rafId = 0;
+    const schedule = (): void => {
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          setTick((prev) => prev + 1);
+        });
+      }
+    };
+    const unsubLayout = subscribeHostLayout(schedule, schedule);
+    const abort = new AbortController();
+    const passive = { passive: true, signal: abort.signal };
     // Page scrolling moves the popover by itself; only inner boxes need this.
     window.addEventListener(
       "scroll",
       ({ target }) => {
-        const isPage =
-          target === document.documentElement || target === document.body;
-        if (target instanceof Element && !isPage) schedule();
+        if (
+          target instanceof Element &&
+          target !== document.documentElement &&
+          target !== document.body
+        ) {
+          schedule();
+        }
       },
       { ...passive, capture: true },
     );
     window.addEventListener("resize", schedule, passive);
     return (): void => {
-      unsubRoot();
-      unsubBody();
-      unsubResize();
-      cancel();
-      listeners.abort();
+      unsubLayout();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      abort.abort();
     };
   }, []);
+}
+
+export function useSearchTokenAnchorSync(opts: {
+  readonly wrapRef: RefObject<HTMLDivElement | null>;
+  readonly tokRef: RefObject<HTMLSpanElement | null>;
+  readonly tokenStart: number;
+  readonly scrollLeft: number;
+}): void {
+  const { wrapRef, tokRef, tokenStart, scrollLeft } = opts;
+  useLayoutEffect(() => {
+    const wrapEl = wrapRef.current;
+    if (!wrapEl) return;
+    const tokEl = tokenStart >= 0 ? tokRef.current : null;
+    const next = tokEl
+      ? Math.max(
+          0,
+          Math.min(
+            Math.max(0, wrapEl.clientWidth - 180),
+            tokEl.offsetLeft - scrollLeft,
+          ),
+        )
+      : 0;
+    wrapEl.style.setProperty("--tok-x", `${next}px`);
+  }, [wrapRef, tokRef, tokenStart, scrollLeft]);
 }

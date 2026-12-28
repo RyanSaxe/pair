@@ -16,7 +16,7 @@ import {
 } from "./workbenchModel.ts";
 import type { RefObject } from "react";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
-import { prewarmHubHref } from "../lib/speculate.ts";
+import { prewarmHubHref } from "../lib/navigation.ts";
 import {
   appendInboxThreadQuery,
   buildArtifactRouteUrl,

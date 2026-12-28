@@ -1,4 +1,7 @@
-import { subscribeHostMutations } from "./lib/dom.ts";
+import {
+  subscribeDocumentAttributes,
+  subscribeHostMutations,
+} from "./lib/dom.ts";
 import { useSyncExternalStore } from "react";
 import type {
   DockActionConfig,
@@ -441,4 +444,39 @@ export function useDockActionsState(registry: DockActionRegistry) {
     trigger: registry.triggerAction,
     triggerSettingChange: registry.triggerSettingChange,
   };
+}
+
+const readHostDrawerOpen = (): boolean =>
+  typeof document !== "undefined" &&
+  document.documentElement.dataset.pairHostDrawerOpen === "true";
+
+let hostDrawerOverride: boolean | null = null;
+
+function subscribeHostDrawerOpen(onStoreChange: () => void): () => void {
+  const onEvent = (event: Event): void => {
+    const detail = event instanceof CustomEvent ? toRecord(event.detail) : null;
+    hostDrawerOverride = readBool(detail ?? {}, "open") ?? readHostDrawerOpen();
+    onStoreChange();
+  };
+  window.addEventListener("pair:host-drawer", onEvent);
+  const unsubAttr = subscribeDocumentAttributes(
+    ["data-pair-host-drawer-open"],
+    () => {
+      hostDrawerOverride = null;
+      onStoreChange();
+    },
+  );
+  return (): void => {
+    window.removeEventListener("pair:host-drawer", onEvent);
+    unsubAttr();
+  };
+}
+
+/** The host reports its drawer by attribute, or by an event that carries it. */
+export function useHostDrawerOpen(): boolean {
+  return useSyncExternalStore(
+    subscribeHostDrawerOpen,
+    () => hostDrawerOverride ?? readHostDrawerOpen(),
+    () => false,
+  );
 }

@@ -1,17 +1,12 @@
-import type {
-  Attachment,
-  Note,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import type { Attachment, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   launchEditStage,
   launchPopoverDrawingStage,
 } from "../drawing/stageSession.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
-  popoverMeta,
-  isTargetAnchorHidden,
-  resolveTargetLineRects,
+  resolveLockedPopoverLayout,
+  type LockedDesktopLayout,
 } from "../popoverLayout.ts";
 import {
   IDLE_SURFACE,
@@ -24,10 +19,16 @@ import {
   isWakeDeliveryFailed,
 } from "../state/runStatus.ts";
 import {
+  buildHiddenOrigin,
   hasWideHtmlContent,
+  isTargetAnchorHidden,
+  popoverMeta,
+  resolvePinOriginVars,
+  resolveSheetClear,
+  resolveTargetLineRects,
   type PopoverTarget,
 } from "../store/anchorReveal.ts";
-import { type MouseEvent, type ReactElement, useState } from "react";
+import { type MouseEvent, type ReactElement, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -44,8 +45,6 @@ import {
   clearPendingOpen,
   savePendingDraft,
   savePendingOpen,
-  anchorMatchesRoute,
-  buildArtifactRouteUrl,
   resolveAnchorRoute,
 } from "../route.ts";
 import { isPlainPrimaryClick } from "../lib/dom.ts";
@@ -56,17 +55,19 @@ import {
   OverlaySurface,
   useSurfacePresence,
 } from "./OverlaySurface.tsx";
-import { SubmittedNoteView } from "./SubmittedNoteView.tsx";
+import { SubmittedNoteView } from "./SendQueue.tsx";
 import { ThreadConversation } from "./ThreadConversation.tsx";
 import {
   captureExternalFocus,
   usePopoverLifecycle,
   useLayoutTick,
 } from "../hooks/usePinLifecycle.ts";
-import { usePopoverPlacement } from "../hooks/usePopoverMorph.ts";
+import { useModePillIndicator } from "../hooks/listMotion.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceDragResize.ts";
+import { useBoxMorph } from "../hooks/surfaceMotion.ts";
 import { toDataFlag } from "../store/presentation.ts";
 import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";
-import { resolveActiveThreadOptions } from "../workbench/workbenchModel.ts";
+import { resolveActiveThreadOptions } from "../workbench/workbenchSnippets.ts";
 
 type PopoverModel = ReturnType<typeof usePopoverModel>;
 
@@ -93,9 +94,10 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
   const ctx = useOverlayContext();
   const { actions, commands, config, runtime, state, store } = ctx;
   const { readOnlyNotes } = ctx.route;
-  const thread: Thread | null = target.kind === "thread" ? target.thread : null;
-  const note: Note | null = target.kind === "note" ? target.note : null;
+  const thread = target.kind === "thread" ? target.thread : null;
+  const note = target.kind === "note" ? target.note : null;
   const isEditableNote = note !== null && !note.submittedIn && !readOnlyNotes;
+  const runOpts = { artifactId: config.artifactId, runs: state.feedback.runs };
 
   return {
     popover,
@@ -116,22 +118,15 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
     errorMessage: state.popoverError,
     offlineAskNotice: needsOfflineAskNotice(target, state.liveness),
     submitting: commands.isSubmitting(),
-    statusText: activeThreadStatus(target, state.feedback.status, {
-      artifactId: config.artifactId,
-      runs: state.feedback.runs,
-    }),
+    statusText: activeThreadStatus(target, state.feedback.status, runOpts),
     runs: state.feedback.runs,
-    runError: activeThreadError(target, state.feedback.status, {
-      artifactId: config.artifactId,
-      runs: state.feedback.runs,
-    }),
+    runError: activeThreadError(target, state.feedback.status, runOpts),
     edit: (edit: PopoverEdit): void => {
       if (state.popoverError) store.patch({ popoverError: null });
       store.dispatch({ type: "popover_edit", edit });
     },
-    submit: (): void =>
-      commands.submitPopover({ target, popover, readOnlyNotes }),
-    askNow: (): void => {
+    submit: () => commands.submitPopover({ target, popover, readOnlyNotes }),
+    askNow: () => {
       if (note) commands.convertNoteToAsk({ note, popover, readOnlyNotes });
     },
     close: (): void => {
@@ -148,57 +143,26 @@ function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
       void actions
         .uploadFile(file)
         .then((attachment) => {
-          if (!attachment) return;
-          store.dispatch({
-            type: "popover_edit",
-            edit: { kind: "add_attachment", attachment },
-          });
+          if (attachment) {
+            store.dispatch({
+              type: "popover_edit",
+              edit: { kind: "add_attachment", attachment },
+            });
+          }
         })
         .catch(() =>
           runtime.reportError("Could not upload file. Check connection."),
         );
     },
-    previewAttachment: (attachment: Attachment, editable: boolean): void =>
+    previewAttachment: (attachment: Attachment, editable: boolean) =>
       actions.openLightbox(attachment, { kind: "popover", popover, editable }),
-    editDrawing: (attachment: Attachment): void =>
+    editDrawing: (attachment: Attachment) =>
       launchEditStage(
         attachment,
         { kind: "popover", popover },
         actions.stageEnv(),
       ),
-    openDraw: (): void =>
-      launchPopoverDrawingStage(popover, actions.stageEnv()),
-  };
-}
-
-function formatOriginRouteLabel(route: string, pageId?: string): string {
-  if (pageId) return pageId;
-  const match = /\/p\/([^/?#]+)$/.exec(route);
-  if (!match?.[1]) return route;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
-  }
-}
-
-function buildHiddenOrigin(
-  p: PopoverModel,
-): { label: string; href: string } | null {
-  const { anchor } = p.meta;
-  if (
-    anchor.kind === "page" ||
-    anchorMatchesRoute(anchor, p.currentRoute, p.artifactId)
-  ) {
-    return null;
-  }
-  const route = resolveAnchorRoute(anchor, p.artifactId);
-  if (!route) return null;
-  const itemId = p.thread?.id ?? p.note?.id;
-  const hash = itemId ? `#${p.target.kind}=${encodeURIComponent(itemId)}` : "";
-  return {
-    label: formatOriginRouteLabel(route, anchor.pageId),
-    href: `${buildArtifactRouteUrl(p.artifactId, route)}${hash}`,
+    openDraw: () => launchPopoverDrawingStage(popover, actions.stageEnv()),
   };
 }
 
@@ -219,7 +183,13 @@ function saveJumpState({ artifactId, target, draft }: PopoverModel): void {
 
 function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
-  const origin = buildHiddenOrigin(p);
+  const origin = buildHiddenOrigin({
+    anchor: p.meta.anchor,
+    targetKind: p.target.kind,
+    itemId: p.thread?.id ?? p.note?.id,
+    currentRoute: p.currentRoute,
+    artifactId: p.artifactId,
+  });
   const handleJump = (ev: MouseEvent<HTMLAnchorElement>): void => {
     if (!origin || !isPlainPrimaryClick(ev.nativeEvent)) return;
     saveJumpState(p);
@@ -249,8 +219,27 @@ function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
   );
 }
 
-function HeaderActions(props: { p: PopoverModel }): ReactElement {
-  const { p } = props;
+function shouldAutoFocusPopoverComposer(
+  autoFocusComposer: boolean | undefined,
+  hasThread: boolean,
+): boolean {
+  return autoFocusComposer !== false && !(hasThread && isCoarsePointer());
+}
+
+function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
+  for (const raw of [
+    p.thread?.title,
+    p.thread?.messages[0]?.markdown,
+    p.draft.text,
+    p.note?.text,
+  ]) {
+    const cleaned = raw?.replaceAll(/\s+/g, " ").trim();
+    if (cleaned) return cleaned;
+  }
+  return fallback;
+}
+
+function PopoverHeaderActions({ p }: { p: PopoverModel }): ReactElement {
   const { runtime } = useOverlayContext();
   const { thread } = p;
   return (
@@ -276,34 +265,14 @@ function HeaderActions(props: { p: PopoverModel }): ReactElement {
   );
 }
 
-function shouldAutoFocusPopoverComposer(
-  autoFocusComposer: boolean | undefined,
-  hasThread: boolean,
-): boolean {
-  return autoFocusComposer !== false && !(hasThread && isCoarsePointer());
-}
-
-function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
-  const candidates = [
-    p.thread?.title,
-    p.thread?.messages[0]?.markdown,
-    p.draft.text,
-    p.note?.text,
-  ];
-  for (const raw of candidates) {
-    const cleaned = raw?.replaceAll(/\s+/g, " ").trim();
-    if (cleaned) return cleaned;
-  }
-  return fallback;
-}
-
 function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   const { p } = props;
   const { actions, bellUnreadCount, bellHasWarning, notifications } =
     useOverlayContext();
   const isSheet = useSurfaceMode() === "sheet";
+  const { thread } = p;
   const titleLabel =
-    p.thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true);
+    thread?.title?.trim() || formatAnchorLabel(p.meta.anchor, true);
   const openInbox = (): void => {
     notifications.refresh();
     actions.switchToSurface({
@@ -312,7 +281,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
       returnToPopover: {
         popover: p.popover,
         label: summarizeReturnLabel(p, titleLabel),
-        isThread: p.thread !== null,
+        isThread: thread !== null,
       },
     });
   };
@@ -320,7 +289,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
     <SurfaceHeader
       className="pop-whisper-hd"
       actionsClassName="pop-whisper-actions ov-gap-2"
-      actions={<HeaderActions p={p} />}
+      actions={<PopoverHeaderActions p={p} />}
       closeLabel="Close"
       onClose={p.close}
     >
@@ -360,7 +329,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
       <Fold
         className="pop-resolved-badge-wrap ov-fixed"
         innerClassName="pop-resolved-badge-inner"
-        open={Boolean(p.thread?.resolved)}
+        open={Boolean(thread?.resolved)}
         exitMs={180}
       >
         <span className="pop-resolved-badge ov-inline ov-fixed ov-nowrap">
@@ -368,25 +337,6 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
         </span>
       </Fold>
     </SurfaceHeader>
-  );
-}
-
-function AskNowButton(props: { p: PopoverModel }): ReactElement {
-  const { p } = props;
-  const isEmpty =
-    p.draft.text.trim().length === 0 && p.draft.attachments.length === 0;
-  return (
-    <button
-      type="button"
-      className="pop-ask-now ov-inline ov-nowrap ov-gap-5"
-      disabled={p.submitting || isEmpty}
-      data-tip="Ask the agent now"
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={p.askNow}
-    >
-      <Sparkles size={12} aria-hidden="true" />
-      <span>Ask now</span>
-    </button>
   );
 }
 
@@ -398,6 +348,8 @@ function PopoverComposer(props: {
   const { runtime } = useOverlayContext();
   const { thread, meta, draft } = p;
   const canSwitchMode = p.target.kind === "new" && !p.readOnlyNotes;
+  const emptyDraft =
+    draft.text.trim().length === 0 && draft.attachments.length === 0;
   return (
     <Composer
       mode={meta.mode}
@@ -435,41 +387,20 @@ function PopoverComposer(props: {
               )
           : undefined
       }
-      rightSlot={p.isEditableNote ? <AskNowButton p={p} /> : undefined}
-    />
-  );
-}
-
-function PopoverThreadBody(props: {
-  readonly p: PopoverModel;
-  readonly thread: Thread;
-}): ReactElement {
-  const { p, thread } = props;
-  const { commands, runtime, transport } = useOverlayContext();
-  return (
-    <ThreadConversation
-      variant="popover"
-      targetId={p.artifactId}
-      threadId={thread.id}
-      messages={thread.messages}
-      hasOlderMessages={thread.hasOlderMessages}
-      resolved={thread.resolved}
-      options={resolveActiveThreadOptions(thread)}
-      acknowledgedMessageId={thread.acknowledgedMessageId}
-      statusText={p.statusText}
-      runs={p.runs}
-      runError={p.runError}
-      highlightQuery={p.popover.highlightQuery}
-      apiBase={p.apiBase}
-      theme={p.theme}
-      onPickOption={(option) => commands.submitThreadOption(thread, option)}
-      onReaction={(messageId, emoji) =>
-        runtime.toggleReaction(thread.id, messageId, emoji)
-      }
-      onPreviewAttachment={(att) => p.previewAttachment(att, false)}
-      onRetryWake={runtime.retryWake}
-      onPingRun={
-        transport.pingRun ? (runId) => transport.pingRun?.(runId) : undefined
+      rightSlot={
+        p.isEditableNote ? (
+          <button
+            type="button"
+            className="pop-ask-now ov-inline ov-nowrap ov-gap-5"
+            disabled={p.submitting || emptyDraft}
+            data-tip="Ask the agent now"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={p.askNow}
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>Ask now</span>
+          </button>
+        ) : undefined
       }
     />
   );
@@ -480,11 +411,39 @@ function PopoverBody(props: {
   readonly fillComposer: boolean;
 }): ReactElement {
   const { p } = props;
-  const { runtime } = useOverlayContext();
+  const { commands, runtime, transport } = useOverlayContext();
   const { thread, submittedNote } = p;
   return (
     <div className="pop-body ov-col">
-      {thread && <PopoverThreadBody p={p} thread={thread} />}
+      {thread && (
+        <ThreadConversation
+          variant="popover"
+          targetId={p.artifactId}
+          threadId={thread.id}
+          messages={thread.messages}
+          hasOlderMessages={thread.hasOlderMessages}
+          resolved={thread.resolved}
+          options={resolveActiveThreadOptions(thread)}
+          acknowledgedMessageId={thread.acknowledgedMessageId}
+          statusText={p.statusText}
+          runs={p.runs}
+          runError={p.runError}
+          highlightQuery={p.popover.highlightQuery}
+          apiBase={p.apiBase}
+          theme={p.theme}
+          onPickOption={(option) => commands.submitThreadOption(thread, option)}
+          onReaction={(messageId, emoji) =>
+            runtime.toggleReaction(thread.id, messageId, emoji)
+          }
+          onPreviewAttachment={(att) => p.previewAttachment(att, false)}
+          onRetryWake={runtime.retryWake}
+          onPingRun={
+            transport.pingRun
+              ? (runId) => transport.pingRun?.(runId)
+              : undefined
+          }
+        />
+      )}
       {submittedNote && (
         <SubmittedNoteView
           note={submittedNote}
@@ -600,29 +559,79 @@ const SHEET_FOCUS = {
   lockScroll: true,
 } as const;
 
+const flag = (value: unknown): number => (value ? 1 : 0);
+
+function buildPopoverLiveRectKey(
+  p: PopoverModel,
+  size?: { width?: number; height?: number },
+): string {
+  const msgs = p.thread ? p.thread.messages : [];
+  const hasStatus = Boolean(p.statusText) && msgs.at(-1)?.author !== "reviewer";
+  return [
+    p.draft.text.length,
+    p.draft.attachments.length,
+    msgs.length,
+    flag(p.thread?.resolved),
+    flag(hasStatus),
+    flag(p.errorMessage),
+    flag(p.offlineAskNotice),
+    size?.width ?? "",
+    size?.height ?? "",
+  ].join(":");
+}
+
 function usePopoverSurfacePlacement(props: PopoverProps, p: PopoverModel) {
   const { dockSlot, dockFolded, dockSafe } = useOverlayContext();
-  return usePopoverPlacement({
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const interaction = useSurfaceInteraction({
+    key: p.thread ? "thread" : "popover",
+    surfaceRef: dialogRef,
+    resetKey: props.idKey,
+  });
+  const layoutInput = {
     target: props.target,
     idKey: props.idKey,
-    mode: p.meta.mode,
-    canSwitchMode: props.target.kind === "new" && !p.readOnlyNotes,
-    hasThread: p.thread !== null,
-    resolved: Boolean(p.thread?.resolved),
     wide: p.wide,
-    hasRunError: Boolean(p.runError),
-    hasErrorBanner: Boolean(p.errorMessage),
-    hasOfflineNotice: p.offlineAskNotice,
-    draftKey: `${p.draft.text.length}:${p.draft.attachments.length}`,
-    messageCount: p.thread?.messages.length ?? 0,
-    hasStatus:
-      Boolean(p.statusText) && p.thread?.messages.at(-1)?.author !== "reviewer",
     dockSlot,
     dockFolded,
     dockSafe,
     currentRoute: p.currentRoute,
     artifactId: p.artifactId,
+    size: interaction.size,
+  };
+  const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
+    () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
+  );
+  const { style: rawStyle, nextLocked } = resolveLockedPopoverLayout(
+    layoutInput,
+    lockedLayout,
+  );
+  if (nextLocked !== lockedLayout) setLockedLayout(nextLocked);
+  useBoxMorph(dialogRef, {
+    morphKey: `${props.target.kind}:${flag(p.wide)}:${flag(p.runError)}`,
+    resetKey: props.idKey,
+    liveRectKey: buildPopoverLiveRectKey(p, interaction.size),
+    disabled: Boolean(interaction.resizing || interaction.draggingAttr),
+    requireOpenPhase: true,
   });
+  useModePillIndicator(
+    dialogRef,
+    p.meta.mode,
+    props.target.kind === "new" && !p.readOnlyNotes,
+  );
+  const originVars = resolvePinOriginVars({
+    target: props.target,
+    locked: nextLocked,
+    currentRoute: p.currentRoute,
+    artifactId: p.artifactId,
+  });
+  return {
+    dialogRef,
+    interaction,
+    style: { ...rawStyle, ...originVars },
+    side: nextLocked?.side,
+    ...resolveSheetClear(dockSlot, dockFolded),
+  };
 }
 
 export function Popover(props: PopoverProps): ReactElement {

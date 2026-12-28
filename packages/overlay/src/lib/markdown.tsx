@@ -374,3 +374,175 @@ export function renderBlockMarkdown(text: string): ReactNode {
   }
   return renderBlockTokens(tokens, "md");
 }
+
+// ── Inline HTML reply sanitizer & lightbox zoom binder ──
+
+const ALLOWED_HTML_TAGS = new Set(
+  "a abbr article aside b blockquote br caption cite code col colgroup dd del details div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img ins kbd li main mark nav ol p picture pre q s samp section small source span strong sub summary sup table tbody td tfoot th thead time tr u ul video".split(
+    " ",
+  ),
+);
+const ALLOWED_SVG_TAGS = new Set(
+  "svg path circle rect line polyline polygon g text defs lineargradient stop clippath".split(
+    " ",
+  ),
+);
+const BLOCKED_HTML_TAGS = new Set(
+  "script style iframe object embed form link meta".split(" "),
+);
+const ALLOWED_HTML_ATTRS = new Set(
+  "alt aria-hidden aria-label class colspan controls datetime decoding height href id loop muted open playsinline poster preload rowspan src style title type width viewbox fill stroke stroke-width stroke-linecap stroke-linejoin d cx cy r x y x1 y1 x2 y2 rx ry points transform opacity".split(
+    " ",
+  ),
+);
+const UNSAFE_STYLE_RE =
+  /expression\s*\(|javascript:|vbscript:|@import|url\s*\(\s*['"]?\s*data:text/i;
+const SAFE_URL_RE = /^(?:https?:|mailto:|\/(?!\/)|#|data:image\/)/i;
+
+function sanitizeAttrValue(name: string, rawValue: string): string | null {
+  if (name === "style") {
+    return UNSAFE_STYLE_RE.test(rawValue) ? null : rawValue;
+  }
+  if (name === "href" || name === "src" || name === "poster") {
+    const trimmed = rawValue.trim();
+    if (!SAFE_URL_RE.test(trimmed)) return null;
+    return name !== "href" && trimmed.startsWith("/api/uploads/")
+      ? `/__pair${trimmed}`
+      : trimmed;
+  }
+  return rawValue;
+}
+
+function appendVideoFirstFrameFrag(node: Element): void {
+  const raw = node.getAttribute("src");
+  if (
+    raw &&
+    !raw.includes("#") &&
+    !raw.startsWith("data:") &&
+    !raw.startsWith("blob:")
+  ) {
+    node.setAttribute("src", `${raw}#t=0.001`);
+  }
+}
+
+function enhanceSanitizedElement(tag: string, el: Element): void {
+  if (tag === "a" && el.hasAttribute("href")) {
+    el.setAttribute("target", "_blank");
+    el.setAttribute("rel", "noopener noreferrer");
+    return;
+  }
+  if (tag !== "video" || !(el instanceof HTMLVideoElement)) return;
+  el.playsInline = true;
+  if (!el.getAttribute("preload") || el.preload === "none") {
+    el.preload = "metadata";
+  }
+  if (el.poster) return;
+  appendVideoFirstFrameFrag(el);
+  for (const src of el.querySelectorAll("source[src]")) {
+    appendVideoFirstFrameFrag(src);
+  }
+}
+
+function createSanitizedNode(el: Element, tag: string, doc: Document): Node {
+  if (ALLOWED_SVG_TAGS.has(tag)) {
+    return doc.createElementNS("http://www.w3.org/2000/svg", el.tagName);
+  }
+  return ALLOWED_HTML_TAGS.has(tag)
+    ? doc.createElement(tag)
+    : doc.createDocumentFragment();
+}
+
+function copySafeAttrs(src: Element, dst: Element): void {
+  for (const attr of Array.from(src.attributes)) {
+    const lower = attr.name.toLowerCase();
+    if (lower.startsWith("on")) continue;
+    if (!lower.startsWith("data-") && !ALLOWED_HTML_ATTRS.has(lower)) continue;
+    const clean = sanitizeAttrValue(lower, attr.value);
+    if (clean !== null) dst.setAttribute(attr.name, clean);
+  }
+}
+
+function sanitizeNode(node: Node, doc: Document): Node | null {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return doc.createTextNode(node.textContent ?? "");
+  }
+  if (!(node instanceof Element)) return null;
+  const tag = node.tagName.toLowerCase();
+  if (BLOCKED_HTML_TAGS.has(tag)) return null;
+  const out = createSanitizedNode(node, tag, doc);
+  if (out instanceof Element) copySafeAttrs(node, out);
+  for (const child of Array.from(node.childNodes)) {
+    const cleaned = sanitizeNode(child, doc);
+    if (cleaned) out.appendChild(cleaned);
+  }
+  if (out instanceof Element) enhanceSanitizedElement(tag, out);
+  return out;
+}
+
+const isPlainLeftClick = (ev: MouseEvent): boolean =>
+  !ev.defaultPrevented &&
+  ev.button === 0 &&
+  !ev.metaKey &&
+  !ev.ctrlKey &&
+  !ev.shiftKey &&
+  !ev.altKey;
+
+function resolveZoomableImage(ev: MouseEvent): HTMLImageElement | null {
+  if (!isPlainLeftClick(ev)) return null;
+  const img = ev.target;
+  if (!(img instanceof HTMLImageElement) || !img.complete) return null;
+  if (img.closest('a, button, [role="button"], [data-no-zoom]')) return null;
+  const rect = img.getBoundingClientRect();
+  return Math.max(img.naturalWidth || 0, rect.width) >= 180 && rect.width >= 100
+    ? img
+    : null;
+}
+
+const readImgCaption = (img: HTMLImageElement): string | undefined =>
+  img.closest("figure")?.querySelector("figcaption")?.textContent?.trim() ||
+  img.getAttribute("title")?.trim() ||
+  undefined;
+
+function onInlineReplyClick(ev: MouseEvent): void {
+  const img = resolveZoomableImage(ev);
+  if (!img) return;
+  const src = img.currentSrc || img.src;
+  if (!src) return;
+  window.postMessage(
+    {
+      type: "pair-reply-zoom",
+      src,
+      alt: img.alt.trim() || undefined,
+      caption: readImgCaption(img),
+    },
+    "*",
+  );
+}
+
+export function mountInlineHtmlReply(
+  host: HTMLDivElement,
+  html: string,
+): () => void {
+  const doc = host.ownerDocument;
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const frag = doc.createDocumentFragment();
+  for (const child of Array.from(parsed.body.childNodes)) {
+    const cleaned = sanitizeNode(child, doc);
+    if (cleaned) frag.appendChild(cleaned);
+  }
+  host.replaceChildren(frag);
+  for (const tbl of Array.from(host.querySelectorAll("table"))) {
+    if (
+      tbl.closest(".pair-reply-table-wrap, .pk-table-wrap") ||
+      tbl.parentElement?.closest("table")
+    ) {
+      continue;
+    }
+    const wrap = doc.createElement("div");
+    wrap.className = "pair-reply-table-wrap";
+    tbl.parentNode?.insertBefore(wrap, tbl);
+    wrap.appendChild(tbl);
+  }
+  host.addEventListener("click", onInlineReplyClick);
+  return (): void => host.removeEventListener("click", onInlineReplyClick);
+}

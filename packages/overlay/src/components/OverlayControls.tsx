@@ -2,7 +2,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   Fragment,
+  useCallback,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -12,17 +14,45 @@ import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
-import { useMenuDismiss } from "../hooks/useDomPrimitives.ts";
 import {
   useDropdownKeyboardFocus,
-  useCopyFeedback,
-} from "../hooks/useSurfaceLifecycle.ts";
+  useMenuDismiss,
+  useSingleTimer,
+} from "../hooks/useDomPrimitives.ts";
+import { copyTextSafely } from "../lib/dom.ts";
 import { useLiveClock } from "../state/liveClock.ts";
 import { canShowWakeRetry, useRunAction } from "../state/runStatus.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { parseSnippetHighlights } from "../workbench/workbenchSnippets.ts";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { WakeRetryRequest } from "../transport.ts";
+
+export function useCopyFeedback(confirmMs = 1500): {
+  readonly copied: boolean;
+  readonly copy: (text: string) => Promise<boolean>;
+  readonly reset: () => void;
+} {
+  const [copied, setCopied] = useState(false);
+  const timer = useSingleTimer();
+  const reset = useCallback((): void => {
+    timer.clear();
+    setCopied(false);
+  }, [timer]);
+  const copy = useCallback(
+    async (text: string): Promise<boolean> => {
+      const ok = await copyTextSafely(text);
+      if (!ok) {
+        reset();
+        return false;
+      }
+      setCopied(true);
+      timer.start(() => setCopied(false), confirmMs);
+      return true;
+    },
+    [confirmMs, reset, timer],
+  );
+  return { copied, copy, reset };
+}
 
 export interface DropdownMenuOption {
   readonly key: string;
@@ -201,8 +231,6 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
     </div>
   );
 }
-
-export { useCopyFeedback };
 
 interface CopyActionButtonProps {
   readonly text: string;

@@ -9,6 +9,7 @@ import {
 } from "../shared/work-copy.ts";
 import type { WorkTabId } from "../shared/work-copy.ts";
 import {
+  createHostLayerSlot,
   pushOverlayStatus,
   readShellViewportBox,
   setPopVisible,
@@ -520,16 +521,24 @@ function handleRowKey(key: string, active: Element): boolean {
 /** The menu of other ways to start a proposal. At most one is open. */
 function createProposalMenu(deps: { readonly onToggle: () => void }) {
   let openedAtY = 0;
+  const menuLayer = createHostLayerSlot({
+    id: "pair-proposal-menu",
+    onClose: () => close(true),
+  });
 
   function close(returnFocus = false): void {
     const menu = openMenu();
-    if (!menu) return;
+    if (!menu) {
+      menuLayer.sync(false);
+      return;
+    }
     const toggle = menu
       .closest(".pair-prop-split")
       ?.querySelector<HTMLElement>(MENU_TOGGLE);
     toggle?.setAttribute("aria-expanded", "false");
     if (returnFocus) toggle?.focus();
     setPopVisible(menu, false);
+    menuLayer.sync(false);
     deps.onToggle();
   }
 
@@ -541,6 +550,7 @@ function createProposalMenu(deps: { readonly onToggle: () => void }) {
     openedAtY = window.scrollY;
     placeMenu(menu, toggle);
     toggle.setAttribute("aria-expanded", "true");
+    menuLayer.sync(true);
     deps.onToggle();
     if (focus) focusRow(menu, focus);
   }

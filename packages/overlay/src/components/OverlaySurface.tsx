@@ -14,21 +14,26 @@ import {
   type RefObject,
 } from "react";
 import { X } from "lucide-react";
+import { edgeOfSlot, type DockSlot } from "../dock/dockGeometry.ts";
 import {
   type DragHandleProps,
-  composeSurfaceTranslate,
   type ResizeEdge,
   type ResizeHandleControl,
   type SurfaceInteraction,
-} from "../hooks/surfaceInteraction.ts";
+  type SurfaceKey,
+  type SurfaceOffset,
+  useSurfaceInteraction,
+} from "../hooks/surfaceDragResize.ts";
+import { computeDesktopDockPanelStyle } from "../popoverLayout.ts";
 import {
   type SurfaceMode,
   isCoarsePointer,
   useSurfaceMode,
   useVisualViewportSelect,
 } from "../viewport.ts";
-import { useBlurOnClose, usePresencePhase } from "../hooks/surfaceMotion.ts";
+import { usePresencePhase } from "../hooks/surfaceMotion.ts";
 import {
+  useBlurOnClose,
   useModalFocus,
   type ModalFocusOptions,
 } from "../hooks/useModalFocus.ts";
@@ -38,6 +43,58 @@ import {
   useSurfaceTransition,
 } from "../state/surfaceStack.ts";
 import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStore.ts";
+
+const ZERO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
+
+function composeSurfaceTranslate(opts: {
+  readonly base?: string;
+  readonly resize?: SurfaceOffset;
+  readonly drag?: SurfaceOffset;
+}): string | undefined {
+  const r = opts.resize ?? ZERO_OFFSET;
+  const d = opts.drag ?? ZERO_OFFSET;
+  const x = r.x + d.x;
+  const y = r.y + d.y;
+  if (x === 0 && y === 0) return opts.base;
+  return opts.base === "0 -50%"
+    ? `${x}px calc(-50% + ${y}px)`
+    : `${x}px ${y}px`;
+}
+
+export function useDockAnchoredSurface(opts: {
+  readonly surfaceKey: SurfaceKey;
+  readonly dialogRef: RefObject<HTMLElement | null>;
+  readonly dockSlot: DockSlot;
+  readonly dockFolded: boolean;
+  readonly defaultWidth: number;
+  readonly maxHeightCap?: number;
+  readonly openBottomClearPx?: number;
+  readonly clampTag: string;
+}) {
+  let bottomClear = 0;
+  if (edgeOfSlot(opts.dockSlot) === "bottom") {
+    bottomClear = opts.dockFolded ? 56 : (opts.openBottomClearPx ?? 68);
+  }
+  const interaction = useSurfaceInteraction({
+    key: opts.surfaceKey,
+    surfaceRef: opts.dialogRef,
+    clampTag: opts.clampTag,
+  });
+  const { translate, ...floatingStyle } = computeDesktopDockPanelStyle({
+    dockSlot: opts.dockSlot,
+    dockFolded: opts.dockFolded,
+    defaultWidth: opts.defaultWidth,
+    maxHeightCap: opts.maxHeightCap,
+    size: interaction.size,
+  });
+  return {
+    interaction,
+    floatingStyle,
+    floatingBaseTranslate:
+      typeof translate === "string" ? translate : undefined,
+    bottomClear,
+  };
+}
 
 interface SurfaceChrome {
   readonly surfaceMode: SurfaceMode;

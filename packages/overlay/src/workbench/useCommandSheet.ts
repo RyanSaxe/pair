@@ -11,13 +11,13 @@ import type {
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
-import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
-import { useInboxIncomingSections } from "../hooks/useInboxIncoming.ts";
+import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
 import {
   useHubSearchSync,
   useHubsRefreshSignal,
+  useInboxIncomingSections,
   useRecordCurrentHubSeen,
-} from "../hooks/useWorkbenchLifecycle.ts";
+} from "../hooks/useLivePagePreview.ts";
 import { readLastVisitedHubId } from "../lib/navigation.ts";
 import { useLiveClock } from "../state/liveClock.ts";
 import { resolveStaleRunMinutes } from "../state/runStatus.ts";
@@ -155,75 +155,34 @@ function selectActiveDraft(
 function useDerivedWorkbench(props: CommandSheetProps, state: WorkbenchState) {
   const { hubs } = useHubsSnapshot(props.hubBase ?? "");
   const search = useSearchSnapshot(props.hubBase ?? "");
-  const { staleRunMinutes: configuredStaleRunMinutes } = useOverlayPrefsLive();
+  const { staleRunMinutes: configured } = useOverlayPrefsLive();
   const clock = useLiveClock();
-  const staleRunMinutes = resolveStaleRunMinutes(
-    configuredStaleRunMinutes,
-    clock,
-  );
-  const {
-    artifactId,
-    artifactTitle,
-    namespace = "default",
-    scopeLabel,
-    currentRoute,
-    feedback,
-    unreadThreadIds,
-    notifications,
-    remoteThreads,
-    initialThreadId,
-    initialNotificationId,
-  } = props;
-  const { view, query, caret, localOnly, selectedKinds, stickyKeys } = state;
+  const staleRunMinutes = resolveStaleRunMinutes(configured, clock);
   return useMemo(
     () =>
       deriveWorkbench({
-        artifactId,
-        artifactTitle,
-        namespace,
-        scopeLabel,
-        currentRoute,
-        feedback,
-        unreadThreadIds,
-        notifications,
-        remoteThreads,
-        initialThreadId,
-        initialNotificationId,
+        ...props,
+        namespace: props.namespace ?? "default",
         hubs,
         search,
         staleRunMinutes,
         nowMs: clock.nowMs,
         staleAllowed: clock.staleAllowed,
-        view,
-        query,
-        caret,
-        localOnly,
-        selectedKinds,
-        stickyKeys,
+        view: state.view,
+        query: state.query,
+        caret: state.caret,
+        localOnly: state.localOnly,
+        selectedKinds: state.selectedKinds,
+        stickyKeys: state.stickyKeys,
       }),
     [
-      artifactId,
-      artifactTitle,
-      namespace,
-      scopeLabel,
-      currentRoute,
-      feedback,
-      unreadThreadIds,
-      notifications,
-      remoteThreads,
-      initialThreadId,
-      initialNotificationId,
+      props,
       hubs,
       search,
       staleRunMinutes,
       clock.nowMs,
       clock.staleAllowed,
-      view,
-      query,
-      caret,
-      localOnly,
-      selectedKinds,
-      stickyKeys,
+      state,
     ],
   );
 }

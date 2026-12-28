@@ -1,28 +1,27 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type RefObject,
-  useCallback,
 } from "react";
 
-/** Shared motion timing, reduced-motion check, and one-shot WAAPI animations. */
+/** Unified motion core: WAAPI primitives, presence transitions, height folds, and box morphs. */
 
 export const MOTION_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+const FOLD_EXIT_EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
 export const MOTION_ENTER_MS = 260;
 export const MOTION_EXIT_MS = 260;
 export const MOTION_MENU_EXIT_MS = 230;
 export const MOTION_FOLD_EXIT_MS = 270;
+const DOCK_MORPH_MS = 240;
 
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
+export const prefersReducedMotion = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function afterFirstPaint(run: () => void): () => void {
   let second = 0;
@@ -40,65 +39,135 @@ export function cancelElementAnimations(el: Element | null | undefined): void {
   for (const anim of el.getAnimations()) anim.cancel();
 }
 
-interface OpenHeightOptions {
-  readonly fromHeight?: number;
-  readonly durationMs?: number;
-  readonly translateY?: number;
-  readonly fromOpacity?: number;
-  /** Also grows padding and min-height, which would floor the height at 0. */
-  readonly collapseBox?: boolean;
+export function onAnimDone(anim: Animation, fn: () => void): void {
+  anim.addEventListener("finish", fn, { once: true });
+  anim.addEventListener("cancel", fn, { once: true });
 }
 
-export function animateOpenHeight(
+export function readTransformShift(cs: CSSStyleDeclaration): {
+  x: number;
+  y: number;
+} {
+  const raw = cs.transform;
+  if (!raw || raw === "none" || typeof DOMMatrixReadOnly === "undefined") {
+    return { x: 0, y: 0 };
+  }
+  try {
+    const { e: x, f: y } = new DOMMatrixReadOnly(raw);
+    return { x, y };
+  } catch {
+    return { x: 0, y: 0 };
+  }
+}
+
+const canAnimate = (el: HTMLElement | null): el is HTMLElement =>
+  el !== null && !prefersReducedMotion() && typeof el.animate === "function";
+
+export function animateMessageReveal(targetEl: HTMLElement): void {
+  if (!canAnimate(targetEl)) return;
+  cancelElementAnimations(targetEl);
+  targetEl.animate(
+    [
+      { opacity: 0, transform: "translateY(6px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ],
+    { duration: 240, easing: MOTION_EASE },
+  );
+}
+
+export function fadeOutNavProgress(
   el: HTMLElement,
-  opts: OpenHeightOptions = {},
-): Animation | null {
-  if (prefersReducedMotion() || typeof el.animate !== "function") return null;
-  cancelElementAnimations(el);
-  const fullH = el.getBoundingClientRect().height;
-  if (fullH <= 0) return null;
-  const {
-    fromHeight = 0,
-    fromOpacity = 0,
-    translateY = -4,
-    durationMs = MOTION_ENTER_MS,
-  } = opts;
-  const fromH = Math.max(0, Math.min(fullH, fromHeight));
-  const prevOverflow = el.style.overflow;
-  el.style.overflow = "hidden";
+  opts: {
+    readonly fromTransform: string;
+    readonly durationMs: number;
+    readonly onFinish: () => void;
+  },
+): (() => void) | null {
+  if (typeof el.animate !== "function") return null;
+  const match = /(?:matrix|scaleX)\(\s*([0-9.eE+-]+)/.exec(opts.fromTransform);
+  const parsed = match?.[1] ? Number.parseFloat(match[1]) || 0.15 : 0.15;
+  const startScale = Math.max(0.08, Math.min(1, parsed));
   const anim = el.animate(
     [
-      {
-        height: `${fromH}px`,
-        ...(opts.collapseBox
-          ? { minHeight: "0px", paddingTop: "0px", paddingBottom: "0px" }
-          : {}),
-        opacity: fromOpacity,
-        transform: `translateY(${translateY}px)`,
-      },
-      { height: `${fullH}px`, opacity: 1, transform: "translateY(0)" },
+      { transform: `scaleX(${startScale})`, opacity: 1 },
+      { transform: `scaleX(${Math.min(1, startScale + 0.14)})`, opacity: 0 },
     ],
-    { duration: durationMs, easing: MOTION_EASE },
+    { duration: opts.durationMs, easing: "ease-out", fill: "forwards" },
   );
-  const restore = (): void => {
-    el.style.overflow = prevOverflow;
-  };
-  anim.addEventListener("finish", restore, { once: true });
-  anim.addEventListener("cancel", restore, { once: true });
-  return anim;
+  anim.addEventListener("finish", opts.onFinish, { once: true });
+  return () => anim.cancel();
 }
 
-export function animateHighlightWash(el: HTMLElement, durationMs = 800): void {
-  if (prefersReducedMotion() || typeof el.animate !== "function") return;
-  const baseBg = window.getComputedStyle(el).backgroundColor;
-  el.animate(
+function runHeightFold(
+  el: HTMLElement,
+  opts: {
+    readonly open: boolean;
+    readonly wasOpened: boolean;
+    readonly ms: number;
+  },
+): (() => void) | undefined {
+  const applyStatic = (visible: boolean): void => {
+    el.style.height = visible ? "" : "0px";
+    el.style.opacity = visible ? "" : "0";
+  };
+  if (!canAnimate(el) || (!opts.open && !opts.wasOpened)) {
+    applyStatic(opts.open);
+    return undefined;
+  }
+  const fromH = el.getBoundingClientRect().height;
+  const fromOp =
+    Number.parseFloat(window.getComputedStyle(el).opacity) ||
+    (opts.open ? 0 : 1);
+  cancelElementAnimations(el);
+  if (!opts.open) {
+    const anim = el.animate(
+      [
+        { height: `${fromH}px`, opacity: fromOp },
+        { height: "0px", opacity: 0 },
+      ],
+      { duration: opts.ms, easing: FOLD_EXIT_EASE, fill: "forwards" },
+    );
+    return () => anim.cancel();
+  }
+  el.style.height = "auto";
+  el.style.opacity = "1";
+  const targetH = el.getBoundingClientRect().height;
+  if (Math.abs(targetH - fromH) <= 1) {
+    applyStatic(true);
+    return undefined;
+  }
+  const anim = el.animate(
     [
-      { backgroundColor: "var(--accent-soft)" },
-      { backgroundColor: "var(--accent-soft)", offset: 0.28 },
-      { backgroundColor: baseBg },
+      { height: `${fromH}px`, opacity: fromOp },
+      { height: `${targetH}px`, opacity: 1 },
     ],
-    { duration: durationMs, easing: "ease-out" },
+    { duration: opts.ms, easing: MOTION_EASE },
   );
+  anim.addEventListener("finish", () => applyStatic(true), { once: true });
+  return () => anim.cancel();
+}
+
+export function useHeightFold(
+  ref: RefObject<HTMLElement | null>,
+  opts: {
+    readonly mounted: boolean;
+    readonly open: boolean;
+    readonly ms?: number;
+  },
+): void {
+  const { mounted, open, ms = MOTION_FOLD_EXIT_MS } = opts;
+  const wasOpenedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!mounted) {
+      wasOpenedRef.current = false;
+      return undefined;
+    }
+    const el = ref.current;
+    if (!el) return undefined;
+    const wasOpened = wasOpenedRef.current;
+    if (open) wasOpenedRef.current = true;
+    return runHeightFold(el, { open, wasOpened, ms });
+  }, [mounted, open, ms, ref]);
 }
 
 const EXIT_PROPERTIES = new Set(["transform", "opacity"]);
@@ -122,16 +191,38 @@ function waitPresenceExit(lead: HTMLElement, onDone: () => void): () => void {
   };
 }
 
-function openPresenceTargets(opts: {
-  readonly els: readonly HTMLElement[];
-  readonly lead: HTMLElement;
-  readonly wasOpened: boolean;
-  readonly skipInitial: boolean;
-  readonly openedRef: RefObject<HTMLElement | null>;
-}): (() => void) | undefined {
+function startPresenceExit(
+  els: readonly HTMLElement[],
+  lead: HTMLElement,
+  opts: { readonly defer: boolean; readonly onExited: () => void },
+): () => void {
+  const finishExit = (): (() => void) => {
+    setPhaseOpen(els, false);
+    return waitPresenceExit(lead, opts.onExited);
+  };
+  if (!opts.defer) return finishExit();
+  let cancelWait: (() => void) | null = null;
+  const cancelPaint = afterFirstPaint(() => {
+    cancelWait = finishExit();
+  });
+  return (): void => {
+    cancelPaint();
+    cancelWait?.();
+  };
+}
+
+function enterPresence(
+  els: readonly HTMLElement[],
+  lead: HTMLElement,
+  opts: {
+    readonly wasOpened: boolean;
+    readonly skipInitial: boolean;
+    readonly openedRef: RefObject<HTMLElement | null>;
+  },
+): (() => void) | undefined {
   const open = (): void => {
-    opts.openedRef.current = opts.lead;
-    setPhaseOpen(opts.els, true);
+    opts.openedRef.current = lead;
+    setPhaseOpen(els, true);
   };
   if (!opts.wasOpened && !opts.skipInitial) return afterFirstPaint(open);
   open();
@@ -166,45 +257,21 @@ export function usePresencePhase(options: {
     const skipInitial = cur.initialOpen === true && !initialConsumedRef.current;
     initialConsumedRef.current = true;
     if (!closing) {
-      return openPresenceTargets({
-        els,
-        lead,
-        wasOpened,
-        skipInitial,
-        openedRef,
-      });
+      return enterPresence(els, lead, { wasOpened, skipInitial, openedRef });
     }
     if (!wasOpened || prefersReducedMotion()) {
       setPhaseOpen(els, false);
       cur.onExited();
       return undefined;
     }
-    if (!cur.deferExitToFirstPaint) {
-      setPhaseOpen(els, false);
-      return waitPresenceExit(lead, () => readOptions().onExited());
-    }
-    let cancelWait: (() => void) | null = null;
-    const cancelPaint = afterFirstPaint(() => {
-      setPhaseOpen(els, false);
-      cancelWait = waitPresenceExit(lead, () => readOptions().onExited());
+    return startPresenceExit(els, lead, {
+      defer: cur.deferExitToFirstPaint === true,
+      onExited: () => readOptions().onExited(),
     });
-    return (): void => {
-      cancelPaint();
-      cancelWait?.();
-    };
   }, [present, closing]);
 }
 
 type FoldPresencePhase = "hidden" | "entering" | "open" | "exiting";
-interface FoldPresenceResult<T> {
-  readonly mounted: boolean;
-  readonly open: boolean;
-  readonly value: T | null;
-}
-interface FoldPresenceOptions {
-  readonly animateOnMount?: boolean;
-  readonly onExited?: () => void;
-}
 
 function nextFoldPhase(
   prev: FoldPresencePhase,
@@ -213,8 +280,7 @@ function nextFoldPhase(
 ): FoldPresencePhase {
   if (present) {
     if (prev === "hidden") return reduced ? "open" : "entering";
-    if (prev === "exiting") return "open";
-    return prev;
+    return prev === "exiting" ? "open" : prev;
   }
   if (prev === "entering" || prev === "open") {
     return reduced ? "hidden" : "exiting";
@@ -222,38 +288,36 @@ function nextFoldPhase(
   return prev;
 }
 
-interface FoldValueBox<T> {
-  sync: (value: T | null, keep: boolean) => T | null;
-}
-
-function createFoldValueBox<T>(initial: T | null): FoldValueBox<T> {
-  let retained: T | null = initial;
-  return {
-    sync: (value, keep) => {
-      if (value !== null) {
-        retained = value;
-        return value;
-      }
-      if (!keep) retained = null;
-      return retained;
-    },
-  };
-}
-
 export function useFoldPresence<T>(
   value: T | null,
   exitMs = MOTION_FOLD_EXIT_MS,
-  options?: FoldPresenceOptions,
-): FoldPresenceResult<T> {
-  const animateOnMount = options?.animateOnMount === true;
+  options?: {
+    readonly animateOnMount?: boolean;
+    readonly onExited?: () => void;
+  },
+): {
+  readonly mounted: boolean;
+  readonly open: boolean;
+  readonly value: T | null;
+} {
   const notifyExited = useEffectEvent(() => options?.onExited?.());
-  const [box] = useState(() => createFoldValueBox(value));
-
+  const [box] = useState(() => {
+    let retained: T | null = value;
+    return (next: T | null, keep: boolean): T | null => {
+      if (next !== null) {
+        retained = next;
+        return next;
+      }
+      if (!keep) retained = null;
+      return retained;
+    };
+  });
   const [phase, setPhase] = useState<FoldPresencePhase>(() => {
     if (value === null) return "hidden";
-    return animateOnMount && !prefersReducedMotion() ? "entering" : "open";
+    return options?.animateOnMount && !prefersReducedMotion()
+      ? "entering"
+      : "open";
   });
-
   const currentPhase = nextFoldPhase(
     phase,
     value !== null,
@@ -261,7 +325,7 @@ export function useFoldPresence<T>(
   );
   if (currentPhase !== phase) setPhase(currentPhase);
 
-  const prevPhaseRef = useRef<FoldPresencePhase>(currentPhase);
+  const prevPhaseRef = useRef(currentPhase);
   useEffect(() => {
     const prevPhase = prevPhaseRef.current;
     prevPhaseRef.current = currentPhase;
@@ -270,9 +334,9 @@ export function useFoldPresence<T>(
       return undefined;
     }
     if (currentPhase === "entering") {
-      return afterFirstPaint(() => {
-        setPhase((prev) => (prev === "entering" ? "open" : prev));
-      });
+      return afterFirstPaint(() =>
+        setPhase((prev) => (prev === "entering" ? "open" : prev)),
+      );
     }
     if (currentPhase === "exiting") {
       const timer = window.setTimeout(() => setPhase("hidden"), exitMs);
@@ -281,7 +345,7 @@ export function useFoldPresence<T>(
     return undefined;
   }, [currentPhase, exitMs]);
 
-  const activeValue = box.sync(value, currentPhase !== "hidden");
+  const activeValue = box(value, currentPhase !== "hidden");
   const mounted = currentPhase !== "hidden" && activeValue !== null;
   return {
     mounted,
@@ -289,27 +353,6 @@ export function useFoldPresence<T>(
     value: mounted ? activeValue : null,
   };
 }
-
-export function useBlurOnClose(
-  closing: boolean,
-  dialogRef: RefObject<HTMLElement | null>,
-): void {
-  useEffect(() => {
-    if (!closing) return;
-    const container = dialogRef.current;
-    if (!container) return;
-    const root = container.getRootNode();
-    const active =
-      root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-    if (active instanceof HTMLElement && container.contains(active)) {
-      active.blur();
-    }
-  }, [closing, dialogRef]);
-}
-
-const DOCK_MORPH_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
-const DOCK_MORPH_MS = 240;
-const BOX_MORPH_MS = 260;
 
 type BorderRadii = readonly [string, string, string, string];
 type MorphAxis = "both" | "width";
@@ -340,36 +383,19 @@ interface BoxMorphOptions<T extends HTMLElement> {
   ) => void;
 }
 
-function readBorderRadii(cs: CSSStyleDeclaration): BorderRadii {
-  return [
-    cs.borderTopLeftRadius || "0px",
-    cs.borderTopRightRadius || "0px",
-    cs.borderBottomRightRadius || "0px",
-    cs.borderBottomLeftRadius || "0px",
-  ];
-}
-
-function readTransformShift(cs: CSSStyleDeclaration): { x: number; y: number } {
-  const raw = cs.transform;
-  if (!raw || raw === "none" || typeof DOMMatrixReadOnly === "undefined") {
-    return { x: 0, y: 0 };
-  }
-  try {
-    const m = new DOMMatrixReadOnly(raw);
-    return { x: m.e, y: m.f };
-  } catch {
-    return { x: 0, y: 0 };
-  }
-}
+const readBorderRadii = (cs: CSSStyleDeclaration): BorderRadii => [
+  cs.borderTopLeftRadius || "0px",
+  cs.borderTopRightRadius || "0px",
+  cs.borderBottomRightRadius || "0px",
+  cs.borderBottomLeftRadius || "0px",
+];
 
 function readMorphRect(
   el: HTMLElement,
   axis: MorphAxis = "both",
 ): MorphRect | null {
   const r = el.getBoundingClientRect();
-  const w = r.width;
-  const h = r.height;
-  if (w <= 0 || (axis === "both" && h <= 0)) return null;
+  if (r.width <= 0 || (axis === "both" && r.height <= 0)) return null;
   const cs = window.getComputedStyle(el);
   const shift = readTransformShift(cs);
   const left = r.left - shift.x;
@@ -379,12 +405,12 @@ function readMorphRect(
     (Number.parseFloat(cs.borderRightWidth) || 0);
   return {
     left,
-    right: left + w,
+    right: left + r.width,
     top,
-    bottom: top + h,
-    w,
-    h,
-    innerW: Math.max(0, w - borderX),
+    bottom: top + r.height,
+    w: r.width,
+    h: r.height,
+    innerW: Math.max(0, r.width - borderX),
     radii: readBorderRadii(cs),
   };
 }
@@ -399,43 +425,24 @@ function buildMorphKeyframes(
   },
 ): [Keyframe, Keyframe] {
   const { prev, next, axis, positionFlip } = opts;
-  const from: Keyframe = {
-    width: `${prev.w}px`,
-    borderTopLeftRadius: prev.radii[0],
-    borderTopRightRadius: prev.radii[1],
-    borderBottomRightRadius: prev.radii[2],
-    borderBottomLeftRadius: prev.radii[3],
-  };
-  const to: Keyframe = {
-    width: `${next.w}px`,
-    borderTopLeftRadius: next.radii[0],
-    borderTopRightRadius: next.radii[1],
-    borderBottomRightRadius: next.radii[2],
-    borderBottomLeftRadius: next.radii[3],
-  };
-  if (axis === "both") {
-    from.height = `${prev.h}px`;
-    to.height = `${next.h}px`;
-  }
+  const frameOf = (rect: MorphRect): Keyframe => ({
+    width: `${rect.w}px`,
+    ...(axis === "both" ? { height: `${rect.h}px` } : {}),
+    borderTopLeftRadius: rect.radii[0],
+    borderTopRightRadius: rect.radii[1],
+    borderBottomRightRadius: rect.radii[2],
+    borderBottomLeftRadius: rect.radii[3],
+  });
+  const [from, to] = [frameOf(prev), frameOf(next)];
   if (positionFlip) {
     const isR = el.style.right !== "" && el.style.right !== "auto";
     const isB = el.style.bottom !== "" && el.style.bottom !== "auto";
-    const dx = isR ? next.right - prev.right : prev.left - next.left;
-    const dy = isB ? next.bottom - prev.bottom : prev.top - next.top;
-    if (isR) {
-      from.marginRight = `${dx}px`;
-      to.marginRight = "0px";
-    } else {
-      from.marginLeft = `${dx}px`;
-      to.marginLeft = "0px";
-    }
-    if (isB) {
-      from.marginBottom = `${dy}px`;
-      to.marginBottom = "0px";
-    } else {
-      from.marginTop = `${dy}px`;
-      to.marginTop = "0px";
-    }
+    from[isR ? "marginRight" : "marginLeft"] =
+      `${isR ? next.right - prev.right : prev.left - next.left}px`;
+    to[isR ? "marginRight" : "marginLeft"] = "0px";
+    from[isB ? "marginBottom" : "marginTop"] =
+      `${isB ? next.bottom - prev.bottom : prev.top - next.top}px`;
+    to[isB ? "marginBottom" : "marginTop"] = "0px";
   }
   return [from, to];
 }
@@ -457,9 +464,11 @@ function startBoxMorph(
     onMorphEnd?.();
     return () => {};
   }
-  const prevMaxW = el.style.maxWidth;
-  const prevMaxH = el.style.maxHeight;
-  const prevOverflow = el.style.overflow;
+  const prevStyles = {
+    maxWidth: el.style.maxWidth,
+    maxHeight: el.style.maxHeight,
+    overflow: el.style.overflow,
+  };
   const clipHeight = positionFlip || axis === "both";
   el.dataset.morphing = "true";
   el.style.maxWidth = "none";
@@ -470,18 +479,17 @@ function startBoxMorph(
     el.style.maxHeight = "none";
     el.style.overflow = "hidden";
   }
-  const keyframes = buildMorphKeyframes(el, opts);
-  const anim = el.animate(keyframes, {
-    duration: positionFlip ? DOCK_MORPH_MS : BOX_MORPH_MS,
-    easing: positionFlip ? DOCK_MORPH_EASE : MOTION_EASE,
+  const anim = el.animate(buildMorphKeyframes(el, opts), {
+    duration: positionFlip ? DOCK_MORPH_MS : MOTION_ENTER_MS,
+    easing: MOTION_EASE,
   });
   let settled = false;
   const restore = (): void => {
-    el.style.maxWidth = prevMaxW;
+    el.style.maxWidth = prevStyles.maxWidth;
     el.style.removeProperty("--morph-inner-w");
     if (clipHeight) {
-      el.style.maxHeight = prevMaxH;
-      el.style.overflow = prevOverflow;
+      el.style.maxHeight = prevStyles.maxHeight;
+      el.style.overflow = prevStyles.overflow;
     }
     delete el.dataset.morphing;
   };
@@ -512,53 +520,34 @@ function measureMorphTarget<T extends HTMLElement>(
     readonly resolveTarget?: BoxMorphOptions<T>["resolveTargetPosition"];
   },
 ): MorphRect | null {
-  const { axis, suppressTransitions, resolveTarget } = opts;
-  const prevTransition = suppressTransitions ? el.style.transition : "";
-  if (suppressTransitions) el.style.transition = "none";
-  let rect: MorphRect | null;
-  if (resolveTarget) {
+  const prevTransition = opts.suppressTransitions ? el.style.transition : "";
+  if (opts.suppressTransitions) el.style.transition = "none";
+  let rect: MorphRect | null = null;
+  if (opts.resolveTarget) {
     const r = el.getBoundingClientRect();
-    if (r.width <= 0 || (axis === "both" && r.height <= 0)) {
-      rect = null;
-    } else {
-      resolveTarget(el, { w: Math.round(r.width), h: Math.round(r.height) });
-      rect = readMorphRect(el, axis);
+    if (r.width > 0 && (opts.axis !== "both" || r.height > 0)) {
+      opts.resolveTarget(el, {
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      });
+      rect = readMorphRect(el, opts.axis);
     }
   } else {
-    rect = readMorphRect(el, axis);
+    rect = readMorphRect(el, opts.axis);
   }
-  if (suppressTransitions) el.style.transition = prevTransition;
+  if (opts.suppressTransitions) el.style.transition = prevTransition;
   return rect;
 }
 
-function isMorphSignificant(
+const isMorphSignificant = (
   prev: MorphRect,
   next: MorphRect,
   opts: { readonly axis: MorphAxis; readonly positionFlip: boolean },
-): boolean {
-  if (Math.abs(prev.w - next.w) > 1) return true;
-  if (opts.axis === "both" && Math.abs(prev.h - next.h) > 1) return true;
-  if (!opts.positionFlip) return false;
-  return (
-    Math.abs(prev.left - next.left) > 1 || Math.abs(prev.top - next.top) > 1
-  );
-}
-
-function canRunMorph(opts: {
-  readonly el: HTMLElement;
-  readonly prev: MorphRect | null;
-  readonly next: MorphRect | null;
-  readonly axis: MorphAxis;
-  readonly positionFlip: boolean;
-  readonly requireOpenPhase: boolean;
-}): { prev: MorphRect; next: MorphRect } | null {
-  const { el, prev, next, axis, positionFlip, requireOpenPhase } = opts;
-  if (!prev || !next || prefersReducedMotion()) return null;
-  if (requireOpenPhase && el.dataset.phase !== "open") return null;
-  return isMorphSignificant(prev, next, { axis, positionFlip })
-    ? { prev, next }
-    : null;
-}
+): boolean =>
+  Math.abs(prev.w - next.w) > 1 ||
+  (opts.axis === "both" && Math.abs(prev.h - next.h) > 1) ||
+  (opts.positionFlip &&
+    (Math.abs(prev.left - next.left) > 1 || Math.abs(prev.top - next.top) > 1));
 
 function runMorphStep<T extends HTMLElement>(opts: {
   readonly el: T;
@@ -571,28 +560,26 @@ function runMorphStep<T extends HTMLElement>(opts: {
   readonly activeAnimRef: RefObject<(() => void) | null>;
 }): MorphRect | null {
   const { el, prev, axis, positionFlip, requireOpenPhase } = opts;
-  const suppressTransitions =
-    prev !== null && (!requireOpenPhase || el.dataset.phase === "open");
+  const openReady = !requireOpenPhase || el.dataset.phase === "open";
   const next = measureMorphTarget(el, {
     axis,
-    suppressTransitions,
+    suppressTransitions: prev !== null && openReady,
     resolveTarget: opts.resolveTarget,
   });
-  const pair = canRunMorph({
-    el,
-    prev,
-    next,
-    axis,
-    positionFlip,
-    requireOpenPhase,
-  });
-  if (!pair) {
+  if (
+    !prev ||
+    !next ||
+    !openReady ||
+    prefersReducedMotion() ||
+    !isMorphSignificant(prev, next, { axis, positionFlip })
+  ) {
     opts.onMorphEnd?.();
     return next;
   }
   let cancel: (() => void) | null = null;
   cancel = startBoxMorph(el, {
-    ...pair,
+    prev,
+    next,
     axis,
     positionFlip,
     onMorphEnd: opts.onMorphEnd,
@@ -630,12 +617,9 @@ export function useBoxMorph<T extends HTMLElement>(
   }));
 
   const captureRect = useCallback((): void => {
-    const el = ref.current;
-    if (!el) return;
-    const rect = readMorphRect(el, axis);
+    const rect = ref.current ? readMorphRect(ref.current, axis) : null;
     if (rect) prevRectRef.current = rect;
   }, [axis, ref]);
-
   const cancelActive = useCallback((): void => {
     const active = activeAnimRef.current;
     activeAnimRef.current = null;
@@ -679,8 +663,12 @@ export function useBoxMorph<T extends HTMLElement>(
   ]);
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (liveRectKey && el && !disabled && activeAnimRef.current === null) {
+    if (
+      liveRectKey &&
+      ref.current &&
+      !disabled &&
+      activeAnimRef.current === null
+    ) {
       captureRect();
     }
   }, [captureRect, disabled, liveRectKey, ref]);

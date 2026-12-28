@@ -328,3 +328,69 @@ export function matchesActiveCollectionPage(pageId?: string): boolean {
     return match[1] === pageId;
   }
 }
+
+let lastPrewarmedUrl: string | null = null;
+
+function isPrewarmableUrl(parsed: URL): boolean {
+  const isHubPath =
+    parsed.pathname.startsWith("/s/") || parsed.pathname.startsWith("/a/");
+  return (
+    parsed.origin === window.location.origin &&
+    isHubPath &&
+    !parsed.search.includes("__pair_preview=1") &&
+    !parsed.search.includes("pair_preview=1") &&
+    parsed.pathname !== window.location.pathname
+  );
+}
+
+function resolvePrewarmPath(rawHref: string): string | null {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return null;
+  }
+  const trimmed = rawHref.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return isPrewarmableUrl(parsed)
+      ? `${parsed.pathname}${parsed.search}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pre-warms a same-origin read-only hub document before navigation lands. */
+export function prewarmHubHref(rawHref: string): void {
+  const target = resolvePrewarmPath(rawHref);
+  if (!target || target === lastPrewarmedUrl) return;
+  lastPrewarmedUrl = target;
+  const supportsSpec =
+    typeof HTMLScriptElement !== "undefined" &&
+    typeof HTMLScriptElement.supports === "function" &&
+    HTMLScriptElement.supports("speculationrules");
+  if (supportsSpec) {
+    document.getElementById("__pair_speculation__")?.remove();
+    const script = document.createElement("script");
+    script.id = "__pair_speculation__";
+    script.type = "speculationrules";
+    script.textContent = JSON.stringify({
+      prerender: [{ source: "list", urls: [target] }],
+    });
+    document.head.append(script);
+    return;
+  }
+  const existing = document.getElementById("__pair_prefetch__");
+  const link =
+    existing instanceof HTMLLinkElement
+      ? existing
+      : document.createElement("link");
+  if (link !== existing) {
+    Object.assign(link, {
+      id: "__pair_prefetch__",
+      rel: "prefetch",
+      as: "document",
+    });
+    document.head.append(link);
+  }
+  if (link.getAttribute("href") !== target) link.setAttribute("href", target);
+}

@@ -19,6 +19,18 @@ import {
 } from "../state/notifications.ts";
 import { OverlaySwitch } from "./OverlayControls.tsx";
 
+export function SettingsGroup(props: {
+  readonly label: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <div className="ov-col ov-gap-8">
+      <span className="settings-group-label ov-fg-2">{props.label}</span>
+      {props.children}
+    </div>
+  );
+}
+
 export function PaneHeader(props: {
   readonly title: string;
   readonly children?: ReactNode;
@@ -156,11 +168,11 @@ export function NotificationsTab(): ReactElement {
   );
 }
 
-interface ShortcutItem {
-  readonly label: string;
-  readonly keys: readonly string[];
-  readonly sep?: "/" | "or";
-}
+type ShortcutRow = readonly [
+  label: string,
+  keys: readonly string[],
+  sep?: "/" | "or",
+];
 
 function formatHostShortcut(shortcut: string, isApple: boolean): string {
   const parts = shortcut
@@ -183,109 +195,74 @@ function formatHostShortcut(shortcut: string, isApple: boolean): string {
 function buildShortcutGroups(
   dockActions: readonly DockActionConfig[],
   hostOwnsNavigation: boolean,
-): ReadonlyArray<{
-  readonly title: string;
-  readonly items: readonly ShortcutItem[];
-}> {
+): ReadonlyArray<readonly [string, readonly ShortcutRow[]]> {
   const isApple =
     typeof navigator !== "undefined" &&
     /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-  const modKey = (k: string): string => (isApple ? `⌘${k}` : `Ctrl+${k}`);
-  const shiftKey = (k: string): string => (isApple ? `⇧${k}` : `Shift+${k}`);
-  const ctrlKey = (k: string): string => (isApple ? `⌃${k}` : `Ctrl+${k}`);
-  const tabKey = isApple ? "⇥" : "Tab";
+  const mod = (k: string): string => (isApple ? `⌘${k}` : `Ctrl+${k}`);
+  const shift = (k: string): string => (isApple ? `⇧${k}` : `Shift+${k}`);
+  const ctrl = (k: string): string => (isApple ? `⌃${k}` : `Ctrl+${k}`);
+  const tab = isApple ? "⇥" : "Tab";
 
-  const hostItems: ShortcutItem[] = dockActions.flatMap((action) => {
-    const formatted = formatHostShortcut(
-      action.shortcut?.trim() ?? "",
-      isApple,
-    );
-    return formatted ? [{ label: action.label, keys: [formatted] }] : [];
+  const hostItems: ShortcutRow[] = dockActions.flatMap((a) => {
+    const f = formatHostShortcut(a.shortcut?.trim() ?? "", isApple);
+    return f ? [[a.label, [f]]] : [];
   });
-  const navItems: ShortcutItem[] = [
-    ...hostItems,
-    { label: "Open Command panel (Search & Inbox)", keys: [modKey("K"), "/"] },
-    { label: "Open Inbox", keys: ["B"] },
-    { label: "Switch hub", keys: ["J"] },
-    { label: "Next unread item", keys: ["U"] },
-    { label: "Next unread on this page", keys: [shiftKey("U")] },
-    {
-      label: "Scroll down / up half page",
-      keys: [ctrlKey("D"), ctrlKey("U")],
-      sep: "/",
-    },
-    ...(hostOwnsNavigation
-      ? []
-      : [
-          { label: "Toggle outline", keys: ["O"] },
-          {
-            label: "Previous / next page or revision (in Outline)",
-            keys: ["[", "]"],
-            sep: "/" as const,
-          },
-        ]),
-  ];
+  const navExtra: ShortcutRow[] = hostOwnsNavigation
+    ? []
+    : [
+        ["Toggle outline", ["O"]],
+        ["Previous / next page or revision (in Outline)", ["[", "]"], "/"],
+      ];
   return [
-    {
-      title: "Annotating & comments",
-      items: [
-        { label: "Pick element to comment", keys: ["C"] },
-        { label: "Capture region screenshot", keys: ["S"] },
-        { label: "Add general note or ask", keys: ["G"] },
-        { label: "Toggle comments drawer", keys: ["M"] },
-        { label: "Send feedback / submit reply", keys: [modKey("↵")] },
+    [
+      "Annotating & comments",
+      [
+        ["Pick element to comment", ["C"]],
+        ["Capture region screenshot", ["S"]],
+        ["Add general note or ask", ["G"]],
+        ["Toggle comments drawer", ["M"]],
+        ["Send feedback / submit reply", [mod("↵")]],
       ],
-    },
-    { title: "Navigation & Inbox", items: navItems },
-    {
-      title: "Dock, status bar & settings",
-      items: [
-        { label: "Minimize or restore dock", keys: ["H"] },
-        { label: "Flip dock orientation (bar / rail)", keys: [shiftKey("O")] },
-        { label: "Expand or collapse working run list", keys: ["W"] },
-        {
-          label: "Minimize or restore working status bar",
-          keys: [shiftKey("W")],
-        },
-        { label: "Open Settings", keys: [",", modKey(",")] },
-        { label: "Open Keyboard Shortcuts", keys: ["?"] },
-        { label: "Close panel or cancel mode", keys: ["Esc"] },
+    ],
+    [
+      "Navigation & Inbox",
+      [
+        ...hostItems,
+        ["Open Command panel (Search & Inbox)", [mod("K"), "/"]],
+        ["Open Inbox", ["B"]],
+        ["Switch hub", ["J"]],
+        ["Next unread item", ["U"]],
+        ["Next unread on this page", [shift("U")]],
+        ["Scroll down / up half page", [ctrl("D"), ctrl("U")], "/"],
+        ...navExtra,
       ],
-    },
-    {
-      title: "Command panel",
-      items: [
-        {
-          label: "Move between rows",
-          keys: [
-            "↑/↓",
-            `${ctrlKey("J")}/${ctrlKey("K")}`,
-            `${ctrlKey("N")}/${ctrlKey("P")}`,
-          ],
-        },
-        { label: "Focus reading pane", keys: [tabKey, ctrlKey("L")] },
-        { label: "Return to list", keys: [shiftKey(tabKey), ctrlKey("H")] },
-        { label: "Switch tabs", keys: ["[/]", `${ctrlKey("1")}–4`] },
+    ],
+    [
+      "Dock, status bar & settings",
+      [
+        ["Minimize or restore dock", ["H"]],
+        ["Flip dock orientation (bar / rail)", [shift("O")]],
+        ["Expand or collapse working run list", ["W"]],
+        ["Minimize or restore working status bar", [shift("W")]],
+        ["Open Settings", [",", mod(",")]],
+        ["Open Keyboard Shortcuts", ["?"]],
+        ["Close panel or cancel mode", ["Esc"]],
       ],
-    },
+    ],
+    [
+      "Command panel",
+      [
+        [
+          "Move between rows",
+          ["↑/↓", `${ctrl("J")}/${ctrl("K")}`, `${ctrl("N")}/${ctrl("P")}`],
+        ],
+        ["Focus reading pane", [tab, ctrl("L")]],
+        ["Return to list", [shift(tab), ctrl("H")]],
+        ["Switch tabs", ["[/]", `${ctrl("1")}–4`]],
+      ],
+    ],
   ];
-}
-
-function KeyGroup(props: {
-  readonly keys: readonly string[];
-  readonly sep?: "/" | "or";
-}): ReactElement {
-  const sep = props.sep ?? "or";
-  return (
-    <span className="settings-kbd-group ov-inline ov-fixed ov-gap-4">
-      {props.keys.map((token, idx) => (
-        <span key={token} className="settings-kbd-item">
-          {idx > 0 && <span className="settings-kbd-sep">{sep}</span>}
-          <kbd className="settings-kbd ov-center ov-nowrap ov-fg">{token}</kbd>
-        </span>
-      ))}
-    </span>
-  );
 }
 
 export function ShortcutsTab(): ReactElement {
@@ -301,18 +278,28 @@ export function ShortcutsTab(): ReactElement {
         anytime outside a text field to open this list. On mounted apps, app
         shortcuts take priority automatically.
       </PaneHeader>
-      {groups.map((group) => (
-        <div key={group.title} className="ov-col ov-gap-8">
-          <div className="settings-group-label ov-fg-2">{group.title}</div>
+      {groups.map(([title, items]) => (
+        <SettingsGroup key={title} label={title}>
           <div className="settings-kbd-list ov-col">
-            {group.items.map((item) => (
-              <div key={item.label} className="settings-kbd-row ov-split ov-fg">
-                <span className="ov-min0 ov-fg">{item.label}</span>
-                <KeyGroup keys={item.keys} sep={item.sep} />
+            {items.map(([label, keys, sep = "or"]) => (
+              <div key={label} className="settings-kbd-row ov-split ov-fg">
+                <span className="ov-min0 ov-fg">{label}</span>
+                <span className="settings-kbd-group ov-inline ov-fixed ov-gap-4">
+                  {keys.map((token, idx) => (
+                    <span key={token} className="settings-kbd-item">
+                      {idx > 0 && (
+                        <span className="settings-kbd-sep">{sep}</span>
+                      )}
+                      <kbd className="settings-kbd ov-center ov-nowrap ov-fg">
+                        {token}
+                      </kbd>
+                    </span>
+                  ))}
+                </span>
               </div>
             ))}
           </div>
-        </div>
+        </SettingsGroup>
       ))}
     </>
   );

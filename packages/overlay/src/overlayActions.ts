@@ -11,7 +11,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { DockActionsController } from "./hostBridge.ts";
-import type { SendUploads } from "./hooks/useOverlayEffects.ts";
+import type { SendUploads } from "./OverlayContext.tsx";
 import {
   isSummaryOnlyNotification,
   navigateToNotification,

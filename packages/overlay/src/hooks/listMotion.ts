@@ -1,16 +1,20 @@
 /**
- * Single-owner list motion (content-coordinate FLIP, mid-flight continuation,
- * owned scroll anchoring, inert exit fade-outs, and sliding tab indicator).
- *
- * Tracks only its own WAAPI animations in a private Map so CSS highlights like
- * `cw-incoming-wash` are never cancelled.
+ * Unified list & indicator motion core: content-coordinate FLIP, owned scroll
+ * anchoring, inert exit ghosts, send-note row enter/delete motion, sliding tab
+ * and mode-pill indicators, and workbench list/detail transitions.
  */
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import {
+  afterFirstPaint,
+  cancelElementAnimations,
   MOTION_EASE,
   MOTION_ENTER_MS,
+  MOTION_EXIT_MS,
+  onAnimDone,
   prefersReducedMotion,
+  readTransformShift,
 } from "./surfaceMotion.ts";
+import { activeElementInRoot, observeResizeFrame } from "./useDomPrimitives.ts";
 
 const SCROLL_ANCHOR_THRESHOLD_PX = 8;
 const EXIT_GHOST_MS = 110;
@@ -35,28 +39,6 @@ function isInViewportBand(
   const maxTop =
     scrollEl.scrollTop + scrollEl.clientHeight + VIEWPORT_BUFFER_PX;
   return top + height >= minTop && top <= maxTop;
-}
-
-interface ListMotionOptions {
-  readonly containerRef: RefObject<HTMLElement | null>;
-  readonly scrollContainerRef?: RefObject<HTMLElement | null>;
-  readonly epochKey: string;
-  readonly orderSignature: string;
-  /** Incrementing this skips FLIP travel (used on pill reveal scroll-to-top). */
-  readonly suppressFlipSeq?: number;
-  readonly anchorScrollWhenScrolledDown?: boolean;
-}
-
-function readTranslateY(el: HTMLElement): number {
-  const raw = window.getComputedStyle(el).transform;
-  if (!raw || raw === "none" || typeof DOMMatrixReadOnly === "undefined") {
-    return 0;
-  }
-  try {
-    return new DOMMatrixReadOnly(raw).f;
-  } catch {
-    return 0;
-  }
 }
 
 function cloneExitGhost(el: HTMLElement): HTMLElement {
@@ -86,12 +68,11 @@ function readKeyedRows(container: HTMLElement): Map<string, HTMLElement> {
   return map;
 }
 
-function computeScrollAnchorDelta(opts: {
-  readonly scrollEl: HTMLElement | null;
-  readonly prevSnaps: ReadonlyMap<string, RowSnap>;
-  readonly nextRows: ReadonlyMap<string, HTMLElement>;
-}): number {
-  const { scrollEl, prevSnaps, nextRows } = opts;
+function computeScrollAnchorDelta(
+  scrollEl: HTMLElement | null,
+  prevSnaps: ReadonlyMap<string, RowSnap>,
+  nextRows: ReadonlyMap<string, HTMLElement>,
+): number {
   if (!scrollEl || scrollEl.scrollTop <= SCROLL_ANCHOR_THRESHOLD_PX) return 0;
   const prevScrollTop = scrollEl.scrollTop;
   let anchorShift = 0;
@@ -107,98 +88,55 @@ function computeScrollAnchorDelta(opts: {
   return scrollEl.scrollTop - prevScrollTop;
 }
 
-function runOwnedAnimation(opts: {
-  readonly anims: Map<Element, Animation>;
-  readonly el: HTMLElement;
-  readonly keyframes: Keyframe[];
-  readonly duration: number;
-}): void {
-  const { anims, el, keyframes, duration } = opts;
+function runOwnedAnimation(
+  anims: Map<Element, Animation>,
+  el: HTMLElement,
+  opts: { readonly keyframes: Keyframe[]; readonly duration: number },
+): void {
   if (typeof el.animate !== "function") return;
-  const anim = el.animate(keyframes, { duration, easing: MOTION_EASE });
+  const anim = el.animate(opts.keyframes, {
+    duration: opts.duration,
+    easing: MOTION_EASE,
+  });
   anims.set(el, anim);
-  const cleanup = (): void => {
+  onAnimDone(anim, () => {
     if (anims.get(el) === anim) anims.delete(el);
-  };
-  anim.addEventListener("finish", cleanup, { once: true });
-  anim.addEventListener("cancel", cleanup, { once: true });
+  });
 }
 
-function spawnExitGhost(opts: {
-  readonly container: HTMLElement;
-  readonly snap: RowSnap;
-  readonly scrollDelta: number;
-  readonly ghosts: Set<HTMLElement>;
-}): void {
-  const { container, snap, scrollDelta, ghosts } = opts;
+function spawnExitGhost(
+  container: HTMLElement,
+  snap: RowSnap,
+  opts: { readonly scrollDelta: number; readonly ghosts: Set<HTMLElement> },
+): void {
   const { clone } = snap;
   if (!clone || typeof clone.animate !== "function") return;
-  clone.style.position = "absolute";
-  clone.style.left = "0";
-  clone.style.right = "0";
-  clone.style.top = `${snap.top + scrollDelta}px`;
-  clone.style.pointerEvents = "none";
-  clone.style.zIndex = "0";
+  Object.assign(clone.style, {
+    position: "absolute",
+    left: "0",
+    right: "0",
+    top: `${snap.top + opts.scrollDelta}px`,
+    pointerEvents: "none",
+    zIndex: "0",
+  });
   container.appendChild(clone);
-  ghosts.add(clone);
-  const anim = clone.animate(
-    [
-      { opacity: 1, transform: "translateY(0)" },
-      { opacity: 0, transform: "translateY(-4px)" },
-    ],
-    {
-      duration: EXIT_GHOST_MS,
-      easing: "ease-out",
+  opts.ghosts.add(clone);
+  onAnimDone(
+    clone.animate(
+      [
+        { opacity: 1, transform: "translateY(0)" },
+        { opacity: 0, transform: "translateY(-4px)" },
+      ],
+      { duration: EXIT_GHOST_MS, easing: "ease-out" },
+    ),
+    () => {
+      opts.ghosts.delete(clone);
+      clone.remove();
     },
   );
-  const cleanup = (): void => {
-    ghosts.delete(clone);
-    clone.remove();
-  };
-  anim.addEventListener("finish", cleanup, { once: true });
-  anim.addEventListener("cancel", cleanup, { once: true });
 }
 
-function clearGhosts(ghosts: Set<HTMLElement>): void {
-  for (const ghost of ghosts) ghost.remove();
-  ghosts.clear();
-}
-
-function captureNextSnaps(
-  rows: ReadonlyMap<string, HTMLElement>,
-  scrollEl: HTMLElement | null,
-): Map<string, RowSnap> {
-  const snaps = new Map<string, RowSnap>();
-  for (const [key, el] of rows.entries()) {
-    const top = el.offsetTop;
-    const height = el.offsetHeight;
-    snaps.set(key, {
-      top,
-      height,
-      clone: isInViewportBand(top, height, scrollEl)
-        ? cloneExitGhost(el)
-        : null,
-    });
-  }
-  return snaps;
-}
-
-function captureLiveOffsetsAndCancelOwned(
-  rows: ReadonlyMap<string, HTMLElement>,
-  anims: Map<Element, Animation>,
-): Map<string, number> {
-  const liveOffsets = new Map<string, number>();
-  for (const [key, el] of rows.entries()) {
-    const owned = anims.get(el);
-    if (!owned) continue;
-    liveOffsets.set(key, readTranslateY(el));
-    owned.cancel();
-    anims.delete(el);
-  }
-  return liveOffsets;
-}
-
-function animateRowEntryOrMove(opts: {
+function animateRowMove(opts: {
   readonly el: HTMLElement;
   readonly prev: RowSnap | undefined;
   readonly liveOffset: number;
@@ -209,13 +147,10 @@ function animateRowEntryOrMove(opts: {
 }): void {
   const { el, prev, liveOffset, scrollEl, scrollDelta, suppressed, anims } =
     opts;
-  const nextTop = el.offsetTop;
-  const nextVisible = isInViewportBand(nextTop, el.offsetHeight, scrollEl);
+  const nextVisible = isInViewportBand(el.offsetTop, el.offsetHeight, scrollEl);
   if (!prev) {
     if (nextVisible) {
-      runOwnedAnimation({
-        anims,
-        el,
+      runOwnedAnimation(anims, el, {
         keyframes: [{ opacity: 0 }, { opacity: 1 }],
         duration: 180,
       });
@@ -223,12 +158,12 @@ function animateRowEntryOrMove(opts: {
     return;
   }
   if (suppressed) return;
-  const dy = prev.top + liveOffset - nextTop + scrollDelta;
-  const wasVisible = isInViewportBand(prev.top, prev.height, scrollEl);
-  if (Math.abs(dy) > 1 && (nextVisible || wasVisible)) {
-    runOwnedAnimation({
-      anims,
-      el,
+  const dy = prev.top + liveOffset - el.offsetTop + scrollDelta;
+  if (
+    Math.abs(dy) > 1 &&
+    (nextVisible || isInViewportBand(prev.top, prev.height, scrollEl))
+  ) {
+    runOwnedAnimation(anims, el, {
       keyframes: [
         { transform: `translateY(${dy}px)` },
         { transform: "translateY(0)" },
@@ -249,26 +184,58 @@ function animateListDiff(opts: {
   readonly anims: Map<Element, Animation>;
   readonly ghosts: Set<HTMLElement>;
 }): void {
-  const { container, scrollEl, prevSnaps, nextRows, liveOffsets, scrollDelta } =
-    opts;
-  const { suppressed, anims, ghosts } = opts;
-  for (const [key, el] of nextRows.entries()) {
-    animateRowEntryOrMove({
+  for (const [key, el] of opts.nextRows.entries()) {
+    animateRowMove({
       el,
-      prev: prevSnaps.get(key),
-      liveOffset: liveOffsets.get(key) ?? 0,
-      scrollEl,
-      scrollDelta,
-      suppressed,
-      anims,
+      prev: opts.prevSnaps.get(key),
+      liveOffset: opts.liveOffsets.get(key) ?? 0,
+      scrollEl: opts.scrollEl,
+      scrollDelta: opts.scrollDelta,
+      suppressed: opts.suppressed,
+      anims: opts.anims,
     });
   }
-  if (suppressed) return;
-  for (const [key, snap] of prevSnaps.entries()) {
-    if (!nextRows.has(key) && snap.clone) {
-      spawnExitGhost({ container, snap, scrollDelta, ghosts });
+  if (opts.suppressed) return;
+  for (const [key, snap] of opts.prevSnaps.entries()) {
+    if (!opts.nextRows.has(key) && snap.clone) {
+      spawnExitGhost(opts.container, snap, {
+        scrollDelta: opts.scrollDelta,
+        ghosts: opts.ghosts,
+      });
     }
   }
+}
+
+function captureSnaps(
+  rows: ReadonlyMap<string, HTMLElement>,
+  scrollEl: HTMLElement | null,
+): Map<string, RowSnap> {
+  const snaps = new Map<string, RowSnap>();
+  for (const [key, el] of rows.entries()) {
+    snaps.set(key, {
+      top: el.offsetTop,
+      height: el.offsetHeight,
+      clone: isInViewportBand(el.offsetTop, el.offsetHeight, scrollEl)
+        ? cloneExitGhost(el)
+        : null,
+    });
+  }
+  return snaps;
+}
+
+function cancelOwnedAndMeasureOffsets(
+  rows: ReadonlyMap<string, HTMLElement>,
+  anims: Map<Element, Animation>,
+): Map<string, number> {
+  const liveOffsets = new Map<string, number>();
+  for (const [key, el] of rows.entries()) {
+    const owned = anims.get(el);
+    if (!owned) continue;
+    liveOffsets.set(key, readTransformShift(window.getComputedStyle(el)).y);
+    owned.cancel();
+    anims.delete(el);
+  }
+  return liveOffsets;
 }
 
 function stepListMotion(opts: {
@@ -281,18 +248,25 @@ function stepListMotion(opts: {
   readonly anims: Map<Element, Animation>;
   readonly ghosts: Set<HTMLElement>;
 }): Map<string, RowSnap> {
-  const { container, scrollEl, sameEpoch, suppressed, prevSnaps } = opts;
-  const { anims, ghosts } = opts;
+  const {
+    container,
+    scrollEl,
+    sameEpoch,
+    suppressed,
+    prevSnaps,
+    anims,
+    ghosts,
+  } = opts;
   const nextRows = readKeyedRows(container);
-  const liveOffsets = captureLiveOffsetsAndCancelOwned(nextRows, anims);
-  if (!sameEpoch || suppressed) clearGhosts(ghosts);
-
-  const shouldAnchor =
-    sameEpoch && !suppressed && opts.anchorScrollWhenScrolledDown;
-  const scrollDelta = shouldAnchor
-    ? computeScrollAnchorDelta({ scrollEl, prevSnaps, nextRows })
-    : 0;
-
+  const liveOffsets = cancelOwnedAndMeasureOffsets(nextRows, anims);
+  if (!sameEpoch || suppressed) {
+    for (const ghost of ghosts) ghost.remove();
+    ghosts.clear();
+  }
+  const scrollDelta =
+    sameEpoch && !suppressed && opts.anchorScrollWhenScrolledDown
+      ? computeScrollAnchorDelta(scrollEl, prevSnaps, nextRows)
+      : 0;
   if (sameEpoch && prevSnaps.size > 0 && !prefersReducedMotion()) {
     animateListDiff({
       container,
@@ -306,10 +280,17 @@ function stepListMotion(opts: {
       ghosts,
     });
   }
-  return captureNextSnaps(nextRows, scrollEl);
+  return captureSnaps(nextRows, scrollEl);
 }
 
-export function useListMotion(opts: ListMotionOptions): void {
+export function useListMotion(opts: {
+  readonly containerRef: RefObject<HTMLElement | null>;
+  readonly scrollContainerRef?: RefObject<HTMLElement | null>;
+  readonly epochKey: string;
+  readonly orderSignature: string;
+  readonly suppressFlipSeq?: number;
+  readonly anchorScrollWhenScrolledDown?: boolean;
+}): void {
   const {
     containerRef,
     scrollContainerRef,
@@ -330,7 +311,8 @@ export function useListMotion(opts: ListMotionOptions): void {
     return (): void => {
       for (const anim of anims.values()) anim.cancel();
       anims.clear();
-      clearGhosts(ghosts);
+      for (const ghost of ghosts) ghost.remove();
+      ghosts.clear();
     };
   }, []);
 
@@ -361,22 +343,164 @@ export function useListMotion(opts: ListMotionOptions): void {
   ]);
 }
 
-function applyTabIndicatorPosition(
-  list: HTMLElement,
-  bar: HTMLElement,
-  activeKey: string,
-): void {
-  const active = list.querySelector<HTMLElement>(`[data-tab="${activeKey}"]`);
-  if (!active) {
-    bar.style.opacity = "0";
-    return;
-  }
-  bar.style.opacity = "1";
-  bar.style.transform = `translateX(${active.offsetLeft}px)`;
-  bar.style.width = `${active.offsetWidth}px`;
+// ── Send-queue note row enter/delete motion ──
+
+interface SendNoteRowSnap {
+  readonly clone: HTMLElement;
+  readonly height: number;
+  readonly index: number;
 }
 
-/** Positions a single sliding underline indicator under the active tab button. */
+interface PrevSendNoteSnap {
+  readonly ids: Set<string>;
+  readonly rows: Map<string, SendNoteRowSnap>;
+}
+
+const COLLAPSED_FRAME: Keyframe = {
+  height: "0px",
+  minHeight: "0px",
+  paddingTop: "0px",
+  paddingBottom: "0px",
+  opacity: 0,
+};
+
+function collapseDeletedNoteGhost(
+  listEl: HTMLElement,
+  { clone, height, index }: SendNoteRowSnap,
+): void {
+  if (height <= 0 || typeof clone.animate !== "function") return;
+  clone.removeAttribute("data-send-note-id");
+  clone.setAttribute("data-send-note-ghost", "1");
+  clone.setAttribute("aria-hidden", "true");
+  Object.assign(clone.style, { pointerEvents: "none", overflow: "hidden" });
+  const before =
+    listEl.querySelectorAll<HTMLElement>("[data-send-note-id]")[index] ?? null;
+  if (before?.parentNode) before.parentNode.insertBefore(clone, before);
+  else listEl.appendChild(clone);
+  onAnimDone(
+    clone.animate(
+      [
+        { height: `${height}px`, opacity: 1 },
+        { ...COLLAPSED_FRAME, borderBottomWidth: "0px" },
+      ],
+      { duration: MOTION_EXIT_MS, easing: MOTION_EASE },
+    ),
+    () => clone.remove(),
+  );
+}
+
+function snapshotNoteRows(listEl: HTMLElement): PrevSendNoteSnap {
+  const ids = new Set<string>();
+  const rows = new Map<string, SendNoteRowSnap>();
+  Array.from(
+    listEl.querySelectorAll<HTMLElement>("[data-send-note-id]"),
+  ).forEach((el, index) => {
+    const id = el.getAttribute("data-send-note-id");
+    const clone = id ? el.cloneNode(true) : null;
+    if (!id) return;
+    ids.add(id);
+    if (clone instanceof HTMLElement) {
+      rows.set(id, { clone, height: el.getBoundingClientRect().height, index });
+    }
+  });
+  return { ids, rows };
+}
+
+function animateNewNoteRow(el: HTMLElement): void {
+  if (typeof el.animate !== "function") return;
+  cancelElementAnimations(el);
+  const fullH = el.getBoundingClientRect().height;
+  if (fullH > 0) {
+    const prevOverflow = el.style.overflow;
+    el.style.setProperty("overflow", "hidden");
+    onAnimDone(
+      el.animate(
+        [
+          { ...COLLAPSED_FRAME, transform: "translateY(-3px)" },
+          { height: `${fullH}px`, opacity: 1, transform: "translateY(0)" },
+        ],
+        { duration: 260, easing: MOTION_EASE },
+      ),
+      () => {
+        el.style.overflow = prevOverflow;
+      },
+    );
+  }
+  const baseBg = window.getComputedStyle(el).backgroundColor;
+  el.animate(
+    [
+      { backgroundColor: "var(--accent-soft)" },
+      { backgroundColor: "var(--accent-soft)", offset: 0.28 },
+      { backgroundColor: baseBg },
+    ],
+    { duration: 800, easing: "ease-out" },
+  );
+}
+
+function animateNoteRowsDiff(
+  listEl: HTMLElement,
+  prev: PrevSendNoteSnap,
+  nextSnap: PrevSendNoteSnap,
+): void {
+  for (const [id, info] of prev.rows.entries()) {
+    if (!nextSnap.ids.has(id)) collapseDeletedNoteGhost(listEl, info);
+  }
+  for (const el of listEl.querySelectorAll<HTMLElement>(
+    "[data-send-note-id]",
+  )) {
+    const id = el.getAttribute("data-send-note-id");
+    if (id && !prev.ids.has(id)) animateNewNoteRow(el);
+  }
+}
+
+export function useSendNotesMotion(
+  listRef: RefObject<HTMLDivElement | null>,
+  noteIdsKey: string,
+): void {
+  const prevElRef = useRef<HTMLDivElement | null>(null);
+  const prevRef = useRef<PrevSendNoteSnap | null>(null);
+  useLayoutEffect(() => {
+    const listEl = listRef.current;
+    if (!listEl || noteIdsKey.length < 0) {
+      prevElRef.current = null;
+      prevRef.current = null;
+      return;
+    }
+    for (const ghost of listEl.querySelectorAll("[data-send-note-ghost]")) {
+      ghost.remove();
+    }
+    const prev = prevElRef.current === listEl ? prevRef.current : null;
+    const nextSnap = snapshotNoteRows(listEl);
+    if (prev && !prefersReducedMotion()) {
+      animateNoteRowsDiff(listEl, prev, nextSnap);
+    }
+    prevElRef.current = listEl;
+    prevRef.current = nextSnap;
+  }, [listRef, noteIdsKey]);
+}
+
+// ── Shared ResizeObserver-synced indicator helper (tabs & mode pill) ──
+
+function attachResizeSync(
+  observed: HTMLElement,
+  sync: () => void,
+  ready: { readonly ref: RefObject<boolean>; readonly onFirst: () => void },
+): () => void {
+  let rafId = 0;
+  sync();
+  if (!ready.ref.current) {
+    rafId = requestAnimationFrame(() => {
+      ready.ref.current = true;
+      ready.onFirst();
+    });
+  }
+  const stopResize = observeResizeFrame([observed], sync);
+  return (): void => {
+    cancelAnimationFrame(rafId);
+    stopResize();
+  };
+}
+
 export function useTabIndicator(
   listRef: RefObject<HTMLElement | null>,
   indicatorRef: RefObject<HTMLElement | null>,
@@ -387,32 +511,140 @@ export function useTabIndicator(
     const list = listRef.current;
     const bar = indicatorRef.current;
     if (!list || !bar) return undefined;
-    let rafId = 0;
     const sync = (): void => {
-      applyTabIndicatorPosition(list, bar, activeKey);
-      if (!readyRef.current) {
-        readyRef.current = true;
-        rafId = requestAnimationFrame(() => {
-          if (bar.isConnected) bar.dataset.ready = "true";
-        });
+      if (!list.isConnected || !bar.isConnected) return;
+      const active = list.querySelector<HTMLElement>(
+        `[data-tab="${activeKey}"]`,
+      );
+      if (!active) {
+        bar.style.opacity = "0";
+        return;
       }
+      bar.style.opacity = "1";
+      bar.style.transform = `translateX(${active.offsetLeft}px)`;
+      bar.style.width = `${active.offsetWidth}px`;
     };
-    sync();
-    if (typeof ResizeObserver === "undefined") {
-      return (): void => cancelAnimationFrame(rafId);
-    }
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        if (list.isConnected && bar.isConnected) {
-          applyTabIndicatorPosition(list, bar, activeKey);
-        }
-      });
+    return attachResizeSync(list, sync, {
+      ref: readyRef,
+      onFirst: () => {
+        if (bar.isConnected) bar.dataset.ready = "true";
+      },
     });
-    ro.observe(list);
-    return (): void => {
-      cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
   }, [listRef, indicatorRef, activeKey]);
+}
+
+export function useModePillIndicator(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  mode: "note" | "ask",
+  active: boolean,
+): void {
+  const readyRef = useRef(false);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const list = active
+      ? dialog?.querySelector<HTMLElement>(".mode-inline")
+      : null;
+    if (!dialog || !list) {
+      readyRef.current = false;
+      return undefined;
+    }
+    const sync = (): void => {
+      if (!dialog.isConnected || !list.isConnected) return;
+      const pill =
+        list.querySelector<HTMLElement>(`.mode-pill.${mode}`) ??
+        list.querySelector<HTMLElement>(".mode-pill.on");
+      if (!pill) return;
+      list.style.setProperty("--mode-pill-x", `${pill.offsetLeft}px`);
+      list.style.setProperty("--mode-pill-w", `${pill.offsetWidth}px`);
+    };
+    return attachResizeSync(list, sync, {
+      ref: readyRef,
+      onFirst: () => {
+        if (list.isConnected) list.dataset.indicatorReady = "true";
+      },
+    });
+  }, [dialogRef, mode, active]);
+}
+
+export function useDetailSlideView(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  mobileView: "list" | "detail",
+  isNarrow: boolean,
+): void {
+  const prevRef = useRef(mobileView);
+  useLayoutEffect(() => {
+    const el = dialogRef.current;
+    const prev = prevRef.current;
+    prevRef.current = mobileView;
+    if (!el) return undefined;
+    if (
+      mobileView === "detail" &&
+      prev === "list" &&
+      isNarrow &&
+      !prefersReducedMotion()
+    ) {
+      el.dataset.view = "entering";
+      return afterFirstPaint(() => {
+        if (dialogRef.current === el) el.dataset.view = "detail";
+      });
+    }
+    el.dataset.view = mobileView;
+    return undefined;
+  }, [dialogRef, mobileView, isNarrow]);
+}
+
+export function useListSelectionSync(opts: {
+  readonly listRef: RefObject<HTMLDivElement | null>;
+  readonly scrollContainerRef?: RefObject<HTMLElement | null>;
+  readonly resetScrollKey?: string;
+  readonly revealSeq: number;
+  readonly pillRef?: RefObject<HTMLButtonElement | null>;
+  readonly incomingCount?: number;
+  readonly incomingPulseSeq?: number;
+}): void {
+  const { listRef, scrollContainerRef, resetScrollKey, revealSeq, pillRef } =
+    opts;
+  const incomingCount = opts.incomingCount ?? 0;
+  const incomingPulseSeq = opts.incomingPulseSeq ?? 0;
+  const prevRef = useRef({
+    pulse: incomingPulseSeq,
+    reset: resetScrollKey,
+    reveal: revealSeq,
+  });
+
+  useLayoutEffect(() => {
+    if (resetScrollKey === prevRef.current.reset) return;
+    prevRef.current.reset = resetScrollKey;
+    scrollContainerRef?.current?.scrollTo(0, 0);
+  }, [scrollContainerRef, resetScrollKey]);
+
+  useEffect(() => {
+    if (incomingPulseSeq === prevRef.current.pulse) return;
+    prevRef.current.pulse = incomingPulseSeq;
+    const el = incomingCount > 0 ? (pillRef?.current ?? null) : null;
+    if (!el || prefersReducedMotion() || typeof el.animate !== "function") {
+      return;
+    }
+    el.animate(
+      [
+        { transform: "translateY(0) scale(1)" },
+        { transform: "translateY(0) scale(1.06)" },
+        { transform: "translateY(0) scale(1)" },
+      ],
+      { duration: 180, easing: MOTION_EASE },
+    );
+  }, [pillRef, incomingPulseSeq, incomingCount]);
+
+  useEffect(() => {
+    if (revealSeq === prevRef.current.reveal) return;
+    prevRef.current.reveal = revealSeq;
+    const box = listRef.current;
+    const active = box?.querySelector('[aria-selected="true"]');
+    if (!box || !(active instanceof HTMLElement)) return;
+    active.scrollIntoView({ block: "nearest" });
+    const focused = activeElementInRoot(box);
+    if (focused && focused !== active && box.contains(focused)) {
+      active.focus({ preventScroll: true });
+    }
+  }, [listRef, revealSeq]);
 }

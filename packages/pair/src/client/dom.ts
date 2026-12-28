@@ -5,6 +5,7 @@ import {
 } from "../shared/work-copy.ts";
 import { morphHtml, prefersReducedMotion } from "./morph.ts";
 import type {
+  HostLayerOptions,
   OverlayApi,
   OverlayRuntimeConfig,
   OverlayStatusPayload,
@@ -122,26 +123,18 @@ function isVisibleLayerElement(el: Element): boolean {
   );
 }
 
-function queryLayerMatches(
-  root: Document | ShadowRoot,
-  includePopups: boolean,
-): boolean {
-  const suffix = includePopups ? `, ${POPUP_SEL}` : "";
+function queryLayerMatches(root: Document): boolean {
   let list: NodeListOf<Element>;
   try {
-    list = root.querySelectorAll(`${FULL_DIALOG_SEL}${suffix}`);
+    list = root.querySelectorAll(`${FULL_DIALOG_SEL}, ${POPUP_SEL}`);
   } catch {
-    list = root.querySelectorAll(`${BASE_DIALOG_SEL}${suffix}`);
+    list = root.querySelectorAll(`${BASE_DIALOG_SEL}, ${POPUP_SEL}`);
   }
-  return Array.from(list).some(
-    (el) => !includePopups || isVisibleLayerElement(el),
-  );
+  return Array.from(list).some(isVisibleLayerElement);
 }
 
 export function hasOpenDialog(): boolean {
-  if (queryLayerMatches(document, true)) return true;
-  const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-  return Boolean(shadow && queryLayerMatches(shadow, false));
+  return queryLayerMatches(document);
 }
 
 export function isEventInsideOverlayHost(evt: Event): boolean {
@@ -373,6 +366,55 @@ export function openOverlayModal(spec: Record<string, unknown>): boolean {
 export function closeOverlayModal(id: string): void {
   const api = getOverlayApi();
   if (typeof api?.closeModal === "function") api.closeModal(id);
+}
+
+interface TrackedHostLayer {
+  readonly opts: HostLayerOptions;
+  open: boolean;
+  release: (() => void) | null;
+}
+
+const hostLayers = new Set<TrackedHostLayer>();
+
+function bindHostLayer(layer: TrackedHostLayer): void {
+  if (!layer.open || layer.release) return;
+  const push = getOverlayApi()?.pushHostLayer;
+  if (typeof push !== "function") return;
+  layer.release = push(layer.opts);
+}
+
+function releaseHostLayer(layer: TrackedHostLayer): void {
+  const release = layer.release;
+  layer.release = null;
+  release?.();
+}
+
+export function hasOverlayHostLayerApi(): boolean {
+  return typeof getOverlayApi()?.pushHostLayer === "function";
+}
+
+/** Tracks one shell drawer/popover on the overlay's shared SurfaceStackMachine. */
+export function createHostLayerSlot(opts: HostLayerOptions): {
+  readonly sync: (open: boolean) => void;
+} {
+  const layer: TrackedHostLayer = { opts, open: false, release: null };
+  hostLayers.add(layer);
+  return {
+    sync(open: boolean): void {
+      if (open === layer.open) {
+        if (open) bindHostLayer(layer);
+        return;
+      }
+      layer.open = open;
+      if (open) bindHostLayer(layer);
+      else releaseHostLayer(layer);
+    },
+  };
+}
+
+/** Binds any open shell layers created before `__PAIR_OVERLAY_API__` booted. */
+export function rebindOverlayHostLayers(): void {
+  for (const layer of hostLayers) bindHostLayer(layer);
 }
 
 function dispatchRouteChange(

@@ -13,8 +13,7 @@ import {
 } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import { useFinePointerFocus } from "../hooks/usePinLifecycle.ts";
-import { useDockAnchoredSurface } from "../hooks/surfaceInteraction.ts";
-import { useHandlerRef } from "../hooks/useSurfaceLifecycle.ts";
+import { useHandlerRef } from "../hooks/useDomPrimitives.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   activeThreadStatus,
@@ -31,6 +30,7 @@ import {
   dockPanelFocus,
   OverlaySurface,
   SurfaceHeader,
+  useDockAnchoredSurface,
 } from "./OverlaySurface.tsx";
 
 function RowSnippet(props: {

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  resolveActiveThreadOptions,
-  windowSnippetAroundMatch,
-} from "../src/workbench/workbenchModel.ts";
+import { windowSnippetAroundMatch } from "../src/workbench/workbenchModel.ts";
+import { resolveActiveThreadOptions } from "../src/workbench/workbenchSnippets.ts";
 
 void test("resolveActiveThreadOptions shows initial Ask options and keeps them hidden after answer or follow-up reply", () => {
   const options = [

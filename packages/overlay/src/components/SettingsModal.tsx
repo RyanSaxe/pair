@@ -9,7 +9,7 @@ import {
   isStatusSlot,
   type DockSlot,
 } from "../dock/dockGeometry.ts";
-import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
+import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   setAttachToFrame,
@@ -29,6 +29,7 @@ import {
 import { OverlaySwitch, resolveTablistNextIndex } from "./OverlayControls.tsx";
 import {
   SegmentedFieldset,
+  SettingsGroup,
   SettingsRow,
   PaneHeader,
   ExtensionTab,
@@ -65,7 +66,7 @@ import {
   useSurfaceMode,
 } from "../viewport.ts";
 import { EmojiPickerPopover } from "./MessageReactions.tsx";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceDragResize.ts";
 import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 
 function isSlotAllowed(
@@ -383,8 +384,7 @@ function AppearanceTab(props: {
           {themeSync.error}
         </div>
       )}
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">Color mode</span>
+      <SettingsGroup label="Color mode">
         <SegmentedFieldset<ThemeMode>
           ariaLabel="Color mode"
           value={themeSync.mode}
@@ -397,9 +397,8 @@ function AppearanceTab(props: {
           ]}
           onSelect={(mode) => themeSync.patchTheme({ mode })}
         />
-      </div>
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">Theme preset</span>
+      </SettingsGroup>
+      <SettingsGroup label="Theme preset">
         <fieldset
           className="settings-presets ov-gap-8"
           aria-label="Theme preset"
@@ -428,10 +427,9 @@ function AppearanceTab(props: {
             </button>
           ))}
         </fieldset>
-      </div>
+      </SettingsGroup>
       <DockPlacementGroup bucket={resolveLayoutBucket(width, height)} />
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">Working status</span>
+      <SettingsGroup label="Working status">
         <div className="settings-vis-rows">
           <VisibilityRow
             icon={<Monitor size={13} aria-hidden="true" />}
@@ -459,9 +457,8 @@ function AppearanceTab(props: {
             />
           </VisibilityRow>
         </div>
-      </div>
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">Activity bar</span>
+      </SettingsGroup>
+      <SettingsGroup label="Activity bar">
         <SegmentedFieldset
           ariaLabel="Activity bar style"
           value={prefs.activityBar}
@@ -469,11 +466,8 @@ function AppearanceTab(props: {
           dataAttrName="data-activity-bar-opt"
           onSelect={setActivityBarMode}
         />
-      </div>
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">
-          Default comment mode
-        </span>
+      </SettingsGroup>
+      <SettingsGroup label="Default comment mode">
         <SegmentedFieldset
           ariaLabel="Default comment mode"
           value={prefs.defaultCommentMode}
@@ -481,9 +475,8 @@ function AppearanceTab(props: {
           dataAttrName="data-comment-mode-opt"
           onSelect={setDefaultCommentMode}
         />
-      </div>
-      <div className="ov-col ov-gap-8">
-        <span className="settings-group-label ov-fg-2">Quick reactions</span>
+      </SettingsGroup>
+      <SettingsGroup label="Quick reactions">
         <div className="settings-qr-row ov-gap-8">
           {([0, 1] as const).map((slotIndex) => (
             <QuickReactionSlotControl
@@ -499,7 +492,7 @@ function AppearanceTab(props: {
             />
           ))}
         </div>
-      </div>
+      </SettingsGroup>
     </>
   );
 }

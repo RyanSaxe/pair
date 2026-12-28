@@ -1,19 +1,26 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
-  useMemo,
-  useCallback,
-  useState,
-  useRef,
-  type RefObject,
   useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
 } from "react";
 import { toRecord } from "../lib/decode.ts";
 import { pushSurfaceLayer } from "../state/surfaceStack.ts";
 
 export const readEventDetail = (event: Event): Record<string, unknown> | null =>
   event instanceof CustomEvent ? toRecord(event.detail) : null;
+
+export function activeElementInRoot(node: Node): HTMLElement | null {
+  const root = node.getRootNode();
+  const active =
+    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  return active instanceof HTMLElement ? active : null;
+}
 
 /** Subscribes to window events for the caller's lifetime. */
 export function useWindowEvents(
@@ -23,12 +30,12 @@ export function useWindowEvents(
   const latest = useEffectEvent(handler);
   const typesKey = types.join(" ");
   useEffect(() => {
+    const abort = new AbortController();
     const listener = (event: Event): void => latest(event);
-    const names = typesKey.split(" ");
-    for (const name of names) window.addEventListener(name, listener);
-    return (): void => {
-      for (const name of names) window.removeEventListener(name, listener);
-    };
+    for (const name of typesKey.split(" ")) {
+      window.addEventListener(name, listener, { signal: abort.signal });
+    }
+    return (): void => abort.abort();
   }, [typesKey]);
 }
 
@@ -59,36 +66,40 @@ export function useElementEvent(opts: {
   }, [ref, type, enabled]);
 }
 
-interface FrameTask {
-  readonly schedule: () => void;
-  readonly cancel: () => void;
-}
-
 /** Runs `task` once on the next frame however often it is scheduled. */
-export function createFrameTask(task: () => void): FrameTask {
+export function createFrameTask(task: () => void) {
   let rafId: number | null = null;
   return {
-    schedule: () => {
+    schedule: (): void => {
       rafId ??= window.requestAnimationFrame(() => {
         rafId = null;
         task();
       });
     },
-    cancel: () => {
+    cancel: (): void => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = null;
     },
   };
 }
 
-interface SingleTimer {
-  readonly start: (task: () => void, ms: number) => void;
-  readonly clear: () => void;
-  readonly isPending: () => boolean;
+/** Observes one or more elements with a frame-coalesced ResizeObserver. */
+export function observeResizeFrame(
+  targets: readonly (Element | null | undefined)[],
+  onResize: () => void,
+): () => void {
+  if (typeof ResizeObserver === "undefined") return () => undefined;
+  const { schedule, cancel } = createFrameTask(onResize);
+  const ro = new ResizeObserver(schedule);
+  for (const el of targets) if (el) ro.observe(el);
+  return (): void => {
+    ro.disconnect();
+    cancel();
+  };
 }
 
 /** Holds at most one pending timeout: starting another replaces it. */
-export function createSingleTimer(): SingleTimer {
+export function createSingleTimer() {
   let timerId: number | null = null;
   const clear = (): void => {
     if (timerId !== null) window.clearTimeout(timerId);
@@ -96,8 +107,8 @@ export function createSingleTimer(): SingleTimer {
   };
   return {
     clear,
-    isPending: () => timerId !== null,
-    start: (task, ms) => {
+    isPending: (): boolean => timerId !== null,
+    start: (task: () => void, ms: number): void => {
       clear();
       timerId = window.setTimeout(() => {
         timerId = null;
@@ -107,16 +118,13 @@ export function createSingleTimer(): SingleTimer {
   };
 }
 
-export function useSingleTimer(): SingleTimer {
+export function useSingleTimer() {
   const timer = useMemo(() => createSingleTimer(), []);
   useEffect(() => timer.clear, [timer]);
   return timer;
 }
 
-export function useDisclosureSet(initial: readonly string[] = []): {
-  readonly openIds: ReadonlySet<string>;
-  readonly toggle: (id: string) => void;
-} {
+export function useDisclosureSet(initial: readonly string[] = []) {
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(
     () => new Set(initial),
   );
@@ -130,11 +138,7 @@ export function useDisclosureSet(initial: readonly string[] = []): {
   return { openIds, toggle };
 }
 
-/**
- * While `active`, registers a popup layer on the single-owner
- * `SurfaceStackMachine` so Escape and outside pointer presses dismiss the
- * topmost layer cleanly without competing window listeners.
- */
+/** Registers a popup layer on SurfaceStackMachine while active. */
 export function useDismissOnOutsideOrEscape(opts: {
   readonly active: boolean;
   readonly container: RefObject<HTMLElement | null>;
@@ -192,7 +196,7 @@ export function usePopupMenu() {
   };
 }
 
-const MIRROR_STYLE_PROPS = [
+const MIRROR_PROPS = [
   "boxSizing",
   "fontFamily",
   "fontSize",
@@ -238,39 +242,27 @@ function getTextareaMirror(): HTMLTextAreaElement | null {
   return mirror;
 }
 
-/** Measures wrapped height offscreen so the focused textarea never collapses. */
-function measureShrinkingTextarea(
+function mirrorTextareaHeight(
   el: HTMLTextAreaElement,
   cs: CSSStyleDeclaration,
-  opts: { readonly minForLines: number; readonly cap: number },
+  bounds: { readonly minForLines: number; readonly cap: number },
 ): number {
-  const { minForLines, cap } = opts;
   const mirror = getTextareaMirror();
   const width = el.getBoundingClientRect().width;
   if (!mirror || width <= 0) {
-    return Math.min(cap, Math.max(minForLines, el.scrollHeight));
+    return Math.min(bounds.cap, Math.max(bounds.minForLines, el.scrollHeight));
   }
-  for (const prop of MIRROR_STYLE_PROPS) {
-    mirror.style[prop] = cs[prop];
-  }
+  for (const prop of MIRROR_PROPS) mirror.style[prop] = cs[prop];
   mirror.style.width = `${width}px`;
-  mirror.style.height = `${Math.min(cap, minForLines)}px`;
+  mirror.style.height = `${Math.min(bounds.cap, bounds.minForLines)}px`;
   mirror.value = el.value;
-  return Math.min(cap, Math.max(minForLines, mirror.scrollHeight));
+  return Math.min(
+    bounds.cap,
+    Math.max(bounds.minForLines, mirror.scrollHeight),
+  );
 }
 
-function resolveTextareaCap(
-  cs: CSSStyleDeclaration,
-  maxHeight: number | undefined,
-): number {
-  const limit = maxHeight ?? 152;
-  const cssMax = Number.parseFloat(cs.maxHeight);
-  return Number.isFinite(cssMax) && cssMax > 0
-    ? Math.min(limit, Math.floor(cssMax))
-    : limit;
-}
-
-function readTextareaMetrics(
+function resolveTextareaBounds(
   cs: CSSStyleDeclaration,
   maxHeight: number | undefined,
 ) {
@@ -278,9 +270,18 @@ function readTextareaMetrics(
   const padY =
     (Number.parseFloat(cs.paddingTop) || 0) +
     (Number.parseFloat(cs.paddingBottom) || 0);
-  const baseMin = maxHeight ? Math.ceil(lineH + padY) : 56;
-  const cap = resolveTextareaCap(cs, maxHeight);
-  return { lineH, padY, baseMin, cap };
+  const limit = maxHeight ?? 152;
+  const cssMax = Number.parseFloat(cs.maxHeight);
+  const cap =
+    Number.isFinite(cssMax) && cssMax > 0
+      ? Math.min(limit, Math.floor(cssMax))
+      : limit;
+  return {
+    lineH,
+    padY,
+    baseMin: maxHeight ? Math.ceil(lineH + padY) : 56,
+    cap,
+  };
 }
 
 function measureTextareaHeight(
@@ -289,7 +290,10 @@ function measureTextareaHeight(
   opts: { maxHeight?: number; shrinkCheck: boolean },
 ): number {
   const cs = window.getComputedStyle(el);
-  const { lineH, padY, baseMin, cap } = readTextareaMetrics(cs, opts.maxHeight);
+  const { lineH, padY, baseMin, cap } = resolveTextareaBounds(
+    cs,
+    opts.maxHeight,
+  );
   if (value.length === 0) return Math.min(cap, baseMin);
   const minForLines = Math.max(
     baseMin,
@@ -298,13 +302,11 @@ function measureTextareaHeight(
   const prevH = Number.parseFloat(el.style.height) || 0;
   if (prevH >= cap && (!opts.shrinkCheck || el.scrollHeight > cap)) return cap;
   if (opts.shrinkCheck) {
-    return measureShrinkingTextarea(el, cs, { minForLines, cap });
+    return mirrorTextareaHeight(el, cs, { minForLines, cap });
   }
   if (prevH === 0) el.style.height = `${Math.min(cap, minForLines)}px`;
   return Math.min(cap, Math.max(prevH, minForLines, el.scrollHeight));
 }
-
-const countNewlines = (text: string): number => text.split("\n").length - 1;
 
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
@@ -312,14 +314,11 @@ export function useTextareaAutosize(
   options: { autoFocus: boolean; fill?: boolean; maxHeight?: number },
 ): void {
   const { autoFocus, fill, maxHeight } = options;
-  const prevMeasureRef = useRef({
-    len: value.length,
-    newlines: countNewlines(value),
-  });
+  const prevRef = useRef({ len: value.length, nl: value.split("\n").length });
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el || !autoFocus) return undefined;
+    const el = autoFocus ? ref.current : null;
+    if (!el) return undefined;
     const focusNow = (): void => {
       if (!el.isConnected) return;
       el.focus({ preventScroll: true });
@@ -331,12 +330,7 @@ export function useTextareaAutosize(
     };
     focusNow();
     const rafId = window.requestAnimationFrame(() => {
-      const root = el.getRootNode();
-      const active =
-        root instanceof ShadowRoot
-          ? root.activeElement
-          : document.activeElement;
-      if (active !== el) focusNow();
+      if (activeElementInRoot(el) !== el) focusNow();
     });
     return (): void => window.cancelAnimationFrame(rafId);
   }, [ref, autoFocus]);
@@ -344,11 +338,11 @@ export function useTextareaAutosize(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const prev = prevMeasureRef.current;
-    const newlines = countNewlines(value);
-    prevMeasureRef.current = { len: value.length, newlines };
+    const prev = prevRef.current;
+    const nl = value.split("\n").length;
+    prevRef.current = { len: value.length, nl };
     const shrinkCheck =
-      value.length < prev.len || newlines < prev.newlines || value.length === 0;
+      value.length < prev.len || nl < prev.nl || value.length === 0;
     const next = fill
       ? "auto"
       : `${measureTextareaHeight(el, value, { maxHeight, shrinkCheck })}px`;
@@ -356,25 +350,15 @@ export function useTextareaAutosize(
   }, [ref, value, fill, maxHeight]);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el || fill || typeof ResizeObserver === "undefined") return undefined;
+    const el = fill ? null : ref.current;
+    if (!el) return undefined;
     let lastW = el.clientWidth;
-    let rafId: number | null = null;
-    const ro = new ResizeObserver(() => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        if (el.clientWidth === lastW) return;
-        lastW = el.clientWidth;
-        const next = `${measureTextareaHeight(el, el.value, { maxHeight, shrinkCheck: true })}px`;
-        if (el.style.height !== next) el.style.height = next;
-      });
+    return observeResizeFrame([el], () => {
+      if (el.clientWidth === lastW) return;
+      lastW = el.clientWidth;
+      const next = `${measureTextareaHeight(el, el.value, { maxHeight, shrinkCheck: true })}px`;
+      if (el.style.height !== next) el.style.height = next;
     });
-    ro.observe(el);
-    return (): void => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
   }, [ref, fill, maxHeight]);
 }
 
@@ -389,47 +373,15 @@ declare global {
   }
 }
 
-function supportsScrollTimeline(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof Element !== "undefined" &&
-    typeof window.ScrollTimeline === "function" &&
-    typeof Element.prototype.animate === "function"
-  );
-}
-
-function createAxisAnimation(opts: {
-  el: HTMLElement;
-  source: Element;
-  axis: "x" | "y";
-  maxScroll: number;
-}): Animation | null {
-  const { el, source, axis, maxScroll } = opts;
-  if (maxScroll <= 0) {
-    el.style.transform = "translate3d(0px, 0px, 0px)";
-    return null;
-  }
-  const Ctor = window.ScrollTimeline;
-  if (typeof Ctor !== "function") return null;
-  const end =
-    axis === "y"
-      ? `translate3d(0px, ${-maxScroll}px, 0px)`
-      : `translate3d(${-maxScroll}px, 0px, 0px)`;
-  try {
-    el.style.transform = "";
-    return el.animate(
-      [{ transform: "translate3d(0px, 0px, 0px)" }, { transform: end }],
-      { timeline: new Ctor({ source, axis }), fill: "both" },
-    );
-  } catch {
-    return null;
-  }
-}
+const supportsScrollTimeline = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof Element !== "undefined" &&
+  typeof window.ScrollTimeline === "function" &&
+  typeof Element.prototype.animate === "function";
 
 const isDocumentRoot = (source: Element): boolean =>
   source === document.scrollingElement || source === document.documentElement;
 
-/** Restarts one axis's animation only when its scroll range changes. */
 function createAxisTimeline(el: HTMLElement, source: Element, axis: "x" | "y") {
   let anim: Animation | null = null;
   let lastRange = -1;
@@ -443,41 +395,28 @@ function createAxisTimeline(el: HTMLElement, source: Element, axis: "x" | "y") {
       if (maxScroll === lastRange) return;
       lastRange = maxScroll;
       anim?.cancel();
-      anim = createAxisAnimation({ el, source, axis, maxScroll });
+      if (maxScroll <= 0) {
+        el.style.transform = "translate3d(0px, 0px, 0px)";
+        anim = null;
+        return;
+      }
+      const Ctor = window.ScrollTimeline;
+      if (typeof Ctor !== "function") return;
+      const end =
+        axis === "y"
+          ? `translate3d(0px, ${-maxScroll}px, 0px)`
+          : `translate3d(${-maxScroll}px, 0px, 0px)`;
+      try {
+        el.style.transform = "";
+        anim = el.animate(
+          [{ transform: "translate3d(0px, 0px, 0px)" }, { transform: end }],
+          { timeline: new Ctor({ source, axis }), fill: "both" },
+        );
+      } catch {
+        anim = null;
+      }
     },
     cancel: (): void => anim?.cancel(),
-  };
-}
-
-function attachScrollTimelines(
-  source: Element,
-  yEl: HTMLElement,
-  xEl: HTMLElement,
-) {
-  const axes = [
-    createAxisTimeline(yEl, source, "y"),
-    createAxisTimeline(xEl, source, "x"),
-  ];
-  const sync = (): void => {
-    for (const axis of axes) axis.sync();
-  };
-  sync();
-  const { schedule, cancel } = createFrameTask(sync);
-  const ro = new ResizeObserver(schedule);
-  ro.observe(source);
-  const child = isDocumentRoot(source)
-    ? document.body
-    : source.firstElementChild;
-  if (child) ro.observe(child);
-  window.addEventListener("resize", sync, { passive: true });
-  return {
-    sync,
-    cleanup: (): void => {
-      ro.disconnect();
-      cancel();
-      window.removeEventListener("resize", sync);
-      for (const axis of axes) axis.cancel();
-    },
   };
 }
 
@@ -508,11 +447,25 @@ export function useScrollContainerSync(opts: {
     const xEl = groupXRef.current;
     if (!source || !yEl || !xEl) return undefined;
     if (supportsScrollTimeline()) {
-      const handle = attachScrollTimelines(source, yEl, xEl);
-      syncRef.current = handle.sync;
+      const axes = [
+        createAxisTimeline(yEl, source, "y"),
+        createAxisTimeline(xEl, source, "x"),
+      ];
+      const sync = (): void => {
+        for (const axis of axes) axis.sync();
+      };
+      sync();
+      syncRef.current = sync;
+      const child = isDocumentRoot(source)
+        ? document.body
+        : source.firstElementChild;
+      const stopResize = observeResizeFrame([source, child], sync);
+      window.addEventListener("resize", sync, { passive: true });
       return (): void => {
         syncRef.current = null;
-        handle.cleanup();
+        stopResize();
+        window.removeEventListener("resize", sync);
+        for (const axis of axes) axis.cancel();
       };
     }
     const clipEl = clipRef.current;
@@ -521,9 +474,7 @@ export function useScrollContainerSync(opts: {
       yEl.style.transform = `translate3d(${-source.scrollLeft}px, ${-source.scrollTop}px, 0px)`;
       if (!fadeOnFallback || !clipEl) return;
       clipEl.dataset.scrolling = "true";
-      settleTimer.start(() => {
-        delete clipEl.dataset.scrolling;
-      }, 140);
+      settleTimer.start(() => delete clipEl.dataset.scrolling, 140);
     };
     syncFallback();
     const target: EventTarget = isDocumentRoot(source) ? window : source;
@@ -534,4 +485,126 @@ export function useScrollContainerSync(opts: {
       if (clipEl) delete clipEl.dataset.scrolling;
     };
   }, [source, clipRef, groupYRef, groupXRef, fadeOnFallback]);
+}
+
+export function useDomLayoutMount<T extends HTMLElement, V>(
+  ref: RefObject<T | null>,
+  value: V,
+  mount: (el: T, value: V) => (() => void) | void,
+): void {
+  const run = useEffectEvent(mount);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return el ? run(el, value) : undefined;
+  }, [ref, value]);
+}
+
+export function useHandlerRef<T>(
+  targetRef: RefObject<(() => T) | null>,
+  handler: () => T,
+): void {
+  const latest = useEffectEvent(handler);
+  useEffect(() => {
+    const bound = (): T => latest();
+    targetRef.current = bound;
+    return (): void => {
+      if (targetRef.current === bound) targetRef.current = null;
+    };
+  }, [targetRef]);
+}
+
+export function useUnmountCallback(fn: () => void): void {
+  const latest = useEffectEvent(fn);
+  useEffect(() => (): void => latest(), []);
+}
+
+export function useFocusOnShow(
+  elRef: RefObject<HTMLElement | null>,
+  shown: boolean,
+  pendingRef: RefObject<boolean>,
+): void {
+  useLayoutEffect(() => {
+    if (!shown || !pendingRef.current) return;
+    pendingRef.current = false;
+    elRef.current?.focus({ preventScroll: true });
+  }, [elRef, shown, pendingRef]);
+}
+
+export function useFocusOnOpen(
+  elRef: RefObject<HTMLElement | null>,
+  focusOnOpen: boolean,
+): void {
+  useEffect(() => {
+    if (!focusOnOpen) return undefined;
+    const rafId = window.requestAnimationFrame(() =>
+      elRef.current?.focus({ preventScroll: true }),
+    );
+    return (): void => window.cancelAnimationFrame(rafId);
+  }, [elRef, focusOnOpen]);
+}
+
+export function useScrollIntoViewOnTruth(
+  elRef: RefObject<HTMLElement | null>,
+  message: string | null,
+): void {
+  useEffect(() => {
+    if (!message) return undefined;
+    const scroll = (): void =>
+      elRef.current?.scrollIntoView({ block: "nearest" });
+    const rafId = window.requestAnimationFrame(scroll);
+    const timerId = window.setTimeout(scroll, 230);
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [elRef, message]);
+}
+
+export function useDropdownKeyboardFocus(
+  open: boolean,
+  menuRef: RefObject<HTMLElement | null>,
+  targetRef: RefObject<"selected" | "last" | null>,
+): void {
+  useEffect(() => {
+    const target = targetRef.current;
+    if (!open || !target || !menuRef.current) return;
+    targetRef.current = null;
+    const items = Array.from(
+      menuRef.current.querySelectorAll<HTMLButtonElement>("button.cw-fm-row"),
+    );
+    const selected = items.find((btn) => btn.hasAttribute("data-selected"));
+    (target === "last" ? items.at(-1) : (selected ?? items[0]))?.focus();
+  }, [open, menuRef, targetRef]);
+}
+
+export function capturePointer(el: Element | null, pointerId: number): boolean {
+  if (!el) return false;
+  try {
+    el.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function releasePointer(el: Element | null, pointerId: number): void {
+  if (!el) return;
+  try {
+    if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+  } catch {
+    // Capture may already have been released by the browser
+  }
+}
+
+export function useRevealAfterDelay(
+  key: string | number | null,
+  delayMs: number,
+): boolean {
+  const [readyKey, setReadyKey] = useState<string | number | null>(null);
+  useEffect(() => {
+    if (key === null) return undefined;
+    const timer = window.setTimeout(() => setReadyKey(key), delayMs);
+    return (): void => window.clearTimeout(timer);
+  }, [key, delayMs]);
+  return key !== null && readyKey === key;
 }

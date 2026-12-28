@@ -13,18 +13,18 @@ import {
   SurfaceHeader,
 } from "../components/OverlaySurface.tsx";
 import { useTabIndicator } from "../hooks/listMotion.ts";
-import { useMobileEdgeSwipeBack } from "../hooks/useMobileEdgeSwipeBack.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useMobileEdgeSwipeBack } from "../hooks/useSwipeRow.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceDragResize.ts";
 import {
   MOTION_MENU_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
+import { useDetailSlideView } from "../hooks/listMotion.ts";
+import { useSearchTokenAnchorSync } from "../hooks/usePinLifecycle.ts";
 import {
-  useDetailSlideView,
   usePaneReturnKey,
-  useSearchTokenAnchorSync,
   useWorkbenchLifecycle,
-} from "../hooks/useWorkbenchLifecycle.ts";
+} from "../hooks/useLivePagePreview.ts";
 import { flagAttr } from "../lib/dom.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
@@ -48,7 +48,7 @@ import {
   hasHeaderMatchNav,
   SearchClearButton,
   WorkbenchMatchNav,
-} from "./WorkbenchSearchBar.tsx";
+} from "./workbenchRowActions.tsx";
 import {
   type MirrorSegment,
   type NamespaceCompletionState,

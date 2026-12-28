@@ -1,43 +1,114 @@
 /**
- * External synchronization for the floating Dock and its overflow menu:
- * measurement, frame seam, clearance variables, fold timing, and morphing.
+ * External synchronization for the floating Dock and Top-Edge Console clearance vars:
+ * measurement, frame seam, clearance variables, fold timing, morphing, and drag.
  */
 import {
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import {
   clampFreeDockCoord,
+  dockEdgeMargin,
   estimateDockSize,
+  findNearestFrameSeamEdge,
   resolveDockAnchorOffsets,
   resolveDockClearancePx,
   resolveDockTargetCoord,
+  resolveNearestDockSlot,
+  type DockCoord,
+  type DockEdgeFlush,
+  type DockPlacement,
+  type DockSize,
+  type DockSlot,
+  type FrameSeamEdge,
+  type FrameSeamSnapshot,
+  type FrameSeamSnapTarget,
+  type SafeInsets,
 } from "../dock/dockGeometry.ts";
-import { dockEdgeMargin } from "../dock/dockSlots.ts";
-import { subscribeHostMutations } from "../lib/dom.ts";
-import { subscribeOverlayPrefs } from "../state/overlayPrefs.ts";
-import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   applyDockTranslate,
   hasOverlappingHostPopup,
   subscribeFrameSeam,
   writeAnchoredTranslate,
-  type DockRuntimeContext,
-  useDockDrag,
-} from "./useDockDrag.ts";
-import { useBoxMorph, afterFirstPaint } from "./surfaceMotion.ts";
+  type DockState,
+  type DockStore,
+} from "../dock/dockMachine.ts";
+import { subscribeHostMutations } from "../lib/dom.ts";
 import {
+  commitFrameSeamEdge,
+  setBarPlacementSlot,
+  subscribeOverlayPrefs,
+  type LayoutBucket,
+} from "../state/overlayPrefs.ts";
+import { readVisualViewport } from "../viewport.ts";
+import { afterFirstPaint, useBoxMorph } from "./surfaceMotion.ts";
+import {
+  activeElementInRoot,
+  capturePointer,
   createFrameTask,
-  useDismissOnOutsideOrEscape,
+  observeResizeFrame,
+  releasePointer,
+  useHandlerRef,
 } from "./useDomPrimitives.ts";
-import { useHandlerRef } from "./useSurfaceLifecycle.ts";
 
 const FOLD_CLICK_GUARD_MS = 220;
 const POST_FOLD_TIP_SUPPRESS_MS = 240;
+const CLEARANCE_SIDES = ["right", "left", "top", "bottom"] as const;
+
+interface DockRuntimeContext {
+  readonly dockRef: RefObject<HTMLDivElement | null>;
+  readonly dockStore: DockStore;
+  readonly state: DockState;
+  readonly frameSelector?: string;
+  readonly viewport: DockSize;
+  readonly compact: boolean;
+  readonly bucket: LayoutBucket;
+  readonly allowVertical: boolean;
+  readonly effectiveSlot: DockSlot;
+  readonly placement: DockPlacement;
+  readonly seamSnapshot: FrameSeamSnapshot | null;
+  readonly seamTarget: FrameSeamSnapTarget | null;
+  readonly attachedSeamEdge: FrameSeamEdge | null;
+  readonly safe: SafeInsets;
+  readonly size: DockSize;
+  readonly coord: DockCoord;
+  readonly edgeFlush: DockEdgeFlush;
+  readonly morphKey: string;
+  readonly hidden: boolean;
+  readonly shieldActive: boolean;
+  readonly toggleFoldRef?: RefObject<(() => void) | null>;
+  readonly onGuardPageClick?: (ms: number) => void;
+}
+
+interface DropTarget {
+  readonly previewSlot: DockSlot | null;
+  readonly previewSeamEdge: FrameSeamEdge | null;
+}
+
+interface ActiveDrag {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly origX: number;
+  readonly origY: number;
+  readonly size: DockSize;
+  readonly safe: SafeInsets;
+  moved: boolean;
+  captured: boolean;
+  drop: DropTarget;
+}
+
+const NO_DROP: DropTarget = { previewSlot: null, previewSeamEdge: null };
+
+const swallow = (event: Pick<Event, "preventDefault" | "stopPropagation">) => {
+  event.preventDefault();
+  event.stopPropagation();
+};
 
 function setOrRemoveProperty(
   el: HTMLElement,
@@ -53,23 +124,228 @@ function clampDraggingDockIntoViewport(
   ctx: DockRuntimeContext,
 ): void {
   const liveW = Math.round(el.offsetWidth);
-  const edge = dockEdgeMargin(ctx.viewport.w);
-  if (liveW <= 0 || liveW + edge * 2 > ctx.viewport.w) return;
+  if (
+    liveW <= 0 ||
+    liveW + dockEdgeMargin(ctx.viewport.w) * 2 > ctx.viewport.w
+  ) {
+    return;
+  }
   const rect = el.getBoundingClientRect();
   if (rect.left >= 0 && rect.right <= ctx.viewport.w) return;
-  const clamped = clampFreeDockCoord(
-    {
-      x: Math.round((ctx.viewport.w - liveW) / 2),
-      y: Math.round(rect.top),
-    },
-    { w: liveW, h: Math.round(el.offsetHeight) || ctx.size.h },
-    { safe: ctx.safe, viewport: ctx.viewport, flushX: false },
+  writeAnchoredTranslate(
+    el,
+    clampFreeDockCoord(
+      { x: Math.round((ctx.viewport.w - liveW) / 2), y: Math.round(rect.top) },
+      { w: liveW, h: Math.round(el.offsetHeight) || ctx.size.h },
+      { safe: ctx.safe, viewport: ctx.viewport, flushX: false },
+    ),
   );
-  writeAnchoredTranslate(el, clamped);
 }
 
-/** Places the dock box and lends it the page frame's colors when attached. */
-function useDockPlacementSync(
+function resolveDropTarget(
+  ctx: DockRuntimeContext,
+  event: PointerEvent,
+): DropTarget {
+  const vp = readVisualViewport();
+  const pointer = {
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+    viewport: { w: vp.width, h: vp.height },
+  };
+  const previewSeamEdge =
+    ctx.allowVertical && ctx.seamTarget
+      ? findNearestFrameSeamEdge({ ...pointer, ...ctx.seamTarget })
+      : null;
+  return previewSeamEdge
+    ? { previewSeamEdge, previewSlot: null }
+    : {
+        previewSeamEdge: null,
+        previewSlot: resolveNearestDockSlot({
+          ...pointer,
+          allowVertical: ctx.allowVertical,
+        }),
+      };
+}
+
+function computeDragOffset(
+  drag: ActiveDrag,
+  el: HTMLDivElement | null,
+  delta: { readonly dx: number; readonly dy: number },
+): DockCoord {
+  const liveSize = el
+    ? {
+        w: Math.round(el.offsetWidth) || drag.size.w,
+        h: Math.round(el.offsetHeight) || drag.size.h,
+      }
+    : drag.size;
+  const vp = readVisualViewport();
+  return clampFreeDockCoord(
+    {
+      x: drag.origX + Math.round((drag.size.w - liveSize.w) / 2) + delta.dx,
+      y: drag.origY + delta.dy,
+    },
+    liveSize,
+    {
+      safe: drag.safe,
+      viewport: { w: vp.width, h: vp.height },
+      flushX: liveSize.w + dockEdgeMargin(vp.width) * 2 > vp.width,
+    },
+  );
+}
+
+function stepActiveDrag(
+  drag: ActiveDrag,
+  event: PointerEvent,
+  ctx: DockRuntimeContext,
+): void {
+  const el = ctx.dockRef.current;
+  const dx = event.clientX - drag.startX;
+  const dy = event.clientY - drag.startY;
+  const firstMove = !drag.moved;
+  if (firstMove) {
+    if (Math.hypot(dx, dy) < (event.pointerType === "mouse" ? 6 : 16)) return;
+    drag.moved = true;
+    drag.captured = capturePointer(el, event.pointerId);
+  }
+  const offset = computeDragOffset(drag, el, { dx, dy });
+  if (el) writeAnchoredTranslate(el, offset);
+  const drop = resolveDropTarget(ctx, event);
+  if (
+    firstMove ||
+    drag.drop.previewSlot !== drop.previewSlot ||
+    drag.drop.previewSeamEdge !== drop.previewSeamEdge
+  ) {
+    drag.drop = drop;
+    ctx.dockStore.dispatch({ type: "drag_move", offset, ...drop });
+  }
+}
+
+function applyDragOutcome(
+  commit: boolean,
+  drag: ActiveDrag,
+  ctx: DockRuntimeContext,
+): void {
+  const { previewSeamEdge, previewSlot } = drag.drop;
+  if (commit && previewSeamEdge) commitFrameSeamEdge(previewSeamEdge);
+  else if (commit && previewSlot) {
+    setBarPlacementSlot({
+      bucket: ctx.bucket,
+      target: "dock",
+      slot: previewSlot,
+    });
+  } else if (ctx.dockRef.current && !ctx.state.drag.active) {
+    writeAnchoredTranslate(ctx.dockRef.current, {
+      x: drag.origX,
+      y: drag.origY,
+    });
+  }
+}
+
+function useDockDrag(
+  ctx: DockRuntimeContext,
+  opts: {
+    readonly foldGuardUntilRef: RefObject<number>;
+    readonly captureMorph: () => void;
+  },
+) {
+  const dragRef = useRef<ActiveDrag | null>(null);
+  const suppressClickUntilRef = useRef(0);
+  const readCtx = useEffectEvent(() => ctx);
+
+  const finishDrag = useEffectEvent((commit: boolean): void => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag?.captured) releasePointer(ctx.dockRef.current, drag.pointerId);
+    if (drag?.moved) opts.captureMorph();
+    ctx.dockStore.dispatch({ type: "drag_end" });
+    if (!drag?.moved) return;
+    suppressClickUntilRef.current = performance.now() + 400;
+    applyDragOutcome(commit, drag, ctx);
+  });
+
+  useEffect(() => {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const cancel = (event: Event): void => {
+      const drag = dragRef.current;
+      if (
+        drag &&
+        !(event instanceof PointerEvent && event.pointerId !== drag.pointerId)
+      ) {
+        finishDrag(false);
+      }
+    };
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        const drag = dragRef.current;
+        if (drag?.pointerId !== event.pointerId) return;
+        if (event.buttons === 0 && event.pointerType === "mouse") {
+          finishDrag(false);
+        } else stepActiveDrag(drag, event, readCtx());
+      },
+      { passive: true, signal },
+    );
+    window.addEventListener(
+      "pointerup",
+      (event) => {
+        if (dragRef.current?.pointerId === event.pointerId) finishDrag(true);
+      },
+      { signal },
+    );
+    window.addEventListener("pointercancel", cancel, { signal });
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener(
+      "dragstart",
+      (event) => {
+        if (dragRef.current) swallow(event);
+      },
+      { capture: true, signal },
+    );
+    return (): void => listeners.abort();
+  }, []);
+
+  const isFoldGuarded = (target: EventTarget | null): boolean =>
+    performance.now() < opts.foldGuardUntilRef.current &&
+    !(target instanceof Element && target.closest(".pill.grip") !== null);
+
+  return {
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>): void => {
+      if (isFoldGuarded(event.target)) {
+        swallow(event);
+        return;
+      }
+      if (event.button !== 0 || !event.isPrimary || dragRef.current) return;
+      suppressClickUntilRef.current = 0;
+      const rect = ctx.dockRef.current?.getBoundingClientRect();
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        origX: rect ? Math.round(rect.left) : ctx.coord.x,
+        origY: rect ? Math.round(rect.top) : ctx.coord.y,
+        size: rect
+          ? { w: Math.round(rect.width), h: Math.round(rect.height) }
+          : ctx.size,
+        safe: ctx.safe,
+        moved: false,
+        captured: false,
+        drop: NO_DROP,
+      };
+    },
+    onClickCapture: (event: ReactMouseEvent<HTMLDivElement>): void => {
+      if (isFoldGuarded(event.target)) {
+        swallow(event);
+        return;
+      }
+      if (performance.now() >= suppressClickUntilRef.current) return;
+      suppressClickUntilRef.current = 0;
+      swallow(event);
+    },
+  };
+}
+
+function useDockPlacementAndVars(
   ctx: DockRuntimeContext,
   frameSeamAttached: boolean,
 ): void {
@@ -84,24 +360,27 @@ function useDockPlacementSync(
     safe: ctx.safe,
     viewport: ctx.viewport,
   });
-  const { x, y } = coord;
   const dragging = ctx.state.drag.active;
   const frameBg = placement.seamEdge ? seamSnapshot?.surfaceBg : null;
   const frameBorder = placement.seamEdge ? seamSnapshot?.surfaceBorder : null;
   useLayoutEffect(() => {
     const el = dockRef.current;
     if (!el) return;
-    if (dragging) {
-      clampDraggingDockIntoViewport(el, ctx);
-    } else if (el.dataset.morphing !== "true") {
-      writeAnchoredTranslate(el, { x, y, rightOffset, bottomOffset });
+    if (dragging) clampDraggingDockIntoViewport(el, ctx);
+    else if (el.dataset.morphing !== "true") {
+      writeAnchoredTranslate(el, {
+        x: coord.x,
+        y: coord.y,
+        rightOffset,
+        bottomOffset,
+      });
     }
     setOrRemoveProperty(el, "--ov-frame-bg", frameBg);
     setOrRemoveProperty(el, "--ov-frame-border", frameBorder);
   }, [
     dockRef,
-    x,
-    y,
+    coord.x,
+    coord.y,
     rightOffset,
     bottomOffset,
     dragging,
@@ -109,18 +388,10 @@ function useDockPlacementSync(
     frameBorder,
     ctx,
   ]);
-}
 
-const CLEARANCE_SIDES = ["right", "left", "top", "bottom"] as const;
-
-/** Publishes how much of each page edge the dock covers. */
-function useDockClearanceVars(
-  ctx: DockRuntimeContext,
-  frameSeamAttached: boolean,
-): void {
-  const { rightPx, leftPx, topPx, bottomPx } = resolveDockClearancePx({
-    orientation: ctx.placement.orientation,
-    coord: ctx.coord,
+  const clearance = resolveDockClearancePx({
+    orientation: placement.orientation,
+    coord,
     size: ctx.size,
     expandedBarHeight:
       ctx.state.settledSizes.bar?.h ??
@@ -129,14 +400,24 @@ function useDockClearanceVars(
     frameSeamAttached,
   });
   useLayoutEffect(() => {
-    const px = { right: rightPx, left: leftPx, top: topPx, bottom: bottomPx };
+    const px = {
+      right: clearance.rightPx,
+      left: clearance.leftPx,
+      top: clearance.topPx,
+      bottom: clearance.bottomPx,
+    };
     for (const side of CLEARANCE_SIDES) {
       document.documentElement.style.setProperty(
         `--pair-dock-${side}`,
         `${px[side]}px`,
       );
     }
-  }, [rightPx, leftPx, topPx, bottomPx]);
+  }, [
+    clearance.rightPx,
+    clearance.leftPx,
+    clearance.topPx,
+    clearance.bottomPx,
+  ]);
   useEffect(
     () => (): void => {
       for (const side of CLEARANCE_SIDES) {
@@ -147,11 +428,58 @@ function useDockClearanceVars(
   );
 }
 
-function useHostPopupOverlap(ctx: DockRuntimeContext): void {
-  const { dockRef, dockStore } = ctx;
-  const enabled = !ctx.shieldActive && !ctx.state.drag.active;
+function useDockObservers(ctx: DockRuntimeContext): void {
+  const { dockRef, dockStore, frameSelector, attachedSeamEdge, compact } = ctx;
+  const { orientation } = ctx.placement;
+  const seamEnabled = ctx.allowVertical && ctx.bucket === "desktop";
+  const overlapEnabled = !ctx.shieldActive && !ctx.state.drag.active;
+
+  useLayoutEffect(() => {
+    if (!frameSelector || !seamEnabled) {
+      dockStore.dispatch({
+        type: "seam_snapshot",
+        snapshot: null,
+        attachedEdge: null,
+      });
+      return undefined;
+    }
+    return subscribeFrameSeam(frameSelector, (snapshot) =>
+      dockStore.dispatch({
+        type: "seam_snapshot",
+        snapshot,
+        attachedEdge: snapshot ? attachedSeamEdge : null,
+      }),
+    );
+  }, [attachedSeamEdge, frameSelector, dockStore, seamEnabled]);
+
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return undefined;
+    const measure = (): void => {
+      const w = Math.round(el.offsetWidth);
+      const h = Math.round(el.offsetHeight);
+      if (w > 0 && h > 0) {
+        dockStore.dispatch({
+          type: "dock_measured",
+          size: { w, h },
+          orientation,
+          compact,
+        });
+      }
+    };
+    measure();
+    const stopResize = observeResizeFrame([el], measure);
+    const { schedule, cancel } = createFrameTask(measure);
+    window.addEventListener("resize", schedule);
+    return (): void => {
+      stopResize();
+      cancel();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [compact, dockRef, dockStore, orientation]);
+
   useEffect(() => {
-    if (!enabled) {
+    if (!overlapEnabled) {
       dockStore.dispatch({ type: "set_popup_overlap", overlap: false });
       return undefined;
     }
@@ -176,82 +504,33 @@ function useHostPopupOverlap(ctx: DockRuntimeContext): void {
       unsubMutations();
       listeners.abort();
     };
-  }, [dockRef, dockStore, enabled]);
-}
+  }, [dockRef, dockStore, overlapEnabled]);
 
-function useBlurWhenShielded({ dockRef, shieldActive }: DockRuntimeContext) {
   useEffect(() => {
-    const el = dockRef.current;
-    if (!shieldActive || !el) return;
-    const root = el.getRootNode();
-    const focused =
-      root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-    if (focused instanceof HTMLElement && el.contains(focused)) focused.blur();
-  }, [shieldActive, dockRef]);
-}
-
-function useFrameSeamSync(ctx: DockRuntimeContext): void {
-  const { dockStore, frameSelector, attachedSeamEdge } = ctx;
-  const enabled = ctx.allowVertical && ctx.bucket === "desktop";
-  useLayoutEffect(() => {
-    if (!frameSelector || !enabled) {
-      dockStore.dispatch({
-        type: "seam_snapshot",
-        snapshot: null,
-        attachedEdge: null,
-      });
-      return undefined;
-    }
-    return subscribeFrameSeam(frameSelector, (snapshot) =>
-      dockStore.dispatch({
-        type: "seam_snapshot",
-        snapshot,
-        attachedEdge: snapshot ? attachedSeamEdge : null,
-      }),
-    );
-  }, [attachedSeamEdge, frameSelector, dockStore, enabled]);
-}
-
-function useDockMeasure(ctx: DockRuntimeContext): void {
-  const { dockRef, dockStore, compact } = ctx;
-  const { orientation } = ctx.placement;
-  useLayoutEffect(() => {
-    const el = dockRef.current;
-    if (!el) return undefined;
-    const measure = (): void => {
-      const w = Math.round(el.offsetWidth);
-      const h = Math.round(el.offsetHeight);
-      if (w <= 0 || h <= 0) return;
-      dockStore.dispatch({
-        type: "dock_measured",
-        size: { w, h },
-        orientation,
-        compact,
-      });
-    };
-    measure();
-    const { schedule, cancel } = createFrameTask(measure);
-    const ro = new ResizeObserver(schedule);
-    ro.observe(el);
-    window.addEventListener("resize", schedule);
-    return (): void => {
-      cancel();
-      ro.disconnect();
-      window.removeEventListener("resize", schedule);
-    };
-  }, [compact, dockRef, dockStore, orientation]);
+    const el = ctx.shieldActive ? dockRef.current : null;
+    if (!el) return;
+    const focused = activeElementInRoot(el);
+    if (focused && el.contains(focused)) focused.blur();
+  }, [ctx.shieldActive, dockRef]);
 }
 
 export function useDockLifecycle(ctx: DockRuntimeContext) {
-  const { dockRef, dockStore, state, placement, coord, size, viewport } = ctx;
-  const { compact } = ctx;
+  const {
+    dockRef,
+    dockStore,
+    state,
+    placement,
+    coord,
+    size,
+    viewport,
+    compact,
+  } = ctx;
   const { orientation } = placement;
   const frameSeamAttached =
     placement.seamEdge !== null && ctx.seamSnapshot !== null;
   const foldGuardUntilRef = useRef(0);
 
-  useFrameSeamSync(ctx);
-  useDockMeasure(ctx);
+  useDockObservers(ctx);
   useLayoutEffect(
     () => afterFirstPaint(() => dockStore.dispatch({ type: "mount_settled" })),
     [dockStore],
@@ -262,14 +541,9 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
       () => dockStore.dispatch({ type: "clear_tip_suppress" }),
       POST_FOLD_TIP_SUPPRESS_MS,
     );
-    return (): void => {
-      window.clearTimeout(tipId);
-    };
+    return (): void => window.clearTimeout(tipId);
   }, [dockStore, state.foldSeq]);
-  useDockPlacementSync(ctx, frameSeamAttached);
-  useDockClearanceVars(ctx, frameSeamAttached);
-  useHostPopupOverlap(ctx);
-  useBlurWhenShielded(ctx);
+  useDockPlacementAndVars(ctx, frameSeamAttached);
 
   const viewportKey = `${viewport.w}x${viewport.h}`;
   const activeFoldSeq = state.foldSeq;
@@ -321,8 +595,7 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
     onPointerDown,
     onClickCapture,
     handleFoldClick: (event: ReactMouseEvent<HTMLButtonElement>): void => {
-      event.preventDefault();
-      event.stopPropagation();
+      swallow(event);
       captureRect();
       foldGuardUntilRef.current = performance.now() + FOLD_CLICK_GUARD_MS;
       ctx.onGuardPageClick?.(FOLD_CLICK_GUARD_MS);
@@ -331,101 +604,82 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
   };
 }
 
-// ── Overflow menu ──
+// ── Top-Edge Console `--pair-status-*` clearance CSS vars ──
 
-const DEFAULT_MENU_WIDTH_PX = 212;
-const ESTIMATED_ITEM_HEIGHT_PX = 38;
-const MENU_PADDING_PX = 10;
+const readElHeight = (node: Element | null): number =>
+  node instanceof HTMLElement ? Math.round(node.offsetHeight) : 0;
 
-interface OverflowMenuMeasurement {
-  readonly menuW: number;
-  readonly menuH: number;
-  readonly triggerTop: number | undefined;
-  readonly vw: number;
-  readonly vh: number;
+function measureLiveStatusHeight(
+  el: HTMLElement | null,
+  tucked: boolean,
+): number {
+  if (!el) return 0;
+  if (tucked) return readElHeight(el.querySelector(".tec-tuck-btn"));
+  const shells = new Set<HTMLElement>();
+  for (const drawer of el.querySelectorAll(".tec-drawer")) {
+    const target = drawer.closest(".tec-fold-shelf") ?? drawer;
+    if (target instanceof HTMLElement) shells.add(target);
+  }
+  let drawersH = 0;
+  for (const shell of shells) drawersH += Math.round(shell.offsetHeight);
+  const steady = Math.round(el.offsetHeight) - drawersH;
+  return steady > 0 ? steady : readElHeight(el.querySelector(".tec-row"));
 }
 
-function readMenuSize(
-  menu: HTMLElement | null,
-  fallbackH: number,
-): { readonly w: number; readonly h: number } {
-  if (!menu) return { w: DEFAULT_MENU_WIDTH_PX, h: fallbackH };
-  const rect = menu.getBoundingClientRect();
-  return {
-    w: Math.round(menu.offsetWidth || rect.width) || DEFAULT_MENU_WIDTH_PX,
-    h: Math.round(menu.offsetHeight || rect.height) || fallbackH,
-  };
+function resolveSteadyStatusHeight(opts: {
+  readonly el: HTMLElement | null;
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): number {
+  const measured = measureLiveStatusHeight(opts.el, opts.tucked);
+  if (measured > 0) return measured;
+  if (opts.tucked) {
+    if (opts.narrow) return 22;
+    return opts.coarse ? 28 : 26;
+  }
+  return opts.narrow || opts.coarse ? 44 : 38;
 }
 
-function measureOverflowMenu(
-  menu: HTMLElement | null,
-  trigger: HTMLElement | null,
-  itemCount: number,
-): OverflowMenuMeasurement {
-  const vp = readVisualViewport();
-  const size = readMenuSize(
-    menu,
-    itemCount * ESTIMATED_ITEM_HEIGHT_PX + MENU_PADDING_PX,
-  );
-  const triggerRect = trigger?.getBoundingClientRect();
-  return {
-    menuW: size.w,
-    menuH: size.h,
-    triggerTop:
-      triggerRect && triggerRect.height > 0
-        ? Math.round(triggerRect.top)
-        : undefined,
-    vw: vp.width,
-    vh: vp.height,
-  };
-}
-
-const sameMeasurement = (
-  a: OverflowMenuMeasurement,
-  b: OverflowMenuMeasurement,
-): boolean =>
-  a.menuW === b.menuW &&
-  a.menuH === b.menuH &&
-  a.triggerTop === b.triggerTop &&
-  a.vw === b.vw &&
-  a.vh === b.vh;
-
-export function useOverflowMenuLifecycle(opts: {
+export function useSyncStatusClearanceVars(opts: {
+  readonly consoleRef: RefObject<HTMLElement | null>;
   readonly active: boolean;
-  readonly menuRef: RefObject<HTMLDivElement | null>;
-  readonly triggerRef: RefObject<HTMLButtonElement | null>;
-  readonly itemCount: number;
-  readonly onClose: () => void;
-}): OverflowMenuMeasurement {
-  const { active, menuRef, triggerRef, itemCount, onClose } = opts;
-  const [measured, setMeasured] = useState(() =>
-    measureOverflowMenu(null, null, itemCount),
-  );
+  readonly edge: "top" | "bottom";
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): void {
+  const { consoleRef, active, edge, tucked, narrow, coarse } = opts;
   useLayoutEffect(() => {
-    if (!active) return undefined;
     const sync = (): void => {
-      const next = measureOverflowMenu(
-        menuRef.current,
-        triggerRef.current,
-        itemCount,
-      );
-      setMeasured((prev) => (sameMeasurement(prev, next) ? prev : next));
+      const h = active
+        ? resolveSteadyStatusHeight({
+            el: consoleRef.current,
+            tucked,
+            narrow,
+            coarse,
+          })
+        : 0;
+      const root = document.documentElement;
+      const top = edge === "top" ? `${h}px` : "0px";
+      const bottom = edge === "bottom" ? `${h}px` : "0px";
+      if (root.style.getPropertyValue("--pair-status-top") !== top) {
+        root.style.setProperty("--pair-status-top", top);
+      }
+      if (root.style.getPropertyValue("--pair-status-bottom") !== bottom) {
+        root.style.setProperty("--pair-status-bottom", bottom);
+      }
     };
-    const rafId = requestAnimationFrame(sync);
-    const unsub = subscribeVisualViewport(sync);
-    return (): void => {
-      cancelAnimationFrame(rafId);
-      unsub();
-    };
-  }, [active, itemCount, menuRef, triggerRef]);
-  useDismissOnOutsideOrEscape({
-    active,
-    container: menuRef,
-    trigger: triggerRef,
-    onDismiss: (viaKeyboard) => {
-      onClose();
-      if (viaKeyboard) triggerRef.current?.focus({ preventScroll: true });
+    sync();
+    const el = active ? consoleRef.current : null;
+    return el ? observeResizeFrame([el], sync) : undefined;
+  }, [consoleRef, active, edge, tucked, narrow, coarse]);
+
+  useEffect(
+    () => (): void => {
+      document.documentElement.style.removeProperty("--pair-status-top");
+      document.documentElement.style.removeProperty("--pair-status-bottom");
     },
-  });
-  return measured;
+    [],
+  );
 }

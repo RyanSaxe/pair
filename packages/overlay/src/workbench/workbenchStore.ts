@@ -24,7 +24,6 @@ export {
   consumeKey,
   handleWorkbenchDialogKeyDown,
   isEnterPaneKey,
-  isPaneReturnSearchKey,
   isPhoneViewport,
   isShiftTab,
   keepSearchFocus,

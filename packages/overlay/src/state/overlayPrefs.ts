@@ -3,6 +3,7 @@
  * desktop and compact viewports, and Activity bar mode) backed by the hub's
  * `~/.config/pair/config.json` via `GET/PATCH /api/config` and live SSE sync.
  */
+import { useSyncExternalStore } from "react";
 import type {
   OverlayActivityBarMode,
   OverlayCommentMode,
@@ -13,15 +14,21 @@ import { getHubConfigStore } from "../hub/hubConnection.ts";
 import { toRecord } from "../lib/decode.ts";
 import {
   edgeOfSlot,
+  frameSeamEdgeToSlot,
   isCoarseOrNarrowHorizontalOnly,
   isCompactSlot,
   isDockSlot,
   isStatusSlot,
   isVerticalEdge,
+  resolveEffectiveDockSlot,
   type CompactSlot,
+  type DockOrientation,
+  type DockSize,
   type DockSlot,
+  type FrameSeamEdge,
   type StatusSlot,
-} from "../dock/dockSlots.ts";
+} from "../dock/dockGeometry.ts";
+import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import { createListenerSet } from "./storeUtils.ts";
 
 export type ActivityBarMode = OverlayActivityBarMode;
@@ -253,7 +260,7 @@ export function initOverlayPrefs(options: {
 }
 
 export const isDesktopDockExplicit = (): boolean => desktopDockExplicit;
-export const readOverlayPrefs = (): ResolvedOverlayPrefs => currentPrefs;
+const readOverlayPrefs = (): ResolvedOverlayPrefs => currentPrefs;
 export const readDefaultCommentMode = (): DefaultCommentMode =>
   currentPrefs.defaultCommentMode;
 export const readQuickReactions = (): readonly string[] =>
@@ -261,7 +268,7 @@ export const readQuickReactions = (): readonly string[] =>
 
 export const subscribeOverlayPrefs = listeners.subscribe;
 
-export function clearDesktopDockOverride(): ResolvedOverlayPrefs {
+function clearDesktopDockOverride(): ResolvedOverlayPrefs {
   desktopDockExplicit = false;
   const { statusSlot, statusVisibility } = currentPrefs.desktop;
   const nextDesktop = resolveDesktop({ statusSlot, statusVisibility });
@@ -399,4 +406,73 @@ export function toggleDockSlotEdge(
       : desktopSlot;
   setBarPlacementSlot({ bucket, target: "dock", slot });
   return slot;
+}
+
+export const useOverlayPrefsLive = (): ResolvedOverlayPrefs =>
+  useSyncExternalStore(
+    subscribeOverlayPrefs,
+    readOverlayPrefs,
+    readOverlayPrefs,
+  );
+
+const computeActiveDockSlot = (): DockSlot => {
+  const vp = readVisualViewport();
+  return resolveEffectiveDockSlot(
+    readActiveDockSlot(vp.width, vp.height),
+    vp.width,
+    vp.height,
+  );
+};
+
+const subscribeActiveDockSlot = (listener: () => void): (() => void) => {
+  const unsubPrefs = subscribeOverlayPrefs(listener);
+  const unsubVp = subscribeVisualViewport(listener);
+  return (): void => {
+    unsubPrefs();
+    unsubVp();
+  };
+};
+
+export const useActiveDockSlot = (): DockSlot =>
+  useSyncExternalStore(
+    subscribeActiveDockSlot,
+    computeActiveDockSlot,
+    computeActiveDockSlot,
+  );
+
+export function commitFrameSeamEdge(edge: FrameSeamEdge): void {
+  if (!readOverlayPrefs().desktop.attachToFrame) setAttachToFrame(true);
+  if (edge === "right") {
+    clearDesktopDockOverride();
+    return;
+  }
+  setBarPlacementSlot({
+    bucket: "desktop",
+    target: "dock",
+    slot: frameSeamEdgeToSlot(edge),
+  });
+}
+
+export function toggleDockPlacementWithSeam(opts: {
+  readonly bucket: LayoutBucket;
+  readonly seamAttached: boolean;
+  readonly seamAvailableEdges: readonly FrameSeamEdge[];
+  readonly attachToFrame: boolean;
+  readonly orientation: DockOrientation;
+  readonly viewport: DockSize;
+}): void {
+  if (opts.seamAttached) {
+    setBarPlacementSlot({ bucket: "desktop", target: "dock", slot: "bc" });
+    return;
+  }
+  if (
+    opts.bucket === "desktop" &&
+    opts.attachToFrame &&
+    opts.orientation === "horizontal" &&
+    opts.seamAvailableEdges.includes("right")
+  ) {
+    clearDesktopDockOverride();
+    return;
+  }
+  toggleDockSlotEdge(opts.viewport.w, opts.viewport.h);
 }

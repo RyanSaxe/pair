@@ -17,7 +17,7 @@ import {
   stickyBottomForElement,
   type StickyBar,
 } from "../lib/dom.ts";
-import { readLiveDockMetrics } from "../dock/dockAnchor.ts";
+import { readLiveDockMetrics } from "../store/anchorReveal.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 import { matchesRoute, noteVariant } from "./pinEngine.ts";
 

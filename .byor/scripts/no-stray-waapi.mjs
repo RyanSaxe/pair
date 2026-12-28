@@ -10,9 +10,7 @@ import process from "node:process";
 
 const MOTION_CORE_ALLOWLIST = new Set([
   "packages/overlay/src/hooks/surfaceMotion.ts",
-  "packages/overlay/src/hooks/foldMotion.ts",
   "packages/overlay/src/hooks/listMotion.ts",
-  "packages/overlay/src/hooks/threadMotion.ts",
   "packages/overlay/src/hooks/useDomPrimitives.ts",
   "packages/pair/src/client/morph.ts",
   "packages/ui/src/hooks/useTabs.ts",
@@ -41,7 +39,7 @@ export function checkSourceForStrayWaapi(
     ANIMATE_CALL_RE.lastIndex = 0;
     if (ANIMATE_CALL_RE.test(line)) {
       violations.push(
-        `${norm}:${i + 1}: direct .animate() call outside motion core; route through foldMotion.ts, surfaceMotion.ts, listMotion.ts, threadMotion.ts, morph.ts, or useTabs.ts`,
+        `${norm}:${i + 1}: direct .animate() call outside motion core; route through surfaceMotion.ts, listMotion.ts, morph.ts, or useTabs.ts`,
       );
     }
   }
