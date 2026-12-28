@@ -396,6 +396,20 @@ interface ActiveResize {
   next: DraggedBox | null;
 }
 
+function writeResizeShiftVars(
+  el: HTMLElement | null,
+  shift: SurfaceOffset,
+): void {
+  if (!el) return;
+  if (shift.x === 0 && shift.y === 0) {
+    el.style.removeProperty("--rz-dx");
+    el.style.removeProperty("--rz-dy");
+    return;
+  }
+  el.style.setProperty("--rz-dx", `${shift.x}px`);
+  el.style.setProperty("--rz-dy", `${shift.y}px`);
+}
+
 const sizeStorageKey = (key: SurfaceKey): string => `pair-overlay:size:${key}`;
 const readPos = (v: unknown): number | undefined => {
   const n = readFiniteNumber(v);
@@ -490,16 +504,14 @@ function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
   const floating = vp.surfaceMode === "floating";
   const [preferred, setPreferred] = useState(() => readStoredSize(key));
   const [activeEdge, setActiveEdge] = useState<ResizeEdge | null>(null);
-  const [shiftState, setShiftState] = useState({ vpKey: "", value: NO_OFFSET });
   const [dragged, setDragged] = useState<{
     readonly vpKey: string;
     readonly box: DraggedBox;
   } | null>(null);
   const surfaceRef = useRef<HTMLElement | null>(null);
+  const shiftRef = useRef({ vpKey: "", value: NO_OFFSET });
   const dragRef = useRef<ActiveResize | null>(null);
   const vpKey = `${vp.width}x${vp.height}:${floating ? 1 : 0}`;
-  const shift =
-    floating && shiftState.vpKey === vpKey ? shiftState.value : NO_OFFSET;
   const size = useMemo(
     () => clampSizeToViewport(preferred, limits, vp),
     [preferred, limits, vp],
@@ -530,33 +542,30 @@ function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
 
   useLayoutEffect(() => {
     const el = surfaceRef.current;
-    if (!dragged || dragged.vpKey !== vpKey || !el) return undefined;
-    const targetBox = dragged.box;
-    const rafId = requestAnimationFrame(() => {
-      if (!el.isConnected) return;
-      const rect = el.getBoundingClientRect();
-      const dx = targetBox.left - rect.left;
-      const dy = targetBox.top - rect.top;
-      if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) return;
-      setShiftState((prev) => {
-        const base = prev.vpKey === vpKey ? prev.value : NO_OFFSET;
-        return {
-          vpKey,
-          value: {
-            x: Math.round((base.x + dx) * 2) / 2,
-            y: Math.round((base.y + dy) * 2) / 2,
-          },
-        };
-      });
-    });
-    return (): void => cancelAnimationFrame(rafId);
-  }, [dragged, vpKey]);
+    if (!el || !el.isConnected) return;
+    if (!floating || shiftRef.current.vpKey !== vpKey) {
+      shiftRef.current = { vpKey, value: NO_OFFSET };
+      writeResizeShiftVars(el, NO_OFFSET);
+    }
+    if (!dragged || dragged.vpKey !== vpKey) return;
+    const rect = el.getBoundingClientRect();
+    const dx = dragged.box.left - rect.left;
+    const dy = dragged.box.top - rect.top;
+    if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) return;
+    const nextShift: SurfaceOffset = {
+      x: Math.round((shiftRef.current.value.x + dx) * 2) / 2,
+      y: Math.round((shiftRef.current.value.y + dy) * 2) / 2,
+    };
+    shiftRef.current = { vpKey, value: nextShift };
+    writeResizeShiftVars(el, nextShift);
+  }, [dragged, floating, vpKey]);
 
   const resetResize = useCallback((): void => {
     removeStorageKey("local", sizeStorageKey(key));
     setPreferred(null);
     setDragged(null);
-    setShiftState({ vpKey: "", value: NO_OFFSET });
+    shiftRef.current = { vpKey: "", value: NO_OFFSET };
+    writeResizeShiftVars(surfaceRef.current, NO_OFFSET);
   }, [key]);
 
   const endPointer = (
@@ -571,7 +580,8 @@ function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
     if (cancel) {
       setPreferred(done.startSize);
       setDragged(null);
-      setShiftState({ vpKey: "", value: NO_OFFSET });
+      shiftRef.current = { vpKey: "", value: NO_OFFSET };
+      writeResizeShiftVars(surfaceRef.current, NO_OFFSET);
     } else {
       writeStorageJson("local", sizeStorageKey(key), done.next.size);
     }
@@ -579,7 +589,7 @@ function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
 
   return {
     size,
-    shift: floating ? shift : NO_OFFSET,
+    shift: NO_OFFSET,
     resizing: activeEdge !== null,
     resetResize,
     handles: {

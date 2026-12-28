@@ -179,6 +179,13 @@ function createThreadScrollController(opts: {
     },
     { capture: true, signal },
   );
+  el.addEventListener(
+    "pair-reply-reader-resize",
+    () => {
+      state.pinnedToBottom = false;
+    },
+    { signal },
+  );
   const track = el.firstElementChild;
   const trackObserver =
     track && typeof ResizeObserver === "function"
@@ -487,6 +494,38 @@ const initialFrameState = (frameId: string): ReplyFrameState => ({
   height: replyFrameHeights.get(frameId) ?? 0,
 });
 
+function cacheReplyFrameHeight(frameId: string, height: number): void {
+  replyFrameHeights.delete(frameId);
+  replyFrameHeights.set(frameId, height);
+  if (replyFrameHeights.size > MAX_CACHED_REPLY_FRAMES) {
+    const oldest = replyFrameHeights.keys().next().value;
+    if (typeof oldest === "string") replyFrameHeights.delete(oldest);
+  }
+}
+
+function syncReplyFrameScrollAnchor(
+  frameEl: HTMLIFrameElement | null,
+  cause: unknown,
+  deltaH: number,
+): void {
+  if (!frameEl) return;
+  if (cause === "reader") {
+    frameEl.dispatchEvent(
+      new CustomEvent("pair-reply-reader-resize", { bubbles: true }),
+    );
+  }
+  if (supportsOverflowAnchor() || deltaH === 0) return;
+  const scroller = frameEl.closest<HTMLElement>(".msgs, .cw-thread");
+  if (!scroller) return;
+  const above =
+    frameEl.getBoundingClientRect().bottom <=
+    scroller.getBoundingClientRect().top + 2;
+  if (!above) return;
+  window.requestAnimationFrame(() => {
+    scroller.scrollTop = Math.max(0, scroller.scrollTop + deltaH);
+  });
+}
+
 export function useReplyFrame(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   frameId: string,
@@ -505,12 +544,10 @@ export function useReplyFrame(
     const h = readFiniteNumber(rec.height);
     if (h === null || h <= 0) return;
     const height = Math.min(2400, Math.max(24, Math.ceil(h)));
-    replyFrameHeights.delete(frameId);
-    replyFrameHeights.set(frameId, height);
-    if (replyFrameHeights.size > MAX_CACHED_REPLY_FRAMES) {
-      const oldest = replyFrameHeights.keys().next().value;
-      if (typeof oldest === "string") replyFrameHeights.delete(oldest);
-    }
+    const prevHeight = replyFrameHeights.get(frameId);
+    const deltaH = prevHeight === undefined ? 0 : height - prevHeight;
+    syncReplyFrameScrollAnchor(iframeRef.current, rec.cause, deltaH);
+    cacheReplyFrameHeight(frameId, height);
     setState((prev) =>
       prev.frameId === frameId &&
       prev.phase === "ready" &&

@@ -101,17 +101,9 @@ const EditorialProse = memo(function EditorialProse(props: {
 function MessageRowHeader(props: {
   readonly variant: "popover" | "workbench";
   readonly msg: ThreadStoreMessage;
-  readonly onReaction?: (messageId: string, emoji: string) => void;
 }): ReactElement {
   const { msg } = props;
   const isAgent = msg.author === "agent";
-  const reactions =
-    isAgent && msg.id && props.onReaction ? (
-      <MessageReactions
-        message={{ id: msg.id, reactions: msg.reactions }}
-        onReaction={props.onReaction}
-      />
-    ) : null;
   if (props.variant === "workbench") {
     return (
       <div className="cw-msg-who ov-who">
@@ -120,7 +112,6 @@ function MessageRowHeader(props: {
         )}
         <b>{isAgent ? "Agent" : "You"}</b>
         <MessageTimestamp createdAt={msg.createdAt} />
-        {reactions}
       </div>
     );
   }
@@ -133,7 +124,6 @@ function MessageRowHeader(props: {
           <MessageTimestamp createdAt={msg.createdAt} />
         </>
       )}
-      {reactions}
     </div>
   );
 }
@@ -248,11 +238,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow(props: {
       data-msg-id={msg.id ? stableItemKey(msg.id) : undefined}
       data-pending={props.pending ? "" : undefined}
     >
-      <MessageRowHeader
-        variant={variant}
-        msg={msg}
-        onReaction={props.onReaction}
-      />
+      <MessageRowHeader variant={variant} msg={msg} />
       <MessageRowBody
         variant={variant}
         threadId={props.threadId}
@@ -261,6 +247,12 @@ const ThreadMessageRow = memo(function ThreadMessageRow(props: {
         theme={props.theme}
         onPreviewAttachment={props.onPreviewAttachment}
       />
+      {msg.author === "agent" && msg.id && props.onReaction && (
+        <MessageReactions
+          message={{ id: msg.id, reactions: msg.reactions }}
+          onReaction={props.onReaction}
+        />
+      )}
       {variant === "popover" && props.threadId && (
         <PopoverMessageFooter
           threadId={props.threadId}

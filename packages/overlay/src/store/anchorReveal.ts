@@ -41,7 +41,7 @@ import {
   buildArtifactRouteUrl,
   resolveAnchorRoute,
 } from "../route.ts";
-import { readLayoutViewportSize, readVisualViewport } from "../viewport.ts";
+import { readLayoutViewportSize } from "../viewport.ts";
 import { toRecord } from "../lib/decode.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
 import type { OverlayTransport } from "../transport.ts";
@@ -553,14 +553,11 @@ export function resolveSheetClear(
   dockFolded: boolean,
 ): { readonly topClear: number; readonly bottomClear: number } {
   const side = edgeOfSlot(dockSlot);
-  const tight = readVisualViewport().height <= 260;
-  const statusTop = tight ? 0 : Math.max(0, readTopConsoleClearance() - 12);
   if (side === "top") {
-    return { topClear: tight ? 48 : Math.max(58, statusTop), bottomClear: 0 };
+    return { topClear: 58, bottomClear: 0 };
   }
-  if (side !== "bottom") return { topClear: statusTop, bottomClear: 0 };
-  const normalBottom = dockFolded ? 56 : 64;
-  return { topClear: statusTop, bottomClear: tight ? 48 : normalBottom };
+  if (side !== "bottom") return { topClear: 0, bottomClear: 0 };
+  return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
 }
 
 function decodeOriginSlug(route: string): string {

@@ -44,21 +44,37 @@ import {
 } from "../state/surfaceStack.ts";
 import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStore.ts";
 
-const ZERO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
+const axisExpr = (px: number, cssVar: string): string =>
+  px === 0 ? `var(${cssVar}, 0px)` : `calc(${px}px + var(${cssVar}, 0px))`;
+
+function formatOffsetTranslate(
+  x: number,
+  y: number,
+  centered: boolean,
+): string {
+  return centered ? `${x}px calc(-50% + ${y}px)` : `${x}px ${y}px`;
+}
+
+function formatResizeTranslate(
+  x: number,
+  y: number,
+  centered: boolean,
+): string {
+  const tx = axisExpr(x, "--rz-dx");
+  const dy = y === 0 ? "var(--rz-dy, 0px)" : `${y}px + var(--rz-dy, 0px)`;
+  return `${tx} ${centered ? `calc(-50% + ${dy})` : axisExpr(y, "--rz-dy")}`;
+}
 
 function composeSurfaceTranslate(opts: {
   readonly base?: string;
-  readonly resize?: SurfaceOffset;
   readonly drag?: SurfaceOffset;
+  readonly hasResize?: boolean;
 }): string | undefined {
-  const r = opts.resize ?? ZERO_OFFSET;
-  const d = opts.drag ?? ZERO_OFFSET;
-  const x = r.x + d.x;
-  const y = r.y + d.y;
-  if (x === 0 && y === 0) return opts.base;
-  return opts.base === "0 -50%"
-    ? `${x}px calc(-50% + ${y}px)`
-    : `${x}px ${y}px`;
+  const x = opts.drag?.x ?? 0;
+  const y = opts.drag?.y ?? 0;
+  const centered = opts.base === "0 -50%";
+  if (opts.hasResize) return formatResizeTranslate(x, y, centered);
+  return x === 0 && y === 0 ? opts.base : formatOffsetTranslate(x, y, centered);
 }
 
 export function useDockAnchoredSurface(opts: {
@@ -159,6 +175,7 @@ export function SurfaceHeader(props: {
 
 interface SurfacePresence {
   readonly closing: boolean;
+  readonly handoffExit?: boolean;
   readonly slideEdge?: SurfaceSlideEdge;
   readonly onExited: () => void;
 }
@@ -203,8 +220,13 @@ export function SurfaceLayers(props: {
     [props.transitionStore],
   );
   const closingPresence = useMemo<SurfacePresence>(
-    () => ({ closing: true, slideEdge: transition.exitEdge, onExited }),
-    [transition.exitEdge, onExited],
+    () => ({
+      closing: true,
+      handoffExit: props.kind !== "idle",
+      slideEdge: transition.exitEdge,
+      onExited,
+    }),
+    [props.kind, transition.exitEdge, onExited],
   );
   const openPresence = useMemo<SurfacePresence>(
     () =>
@@ -337,8 +359,8 @@ function resolveDialogStyle(
   if (!isFloating) return props.sheetStyle ?? {};
   const translate = composeSurfaceTranslate({
     base: props.floatingBaseTranslate,
-    resize: props.interaction?.shift,
     drag: props.interaction?.dragOffset,
+    hasResize: Boolean(props.interaction?.size || props.interaction?.resizing),
   });
   return {
     ...props.floatingStyle,
@@ -430,29 +452,33 @@ function SurfaceDialog(opts: {
   );
 }
 
-function resolveStageProps(
-  props: OverlaySurfaceProps,
-  showScrim: boolean,
-  closing: boolean,
-) {
+function resolveStageProps(opts: {
+  readonly props: OverlaySurfaceProps;
+  readonly showScrim: boolean;
+  readonly closing: boolean;
+  readonly handoffExit?: boolean;
+}) {
+  const { props, showScrim, closing, handoffExit } = opts;
   return {
     className: props.stageClassName
       ? `ov-stage ${props.stageClassName}`
       : "ov-stage",
     placement: props.placement === "doc" ? "sheet-top" : props.placement,
     interactive: (showScrim || props.scrim === "stage-class") && !closing,
-    closingAttrs: closing
-      ? { "data-closing": "true", "aria-hidden": "true" as const, inert: true }
-      : {},
+    closingAttrs: {
+      ...(handoffExit ? { "data-handoff-exit": "true" as const } : {}),
+      ...(closing
+        ? {
+            "data-closing": "true" as const,
+            "aria-hidden": "true" as const,
+            inert: true,
+          }
+        : {}),
+    },
   };
 }
 
-const EXIT_LOCK_STAGE_VARS = [
-  "--vv-top",
-  "--vv-left",
-  "--vv-w",
-  "--vv-lh",
-] as const;
+const EXIT_LOCK_STAGE_VARS = ["--vv-left", "--vv-w", "--vv-lh"] as const;
 
 function syncStageExitVars(
   stage: HTMLDivElement | null,
@@ -493,16 +519,19 @@ function syncClosingExitGeometry(
     delete dialog.dataset.exitLocked;
     dialog.style.removeProperty("--vv-kb-inset");
     dialog.style.removeProperty("--vv-kb-ms");
+    dialog.style.removeProperty("padding-bottom");
     dialog.style.removeProperty("height");
     dialog.style.removeProperty("max-height");
     return;
   }
   const cs = window.getComputedStyle(dialog);
+  const livePadB = cs.paddingBottom;
   const inset = cs.getPropertyValue("--vv-kb-inset").trim() || "0px";
   const rect = dialog.getBoundingClientRect();
   dialog.dataset.exitLocked = "true";
   dialog.style.setProperty("--vv-kb-inset", inset);
   dialog.style.setProperty("--vv-kb-ms", "0ms");
+  if (livePadB) dialog.style.paddingBottom = livePadB;
   if (rect.height > 0) {
     dialog.style.height = `${Math.round(rect.height)}px`;
     dialog.style.maxHeight = `${Math.round(rect.height)}px`;
@@ -516,13 +545,18 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const isNarrow = useVisualViewportSelect((s) => s.narrow);
   const isFloating = surfaceMode === "floating";
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const { closing, slideEdge, onExited } = useContext(SurfacePresenceContext);
+  const { closing, handoffExit, slideEdge, onExited } = useContext(
+    SurfacePresenceContext,
+  );
   const effectiveSlideEdge = isNarrow && !isFloating ? slideEdge : undefined;
+  const showScrim = shouldShowScrim(props.scrim, isFloating);
+  const bypassStage = shouldBypassStage(props.placement, isFloating, showScrim);
 
   usePresencePhase({
     targets: [dialogRef, stageRef],
     present: true,
     closing,
+    retargetKey: bypassStage,
     deferExitToFirstPaint: Boolean(effectiveSlideEdge),
     onBeforePhase: () =>
       syncClosingExitGeometry(
@@ -539,7 +573,6 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   useBlurOnClose(closing, dialogRef);
 
   const scrimDownRef = useRef(false);
-  const showScrim = shouldShowScrim(props.scrim, isFloating);
   const dialog = (
     <SurfaceDialog
       surface={props}
@@ -550,9 +583,9 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
       slideEdge={effectiveSlideEdge}
     />
   );
-  if (shouldBypassStage(props.placement, isFloating, showScrim)) return dialog;
+  if (bypassStage) return dialog;
 
-  const stage = resolveStageProps(props, showScrim, closing);
+  const stage = resolveStageProps({ props, showScrim, closing, handoffExit });
   const onStagePointerDown = (ev: ReactPointerEvent<HTMLDivElement>): void => {
     scrimDownRef.current = ev.target === ev.currentTarget;
   };

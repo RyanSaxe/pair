@@ -21,6 +21,7 @@ import type { OverlaySurface as OverlaySurfaceState } from "../store/overlayStor
 import {
   COMPARE_MIN_VIEWPORT_WIDTH,
   selectViewportWidth,
+  useSurfaceMode,
   useVisualViewportSelect,
 } from "../viewport.ts";
 import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
@@ -147,6 +148,7 @@ export function CompareModal(props: {
     },
   };
 
+  const surfaceMode = useSurfaceMode();
   if (revisions.length < 2) return null;
 
   return (
@@ -154,7 +156,7 @@ export function CompareModal(props: {
       className="compare-modal"
       stageClassName="compare-scrim"
       stageZIndex="var(--z-modal, 2147483030)"
-      placement="center"
+      placement={surfaceMode === "sheet" ? "sheet-top" : "center"}
       scrim="always"
       ariaModal
       ariaLabel="Compare revisions"

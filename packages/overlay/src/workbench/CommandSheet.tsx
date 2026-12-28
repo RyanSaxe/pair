@@ -495,6 +495,21 @@ function SheetReturnBar(props: {
   );
 }
 
+function WorkbenchPaneSlot(props: {
+  readonly isHubsView: boolean;
+  readonly detailHidden: boolean;
+  readonly composerRef: RefObject<HTMLTextAreaElement | null>;
+}): ReactElement | null {
+  const [mounted, setMounted] = useState(!props.detailHidden);
+  if (!props.detailHidden && !mounted) setMounted(true);
+  if (!mounted) return null;
+  return props.isHubsView ? (
+    <WorkbenchHubPaneContent />
+  ) : (
+    <WorkbenchDetailPaneContent composerRef={props.composerRef} />
+  );
+}
+
 function CommandSheetBody(props: {
   readonly isHubsView: boolean;
   readonly listHidden: boolean;
@@ -566,11 +581,11 @@ function CommandSheetBody(props: {
         inert={detailHidden || undefined}
         tabIndex={-1}
       >
-        {isHubsView ? (
-          <WorkbenchHubPaneContent />
-        ) : (
-          <WorkbenchDetailPaneContent composerRef={props.composerRef} />
-        )}
+        <WorkbenchPaneSlot
+          isHubsView={isHubsView}
+          detailHidden={detailHidden}
+          composerRef={props.composerRef}
+        />
       </section>
       <WorkbenchUndoToast scope={isHubsView ? "hubs" : "inbox"} />
     </>

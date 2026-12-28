@@ -81,12 +81,13 @@ const SHORT_VIEWPORT_MAX_PX = 460;
 export const COMPACT_HEIGHT_MAX_PX = 620;
 export const COMPARE_MIN_VIEWPORT_WIDTH = 900;
 const KEYBOARD_OPEN_DELTA_PX = 100;
-const KEYBOARD_OPENING_DIP_MAX_PX = 48;
-export const KEYBOARD_INSET_ANIM_MS = 280;
+const KEYBOARD_OPENING_DIP_MAX_PX = 28;
+export const KEYBOARD_INSET_ANIM_MS = 200;
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const TAP_GEOMETRY_LOCK_MS = 280;
 const TAP_POST_UP_LOCK_MS = 160;
+const TOUCH_TAP_SLOP_PX = 8;
 
 export type SurfaceMode = "floating" | "sheet";
 type KeyboardPhase = "closed" | "opening" | "open" | "closing";
@@ -109,6 +110,7 @@ type KeyboardAction =
       readonly keyboardOpen: boolean;
       readonly rawInset: number;
       readonly reducedMotion?: boolean;
+      readonly instant?: boolean;
     }
   | { readonly type: "settle" };
 
@@ -158,7 +160,9 @@ export function reduceKeyboardState(
   const nextInset = action.keyboardOpen
     ? Math.max(0, Math.round(action.rawInset))
     : 0;
-  if (!action.reducedMotion) return sampleAnimatedKeyboard(prev, nextInset);
+  if (!action.reducedMotion && !action.instant) {
+    return sampleAnimatedKeyboard(prev, nextInset);
+  }
   if (nextInset === 0) return INITIAL_KEYBOARD_STATE;
   return prev.phase === "open" &&
     prev.inset === nextInset &&
@@ -208,18 +212,9 @@ export const isCoarsePointer = (): boolean =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(pointer: coarse)").matches;
 
-const NON_TEXT_INPUT_TYPES = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "file",
-  "hidden",
-  "image",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-]);
+const NON_TEXT_INPUT_TYPES = new Set(
+  "button checkbox color file hidden image radio range reset submit".split(" "),
+);
 
 function deepActiveElement(): Element | null {
   let active: Element | null = document.activeElement;
@@ -252,7 +247,11 @@ function readLayoutDimensions(coarse: boolean) {
   };
 }
 
-function readVisualBox(coarse: boolean, editableFocused: boolean) {
+function readVisualBox(
+  coarse: boolean,
+  editableFocused: boolean,
+  wasKeyboardOpen: boolean,
+) {
   const layout = readLayoutDimensions(coarse);
   const vv = window.visualViewport;
   if (!vv) {
@@ -273,6 +272,7 @@ function readVisualBox(coarse: boolean, editableFocused: boolean) {
   const delta = layout.layoutHeight - height;
   const keyboardOpen =
     delta > KEYBOARD_OPEN_DELTA_PX ||
+    (wasKeyboardOpen && delta > 40) ||
     (editableFocused && coarse && (top > 0 || delta > 40));
   return {
     ...layout,
@@ -284,18 +284,24 @@ function readVisualBox(coarse: boolean, editableFocused: boolean) {
   };
 }
 
-function measureVisualViewport(kbState: KeyboardState) {
+function measureVisualViewport(kbState: KeyboardState, prevTop: number | null) {
   const coarse = isCoarsePointer();
-  const box = readVisualBox(coarse, isEditableElementFocused());
+  const box = readVisualBox(
+    coarse,
+    isEditableElementFocused(),
+    kbState.inset > 0,
+  );
   const narrow = box.width <= NARROW_VIEWPORT_MAX_PX;
   const rawInset = box.keyboardOpen
     ? Math.max(0, Math.round(box.layoutHeight - box.height))
     : 0;
+  const topShifted = prevTop !== null && prevTop !== box.top;
   const nextKb = reduceKeyboardState(kbState, {
     type: "sample",
     keyboardOpen: box.keyboardOpen,
     rawInset,
     reducedMotion: prefersReducedMotion(),
+    instant: topShifted,
   });
   return {
     nextKb,
@@ -333,12 +339,16 @@ let detachGlobal: (() => void) | null = null;
 let tapGeometryLockUntilMs = 0;
 let lockedTapGeometry: TapGeometry | null = null;
 let touchDownPos: { readonly x: number; readonly y: number } | null = null;
+let activeTouchInput = false;
 
 function measureWithState(kbState: KeyboardState) {
   if (typeof window === "undefined") {
     return { snapshot: SSR_SNAPSHOT, nextKb: INITIAL_KEYBOARD_STATE };
   }
-  const { snapshot: base, nextKb } = measureVisualViewport(kbState);
+  const { snapshot: base, nextKb } = measureVisualViewport(
+    kbState,
+    currentSnapshot?.top ?? null,
+  );
   const snapshot =
     lockedTapGeometry !== null && Date.now() < tapGeometryLockUntilMs
       ? { ...base, ...lockedTapGeometry }
@@ -346,20 +356,8 @@ function measureWithState(kbState: KeyboardState) {
   return { snapshot, nextKb };
 }
 
-const SNAPSHOT_FIELDS = [
-  "top",
-  "left",
-  "width",
-  "height",
-  "layoutWidth",
-  "layoutHeight",
-  "kb",
-  "keyboardOpen",
-  "keyboardPhase",
-  "keyboardInset",
-  "keyboardTransitionMs",
-  "coarse",
-] as const;
+const snapshotKey = (s: VisualViewportSnapshot): string =>
+  `${s.top}:${s.left}:${s.width}:${s.height}:${s.layoutWidth}:${s.layoutHeight}:${s.kb}:${s.keyboardOpen}:${s.keyboardPhase}:${s.keyboardInset}:${s.keyboardTransitionMs}:${s.coarse}`;
 
 export function readVisualViewport(): VisualViewportSnapshot {
   if (typeof window === "undefined") return SSR_SNAPSHOT;
@@ -372,7 +370,7 @@ const keyboardSettleTimer = createSingleTimer();
 function emitSnapshot(next: VisualViewportSnapshot): void {
   if (
     currentSnapshot !== null &&
-    SNAPSHOT_FIELDS.every((f) => currentSnapshot?.[f] === next[f])
+    snapshotKey(currentSnapshot) === snapshotKey(next)
   ) {
     return;
   }
@@ -380,9 +378,25 @@ function emitSnapshot(next: VisualViewportSnapshot): void {
   for (const listener of listeners) listener(next);
 }
 
+/** Nudges WebKit to resync touch hit-test boxes on `.composer-footer` after keyboard settle. */
+function syncCoarseComposerHitTest(): void {
+  if (!isCoarsePointer()) return;
+  const footer = document
+    .getElementById(OVERLAY_HOST_ID)
+    ?.shadowRoot?.querySelector<HTMLElement>(".composer-footer");
+  if (!footer) return;
+  footer.style.transform = "translateZ(0)";
+  footer.getBoundingClientRect();
+  footer.style.transform = "";
+}
+
 function settleKeyboardPhase(): void {
   const settled = reduceKeyboardState(keyboardState, { type: "settle" });
-  const box = readVisualBox(isCoarsePointer(), isEditableElementFocused());
+  const box = readVisualBox(
+    isCoarsePointer(),
+    isEditableElementFocused(),
+    keyboardState.inset > 0,
+  );
   const liveInset = box.keyboardOpen
     ? Math.max(0, Math.round(box.layoutHeight - box.height))
     : 0;
@@ -396,11 +410,13 @@ function settleKeyboardPhase(): void {
     nextKb.transitionMs === keyboardState.transitionMs &&
     settled === keyboardState
   ) {
+    if (nextKb.phase === "open") syncCoarseComposerHitTest();
     return;
   }
   keyboardState = nextKb;
   const { snapshot } = measureWithState(keyboardState);
   emitSnapshot(snapshot);
+  if (nextKb.phase === "open") syncCoarseComposerHitTest();
 }
 
 function commitViewportChange(): void {
@@ -452,14 +468,20 @@ export function lockTapGeometry(): void {
   tapLockTimer.start(releaseTapGeometryLock, TAP_GEOMETRY_LOCK_MS + 16);
 }
 
-function isOverlayButtonPointerDown(event: PointerEvent): boolean {
-  let hitButton = false;
-  for (const node of event.composedPath()) {
+function isOverlayControlPointerDown(event: PointerEvent): boolean {
+  const path = event.composedPath();
+  const first = path[0];
+  let hitControl =
+    first instanceof Element && first.matches('.ov-stage[data-scrim="true"]');
+  for (const node of path) {
     if (!(node instanceof Element)) continue;
-    if (!hitButton && node.matches('button:not([disabled]), [role="button"]')) {
-      hitButton = true;
+    if (
+      !hitControl &&
+      node.matches('button:not([disabled]), [role="button"]')
+    ) {
+      hitControl = true;
     }
-    if (node.id === OVERLAY_HOST_ID) return hitButton;
+    if (node.id === OVERLAY_HOST_ID) return hitControl;
   }
   return false;
 }
@@ -485,7 +507,7 @@ function findTappedOverlayTextInput(
   if (isFocusableTextInput(first)) return first;
   if (!(first instanceof Element)) return null;
   if (first.closest("button, a, label, select, [role='button']")) return null;
-  const composer = first.closest(".composer, .cw-reply");
+  const composer = first.closest(".composer, .composer-wrap, .cw-reply");
   const field = composer?.querySelector("textarea, input") ?? undefined;
   return isFocusableTextInput(field) ? field : null;
 }
@@ -493,20 +515,18 @@ function findTappedOverlayTextInput(
 /** Focuses a tapped overlay input with `preventScroll` before iOS Safari's native pan runs. */
 function handleTouchStart(event: TouchEvent): void {
   const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+  activeTouchInput = touch !== undefined;
   touchDownPos = touch ? { x: touch.clientX, y: touch.clientY } : null;
 }
 
 function handleTouchEnd(event: TouchEvent): void {
   const start = touchDownPos;
   touchDownPos = null;
+  activeTouchInput = false;
   const touch = event.changedTouches[0];
   if (!touch || !start) return;
-  if (
-    Math.abs(touch.clientX - start.x) >= 10 ||
-    Math.abs(touch.clientY - start.y) >= 10
-  ) {
-    return;
-  }
+  const dist = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+  if (dist >= TOUCH_TAP_SLOP_PX) return;
   const target = findTappedOverlayTextInput(event.composedPath());
   if (!target || deepActiveElement() === target) return;
   event.preventDefault();
@@ -514,16 +534,21 @@ function handleTouchEnd(event: TouchEvent): void {
 }
 
 function handlePointerEnd(event: PointerEvent): void {
-  const start = touchDownPos;
-  touchDownPos = null;
-  const isTap =
-    start === null ||
-    (Math.abs(event.clientX - start.x) < 10 &&
-      Math.abs(event.clientY - start.y) < 10);
-  if (event.type === "pointerup" && event.pointerType === "touch" && isTap) {
-    const target = findTappedOverlayTextInput(event.composedPath());
-    if (target && deepActiveElement() !== target) {
-      target.focus({ preventScroll: true });
+  if (!activeTouchInput) {
+    const start = touchDownPos;
+    touchDownPos = null;
+    const dist = start
+      ? Math.hypot(event.clientX - start.x, event.clientY - start.y)
+      : 0;
+    if (
+      event.type === "pointerup" &&
+      event.pointerType === "touch" &&
+      dist < TOUCH_TAP_SLOP_PX
+    ) {
+      const target = findTappedOverlayTextInput(event.composedPath());
+      if (target && deepActiveElement() !== target) {
+        target.focus({ preventScroll: true });
+      }
     }
   }
   if (lockedTapGeometry !== null) {
@@ -553,6 +578,7 @@ function attachGlobalListeners(): () => void {
   window.addEventListener(
     "touchcancel",
     () => {
+      activeTouchInput = false;
       touchDownPos = null;
     },
     capture,
@@ -563,7 +589,7 @@ function attachGlobalListeners(): () => void {
       if (e.pointerType === "touch" && touchDownPos === null) {
         touchDownPos = { x: e.clientX, y: e.clientY };
       }
-      if (isEditableElementFocused() && isOverlayButtonPointerDown(e)) {
+      if (isEditableElementFocused() && isOverlayControlPointerDown(e)) {
         lockTapGeometry();
       }
     },
@@ -635,27 +661,18 @@ export const selectViewportWidth = (snap: VisualViewportSnapshot): number =>
 export const useSurfaceMode = (): SurfaceMode =>
   useVisualViewportSelect((snap) => snap.surfaceMode);
 
-export const readViewportSize = (): {
-  readonly width: number;
-  readonly height: number;
-} => {
+export const readViewportSize = () => {
   const { width, height } = readVisualViewport();
-  return { width, height };
+  return { width, height } as const;
 };
-
-export const readLayoutViewportSize = (): {
-  readonly width: number;
-  readonly height: number;
-} => {
+export const readLayoutViewportSize = () => {
   const { layoutWidth: width, layoutHeight: height } = readVisualViewport();
-  return { width, height };
+  return { width, height } as const;
 };
-
 export const readClassicScrollbarWidth = (docEl: Element): number =>
   typeof window === "undefined"
     ? 0
     : Math.max(0, window.innerWidth - docEl.clientWidth);
-
 export const isShortLandscapeTouchViewport = (
   viewportHeight?: number,
 ): boolean => {
@@ -665,7 +682,6 @@ export const isShortLandscapeTouchViewport = (
     (viewportHeight ?? vp.height) <= LANDSCAPE_MOBILE_MAX_HEIGHT_PX && vp.coarse
   );
 };
-
 export const isCompactViewport = (
   breakpoint = NARROW_VIEWPORT_MAX_PX,
 ): boolean => {

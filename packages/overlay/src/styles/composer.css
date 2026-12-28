@@ -471,8 +471,8 @@
 .msg-reactions {
   flex-wrap: wrap;
   gap: 3px;
-  margin-left: auto;
-  justify-content: flex-end;
+  margin-top: 6px;
+  justify-content: flex-start;
 }
 .msg-reactions button {
   display: inline-flex;

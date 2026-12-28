@@ -557,6 +557,9 @@ section.cw-pane:focus-visible {
 .ov-root[data-vv-narrow="true"] .cw-reply {
   padding: 8px 12px calc(8px + var(--ov-safe-b));
 }
+.ov-root[data-vv-narrow="true"] .sheet.cw {
+  overflow: clip;
+}
 .ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
   padding-bottom: max(10px, env(safe-area-inset-bottom));
   transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);

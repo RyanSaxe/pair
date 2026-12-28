@@ -500,7 +500,7 @@
 }
 .compare-modal {
   width: min(1280px, calc(var(--vv-w, 100vw) - 32px));
-  height: min(860px, calc(var(--vv-h, 100dvh) - 32px));
+  height: min(860px, calc(var(--vv-lh, 100dvh) - 32px));
   background: var(--ink);
   font: 400 13px/1.4 var(--sans);
 }

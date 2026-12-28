@@ -374,19 +374,17 @@
   min-height: 32px;
   height: 32px;
 }
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) .send-intents-bar {
+.ov-root[data-vv-short="true"] .send-intents-bar {
   padding: 4px 10px;
 }
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"])
-  .send-intents-bar
-  fieldset {
+.ov-root[data-vv-short="true"] .send-intents-bar fieldset {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
 }
-.ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) .send-intent-opt {
+.ov-root[data-vv-short="true"] .send-intent-opt {
   padding: 4px 7px;
 }
-.ov-root[data-vv-kb="true"] .send-intent-desc {
+.ov-root[data-vv-short="true"] .send-intent-desc {
   display: none;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]

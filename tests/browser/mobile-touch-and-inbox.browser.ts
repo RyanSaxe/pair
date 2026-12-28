@@ -778,3 +778,100 @@ void test("closeThreadOnSend setting closes anchored thread popover on send whil
   await page.waitForTimeout(300);
   await show(overlay(page, SHEET));
 });
+
+void test("floating<->sheet resize preserves open Popover, Spotlight Tab/Shift+Tab is symmetric, and reactions sit below agent body", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-browser-sim-reg-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "sim-reg",
+    title: "Sim Regressions",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: `<article><h2 id="anchor-target">Section</h2><p>Body copy.</p></article>`,
+      },
+    ],
+  });
+  const created = hub.store.createThread("sim-reg", {
+    anchor: { type: "element", selector: "#anchor-target", pageId: "overview" },
+    text: "Check reactions and resize",
+    pageId: "overview",
+  });
+  hub.store.addThreadMessage("sim-reg", created.id, {
+    author: "agent",
+    text: "Agent reply body text.",
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/sim-reg/p/overview`,
+    contextOptions: { viewport: { width: 1280, height: 800 } },
+  });
+  if (!opened) return;
+  const { page } = opened;
+  await show(overlay(page, ".dock"));
+  await settleFiniteOverlay(page);
+
+  // Open thread popover and verify reactions sit below the agent body
+  await overlay(page, 'button[aria-label^="Comments on this page"]').click();
+  await show(overlay(page, ".comments-drawer"));
+  await overlay(page, ".comments-drawer .cd-row").first().click();
+  const pop = overlay(page, ".popover");
+  await show(pop);
+  const reactionOrder = await pop.evaluate((el) => {
+    const body = el.querySelector(".msg.agent .body")?.getBoundingClientRect();
+    const rx = el
+      .querySelector(".msg.agent .msg-reactions")
+      ?.getBoundingClientRect();
+    return {
+      bodyBottom: body?.bottom ?? 0,
+      rxTop: rx?.top ?? 0,
+    };
+  });
+  assert.ok(
+    reactionOrder.rxTop >= reactionOrder.bodyBottom - 2,
+    `expected reactions below agent body: ${JSON.stringify(reactionOrder)}`,
+  );
+
+  // Cross floating <-> sheet boundary and verify Popover stays open and visible
+  await page.setViewportSize({ width: 600, height: 800 });
+  await settleFiniteOverlay(page);
+  const atSheet = await pop.evaluate((el) => ({
+    phase: el.getAttribute("data-phase"),
+    op: Number.parseFloat(getComputedStyle(el).opacity),
+  }));
+  assert.equal(atSheet.phase, "open");
+  assert.equal(atSheet.op, 1);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settleFiniteOverlay(page);
+  const backDesktop = await pop.evaluate((el) => ({
+    phase: el.getAttribute("data-phase"),
+    op: Number.parseFloat(getComputedStyle(el).opacity),
+  }));
+  assert.equal(backDesktop.phase, "open");
+  assert.equal(backDesktop.op, 1);
+  await page.keyboard.press("Escape");
+  await gone(pop);
+
+  // Spotlight Tab -> Shift+Tab symmetry returns focus to search input
+  await page.keyboard.press("ControlOrMeta+k");
+  await show(overlay(page, `${SHEET} .cw-q input`));
+  await page.keyboard.press("Tab");
+  const enteredPane = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return Boolean(sr?.activeElement?.closest(".cw-pane"));
+  });
+  assert.equal(enteredPane, true);
+  await page.keyboard.press("Shift+Tab");
+  const returnedSearch = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return Boolean(sr?.activeElement?.matches(".cw-q input"));
+  });
+  assert.equal(returnedSearch, true);
+});

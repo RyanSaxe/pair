@@ -551,7 +551,7 @@ export function useDockLifecycle(ctx: DockRuntimeContext) {
     morphKey: ctx.morphKey,
     liveRectKey: `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewportKey}`,
     resetKey: viewportKey,
-    disabled: state.drag.active || state.still,
+    disabled: state.drag.active || state.still || ctx.hidden,
     positionFlip: true,
     onMorphEnd: () =>
       dockStore.dispatch({

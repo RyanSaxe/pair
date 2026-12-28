@@ -224,9 +224,23 @@ function enterPresence(
     opts.openedRef.current = lead;
     setPhaseOpen(els, true);
   };
-  if (!opts.wasOpened && !opts.skipInitial) return afterFirstPaint(open);
+  if (!opts.wasOpened && !opts.skipInitial && !prefersReducedMotion()) {
+    return afterFirstPaint(open);
+  }
   open();
   return undefined;
+}
+
+function shouldSkipInitialEnter(opts: {
+  readonly prevLead: HTMLElement | null;
+  readonly lead: HTMLElement;
+  readonly initialOpen: boolean | undefined;
+  readonly initialConsumed: boolean;
+}): boolean {
+  return (
+    (opts.prevLead !== null && opts.prevLead !== opts.lead) ||
+    (opts.initialOpen === true && !opts.initialConsumed)
+  );
 }
 
 export function usePresencePhase(options: {
@@ -234,13 +248,14 @@ export function usePresencePhase(options: {
   readonly present: boolean;
   readonly closing: boolean;
   readonly initialOpen?: boolean;
+  readonly retargetKey?: string | boolean;
   readonly deferExitToFirstPaint?: boolean;
   readonly onBeforePhase?: () => void;
   readonly onExited: () => void;
 }): void {
   const openedRef = useRef<HTMLElement | null>(null);
   const initialConsumedRef = useRef(false);
-  const { present, closing } = options;
+  const { present, closing, retargetKey } = options;
   const readOptions = useEffectEvent(() => options);
 
   useLayoutEffect(() => {
@@ -253,8 +268,14 @@ export function usePresencePhase(options: {
       return undefined;
     }
     cur.onBeforePhase?.();
-    const wasOpened = openedRef.current === lead;
-    const skipInitial = cur.initialOpen === true && !initialConsumedRef.current;
+    const prevLead = openedRef.current;
+    const wasOpened = prevLead === lead && retargetKey !== "__never__";
+    const skipInitial = shouldSkipInitialEnter({
+      prevLead,
+      lead,
+      initialOpen: cur.initialOpen,
+      initialConsumed: initialConsumedRef.current,
+    });
     initialConsumedRef.current = true;
     if (!closing) {
       return enterPresence(els, lead, { wasOpened, skipInitial, openedRef });
@@ -268,7 +289,7 @@ export function usePresencePhase(options: {
       defer: cur.deferExitToFirstPaint === true,
       onExited: () => readOptions().onExited(),
     });
-  }, [present, closing]);
+  }, [present, closing, retargetKey]);
 }
 
 type FoldPresencePhase = "hidden" | "entering" | "open" | "exiting";

@@ -21,6 +21,7 @@
     max(12px, env(safe-area-inset-right, 0px))
     max(12px, var(--stage-bottom-clear, 0px), env(safe-area-inset-bottom, 0px))
     max(12px, env(safe-area-inset-left, 0px));
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
 }
 .ov-stage[data-scrim="true"] {
   pointer-events: auto;
@@ -46,6 +47,10 @@
   opacity: 1;
   transition-duration: var(--ov-motion-in);
   transition-timing-function: ease;
+}
+.ov-stage[data-handoff-exit="true"]::before {
+  opacity: 0;
+  transition: none;
 }
 .ov-root[data-vv-kb="true"] .ov-stage[data-scrim="true"]::before {
   backdrop-filter: none;

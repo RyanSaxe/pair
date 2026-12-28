@@ -81,6 +81,7 @@ export function isPaneReturnSearchKey(
   if (!(ev.target instanceof Element)) return true;
   const pane = ev.target.closest(".cw-pane");
   if (!pane || ev.target === pane) return true;
+  if (ev.target.matches(".cw-reply textarea")) return true;
   const first = findFirstPaneFocusable(pane);
   return !first || ev.target === first || first.contains(ev.target);
 }

@@ -199,7 +199,7 @@ function DockPlacementGroup(props: {
       {config.frameSelector && bucket === "desktop" && (
         <SettingsRow
           label="Attach dock to page frame"
-          description="Fuse onto the page edge when outer space allows."
+          title="Fuse onto the page edge when outer space allows"
         >
           <OverlaySwitch
             label="Attach dock to page frame"
@@ -478,7 +478,7 @@ function AppearanceTab(props: {
         />
         <SettingsRow
           label="Close thread modal on send"
-          description="Closes anchored thread popovers right away on send. Inbox stays open."
+          title="Closes anchored thread modals right away on send (Inbox stays open)"
         >
           <OverlaySwitch
             label="Close thread modal on send"

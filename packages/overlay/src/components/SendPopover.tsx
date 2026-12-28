@@ -14,6 +14,7 @@ import {
   useHandlerRef,
   useUnmountCallback,
 } from "../hooks/useDomPrimitives.ts";
+import { useKeepFocusedFieldInView } from "../hooks/useModalFocus.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { triggerUndoToast, useUndoToast } from "../state/undoStore.ts";
 import {
@@ -425,6 +426,8 @@ export function SendPopover(props: {
     if (!view.canSend || view.isOffline || readOnlyNotes) return;
     void actions.sendReview(state.summary, view.effectiveIntent);
   };
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useKeepFocusedFieldInView(scrollRef);
   useHandlerRef(ctx.sendSubmitRef, submit);
 
   return (
@@ -463,7 +466,7 @@ export function SendPopover(props: {
         closeLabel="Close send popover"
         onClose={actions.closeSurface}
       />
-      <div className="send-scroll ov-col ov-scroll">
+      <div ref={scrollRef} className="send-scroll ov-col ov-scroll">
         {view.showQueueBody && (
           <div className="send-body ov-col">
             <SendQueueSections view={view} />
@@ -474,21 +477,21 @@ export function SendPopover(props: {
           attachments={props.attachments}
           onSubmit={submit}
         />
+        {!readOnlyNotes && (
+          <div className="send-msg-bar ov-col">
+            <OptionalMessageField />
+          </div>
+        )}
+        {intents.length > 0 && (
+          <div className="send-intents-bar ov-col">
+            <SendIntentsFieldset
+              intents={intents}
+              selectedIntent={view.effectiveIntent}
+              onSelect={setSelectedIntent}
+            />
+          </div>
+        )}
       </div>
-      {!readOnlyNotes && (
-        <div className="send-msg-bar ov-col">
-          <OptionalMessageField />
-        </div>
-      )}
-      {intents.length > 0 && (
-        <div className="send-intents-bar ov-col">
-          <SendIntentsFieldset
-            intents={intents}
-            selectedIntent={view.effectiveIntent}
-            onSelect={setSelectedIntent}
-          />
-        </div>
-      )}
       <SendFooterBar view={view} onSubmit={submit} />
     </OverlaySurface>
   );

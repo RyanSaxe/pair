@@ -278,6 +278,13 @@ function ModeToggle(props: {
   );
 }
 
+function keepComposerTapAlive(
+  event: ReactPointerEvent<HTMLButtonElement>,
+): void {
+  if (event.pointerType === "touch") lockTapGeometry();
+  if (event.pointerType === "mouse") event.preventDefault();
+}
+
 function ComposerTools(props: {
   readonly p: ComposerProps;
   readonly embedded: boolean;
@@ -307,6 +314,8 @@ function ComposerTools(props: {
             data-tip={attachTip}
             aria-label={attachTip}
             disabled={p.attachDisabled}
+            onPointerDown={keepComposerTapAlive}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => props.fileRef.current?.click()}
           >
             <span className="ic">
@@ -323,6 +332,8 @@ function ComposerTools(props: {
           data-tip="Draw"
           aria-label="Draw"
           disabled={p.attachDisabled}
+          onPointerDown={keepComposerTapAlive}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={p.onOpenDraw}
         >
           <span className="ic">
@@ -352,10 +363,7 @@ function ComposerSubmitButton(props: {
       data-ready={canSubmit ? "true" : undefined}
       data-tip={label}
       aria-label={label}
-      onPointerDown={(event) => {
-        if (event.pointerType === "touch") lockTapGeometry();
-        if (event.pointerType === "mouse") event.preventDefault();
-      }}
+      onPointerDown={keepComposerTapAlive}
       onMouseDown={(event) => event.preventDefault()}
       onClick={p.onSubmit}
     >

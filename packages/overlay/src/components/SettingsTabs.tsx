@@ -47,6 +47,7 @@ export function PaneHeader(props: {
 
 export function SettingsRow(props: {
   readonly label: string;
+  readonly title?: string;
   readonly description?: string;
   readonly warning?: string | null;
   readonly children: ReactNode;
@@ -54,7 +55,9 @@ export function SettingsRow(props: {
   return (
     <div className="settings-row ov-split">
       <div className="ov-col ov-fill ov-gap-2">
-        <span className="settings-row-label ov-fg">{props.label}</span>
+        <span className="settings-row-label ov-fg" title={props.title}>
+          {props.label}
+        </span>
         {props.description && (
           <span className="settings-row-desc ov-fg-3">{props.description}</span>
         )}
