@@ -152,12 +152,11 @@ export function createWorkController(deps: WorkControllerDeps) {
   function selectTab(tab: WorkTabId, focus = false): void {
     menu.close();
     const cards = queryCards();
-    const fromHeight = cards?.getBoundingClientRect().height ?? 0;
     const isNew = tab !== selectedTab;
     selectedTab = tab;
     staying.clear();
     syncTabs(isNew);
-    if (isNew && cards) animateSwap(cards, fromHeight);
+    if (isNew && cards) animateSwap(cards);
     if (focus) {
       document
         .querySelector<HTMLElement>(`[data-work-tab-btn="${tab}"]`)

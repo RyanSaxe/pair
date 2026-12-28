@@ -492,25 +492,23 @@ export function swapView(update: () => void): Promise<void> {
   return Promise.resolve();
 }
 
-/** Animates a region's height and fades newly swapped content in smoothly. */
-export function animateSwap(el: HTMLElement, fromHeight: number): void {
+/** Fades newly swapped tab content in smoothly without animating document height. */
+export function animateSwap(el: HTMLElement): void {
   const liveOpacity = Number.parseFloat(getComputedStyle(el).opacity);
   const startOpacity = Number.isFinite(liveOpacity)
     ? Math.min(liveOpacity, 0.25)
     : 0.25;
   cancelLayout(el);
-  if (prefersReducedMotion() || fromHeight <= 0) return;
-  const toHeight = el.getBoundingClientRect().height;
-  if (Math.abs(toHeight - fromHeight) > 1) {
-    runLayout(el, [
-      { height: `${fromHeight}px`, opacity: startOpacity },
-      { height: `${toHeight}px`, opacity: 1 },
-    ]);
-    return;
-  }
-  el.animate([{ opacity: startOpacity }, { opacity: 1 }], {
-    duration: 220,
+  if (prefersReducedMotion()) return;
+  const animation = el.animate([{ opacity: startOpacity }, { opacity: 1 }], {
+    duration: 180,
     easing: EASE,
+  });
+  layoutAnimations.set(el, { animation, kind: "other" });
+  onSettled(animation, () => {
+    if (layoutAnimations.get(el)?.animation === animation) {
+      layoutAnimations.delete(el);
+    }
   });
 }
 

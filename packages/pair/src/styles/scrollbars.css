@@ -7,6 +7,9 @@
     }
   }
   @media (hover: hover) and (pointer: fine) {
+    html {
+      scrollbar-gutter: stable;
+    }
     html::-webkit-scrollbar {
       width: 10px;
       height: 10px;
