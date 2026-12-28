@@ -35,6 +35,8 @@ Antigravity, Copilot, OpenCode, and Pi):
 ```sh
 npm install -g @ryansaxe/pair-mcp
 pair-mcp setup
+# or without a global install:
+npx -y @ryansaxe/pair-mcp@latest setup
 ```
 
 Prefer not to install globally? Add it directly with `npx`:
@@ -82,6 +84,8 @@ side by side globally with zero binary collisions.
 ```sh
 npm install -g @ryansaxe/pair
 pair setup
+# or without a global install:
+npx -y @ryansaxe/pair@latest setup
 ```
 
 Invoke `/pair` with a task:

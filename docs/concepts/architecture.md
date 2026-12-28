@@ -38,11 +38,15 @@ terminal managers.
   live status sidecars, and plugin state (`collections/<id>/plugin-<id>.json`)
   live under `$PAIR_STATE_DIR` (default `~/.local/state/pair`). Lazy
   non-destructive read migrators upgrade older on-disk snapshots in place.
-- **Explicit state machines:** Thread status transitions live in
-  `packages/protocol/src/thread-state.ts`, Pair round and phase transitions live
-  in `packages/pair/src/round-state.ts`, and overlay dock, console, surface
-  drag/resize, and polling state live in dedicated single-owner modules under
-  `packages/overlay/src/`.
+- **Explicit state machines and single-owner modules:** Thread status
+  transitions live in `packages/protocol/src/thread-state.ts`, Pair round and
+  phase transitions live in `packages/pair/src/round-state.ts`, and hub config
+  loading lives in `packages/server/src/config.ts`. In `packages/overlay/src/`,
+  SSE and wake sync (`hub/hubConnection.ts`), timers and the post-wake barrier
+  (`state/liveClock.ts`), run status (`state/runStatus.ts`), layers and scroll
+  lock (`state/surfaceStack.ts`), threads (`state/threadStore.ts`), and motion
+  (`hooks/surfaceMotion.ts`, `hooks/listMotion.ts`) each have one canonical
+  owner enforced by project `ast-grep` rules.
 - **Rebuildable search index:** `node:sqlite` with FTS5 indexes every artifact,
   collection page, and thread in `cache/index.sqlite`. Deleting
   `cache/index.sqlite` causes the hub to rebuild the index from disk on next
@@ -81,6 +85,8 @@ plugin-specific MCP tools:
   `afterTool` also appends custom markdown from
   `~/.config/pair/moments/<name>.md` when present.
 - A host shell passes `dockActions` (with optional live count badges) and
-  `suppressStatusPill` to `@ryansaxe/pair-overlay` to add a sidebar toggle, push
+  `suppressStatusPill` to `@ryansaxe/pair-overlay`, and registers host drawers
+  or modals in the shared Escape and scroll-lock stack through
+  `window.__PAIR_OVERLAY_API__.pushHostLayer`, to add a sidebar toggle, push
   host status rows (such as past-round read-only notices) into the Top-Edge
   Console, or hide passive status on dedicated views like `/work`.
