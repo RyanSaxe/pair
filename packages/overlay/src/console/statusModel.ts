@@ -489,37 +489,23 @@ function selectRestingPill(
   );
 }
 
-const primaryShowsSent = (pill: StatusPillModel): boolean =>
-  pill.calmLabel === "Sent to agent" ||
-  pill.text === "Sent to agent" ||
-  pill.text.startsWith("Sent to agent ·");
-
 function selectPriorityPill(
   input: StatusPillInput,
   ctx: {
     readonly live: StatusPillModel | null;
     readonly notice: StatusPillModel | null;
     readonly revision: StatusPillModel | null;
-    readonly sent: StatusPillModel | null;
     readonly failurePill: StatusPillModel | null;
     readonly hostState: StatusPillModel | null;
   },
 ): StatusPillModel | null {
-  const { live, notice, revision, sent, failurePill, hostState } = ctx;
+  const { live, notice, revision, failurePill, hostState } = ctx;
   const offline = selectOfflinePill(input);
   if (offline) {
     return notice ?? stackPills([offline, revision, failurePill, hostState]);
   }
   if (live?.busy) {
-    const sentShelf = primaryShowsSent(live) ? null : sent;
-    return stackPills([
-      live,
-      failurePill,
-      hostState,
-      revision,
-      notice,
-      sentShelf,
-    ]);
+    return stackPills([live, failurePill, hostState, revision, notice]);
   }
   return notice;
 }
@@ -543,7 +529,6 @@ export function selectStatusPill(
     live,
     notice,
     revision,
-    sent,
     failurePill,
     hostState,
   });

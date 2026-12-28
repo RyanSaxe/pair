@@ -705,3 +705,76 @@ void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal sli
   );
   assert.equal(settledInset, 340);
 });
+
+void test("closeThreadOnSend setting closes anchored thread popover on send while keeping Inbox open", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-close-on-send-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "close-on-send",
+    title: "Close On Send",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content:
+          '<h1>Close On Send</h1><p id="anchor-target">Target paragraph.</p>',
+      },
+    ],
+  });
+  const created = hub.store.createThread("close-on-send", {
+    anchor: {
+      type: "element",
+      selector: "#anchor-target",
+      pageId: "overview",
+    },
+    text: "Initial thread",
+    pageId: "overview",
+  });
+  hub.store.addThreadMessage("close-on-send", created.id, {
+    author: "agent",
+    text: "Agent reply.",
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: chromium,
+    url: `${hub.url}/s/close-on-send/p/overview`,
+    contextOptions: { viewport: { width: 1280, height: 800 } },
+  });
+  if (!opened) return;
+  const { page } = opened;
+  await show(overlay(page, ".dock"));
+  await settleFiniteOverlay(page);
+
+  // Enable Close thread modal on send in Settings
+  await overlay(page, 'button[aria-label="Settings"]').click();
+  const toggle = overlay(page, '[data-close-thread-on-send-toggle="true"]');
+  await show(toggle);
+  assert.equal(await toggle.getAttribute("aria-checked"), "false");
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-checked"), "true");
+  await page.keyboard.press("Escape");
+  await gone(overlay(page, ".settings-modal"));
+
+  // Anchored thread popover closes immediately on Send
+  await overlay(page, 'button[aria-label^="Comments on this page"]').click();
+  await show(overlay(page, ".comments-drawer"));
+  await overlay(page, ".comments-drawer .cd-row").first().click();
+  await show(overlay(page, ".popover textarea"));
+  await overlay(page, ".popover textarea").fill("Reply from modal");
+  await overlay(page, ".popover button.enter").click();
+  await gone(overlay(page, ".popover"));
+
+  // Inbox reading pane stays open on Send
+  await overlay(page, 'button[aria-label*="Inbox"]').click();
+  await show(overlay(page, `${SHEET} .cw-row`).first());
+  await overlay(page, `${SHEET} .cw-row`).first().click();
+  await show(overlay(page, `${SHEET} .cw-reply textarea`));
+  await overlay(page, `${SHEET} .cw-reply textarea`).fill("Reply from inbox");
+  await overlay(page, `${SHEET} .cw-reply button.enter`).click();
+  await page.waitForTimeout(300);
+  await show(overlay(page, SHEET));
+});

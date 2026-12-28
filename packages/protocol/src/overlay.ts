@@ -75,6 +75,7 @@ export const OverlayPreferencesSchema = z.object({
     .optional(),
   activityBar: OverlayActivityBarModeSchema.optional(),
   defaultCommentMode: OverlayCommentModeSchema.optional(),
+  closeThreadOnSend: z.boolean().optional(),
   quickReactions: z
     .array(z.string().trim().min(1).max(16))
     .max(2)

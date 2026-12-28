@@ -475,7 +475,44 @@ function isFocusableTextInput(
   );
 }
 
-/** Focuses a tapped overlay input with `preventScroll` so WebKit skips viewport pan. */
+function findTappedOverlayTextInput(
+  path: readonly EventTarget[],
+): HTMLInputElement | HTMLTextAreaElement | null {
+  if (!path.some((n) => n instanceof Element && n.id === OVERLAY_HOST_ID)) {
+    return null;
+  }
+  const first = path[0];
+  if (isFocusableTextInput(first)) return first;
+  if (!(first instanceof Element)) return null;
+  if (first.closest("button, a, label, select, [role='button']")) return null;
+  const composer = first.closest(".composer, .cw-reply");
+  const field = composer?.querySelector("textarea, input") ?? undefined;
+  return isFocusableTextInput(field) ? field : null;
+}
+
+/** Focuses a tapped overlay input with `preventScroll` before iOS Safari's native pan runs. */
+function handleTouchStart(event: TouchEvent): void {
+  const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+  touchDownPos = touch ? { x: touch.clientX, y: touch.clientY } : null;
+}
+
+function handleTouchEnd(event: TouchEvent): void {
+  const start = touchDownPos;
+  touchDownPos = null;
+  const touch = event.changedTouches[0];
+  if (!touch || !start) return;
+  if (
+    Math.abs(touch.clientX - start.x) >= 10 ||
+    Math.abs(touch.clientY - start.y) >= 10
+  ) {
+    return;
+  }
+  const target = findTappedOverlayTextInput(event.composedPath());
+  if (!target || deepActiveElement() === target) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
+}
+
 function handlePointerEnd(event: PointerEvent): void {
   const start = touchDownPos;
   touchDownPos = null;
@@ -484,13 +521,8 @@ function handlePointerEnd(event: PointerEvent): void {
     (Math.abs(event.clientX - start.x) < 10 &&
       Math.abs(event.clientY - start.y) < 10);
   if (event.type === "pointerup" && event.pointerType === "touch" && isTap) {
-    const path = event.composedPath();
-    const target = path[0];
-    if (
-      isFocusableTextInput(target) &&
-      path.some((n) => n instanceof Element && n.id === OVERLAY_HOST_ID) &&
-      deepActiveElement() !== target
-    ) {
+    const target = findTappedOverlayTextInput(event.composedPath());
+    if (target && deepActiveElement() !== target) {
       target.focus({ preventScroll: true });
     }
   }
@@ -512,10 +544,23 @@ function attachGlobalListeners(): () => void {
   }
   window.addEventListener("focusin", syncFrame.schedule, capture);
   window.addEventListener("focusout", syncFrame.schedule, capture);
+  window.addEventListener("touchstart", handleTouchStart, capture);
+  window.addEventListener("touchend", handleTouchEnd, {
+    capture: true,
+    passive: false,
+    signal: abort.signal,
+  });
+  window.addEventListener(
+    "touchcancel",
+    () => {
+      touchDownPos = null;
+    },
+    capture,
+  );
   window.addEventListener(
     "pointerdown",
     (e) => {
-      if (e.pointerType === "touch") {
+      if (e.pointerType === "touch" && touchDownPos === null) {
         touchDownPos = { x: e.clientX, y: e.clientY };
       }
       if (isEditableElementFocused() && isOverlayButtonPointerDown(e)) {

@@ -18,6 +18,7 @@ import {
   type PlacementTarget,
   resolveLayoutBucket,
   setActivityBarMode,
+  setCloseThreadOnSend,
   setDefaultCommentMode,
   setQuickReactions,
   setStaleRunMinutes,
@@ -475,6 +476,17 @@ function AppearanceTab(props: {
           dataAttrName="data-comment-mode-opt"
           onSelect={setDefaultCommentMode}
         />
+        <SettingsRow
+          label="Close thread modal on send"
+          description="Closes anchored thread popovers right away on send. Inbox stays open."
+        >
+          <OverlaySwitch
+            label="Close thread modal on send"
+            checked={prefs.closeThreadOnSend}
+            dataAttr={{ "data-close-thread-on-send-toggle": "true" }}
+            onChange={setCloseThreadOnSend}
+          />
+        </SettingsRow>
       </SettingsGroup>
       <SettingsGroup label="Quick reactions">
         <div className="settings-qr-row ov-gap-8">

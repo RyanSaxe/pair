@@ -38,6 +38,7 @@ import {
 import { draftKeyForSelection } from "../store/surfaceMachine.ts";
 import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
 import { isAttachment, type OverlayTransport } from "../transport.ts";
+import { readCloseThreadOnSend } from "./overlayPrefs.ts";
 import { OPTIMISTIC_ID_PREFIX, SAVE_ERROR_TEXT } from "./runStatus.ts";
 import {
   aliasItemKey,
@@ -461,14 +462,19 @@ export function createFeedbackSubmit({
       }) ?? "new-ask";
     const settle = (saved?: Thread): void =>
       store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
+    const closeOnSend = readCloseThreadOnSend();
     store.dispatch({ type: "clear_popover_draft", key: askDraftKey });
     store.dispatch({ type: "opt_add_thread", thread });
-    store.setSurface({
-      kind: "popover",
-      selection: { kind: "thread", threadId: thread.id },
-      draft: EMPTY_DRAFT,
-      mountKey,
-    });
+    store.setSurface(
+      closeOnSend
+        ? IDLE_SURFACE
+        : {
+            kind: "popover",
+            selection: { kind: "thread", threadId: thread.id },
+            draft: EMPTY_DRAFT,
+            mountKey,
+          },
+    );
     void transport
       .send({
         type: "create_thread",
@@ -500,7 +506,15 @@ export function createFeedbackSubmit({
           key: askDraftKey,
           draft: retryDraft,
         });
-        restorePopover(thread.id, { ...popover, draft: retryDraft, mountKey });
+        if (closeOnSend) {
+          runtime.reportError(SAVE_ERROR_TEXT);
+        } else {
+          restorePopover(thread.id, {
+            ...popover,
+            draft: retryDraft,
+            mountKey,
+          });
+        }
       });
   };
 
@@ -536,13 +550,25 @@ export function createFeedbackSubmit({
       }
       return;
     }
+    const closeOnSend = readCloseThreadOnSend();
     store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
+    if (closeOnSend) store.setSurface(IDLE_SURFACE);
     sendReply(target.thread.id, draft, {
-      onFail: (retryDraft) =>
+      onFail: (retryDraft) => {
+        if (closeOnSend) {
+          store.dispatch({
+            type: "set_popover_draft",
+            key: target.thread.id,
+            draft: retryDraft,
+          });
+          runtime.reportError(SAVE_ERROR_TEXT);
+          return;
+        }
         store.dispatch({
           type: "popover_edit",
           edit: { kind: "restore_draft", draft: retryDraft },
-        }),
+        });
+      },
     });
   };
 

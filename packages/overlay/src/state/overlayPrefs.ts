@@ -51,6 +51,7 @@ interface ResolvedOverlayPrefs {
   };
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
+  readonly closeThreadOnSend: boolean;
   readonly quickReactions: readonly string[];
   readonly staleRunMinutes: number;
 }
@@ -65,6 +66,7 @@ const DEFAULT_PREFS: ResolvedOverlayPrefs = {
   compact: { dockSlot: "bc", statusSlot: "tc", statusVisibility: "visible" },
   activityBar: "sweep",
   defaultCommentMode: "note",
+  closeThreadOnSend: false,
   quickReactions: ["👍"],
   staleRunMinutes: 10,
 };
@@ -155,6 +157,10 @@ function resolveOverlayPrefs(raw: unknown): ResolvedOverlayPrefs {
       activityBar: isActivityBarMode,
       defaultCommentMode: isCommentMode,
     }),
+    closeThreadOnSend:
+      typeof rec?.closeThreadOnSend === "boolean"
+        ? rec.closeThreadOnSend
+        : DEFAULT_PREFS.closeThreadOnSend,
     desktop: resolveDesktop(rec?.desktop),
     compact: resolveCompact(rec?.compact),
     quickReactions:
@@ -263,6 +269,8 @@ export const isDesktopDockExplicit = (): boolean => desktopDockExplicit;
 const readOverlayPrefs = (): ResolvedOverlayPrefs => currentPrefs;
 export const readDefaultCommentMode = (): DefaultCommentMode =>
   currentPrefs.defaultCommentMode;
+export const readCloseThreadOnSend = (): boolean =>
+  currentPrefs.closeThreadOnSend;
 export const readQuickReactions = (): readonly string[] =>
   currentPrefs.quickReactions;
 
@@ -372,6 +380,12 @@ export const setDefaultCommentMode = (
   commitPrefs(
     { ...currentPrefs, defaultCommentMode: mode },
     { defaultCommentMode: mode },
+  );
+
+export const setCloseThreadOnSend = (enabled: boolean): ResolvedOverlayPrefs =>
+  commitPrefs(
+    { ...currentPrefs, closeThreadOnSend: enabled },
+    { closeThreadOnSend: enabled },
   );
 
 export function setQuickReactions(
