@@ -48,8 +48,7 @@
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--pop-cue) 26%, transparent),
     var(--ov-surface-shadow, var(--shadow-pop));
-  --ov-surface-transitions:
-    border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+  --ov-surface-transitions: border-color 0.16s var(--ease);
 }
 :is(.popover, .comments-drawer):is(
   [data-resized="true"],
@@ -101,27 +100,6 @@
 .ov-root[data-surface-mode="floating"]
   .popover[data-anchored="doc"]:is([data-dragging], [data-resizing]) {
   transition: none;
-}
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage
-  > .popover:not([data-slide-edge]) {
-  transition:
-    transform var(--ov-motion-in) var(--ov-slide-ease),
-    translate var(--ov-motion-out) var(--ov-slide-ease),
-    padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
-    max-height var(--vv-kb-ms, 0ms) var(--ov-slide-ease),
-    border-color 0.16s var(--ease),
-    box-shadow var(--ov-motion-out) ease;
-}
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage
-  > .popover:not([data-slide-edge]):not([data-phase="open"]) {
-  transition-duration:
-    var(--ov-motion-out), var(--ov-motion-out), var(--vv-kb-ms, 0ms),
-    var(--vv-kb-ms, 0ms), 0.16s, var(--ov-motion-out);
-  transition-timing-function:
-    var(--ov-exit-ease), var(--ov-exit-ease), var(--ov-slide-ease),
-    var(--ov-slide-ease), var(--ease), ease;
 }
 .popover[data-morphing="true"] {
   overflow: hidden;

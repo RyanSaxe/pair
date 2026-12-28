@@ -481,69 +481,87 @@ for (const engine of [chromium, webkit] as const) {
       state: "attached",
     });
 
-    const returnProbe = page.evaluate(
-      () =>
-        new Promise<{
-          readonly sawChromeReturning: boolean;
-          readonly dockDelayMs: number;
-          readonly tecDelayMs: number;
-          readonly settledCleared: boolean;
-        }>((resolve) => {
-          const sr = document.getElementById(
-            "__pair_overlay_host__",
-          )?.shadowRoot;
-          const root = sr?.querySelector(".ov-root");
-          let sawChromeReturning = false;
-          let dockDelayMs = 0;
-          let tecDelayMs = 0;
-          const sample = (): void => {
-            if (!root || !sr) return;
-            if (root.getAttribute("data-chrome-returning") !== "true") return;
-            sawChromeReturning = true;
-            for (const [sel, kind] of [
-              ['.dock:not([data-dock-hidden="true"])', "dock"],
-              ['.tec[data-phase="open"]', "tec"],
-            ] as const) {
-              const el = sr.querySelector(sel);
-              if (!el) continue;
-              const raw = (
-                getComputedStyle(el).transitionDelay.split(",")[0] ?? "0s"
-              ).trim();
-              const ms = raw.endsWith("ms")
-                ? Number.parseFloat(raw)
-                : Number.parseFloat(raw) * 1000;
-              if (kind === "dock") dockDelayMs = Math.max(dockDelayMs, ms);
-              else tecDelayMs = Math.max(tecDelayMs, ms);
-            }
-          };
-          const observer = root ? new MutationObserver(sample) : null;
-          if (root && observer) {
-            observer.observe(root, {
-              attributes: true,
-              subtree: true,
-              attributeFilter: [
-                "data-chrome-returning",
-                "data-dock-hidden",
-                "data-phase",
-              ],
-            });
+    await page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const root = sr?.querySelector(".ov-root");
+      const state = {
+        sawChromeReturning: false,
+        dockDelayMs: 0,
+        tecDelayMs: 0,
+      };
+      const sample = (): void => {
+        if (!root || !sr) return;
+        if (root.getAttribute("data-chrome-returning") !== "true") return;
+        state.sawChromeReturning = true;
+        for (const [sel, kind] of [
+          ['.dock:not([data-dock-hidden="true"])', "dock"],
+          ['.tec[data-phase="open"]', "tec"],
+        ] as const) {
+          const el = sr.querySelector(sel);
+          if (!el) continue;
+          const raw = (
+            getComputedStyle(el).transitionDelay.split(",")[0] ?? "0s"
+          ).trim();
+          const ms = raw.endsWith("ms")
+            ? Number.parseFloat(raw)
+            : Number.parseFloat(raw) * 1000;
+          if (kind === "dock") {
+            state.dockDelayMs = Math.max(state.dockDelayMs, ms);
+          } else {
+            state.tecDelayMs = Math.max(state.tecDelayMs, ms);
           }
-          window.setTimeout(() => {
-            observer?.disconnect();
-            resolve({
-              sawChromeReturning,
-              dockDelayMs,
-              tecDelayMs,
-              settledCleared:
-                root?.getAttribute("data-chrome-returning") === null,
-            });
-          }, 720);
-        }),
-    );
+        }
+      };
+      const observer = root ? new MutationObserver(sample) : null;
+      if (root && observer) {
+        observer.observe(root, {
+          attributes: true,
+          subtree: true,
+          attributeFilter: [
+            "data-chrome-returning",
+            "data-dock-hidden",
+            "data-phase",
+          ],
+        });
+      }
+      Reflect.set(window, "__finishChromeReturnProbe", () => {
+        observer?.disconnect();
+        return {
+          ...state,
+          settledCleared: root?.getAttribute("data-chrome-returning") === null,
+        };
+      });
+    });
 
     await page.keyboard.press("Escape");
     await gone(overlay(page, SHEET));
-    const returnRes = await returnProbe;
+    await page.waitForTimeout(550);
+    const returnRes = await page.evaluate(() => {
+      const finish: unknown = Reflect.get(window, "__finishChromeReturnProbe");
+      if (typeof finish !== "function") {
+        return {
+          sawChromeReturning: false,
+          dockDelayMs: 0,
+          tecDelayMs: 0,
+          settledCleared: false,
+        };
+      }
+      const res: unknown = Reflect.apply(finish, undefined, []);
+      if (!res || typeof res !== "object") {
+        return {
+          sawChromeReturning: false,
+          dockDelayMs: 0,
+          tecDelayMs: 0,
+          settledCleared: false,
+        };
+      }
+      return {
+        sawChromeReturning: Reflect.get(res, "sawChromeReturning") === true,
+        dockDelayMs: Number(Reflect.get(res, "dockDelayMs") ?? 0),
+        tecDelayMs: Number(Reflect.get(res, "tecDelayMs") ?? 0),
+        settledCleared: Reflect.get(res, "settledCleared") === true,
+      };
+    });
 
     assert.equal(
       returnRes.sawChromeReturning,
@@ -690,5 +708,211 @@ void test("390x844 WebKit: tucked->expanded status console remounts .tec-fill.is
   assert.ok(
     sweepStats.maxRightRel >= Math.round(sweepStats.railWidth * 0.65),
     `sweep maxRight=${sweepStats.maxRightRel}px`,
+  );
+});
+
+const LANDSCAPE_TOUCH_OPTS = {
+  viewport: { width: 844, height: 390 },
+  hasTouch: true,
+  isMobile: true,
+} as const;
+
+void test("844x390 landscape sheet popover locks stage padding and fades opacity on close (WebKit & Chromium)", async (t) => {
+  const { hub, url } = await setupSimpleSession(
+    t,
+    "landscape-sheet-close",
+    "Landscape Sheet Close",
+  );
+  updateTargetStatus(hub, "landscape-sheet-close", {
+    runId: "main",
+    text: "Active work",
+    state: "running",
+  });
+  await fetch(`${hub.url}/__pair/api/artifacts/landscape-sheet-close/threads`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      anchor: {
+        kind: "element",
+        selector: "#anchor-target",
+        label: "Target paragraph",
+      },
+      text: "Landscape thread close check",
+      pageId: "overview",
+    }),
+  });
+
+  for (const [label, engine] of [
+    ["WebKit", webkit],
+    ["Chromium", chromium],
+  ] as const) {
+    const browser = await launchBrowserOrSkip(t, engine);
+    if (!browser) return;
+    t.after(async () => browser.close());
+    const context = await browser.newContext(LANDSCAPE_TOUCH_OPTS);
+    t.after(async () => context.close());
+    await installVVShim(context);
+    const page = await context.newPage();
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await show(overlay(page, ".dock"));
+    await settleFiniteOverlay(page);
+
+    await overlay(page, 'button[aria-label^="Comments on this page"]').click();
+    await show(overlay(page, ".comments-drawer"));
+    await overlay(page, ".comments-drawer .cd-row").first().click();
+    await show(overlay(page, ".popover"));
+    await waitForSurfaceSettled(overlay(page, ".popover"));
+
+    const transitionProp = await overlay(page, ".popover").evaluate(
+      (el) => window.getComputedStyle(el).transitionProperty,
+    );
+    assert.ok(
+      transitionProp.includes("opacity"),
+      `${label}: non-narrow sheet .popover transitionProperty must include opacity, got ${transitionProp}`,
+    );
+
+    await overlay(page, ".popover textarea").focus();
+    await dispatchSimulatedVV(page, { height: 180 });
+    await waitForFrames(page, 4);
+
+    const tracePromise = page.evaluate(
+      () =>
+        new Promise<{ maxJump: number; sawMidOpacity: boolean }>((resolve) => {
+          const host = document.querySelector("#__pair_overlay_host__");
+          const root = host?.shadowRoot;
+          const samples: Array<{ top: number; opacity: number }> = [];
+          const start = performance.now();
+          const tick = (): void => {
+            const pop = root?.querySelector<HTMLElement>(".popover");
+            if (pop) {
+              const r = pop.getBoundingClientRect();
+              const op = Number.parseFloat(
+                window.getComputedStyle(pop).opacity,
+              );
+              samples.push({ top: r.top, opacity: op });
+            }
+            if (!pop || performance.now() - start >= 450) {
+              let maxJump = 0;
+              for (let i = 1; i < samples.length; i += 1) {
+                const cur = samples[i];
+                const prev = samples[i - 1];
+                if (cur && prev) {
+                  maxJump = Math.max(maxJump, Math.abs(cur.top - prev.top));
+                }
+              }
+              const sawMidOpacity = samples.some(
+                (s) => s.opacity > 0.05 && s.opacity < 0.95,
+              );
+              resolve({ maxJump, sawMidOpacity });
+              return;
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+
+    await overlay(page, '.popover button[aria-label="Close"]').click();
+    await waitForFrames(page, 2);
+    await dispatchSimulatedVV(page, { height: 390 });
+    const trace = await tracePromise;
+
+    assert.ok(
+      trace.maxJump < 12,
+      `${label}: landscape sheet popover jumped ${trace.maxJump.toFixed(1)}px mid-close`,
+    );
+    assert.equal(
+      trace.sawMidOpacity,
+      true,
+      `${label}: landscape sheet popover should fade opacity smoothly instead of snapping to 0`,
+    );
+    await context.close();
+    await browser.close();
+  }
+});
+
+void test("DrawingStage re-editing a manually resized region preserves custom canvas size", async (t) => {
+  const { url } = await setupSimpleSession(
+    t,
+    "drawing-reedit-resize",
+    "Drawing Re-Edit Resize",
+  );
+  const browser = await launchBrowserOrSkip(t, chromium);
+  if (!browser) return;
+  t.after(async () => browser.close());
+  const context = await browser.newContext(DESKTOP_CHROMIUM_OPTS);
+  t.after(async () => context.close());
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await show(overlay(page, ".dock"));
+  await settleFiniteOverlay(page);
+
+  await overlay(page, 'button[aria-label="Pick element to comment"]').click();
+  const targetBox = await page.locator("#anchor-target").boundingBox();
+  assert.ok(targetBox, "anchor target box must exist");
+  await page.mouse.click(
+    targetBox.x + targetBox.width / 2,
+    targetBox.y + targetBox.height / 2,
+  );
+  await show(overlay(page, ".popover"));
+  await overlay(page, '.popover button[aria-label="Draw"]').click();
+  await show(overlay(page, "dialog.stage-wrap"));
+
+  const readCanvasSize = async () =>
+    overlay(page, "dialog.stage-wrap svg.stage-svg").evaluate((el) => {
+      const vb = (el.getAttribute("viewBox") ?? "").split(/\s+/).map(Number);
+      return { width: vb[2] ?? 0, height: vb[3] ?? 0 };
+    });
+
+  const before = await readCanvasSize();
+  const se = overlay(page, 'dialog.stage-wrap [data-h="se"]');
+  const box = await se.boundingBox();
+  assert.ok(box, "SE resize handle must be visible");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    box.x + box.width / 2 + 70,
+    box.y + box.height / 2 + 50,
+    {
+      steps: 4,
+    },
+  );
+  await page.mouse.up();
+  await waitForFrames(page, 2);
+
+  const resized = await readCanvasSize();
+  assert.ok(
+    resized.width >= before.width + 50 && resized.height >= before.height + 30,
+    `expected expanded canvas, got ${JSON.stringify({ before, resized })}`,
+  );
+
+  await overlay(page, "dialog.stage-wrap .stage-commit button.primary").click();
+  await gone(overlay(page, "dialog.stage-wrap"));
+  await show(overlay(page, '.popover button[aria-label="Edit drawing"]'));
+
+  await overlay(page, '.popover button[aria-label="Edit drawing"]')
+    .first()
+    .click();
+  await show(overlay(page, "dialog.stage-wrap"));
+  const reopened1 = await readCanvasSize();
+  assert.equal(reopened1.width, resized.width);
+  assert.equal(reopened1.height, resized.height);
+
+  await overlay(page, "dialog.stage-wrap .stage-commit button.primary").click();
+  await gone(overlay(page, "dialog.stage-wrap"));
+  await overlay(page, '.popover button[aria-label="Edit drawing"]')
+    .first()
+    .click();
+  await show(overlay(page, "dialog.stage-wrap"));
+  const reopened2 = await readCanvasSize();
+  assert.equal(
+    reopened2.width,
+    resized.width,
+    `re-edit must preserve width (${reopened2.width} vs ${resized.width})`,
+  );
+  assert.equal(
+    reopened2.height,
+    resized.height,
+    `re-edit must preserve height (${reopened2.height} vs ${resized.height})`,
   );
 });

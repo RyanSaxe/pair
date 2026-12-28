@@ -71,6 +71,7 @@ interface DrawingStageProps {
   availableModes?: StageMode[];
   title?: string;
   theme?: PageTheme;
+  preserveBounds?: boolean;
   onEdit: (edit: StageEdit) => void;
   onAttach: (scene: ExcalidrawScene) => void;
 }
@@ -344,7 +345,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const manuallyResizedRef = useRef(false);
+  const manuallyResizedRef = useRef(Boolean(props.preserveBounds));
   const skipBlurCommitRef = useRef(false);
   const scrimDownRef = useRef<{ x: number; y: number } | null>(null);
   const presenceAttrs = useStagePresence(dialogRef, scrimRef);

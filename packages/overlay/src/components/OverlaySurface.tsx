@@ -460,16 +460,24 @@ function syncStageExitVars(
 ): void {
   if (!stage) return;
   if (!freeze) {
+    if (stage.dataset.exitLocked !== "true") return;
+    delete stage.dataset.exitLocked;
     for (const prop of EXIT_LOCK_STAGE_VARS) stage.style.removeProperty(prop);
+    stage.style.removeProperty("padding-top");
+    stage.style.removeProperty("padding-bottom");
     stage.style.removeProperty("--vv-kb-ms");
     return;
   }
+  if (stage.dataset.exitLocked === "true") return;
   const stageCs = window.getComputedStyle(stage);
   for (const prop of EXIT_LOCK_STAGE_VARS) {
     const val = stageCs.getPropertyValue(prop).trim();
     if (val) stage.style.setProperty(prop, val);
   }
+  stage.style.paddingTop = stageCs.paddingTop;
+  stage.style.paddingBottom = stageCs.paddingBottom;
   stage.style.setProperty("--vv-kb-ms", "0ms");
+  stage.dataset.exitLocked = "true";
 }
 
 /** Locks stage + dialog geometry during exit so soft-keyboard collapse never causes close bounce. */

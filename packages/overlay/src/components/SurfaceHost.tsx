@@ -293,6 +293,10 @@ function StageHost({ surface }: { surface: StageSurface }): ReactElement {
       availableModes={STAGE_MODES.filter((m) => Boolean(surface.scenes[m]))}
       title={deriveStageTitle(surface)}
       theme={state.theme}
+      preserveBounds={Boolean(
+        "replaceAttachmentId" in surface.origin &&
+        surface.origin.replaceAttachmentId,
+      )}
       onEdit={(edit) => store.dispatch({ type: "stage_edit", edit })}
       onAttach={(scene) =>
         stageOps.attachStageAndUpload(surface, scene, {
