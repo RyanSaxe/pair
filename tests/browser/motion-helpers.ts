@@ -150,11 +150,29 @@ export async function recordHandoffMotion(
         let maxAbsTranslateX = 0;
         let sawFadeOrScale = false;
         let done = false;
+        const recordFadeOrScaleAnim = (el: Element): void => {
+          const matched = el
+            .getAnimations()
+            .some(
+              (a) =>
+                a.effect instanceof KeyframeEffect &&
+                a.effect
+                  .getKeyframes()
+                  .some(
+                    (kf) =>
+                      (kf.opacity !== undefined && Number(kf.opacity) < 0.99) ||
+                      (typeof kf.transform === "string" &&
+                        /scale\(|translateY\(/i.test(kf.transform)),
+                  ),
+            );
+          if (matched) sawFadeOrScale = true;
+        };
         const inspect = (): void => {
           if (!sr) return;
           for (const el of sr.querySelectorAll(".ov-stage, .ov-surface")) {
             if (el.hasAttribute("data-slide-edge")) sawSlideEdgeAttr = true;
             if (!el.classList.contains("ov-surface")) continue;
+            recordFadeOrScaleAnim(el);
             const cs = getComputedStyle(el);
             if (Number.parseFloat(cs.opacity) < 0.99) sawFadeOrScale = true;
             if (cs.transform === "none") continue;
