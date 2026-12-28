@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useCallback,
   useState,
@@ -9,6 +10,7 @@ import {
   useLayoutEffect,
 } from "react";
 import { toRecord } from "../lib/decode.ts";
+import { pushSurfaceLayer } from "../state/surfaceStack.ts";
 
 export const readEventDetail = (event: Event): Record<string, unknown> | null =>
   event instanceof CustomEvent ? toRecord(event.detail) : null;
@@ -129,8 +131,9 @@ export function useDisclosureSet(initial: readonly string[] = []): {
 }
 
 /**
- * While `active`, calls `onDismiss` for a pointer press outside `container`
- * (and outside `trigger`, when given) or for Escape anywhere in the window.
+ * While `active`, registers a popup layer on the single-owner
+ * `SurfaceStackMachine` so Escape and outside pointer presses dismiss the
+ * topmost layer cleanly without competing window listeners.
  */
 export function useDismissOnOutsideOrEscape(opts: {
   readonly active: boolean;
@@ -140,34 +143,20 @@ export function useDismissOnOutsideOrEscape(opts: {
 }): void {
   const { active, container, trigger } = opts;
   const dismiss = useEffectEvent(opts.onDismiss);
+  const layerId = useId();
   useEffect(() => {
     if (!active) return undefined;
-    const listeners = new AbortController();
-    const capture = { capture: true, signal: listeners.signal };
-    window.addEventListener(
-      "pointerdown",
-      (event) => {
-        const el = container.current;
-        const path = event.composedPath();
-        const triggerEl = trigger?.current;
-        if (!el || path.includes(el)) return;
-        if (triggerEl && path.includes(triggerEl)) return;
-        dismiss(false);
+    return pushSurfaceLayer({
+      id: `popup:${layerId}`,
+      kind: "popup",
+      getContainer: () => container.current,
+      getTrigger: trigger ? () => trigger.current : undefined,
+      onClose: (viaKeyboard) => {
+        dismiss(viaKeyboard);
+        return true;
       },
-      capture,
-    );
-    window.addEventListener(
-      "keydown",
-      (event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        dismiss(true);
-      },
-      capture,
-    );
-    return (): void => listeners.abort();
-  }, [active, container, trigger]);
+    });
+  }, [active, container, trigger, layerId]);
 }
 
 export function useMenuDismiss(

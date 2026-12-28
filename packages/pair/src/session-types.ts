@@ -12,7 +12,7 @@ import { z } from "zod";
 export const SessionPhaseSchema = z.enum(["iterate", "plan", "build"]);
 export type SessionPhase = z.infer<typeof SessionPhaseSchema>;
 
-export const SendIntentSchema = z.enum([
+const SendIntentSchema = z.enum([
   "keep-iterating",
   "write-plan",
   "build",
@@ -21,9 +21,9 @@ export const SendIntentSchema = z.enum([
   "build-from-plan",
   "keep-building",
 ]);
-export type SendIntent = z.infer<typeof SendIntentSchema>;
+type SendIntent = z.infer<typeof SendIntentSchema>;
 
-export interface PhaseSendIntentOption {
+interface PhaseSendIntentOption {
   readonly id: SendIntent;
   readonly label: string;
   readonly description: string;
@@ -101,13 +101,12 @@ export function getPhaseSendIntents(
   return PHASE_INTENTS[phase];
 }
 
-export const PlanPageSnapshotSchema = z.object({
+const PlanPageSnapshotSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   kind: ArtifactKindSchema,
   content: z.string().min(1),
 });
-export type PlanPageSnapshot = z.infer<typeof PlanPageSnapshotSchema>;
 
 export const PlanBundleSchema = z.object({
   collectionId: z.string().min(1),
@@ -120,20 +119,18 @@ export const PlanBundleSchema = z.object({
 });
 export type PlanBundle = z.infer<typeof PlanBundleSchema>;
 
-export const PairPageStatusSchema = z.enum(["pending", "started", "published"]);
-export type PairPageStatus = z.infer<typeof PairPageStatusSchema>;
+const PairPageStatusSchema = z.enum(["pending", "started", "published"]);
 
-export const PairWorkStepStatusSchema = z.enum(["done", "running", "queued"]);
-export type PairWorkStepStatus = z.infer<typeof PairWorkStepStatusSchema>;
+const PairWorkStepStatusSchema = z.enum(["done", "running", "queued"]);
 
-export const PairProposalRecommendSchema = z.enum([
+const PairProposalRecommendSchema = z.enum([
   "here",
   "sub-session",
   "new-agent",
 ]);
 export type PairProposalRecommend = z.infer<typeof PairProposalRecommendSchema>;
 
-export const PairProposalStateSchema = z.enum([
+const PairProposalStateSchema = z.enum([
   "open",
   "here",
   "sub",
@@ -143,10 +140,9 @@ export const PairProposalStateSchema = z.enum([
 ]);
 export type PairProposalState = z.infer<typeof PairProposalStateSchema>;
 
-export const PairProposalOriginSchema = z.enum(["agent", "reviewer"]);
-export type PairProposalOrigin = z.infer<typeof PairProposalOriginSchema>;
+const PairProposalOriginSchema = z.enum(["agent", "reviewer"]);
 
-export const PairProposalImageSchema = z.object({
+const PairProposalImageSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   mimeType: z.string().min(1),
@@ -154,10 +150,10 @@ export const PairProposalImageSchema = z.object({
 });
 export type PairProposalImage = z.infer<typeof PairProposalImageSchema>;
 
-export const WorkItemPlaceSchema = z.enum(["here", "sub", "agent"]);
+const WorkItemPlaceSchema = z.enum(["here", "sub", "agent"]);
 export type WorkItemPlace = z.infer<typeof WorkItemPlaceSchema>;
 
-export const PairProposalActionSchema = z.enum([
+const PairProposalActionSchema = z.enum([
   "here",
   "sub",
   "agent",
@@ -165,7 +161,6 @@ export const PairProposalActionSchema = z.enum([
   "undo",
   "toggle-plan",
 ]);
-export type PairProposalAction = z.infer<typeof PairProposalActionSchema>;
 
 export const PairAgreedTaskSchema = z.object({
   eyebrow: z.string().min(1).optional(),
@@ -184,20 +179,17 @@ export const PairAgreedItemSchema = z.object({
 });
 export type PairAgreedItem = z.infer<typeof PairAgreedItemSchema>;
 
-export const PairAgreedSchema = z.object({
+const PairAgreedSchema = z.object({
   task: PairAgreedTaskSchema.optional(),
   items: z.array(PairAgreedItemSchema).default([]),
   updatedAt: z.string().datetime(),
 });
 export type PairAgreed = z.infer<typeof PairAgreedSchema>;
 
-export const PairPageProgressLogEntrySchema = z.object({
+const PairPageProgressLogEntrySchema = z.object({
   at: z.string().datetime(),
   note: z.string().min(1),
 });
-export type PairPageProgressLogEntry = z.infer<
-  typeof PairPageProgressLogEntrySchema
->;
 
 export const PairPageSchema = z.object({
   id: z.string().min(1),
@@ -232,7 +224,7 @@ export const PairRoundSchema = z.object({
 });
 export type PairRound = z.infer<typeof PairRoundSchema>;
 
-export const PairWorkStepSchema = z.object({
+const PairWorkStepSchema = z.object({
   id: z.string().min(1).optional(),
   label: z.string().min(1),
   status: PairWorkStepStatusSchema.default("queued"),
@@ -258,17 +250,7 @@ export const PairProposalSchema = z.object({
 });
 export type PairProposal = z.infer<typeof PairProposalSchema>;
 
-export const PairProgressEntrySchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  detail: z.string().min(1),
-  status: PairWorkStepStatusSchema.default("running"),
-  elapsedSeconds: z.number().nonnegative().optional(),
-  updatedAt: z.string().datetime(),
-});
-export type PairProgressEntry = z.infer<typeof PairProgressEntrySchema>;
-
-export const PairSessionNotificationSchema = z.object({
+const PairSessionNotificationSchema = z.object({
   ...NotificationMetaShape,
   id: z.string().min(1),
   title: z.string().min(1),
@@ -285,16 +267,12 @@ export type PairSessionNotification = z.infer<
 
 const RoundSeenPagesSchema = z.preprocess(
   (raw) => {
-    if (Array.isArray(raw)) {
-      const migrated: Record<string, number> = {};
-      for (const item of raw) {
-        if (typeof item === "string" && item.trim().length > 0) {
-          migrated[item.trim()] = 1;
-        }
-      }
-      return migrated;
+    if (!Array.isArray(raw)) return raw;
+    const migrated: Record<string, number> = {};
+    for (const item of raw) {
+      if (typeof item === "string" && item.trim()) migrated[item.trim()] = 1;
     }
-    return raw;
+    return migrated;
   },
   z.record(z.string(), z.number().int().positive()),
 );
@@ -351,6 +329,7 @@ export const UpdatePhaseInputSchema = z.object({
   phase: SessionPhaseSchema,
   round: z.number().int().positive().optional(),
 });
+export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 
 export const MarkSeenPagesInputSchema = z.object({
   round: z.number().int().positive(),
@@ -363,8 +342,6 @@ export const MarkSeenPagesInputSchema = z.object({
       message: "At most 200 pages may be marked seen per request.",
     }),
 });
-
-export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 
 export const CreateSessionInputSchema = z.object({
   id: z.string().min(1).optional(),
@@ -435,22 +412,18 @@ export const CreateWorkItemInputSchema = z.object({
 });
 export type CreateWorkItemInput = z.input<typeof CreateWorkItemInputSchema>;
 
-export const StoredPairPagePointerSchema = PairPageSchema.omit({
+const StoredPairPagePointerSchema = PairPageSchema.omit({
   content: true,
   data: true,
   summary: true,
 });
 export type StoredPairPagePointer = z.infer<typeof StoredPairPagePointerSchema>;
 
-export const StoredPairRoundSchema = PairRoundSchema.extend({
+const StoredPairRoundSchema = PairRoundSchema.extend({
   pages: z.array(StoredPairPagePointerSchema).default([]),
 });
-export type StoredPairRound = z.infer<typeof StoredPairRoundSchema>;
 
-/**
- * Pair's own workflow state. Title, namespace, round, lease, archive flag, and
- * timestamps live only on the core Collection record.
- */
+/** Pair's own workflow state; shared metadata lives on the core Collection record. */
 export const StoredPairPluginStateSchema = PairSessionSchema.pick({
   phase: true,
   agreed: true,
@@ -460,42 +433,50 @@ export const StoredPairPluginStateSchema = PairSessionSchema.pick({
 }).extend({ rounds: z.array(StoredPairRoundSchema).min(1) });
 export type StoredPairPluginState = z.infer<typeof StoredPairPluginStateSchema>;
 
-export function stripPageToPointer(
-  page: PairPage,
-  override?: { readonly artifactId?: string; readonly revision?: number },
-): StoredPairPagePointer {
-  return StoredPairPagePointerSchema.parse({
-    ...page,
-    artifactId: override?.artifactId ?? page.artifactId,
-    revision: override?.revision ?? page.revision,
-  });
+function stripPageToPointer(page: PairPage): StoredPairPagePointer {
+  const { content: _c, data: _d, summary: _s, ...rest } = page;
+  return rest;
 }
 
 export function stripSessionToPluginState(
   session: PairSession,
 ): StoredPairPluginState {
-  return StoredPairPluginStateSchema.parse(session);
+  return {
+    phase: session.phase,
+    agreed: session.agreed,
+    proposals: session.proposals,
+    notifications: session.notifications,
+    seenPages: session.seenPages,
+    rounds: session.rounds.map((round) => ({
+      ...round,
+      pages: round.pages.map((page) => stripPageToPointer(page)),
+    })),
+  };
 }
 
 export function composeSession(
   collection: Collection,
   stored: StoredPairPluginState,
-  rounds: readonly PairRound[],
+  rounds: PairRound[],
 ): PairSession {
-  return PairSessionSchema.parse({
+  return {
     ...stored,
     rounds,
     id: collection.id,
     title: collection.title,
-    namespace: collection.namespace,
+    namespace: collection.namespace ?? "pair",
     round: collection.round,
     archived: collection.archived,
-    scratch: collection.scratch,
-    parentTargetId: collection.parentTargetId,
+    ...(collection.scratch === undefined
+      ? {}
+      : { scratch: collection.scratch }),
+    ...(collection.parentTargetId === undefined
+      ? {}
+      : { parentTargetId: collection.parentTargetId }),
     lease: collection.lease,
     createdAt: collection.createdAt,
     updatedAt: collection.updatedAt,
-  });
+  };
 }
 
 export interface PairSessionSummary {
@@ -512,19 +493,18 @@ export interface PairSessionSummary {
   readonly updatedAt: string;
 }
 
-function parsePhaseFromMetadata(metadata: unknown): SessionPhase {
-  if (typeof metadata !== "object" || metadata === null) return "iterate";
-  const parsed = SessionPhaseSchema.safeParse(Reflect.get(metadata, "phase"));
-  return parsed.success ? parsed.data : "iterate";
-}
-
 export function toSessionSummary(collection: Collection): PairSessionSummary {
+  const rawPhase =
+    typeof collection.metadata === "object" && collection.metadata !== null
+      ? Reflect.get(collection.metadata, "phase")
+      : undefined;
+  const parsed = SessionPhaseSchema.safeParse(rawPhase);
   return {
     id: collection.id,
     title: collection.title,
     namespace: collection.namespace ?? "pair",
     round: collection.round,
-    phase: parsePhaseFromMetadata(collection.metadata),
+    phase: parsed.success ? parsed.data : "iterate",
     archived: collection.archived,
     ...(collection.scratch ? { scratch: true } : {}),
     ...(collection.parentTargetId

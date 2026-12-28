@@ -77,6 +77,9 @@
 .tec[data-edge="bottom"]:not([data-phase="open"]) {
   transform: translateY(calc(100% + 12px));
 }
+.ov-root[data-chrome-returning="true"] .tec[data-phase="open"] {
+  transition-delay: var(--ov-chrome-return-delay, 120ms);
+}
 .tec[data-morphing="true"] {
   transition:
     transform var(--ov-dock-in, 320ms) var(--ov-slide-ease),

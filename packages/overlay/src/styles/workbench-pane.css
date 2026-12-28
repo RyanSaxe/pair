@@ -66,25 +66,6 @@ section.cw-pane:focus-visible {
   padding: var(--cw-pane-bar-pad, 6px 14px 6px var(--ov-pane-px));
   border-bottom: 1px solid var(--cw-line);
 }
-.cw-find-fold {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    grid-template-rows 200ms var(--ease),
-    opacity 160ms ease;
-}
-.cw-find-fold[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
-}
-.cw-find-fold-inner {
-  overflow: hidden;
-  min-height: 0;
-}
 .cw-find-bar {
   min-height: 46px;
   padding: 4px 10px 4px 12px;
@@ -345,25 +326,6 @@ section.cw-pane:focus-visible {
 .cw-footer-stack {
   position: relative;
   z-index: 2;
-}
-.cw-footer-fold {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    grid-template-rows 200ms var(--ease),
-    opacity 160ms ease;
-}
-.cw-footer-fold[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
-}
-.cw-footer-fold-inner {
-  overflow: hidden;
-  min-height: 0;
 }
 .cw-reply {
   position: relative;

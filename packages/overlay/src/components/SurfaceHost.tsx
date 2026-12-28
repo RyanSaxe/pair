@@ -161,7 +161,6 @@ function SheetHost(props: {
   const { surface } = props;
   const ctx = useOverlayContext();
   const { config, state, store, runtime, actions, notifications } = ctx;
-  const { undoDelete } = state;
   return (
     <CommandSheet
       openKey={props.openKey}
@@ -213,14 +212,6 @@ function SheetHost(props: {
         }
         actions.openItem("thread", id);
       }}
-      undoDelete={
-        undoDelete
-          ? {
-              noteNumber: undoDelete.noteNumber,
-              undo: () => runtime.cancelPendingDelete(undoDelete.noteId),
-            }
-          : undefined
-      }
       onDeleteNote={ctx.route.readOnlyNotes ? undefined : runtime.deleteNote}
       onResolveThread={runtime.resolveThread}
       onReaction={runtime.toggleReaction}
@@ -327,7 +318,10 @@ export function SurfaceHost(): ReactElement {
   const ctx = useOverlayContext();
   const { surface } = ctx.state;
   return (
-    <SurfaceLayers kind={surface.kind}>
+    <SurfaceLayers
+      kind={surface.kind}
+      transitionStore={ctx.surfaceTransitionStore}
+    >
       {renderSurface(surface.kind, surface, ctx)}
     </SurfaceLayers>
   );

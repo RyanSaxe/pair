@@ -23,12 +23,8 @@ import { readLayoutViewportSize } from "../viewport.ts";
 import { toRecord } from "../lib/decode.ts";
 import type { BoxRect } from "../targeting/domTarget.ts";
 import type { OverlayTransport } from "../transport.ts";
-import {
-  resolveAliasedId,
-  stableItemKey,
-  ackThreadRead,
-  latestMessageKey,
-} from "./optimisticFeedback.ts";
+import { ackThreadRead, latestMessageKey } from "../state/seenStore.ts";
+import { resolveAliasedId, stableItemKey } from "../state/threadStore.ts";
 import type { ActiveSelection, PopoverDraft } from "./surfaceMachine.ts";
 
 function syncTopLayerScrollVars(): void {

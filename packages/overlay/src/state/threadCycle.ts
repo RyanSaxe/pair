@@ -9,7 +9,7 @@ import type { RemoteEnrichedThread } from "../workbench/workbenchModel.ts";
 import {
   isNotificationActionable,
   notificationMatchesThread,
-} from "./notifications.ts";
+} from "./seenStore.ts";
 
 export type UnreadJumpScope = "global" | "target";
 

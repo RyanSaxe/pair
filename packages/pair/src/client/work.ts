@@ -8,13 +8,12 @@ import {
   isWorkTabId,
 } from "../shared/work-copy.ts";
 import type { WorkTabId } from "../shared/work-copy.ts";
-import { pushOverlayStatus, readShellViewportBox } from "./dom.ts";
 import {
-  EXIT_ATTR,
-  animateDetails,
-  animateSwap,
-  prefersReducedMotion,
-} from "./morph.ts";
+  pushOverlayStatus,
+  readShellViewportBox,
+  setPopVisible,
+} from "./dom.ts";
+import { EXIT_ATTR, animateDetails, animateSwap } from "./morph.ts";
 import type { MutableShellBoot, NavigateFn } from "./types.ts";
 import { isRecord } from "./types.ts";
 import { createNewWorkModalController } from "./work-modal.ts";
@@ -201,6 +200,23 @@ export function createWorkController(deps: WorkControllerDeps) {
     return ok;
   }
 
+  async function withProposalBusy(
+    card: HTMLElement,
+    action: string,
+    run: (id: string) => Promise<void>,
+  ): Promise<void> {
+    const id = card.dataset.proposal ?? "";
+    if (!id || inFlightProposals.has(id)) return;
+    inFlightProposals.add(id);
+    setCardActionBusy(card, action, true);
+    try {
+      await run(id);
+    } finally {
+      inFlightProposals.delete(id);
+      if (card.isConnected) setCardActionBusy(card, action, false);
+    }
+  }
+
   async function sendTogglePlan(
     card: HTMLElement,
     id: string,
@@ -233,12 +249,9 @@ export function createWorkController(deps: WorkControllerDeps) {
       await sendTogglePlan(card, id, toggle);
       return;
     }
-    if (inFlightProposals.has(id)) return;
-    inFlightProposals.add(id);
-    setCardActionBusy(card, action, true);
-    try {
+    await withProposalBusy(card, action, async (propId) => {
       const ok = await send(
-        `proposals/${encodeURIComponent(id)}/action`,
+        `proposals/${encodeURIComponent(propId)}/action`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -247,30 +260,20 @@ export function createWorkController(deps: WorkControllerDeps) {
         "Could not update proposal",
       );
       if (!ok) return;
-      staying.add(id);
+      staying.add(propId);
       await refresh();
-    } finally {
-      inFlightProposals.delete(id);
-      if (card.isConnected) setCardActionBusy(card, action, false);
-    }
+    });
   }
 
   async function deleteDraft(card: HTMLElement): Promise<void> {
-    const id = card.dataset.proposal ?? "";
-    if (!id || inFlightProposals.has(id)) return;
-    inFlightProposals.add(id);
-    setCardActionBusy(card, "delete", true);
-    try {
+    await withProposalBusy(card, "delete", async (propId) => {
       const ok = await send(
-        `work-items/${encodeURIComponent(id)}`,
+        `work-items/${encodeURIComponent(propId)}`,
         { method: "DELETE" },
         "Could not delete draft",
       );
       if (ok) await refresh();
-    } finally {
-      inFlightProposals.delete(id);
-      if (card.isConnected) setCardActionBusy(card, "delete", false);
-    }
+    });
   }
 
   function handleCardClick(target: Element, card: HTMLElement): boolean {
@@ -326,8 +329,12 @@ export function createWorkController(deps: WorkControllerDeps) {
       newWorkModal.syncToggleExpanded();
     },
     handleChange(target: EventTarget | null): void {
-      if (!(target instanceof HTMLInputElement)) return;
-      if (!target.hasAttribute("data-proposal-plan-first")) return;
+      if (
+        !(target instanceof HTMLInputElement) ||
+        !target.hasAttribute("data-proposal-plan-first")
+      ) {
+        return;
+      }
       const card = target.closest<HTMLElement>("[data-proposal]");
       if (!card) return;
       syncStartLabels(card, target.checked);
@@ -349,8 +356,7 @@ export function createWorkController(deps: WorkControllerDeps) {
       return card !== null && handleCardClick(target, card);
     },
     handleTabKeydown(evt: KeyboardEvent): void {
-      const active = document.activeElement;
-      const tab = active?.getAttribute("data-work-tab-btn");
+      const tab = document.activeElement?.getAttribute("data-work-tab-btn");
       if (!isWorkTabId(tab)) return;
       const index = WORK_TAB_ORDER.indexOf(tab);
       const last = WORK_TAB_ORDER.length - 1;
@@ -388,24 +394,17 @@ export function createWorkController(deps: WorkControllerDeps) {
 
 const MENU_TOGGLE = "[data-proposal-menu-toggle]";
 const OPEN_MENU = '.pair-prop-menu:not([hidden]):not([data-closing="true"])';
-const MENU_CLOSE_MS = 230;
 const MENU_EDGE_PX = 12;
 
 type RowFocus = "first" | "last";
 
-function menuFor(toggle: Element): HTMLElement | null {
-  return (
-    toggle
-      .closest(".pair-prop-split")
-      ?.querySelector<HTMLElement>(".pair-prop-menu") ?? null
-  );
-}
+const menuFor = (toggle: Element): HTMLElement | null =>
+  toggle
+    .closest(".pair-prop-split")
+    ?.querySelector<HTMLElement>(".pair-prop-menu") ?? null;
 
-function menuRows(menu: HTMLElement): HTMLElement[] {
-  return Array.from(
-    menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-  );
-}
+const menuRows = (menu: HTMLElement): HTMLElement[] =>
+  Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
 
 function focusRow(menu: HTMLElement, which: RowFocus): void {
   const rows = menuRows(menu);
@@ -416,24 +415,18 @@ function focusRow(menu: HTMLElement, which: RowFocus): void {
 const openMenu = (): HTMLElement | null =>
   document.querySelector<HTMLElement>(OPEN_MENU);
 
-function hideMenu(menu: HTMLElement): void {
-  if (menu.dataset.closing === "true") menu.hidden = true;
-  delete menu.dataset.closing;
-}
-
 function placeMenu(menu: HTMLElement, toggle: HTMLElement): void {
   delete menu.dataset.flip;
   delete menu.dataset.align;
   const anchor = toggle.getBoundingClientRect();
-  const split = toggle.closest(".pair-prop-split");
-  const { left, right } = (split ?? toggle).getBoundingClientRect();
+  const { left, right } = (
+    toggle.closest(".pair-prop-split") ?? toggle
+  ).getBoundingClientRect();
   const { width, height } = menu.getBoundingClientRect();
   const vp = readShellViewportBox();
-  const roomBelow = vp.top + vp.height - anchor.bottom;
-  const roomAbove = anchor.top - vp.top;
   if (
-    roomBelow < height + vp.bottomClear &&
-    roomAbove >= height + vp.topClear
+    vp.top + vp.height - anchor.bottom < height + vp.bottomClear &&
+    anchor.top - vp.top >= height + vp.topClear
   ) {
     menu.dataset.flip = "up";
   }
@@ -495,11 +488,14 @@ function syncStartLabels(card: Element, planFirst: boolean): void {
   }
   for (const option of PROPOSAL_MENU_OPTIONS) {
     const row = `.pair-prop-menu [data-proposal-action="${option.action}"]`;
-    const setText = (part: string, text: string): void => {
-      card.querySelector(`${row} ${part}`)?.replaceChildren(text);
-    };
-    setText(".pair-t", planFirst ? option.planTitle : option.title);
-    setText(".pair-s", planFirst ? option.planDescription : option.description);
+    card
+      .querySelector(`${row} .pair-t`)
+      ?.replaceChildren(planFirst ? option.planTitle : option.title);
+    card
+      .querySelector(`${row} .pair-s`)
+      ?.replaceChildren(
+        planFirst ? option.planDescription : option.description,
+      );
   }
 }
 
@@ -524,36 +520,16 @@ function handleRowKey(key: string, active: Element): boolean {
 /** The menu of other ways to start a proposal. At most one is open. */
 function createProposalMenu(deps: { readonly onToggle: () => void }) {
   let openedAtY = 0;
-  const closeTimers = new WeakMap<HTMLElement, number>();
-
-  function cancelCloseTimer(menu: HTMLElement): void {
-    const timer = closeTimers.get(menu);
-    if (timer === undefined) return;
-    window.clearTimeout(timer);
-    closeTimers.delete(menu);
-  }
 
   function close(returnFocus = false): void {
     const menu = openMenu();
     if (!menu) return;
-    cancelCloseTimer(menu);
     const toggle = menu
       .closest(".pair-prop-split")
       ?.querySelector<HTMLElement>(MENU_TOGGLE);
     toggle?.setAttribute("aria-expanded", "false");
     if (returnFocus) toggle?.focus();
-    menu.dataset.closing = "true";
-    if (prefersReducedMotion()) {
-      hideMenu(menu);
-    } else {
-      closeTimers.set(
-        menu,
-        window.setTimeout(() => {
-          closeTimers.delete(menu);
-          hideMenu(menu);
-        }, MENU_CLOSE_MS),
-      );
-    }
+    setPopVisible(menu, false);
     deps.onToggle();
   }
 
@@ -561,9 +537,7 @@ function createProposalMenu(deps: { readonly onToggle: () => void }) {
     const menu = menuFor(toggle);
     if (!menu) return;
     close();
-    cancelCloseTimer(menu);
-    delete menu.dataset.closing;
-    menu.hidden = false;
+    setPopVisible(menu, true);
     openedAtY = window.scrollY;
     placeMenu(menu, toggle);
     toggle.setAttribute("aria-expanded", "true");

@@ -10,6 +10,7 @@ import {
   selectStatusPill,
   type StatusBanner,
   type StatusPillModel,
+  type UndoDeleteToast,
 } from "../console/statusModel.ts";
 import type { HostStatusMessage } from "../hostBridge.ts";
 import { computeItemNumbers } from "../lib/dom.ts";
@@ -29,7 +30,7 @@ import {
 } from "./overlayStore.ts";
 import { stableJson } from "@ryansaxe/pair-protocol/format";
 import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
-import { applyOptimisticSentState } from "./optimisticFeedback.ts";
+import { applyOptimisticSentState } from "../state/threadStore.ts";
 
 export type { PastRevisionConsoleInfo } from "./syncEffects.ts";
 
@@ -165,11 +166,7 @@ export function isEscapeBlockedByNestedControl(
   hostElement: HTMLElement,
   surface: OverlaySurface,
 ): boolean {
-  const sr = hostElement.shadowRoot;
-  if (sr?.querySelector(".reaction-picker, .dock-overflow-menu, .tec-drawer")) {
-    return true;
-  }
-  const active = sr?.activeElement;
+  const active = hostElement.shadowRoot?.activeElement;
   return (
     surface.kind === "stage" &&
     active instanceof HTMLInputElement &&
@@ -274,6 +271,7 @@ export function selectDerivedStatus(opts: {
   readonly loadedRevision: number;
   readonly readOnlyNotes: boolean;
   readonly hostStatus: HostStatusMessage | null;
+  readonly undoDelete: UndoDeleteToast | null;
   readonly nowMs: number;
 }) {
   const { state, config, loadedRevision, readOnlyNotes, hostStatus, nowMs } =
@@ -307,7 +305,7 @@ export function selectDerivedStatus(opts: {
       seenThreadReplyKeys: state.seenReplies.threads,
       errorMessage: state.actionError,
       banner: resolveStatusBanner(effectiveBanner, state.feedback),
-      undoDelete: state.undoDelete,
+      undoDelete: opts.undoDelete,
       dismissedStates: state.dismissedStates,
       liveness: state.liveness,
       readOnlyNotes,

@@ -63,13 +63,22 @@ interface NavigationDeps {
   readonly getWork: () => WorkController;
 }
 
-function resolveMode(
-  modeOrOptions: NavigateModeOrOptions,
-): Exclude<NavigateModeOrOptions, string> {
-  return typeof modeOrOptions === "string"
-    ? { mode: modeOrOptions }
-    : modeOrOptions;
+interface ApplyOptions {
+  readonly seq: number;
+  readonly href: string;
+  readonly history: "push" | "replace" | "keep";
+  readonly sessionId?: string;
+  /** The same view again, so everything the reader set up stays in place. */
+  readonly inPlace?: boolean;
+  readonly popstate?: boolean;
+  readonly fromHub?: boolean;
+  readonly trustedGesture?: boolean;
 }
+
+const resolveMode = (
+  modeOrOptions: NavigateModeOrOptions,
+): Exclude<NavigateModeOrOptions, string> =>
+  typeof modeOrOptions === "string" ? { mode: modeOrOptions } : modeOrOptions;
 
 function reloadDocument(mode: NavMode, href: string): void {
   if (mode === "push") window.location.assign(href);
@@ -92,22 +101,12 @@ function readInitialDataJson(): string {
   }
 }
 
-function matchesShownHtml(shown: string | null, next: string): boolean {
-  return shown !== null && (next === shown || normalizeHtml(next) === shown);
-}
-
 function revealGoLatestInRoundPop(): void {
   const goLatest = document.getElementById("pairGoLatest");
   if (!goLatest) return;
   goLatest.removeAttribute("hidden");
   const sep = goLatest.nextElementSibling;
   if (sep?.classList.contains("pair-pop-sep")) sep.removeAttribute("hidden");
-}
-
-function collapseMobileRailIfOpen(rail: RailController): void {
-  if (isMobileViewport() && !rail.isCollapsed()) {
-    rail.setCollapsed(true, false);
-  }
 }
 
 function finishOverlaySync(
@@ -119,9 +118,7 @@ function finishOverlaySync(
     dispatchOverlayEvent("pair-overlay:retarget", {
       config: data.overlayConfig,
     });
-  } else {
-    syncOverlayRoute(data, isReadOnly);
-  }
+  } else syncOverlayRoute(data, isReadOnly);
 }
 
 function needsFullReload(
@@ -153,42 +150,41 @@ export function createNavigationController(deps: NavigationDeps) {
   let shownHtml: string | null =
     document.querySelector(".pair-doc")?.innerHTML ?? null;
 
-  function syncChrome(data: PairViewFragmentPayload): void {
+  function finishChromeSync(
+    data: PairViewFragmentPayload,
+    isRoundSnapshot: boolean,
+  ): void {
     const rail = deps.getRail();
-    boot.round = data.round;
-    boot.latestRound = data.latestRound;
-    if (data.seenPages) seen.applyFromHub(data.latestRound, data.seenPages);
-    setText("pairRoundNum", `Round ${data.round}`);
-    setText("pairRoundMeta", data.roundLabel ?? "");
-    const isRoundSnapshot = data.round !== data.latestRound;
     setText("pairSnapshotBadge", isRoundSnapshot ? "Snapshot" : "");
     document
       .getElementById("pairRoundBtn")
       ?.classList.toggle("is-snapshot", isRoundSnapshot);
-    if (data.roundPopHtml) rail.patchRoundPop(data.roundPopHtml);
-    if (data.navHtml) rail.patchNav(data.navHtml);
-    seen.syncBadges();
-    rail.setRound(data);
-    rail.setRoundProgress(data.roundProgress ?? null);
-    tickLiveTimes();
-  }
-
-  /** Updates round-switcher chrome without pulling the reader off boot.round. */
-  function syncChromeForNewerRound(data: PairViewFragmentPayload): void {
-    const rail = deps.getRail();
-    boot.latestRound = data.latestRound;
     if (data.seenPages) seen.applyFromHub(data.latestRound, data.seenPages);
-    setText("pairRoundMeta", "");
-    setText("pairSnapshotBadge", "Snapshot");
-    document.getElementById("pairRoundBtn")?.classList.add("is-snapshot");
-    if (data.roundPopHtml) {
-      rail.patchRoundPop(data.roundPopHtml);
-      revealGoLatestInRoundPop();
-    }
     seen.syncBadges();
     rail.setRound({ round: boot.round, latestRound: data.latestRound });
     rail.setRoundProgress(data.roundProgress ?? null);
     tickLiveTimes();
+  }
+
+  function syncChrome(
+    data: PairViewFragmentPayload,
+    keepCurrentRound = false,
+  ): void {
+    const rail = deps.getRail();
+    boot.latestRound = data.latestRound;
+    if (keepCurrentRound) {
+      setText("pairRoundMeta", "");
+    } else {
+      boot.round = data.round;
+      setText("pairRoundNum", `Round ${data.round}`);
+      setText("pairRoundMeta", data.roundLabel ?? "");
+      if (data.navHtml) rail.patchNav(data.navHtml);
+    }
+    if (data.roundPopHtml) {
+      rail.patchRoundPop(data.roundPopHtml);
+      if (keepCurrentRound) revealGoLatestInRoundPop();
+    }
+    finishChromeSync(data, keepCurrentRound || data.round !== data.latestRound);
   }
 
   function markSeen(
@@ -220,9 +216,15 @@ export function createNavigationController(deps: NavigationDeps) {
   }): Promise<MorphMotion | null> {
     const { docEl, data, page, apply } = options;
     const reopenDetails = apply.inPlace ? keepOpenDetails(docEl) : () => {};
-    const closeRailForSwap = (): void => {
-      if (!apply.inPlace && !apply.fromHub) {
-        collapseMobileRailIfOpen(deps.getRail());
+    const closeRail = (): void => {
+      const rail = deps.getRail();
+      if (
+        !apply.inPlace &&
+        !apply.fromHub &&
+        isMobileViewport() &&
+        !rail.isCollapsed()
+      ) {
+        rail.setCollapsed(true, false);
       }
     };
     if (page) {
@@ -233,7 +235,7 @@ export function createNavigationController(deps: NavigationDeps) {
         isCurrent: () => apply.seq === activeSeq,
         swap: apply.inPlace ? async (update) => update() : swapView,
         onCommitted: () => {
-          closeRailForSwap();
+          closeRail();
           syncTailwindCss(data.tailwindCss ?? "");
           reopenDetails();
           options.restoreScroll();
@@ -250,7 +252,7 @@ export function createNavigationController(deps: NavigationDeps) {
       return motion;
     }
     const replace = (): void => {
-      closeRailForSwap();
+      closeRail();
       tsxStage.unmount();
       syncTailwindCss(data.tailwindCss ?? "");
       replaceServerHtml(docEl, data.html);
@@ -272,19 +274,6 @@ export function createNavigationController(deps: NavigationDeps) {
     shownModuleUrl = (page && data.tsxModuleUrl) ?? null;
     shownHtmlHash = data.htmlHash ?? null;
     shownHtml = data.html;
-  }
-
-  function commitSessionSwitch(
-    targetSessionId: string,
-    data: PairViewFragmentPayload,
-  ): void {
-    boot.sessionId = targetSessionId;
-    seen.resetForSession(data.seenPages ?? {});
-    deps.getRail().patchSessionHeader({
-      title: data.sessionTitle,
-      live: data.sessionLive,
-      sessionPopHtml: data.sessionPopHtml,
-    });
   }
 
   async function applyView(
@@ -317,7 +306,15 @@ export function createNavigationController(deps: NavigationDeps) {
       restoreScroll,
     });
     if (options.seq !== activeSeq) return false;
-    if (isSessionSwitch) commitSessionSwitch(targetSessionId, data);
+    if (isSessionSwitch) {
+      boot.sessionId = targetSessionId;
+      seen.resetForSession(data.seenPages ?? {});
+      deps.getRail().patchSessionHeader({
+        title: data.sessionTitle,
+        live: data.sessionLive,
+        sessionPopHtml: data.sessionPopHtml,
+      });
+    }
     settleView({ docEl, data, options, motion, restoreScroll, isTsx: !!page });
     finishOverlaySync(isSessionSwitch, data, isReadOnly);
     return true;
@@ -388,21 +385,6 @@ export function createNavigationController(deps: NavigationDeps) {
     });
   }
 
-  function beginNavigation(mode: NavMode): {
-    readonly seq: number;
-    readonly controller: AbortController;
-  } {
-    if (mode !== "refresh") {
-      seen.flushPending();
-      dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
-    }
-    const seq = ++activeSeq;
-    pendingNavigation?.abort();
-    const controller = new AbortController();
-    pendingNavigation = controller;
-    return { seq, controller };
-  }
-
   async function navigateInPlace(
     href: string,
     route: ParsedSessionRoute,
@@ -414,7 +396,14 @@ export function createNavigationController(deps: NavigationDeps) {
       trustedGesture,
       sessionId = boot.sessionId,
     } = resolveMode(modeOrOptions);
-    const { seq, controller } = beginNavigation(mode);
+    if (mode !== "refresh") {
+      seen.flushPending();
+      dispatchOverlayEvent("pair-overlay:nav-pending", { pending: true });
+    }
+    const seq = ++activeSeq;
+    pendingNavigation?.abort();
+    const controller = new AbortController();
+    pendingNavigation = controller;
     try {
       const applied = await fetchAndApply(
         { href: target, trustedGesture },
@@ -452,7 +441,10 @@ export function createNavigationController(deps: NavigationDeps) {
         data.htmlHash === shownHtmlHash
       );
     }
-    return matchesShownHtml(shownHtml, data.html);
+    return (
+      shownHtml !== null &&
+      (data.html === shownHtml || normalizeHtml(data.html) === shownHtml)
+    );
   }
 
   /** Never rebuilds a page under an open menu or a field being typed in. */
@@ -467,9 +459,7 @@ export function createNavigationController(deps: NavigationDeps) {
     );
   }
 
-  /** The page shown was deleted, so Agreed takes its place. */
-  async function leaveDeletedPage(seq: number): Promise<void> {
-    const { search } = window.location;
+  async function leaveDeletedPage(seq: number, search: string): Promise<void> {
     const { data } = await fetchView({
       sessionId: boot.sessionId,
       route: { view: "agreed" },
@@ -499,7 +489,7 @@ export function createNavigationController(deps: NavigationDeps) {
     const { status, data } = await fetchView({ sessionId, route, search });
     if (seq !== activeSeq) return;
     if (status === 404 && route.view === "page" && !isPinned) {
-      await leaveDeletedPage(seq);
+      await leaveDeletedPage(seq, search);
     } else if (data) {
       await showHubUpdate({ data, seq, route, isPinned });
     }
@@ -514,9 +504,8 @@ export function createNavigationController(deps: NavigationDeps) {
     const { data, seq, route, isPinned } = options;
     const docEl = document.querySelector(".pair-doc");
     if (!docEl) return;
-    const roundChanged = route.view !== "work" && data.round !== boot.round;
-    if (roundChanged) {
-      syncChromeForNewerRound(data);
+    if (route.view !== "work" && data.round !== boot.round) {
+      syncChrome(data, true);
       syncOverlayIntents(data);
       return;
     }
@@ -541,14 +530,29 @@ export function createNavigationController(deps: NavigationDeps) {
     if (url.origin !== window.location.origin) return false;
     const parsed = parseAnySessionRoute(url.pathname);
     if (!parsed) return false;
-    const rail = deps.getRail();
-    rail.closeAllPops();
+    deps.getRail().closeAllPops();
     void navigateInPlace(
       `${url.pathname}${url.search}${url.hash}`,
       parsed.route,
       { trustedGesture, sessionId: parsed.sessionId },
     );
     return true;
+  }
+
+  function applySameViewHash(url: URL, pathname: string, search: string): void {
+    if (!url.hash) return;
+    if (deps.getWork().focusProposal(url.hash)) {
+      window.history.replaceState(window.history.state, "", url);
+    } else if (window.location.hash === url.hash) {
+      dispatchOverlayEvent("pair-overlay:route-changed", { route: pathname });
+    } else {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${pathname}${search}${url.hash}`,
+      );
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
   }
 
   function handleSameViewOverlayHash(url: URL): boolean {
@@ -566,29 +570,16 @@ export function createNavigationController(deps: NavigationDeps) {
       return false;
     }
     deps.getRail().closeAllPops();
-    if (url.hash && deps.getWork().focusProposal(url.hash)) {
-      window.history.replaceState(window.history.state, "", url);
-    } else if (url.hash) {
-      if (window.location.hash === url.hash) {
-        dispatchOverlayEvent("pair-overlay:route-changed", { route: pathname });
-      } else {
-        window.history.replaceState(
-          window.history.state,
-          "",
-          `${pathname}${search}${url.hash}`,
-        );
-        window.dispatchEvent(new HashChangeEvent("hashchange"));
-      }
-    }
+    applySameViewHash(url, pathname, search);
     dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
     return true;
   }
 
   function prefetchUrl(url: URL): void {
-    if (url.origin !== window.location.origin) return;
     if (
-      url.pathname === window.location.pathname &&
-      url.search === window.location.search
+      url.origin !== window.location.origin ||
+      (url.pathname === window.location.pathname &&
+        url.search === window.location.search)
     ) {
       return;
     }
@@ -601,17 +592,19 @@ export function createNavigationController(deps: NavigationDeps) {
       sessionSwitch: false,
     });
     if (prefetchCache.get(key)) return;
-    const promise = fetchView({
-      sessionId: boot.sessionId,
-      route: parsed,
-      search: url.search,
-    })
-      .then(({ data }) => {
-        if (data?.tsxModuleUrl) void loadTsxPage(data);
-        return data;
+    void prefetchCache.set(
+      key,
+      fetchView({
+        sessionId: boot.sessionId,
+        route: parsed,
+        search: url.search,
       })
-      .catch(() => null);
-    prefetchCache.set(key, promise);
+        .then(({ data }) => {
+          if (data?.tsxModuleUrl) void loadTsxPage(data);
+          return data;
+        })
+        .catch(() => null),
+    );
   }
 
   return {
@@ -646,23 +639,13 @@ export function createNavigationController(deps: NavigationDeps) {
     },
     handleFeedbackSent(): void {
       const workPath = `/s/${encodeURIComponent(boot.sessionId)}/work`;
-      const mode: NavMode =
-        window.location.pathname === workPath ? "refresh" : "push";
-      void navigateInPlace(workPath, { view: "work" }, mode);
+      void navigateInPlace(
+        workPath,
+        { view: "work" },
+        window.location.pathname === workPath ? "refresh" : "push",
+      );
     },
   };
-}
-
-interface ApplyOptions {
-  readonly seq: number;
-  readonly href: string;
-  readonly history: "push" | "replace" | "keep";
-  readonly sessionId?: string;
-  /** The same view again, so everything the reader set up stays in place. */
-  readonly inPlace?: boolean;
-  readonly popstate?: boolean;
-  readonly fromHub?: boolean;
-  readonly trustedGesture?: boolean;
 }
 
 /** Fetches one view. `data` is null when the hub refused or sent nothing usable. */

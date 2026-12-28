@@ -14,28 +14,26 @@ import {
 } from "../route.ts";
 import {
   computeTotalHubUnseenCount,
-  getHubDataClient,
   isDocumentVisibleAndFocused,
   markAllHubsSeen,
   recordHubSeen,
   syncHubSeenToServer,
   useHubSeenMap,
+  type HubUnseenSummary,
+} from "../state/seenStore.ts";
+import {
+  getHubDataClient,
   useHubsSnapshot,
   useInboxSnapshot,
-  type HubUnseenSummary,
   type NotificationsController,
 } from "../workbench/hubDataClient.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
-import type { HubArchiveToast } from "../workbench/hubModel.ts";
 import {
   isNeedsAnswerItem,
   isReviewAttentionItem,
   type WorkbenchItem,
 } from "../workbench/workbenchModel.ts";
-import type {
-  ResolveToast,
-  WorkbenchStore,
-} from "../workbench/workbenchStore.ts";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 import { pulseElementScale } from "./foldMotion.ts";
 import { afterFirstPaint, prefersReducedMotion } from "./surfaceMotion.ts";
 import { useHandlerRef } from "./useSurfaceLifecycle.ts";
@@ -197,28 +195,6 @@ function isAutoReadBlocked(
   );
 }
 
-function useAutoDismissToast(opts: {
-  readonly active: unknown;
-  readonly dialogRef?: RefObject<HTMLDialogElement | null>;
-  readonly onDismiss: () => void;
-  readonly onRestoreSearchFocus?: () => void;
-}): void {
-  const dismiss = useEffectEvent((): void => {
-    const root = opts.dialogRef?.current?.getRootNode();
-    const focused =
-      root instanceof ShadowRoot || root instanceof Document
-        ? root.activeElement
-        : null;
-    opts.onDismiss();
-    if (focused?.closest(".cw-toast")) opts.onRestoreSearchFocus?.();
-  });
-  useEffect(() => {
-    if (!opts.active) return undefined;
-    const timer = window.setTimeout(() => dismiss(), 4500);
-    return (): void => window.clearTimeout(timer);
-  }, [opts.active]);
-}
-
 export function useWorkbenchLifecycle(opts: {
   readonly store: WorkbenchStore;
   readonly openKey: string;
@@ -232,8 +208,6 @@ export function useWorkbenchLifecycle(opts: {
   readonly selected: WorkbenchItem | null;
   readonly markItemRead: (item: WorkbenchItem) => void;
   readonly onActiveThreadChange?: (threadId: string | null) => void;
-  readonly hubArchiveToast: HubArchiveToast | null;
-  readonly resolveToast: ResolveToast | null;
   readonly onRestoreSearchFocus?: () => void;
 }): void {
   const { store, openKey, paneVisible, allowAutoMarkRead, selected } = opts;
@@ -305,19 +279,6 @@ export function useWorkbenchLifecycle(opts: {
 
   useEffect(() => reportActiveThread(activeThreadId), [activeThreadId]);
   useEffect(() => (): void => reportActiveThread(null), []);
-
-  useAutoDismissToast({
-    active: opts.hubArchiveToast,
-    dialogRef: opts.dialogRef,
-    onDismiss: () => store.patch({ hubArchiveToast: null }),
-    onRestoreSearchFocus: opts.onRestoreSearchFocus,
-  });
-  useAutoDismissToast({
-    active: opts.resolveToast,
-    dialogRef: opts.dialogRef,
-    onDismiss: () => store.patch({ resolveToast: null }),
-    onRestoreSearchFocus: opts.onRestoreSearchFocus,
-  });
 }
 
 export function useSearchTokenAnchorSync(opts: {

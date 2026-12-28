@@ -12,20 +12,19 @@ import type {
   Thread,
   ThreadMessage,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import type { UndoDeleteToast } from "../console/statusModel.ts";
+import { applyDeliveryEvent } from "../state/notifications.ts";
 import {
   computeUnreadThreadIds,
   readSeenState,
   type SeenRepliesState,
-  applyDeliveryEvent,
-} from "../state/notifications.ts";
+} from "../state/seenStore.ts";
 import { readStorageString } from "../state/storeUtils.ts";
 import {
   applyOptimisticFeedback,
   EMPTY_OPTIMISTIC,
   type OptimisticFeedbackState,
   type OptimisticSentSnapshot,
-} from "./optimisticFeedback.ts";
+} from "../state/threadStore.ts";
 import {
   resolveInitialOverlaySurface,
   selectSurfaceFlags,
@@ -40,13 +39,9 @@ import {
 import { createContext, useContext, useSyncExternalStore } from "react";
 
 export {
-  aliasItemKey,
-  nextOptimisticId,
-  OPTIMISTIC_ID_PREFIX,
   reconcileOptimisticAliases,
-  resolveAliasedId,
   stableItemKey,
-} from "./optimisticFeedback.ts";
+} from "../state/threadStore.ts";
 export * from "./surfaceMachine.ts";
 
 export type RawBanner =
@@ -68,7 +63,6 @@ export interface OverlayState {
   readonly liveness: "live" | "offline" | "archived" | undefined;
   readonly banner: RawBanner | null;
   readonly pendingDeleteIds: ReadonlySet<string>;
-  readonly undoDelete: UndoDeleteToast | null;
   readonly actionError: string | null;
   readonly popoverError: string | null;
   readonly sheetError: string | null;
@@ -103,7 +97,6 @@ type OverlayPatchFields = Partial<
     | "revision"
     | "hasPrevious"
     | "liveness"
-    | "undoDelete"
     | "actionError"
     | "popoverError"
     | "sheetError"
@@ -148,16 +141,8 @@ type OverlayStoreAction =
       banner: RawBanner | null;
       onlyIfKind?: RawBanner["kind"];
     }
-  | {
-      type: "add_pending_delete";
-      noteId: string;
-      toast?: UndoDeleteToast | null;
-    }
-  | {
-      type: "remove_pending_deletes";
-      noteIds: readonly string[];
-      toast?: UndoDeleteToast | null;
-    }
+  | { type: "add_pending_delete"; noteId: string }
+  | { type: "remove_pending_deletes"; noteIds: readonly string[] }
   | { type: "dismiss_wake"; key: string }
   | { type: "mask_thread_unread"; threadId: string }
   | { type: "bump_signal"; target: "inbox" | "hubs" }
@@ -284,7 +269,6 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     liveness: config.liveness,
     banner: null,
     pendingDeleteIds: new Set(),
-    undoDelete: null,
     actionError: null,
     popoverError: null,
     sheetError: null,
@@ -419,31 +403,20 @@ function reduceServerAction(
   }
 }
 
-function withDeletes(
-  state: OverlayState,
-  pendingDeleteIds: ReadonlySet<string>,
-  toast: UndoDeleteToast | null | undefined,
-): OverlayState {
-  return {
-    ...state,
-    pendingDeleteIds,
-    undoDelete: toast === undefined ? state.undoDelete : toast,
-  };
-}
-
 function reduceQueueAction(
   state: OverlayState,
   action: NonSurfaceAction,
 ): OverlayState | null {
   switch (action.type) {
-    case "add_pending_delete": {
-      const ids = new Set(state.pendingDeleteIds).add(action.noteId);
-      return withDeletes(state, ids, action.toast);
-    }
+    case "add_pending_delete":
+      return {
+        ...state,
+        pendingDeleteIds: new Set(state.pendingDeleteIds).add(action.noteId),
+      };
     case "remove_pending_deletes": {
-      const ids = new Set(state.pendingDeleteIds);
-      for (const id of action.noteIds) ids.delete(id);
-      return withDeletes(state, ids, action.toast);
+      const pendingDeleteIds = new Set(state.pendingDeleteIds);
+      for (const id of action.noteIds) pendingDeleteIds.delete(id);
+      return { ...state, pendingDeleteIds };
     }
     case "dismiss_wake":
       return {

@@ -22,14 +22,13 @@ import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import { isPlainPrimaryClick } from "../lib/dom.ts";
 import { navigateHostOrAssign, stripRevisionQuery } from "../route.ts";
-import { formatRelativeAge } from "../state/storeUtils.ts";
 import {
-  buildOutlineExportHref,
   countUnreadRepliesForPage,
   isOutlinePageNew,
   resolveOutlineBadgeState,
-  revisionHref,
-} from "../store/syncEffects.ts";
+} from "../state/seenStore.ts";
+import { formatRelativeAge } from "../state/storeUtils.ts";
+import { buildOutlineExportHref, revisionHref } from "../store/syncEffects.ts";
 import { COMPARE_SURFACE } from "../store/overlayStore.ts";
 import {
   COMPARE_MIN_VIEWPORT_WIDTH,

@@ -4,8 +4,11 @@ import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   activeThreadStatus,
+  formatSubmissionError,
   resolveVisibleStatusText,
-} from "../src/store/optimisticFeedback.ts";
+  SAVE_ERROR_TEXT,
+  STALE_SUBMISSION_ERROR_TEXT,
+} from "../src/state/runStatus.ts";
 import {
   countSendItems,
   formatInputEntry,
@@ -45,12 +48,7 @@ import {
   IDLE_POINTER_PHASE,
   reducePointerPhase,
 } from "../src/targeting/domTarget.ts";
-import {
-  closePopoverDraft,
-  formatSubmissionError,
-  SAVE_ERROR_TEXT,
-  STALE_SUBMISSION_ERROR_TEXT,
-} from "../src/store/commands.ts";
+import { closePopoverDraft } from "../src/state/threadActions.ts";
 import type { PopoverSurface } from "../src/store/overlayStore.ts";
 import {
   createHttpTransport,
@@ -60,7 +58,7 @@ import {
 } from "../src/transport.ts";
 import { collectNamespaces } from "../src/workbench/workbenchModel.ts";
 import { parseSnippetHighlights } from "../src/workbench/workbenchSnippets.ts";
-import { createCoalescedPoll } from "../src/workbench/hubDataClient.ts";
+import { createCoalescedTask as createCoalescedPoll } from "../src/hub/hubConnection.ts";
 
 function makeSearchHit(id: string, namespace: string): SearchHit {
   return {

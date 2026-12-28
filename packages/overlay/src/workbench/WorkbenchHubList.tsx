@@ -20,9 +20,9 @@ import {
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
+import { computeHubUnseenDelta } from "../state/seenStore.ts";
 import {
   COLLAPSIBLE_HUB_SECTIONS,
-  computeHubUnseenDelta,
   formatHubSubtitle,
   isHubCollection,
   isHubWorking,

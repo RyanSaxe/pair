@@ -44,16 +44,18 @@ import type {
   PluginState,
 } from "./plugin-context.ts";
 import { buildPairAfterToolGuidance } from "./plugin-guidance.ts";
-import { assertAgentProposalsAllowed } from "./proposal-helpers.ts";
+import { assertAgentProposalsAllowed } from "./proposal-rules.ts";
+import type { PairStateEvent } from "./round-state.ts";
 import { API_ROUTES, BROWSER_ROUTES } from "./routes.ts";
 import {
   PlanSnapshotError,
   assertCanAdvanceRound,
   assertPagesReadyForPlan,
+  buildPlanBundle,
   countOpenDecisions,
   mergeCandidatePages,
   resolvePairSendDisabledReason,
-} from "./session-helpers.ts";
+} from "./session-rules.ts";
 import { PairSessionStore } from "./session-store.ts";
 import {
   PairAgreedItemSchema,
@@ -66,7 +68,6 @@ import type {
   PairProposal,
   PairSession,
   UpsertPageInput,
-  UpsertProposalInput,
 } from "./session-types.ts";
 import { roundRoute } from "./shared/routes.ts";
 
@@ -90,15 +91,18 @@ export interface PairPluginHandle extends PairPlugin {
   readonly attachServer: (handle: PairServerHandle) => void;
 }
 
+const AGREED_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
+const WORK_ONLY_SUBMISSION_INTENTS = new Set([
+  "start-proposal",
+  "decline-proposal",
+]);
+
 function isExtendedPluginContext(
   ctx: PairPluginContext,
 ): ctx is ExtendedPluginContext {
   return "registerRoute" in ctx && typeof ctx.registerRoute === "function";
 }
 
-const AGREED_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
-
-/** Agreed has one snapshot per round, so the overlay can compare rounds. */
 function buildPairAgreedSnapshots({
   route,
   collection,
@@ -174,21 +178,6 @@ export function createPairPlugin(
     }
   };
 
-  const collectionDeps = {
-    sessions,
-    getPairStore: () => state.pairStore,
-    onMutate: (kind: PairMutationKind, session: PairSession) =>
-      emitMutation(state, kind, session),
-    syncNotifications: (
-      before: PairSession | null | undefined,
-      after: PairSession,
-    ) => broadcastNotificationDiff(state, before, after),
-    closeProposalRuns: (
-      sessionId: string,
-      proposals: readonly PairProposal[],
-    ) => closeCompletedProposalRuns(state, sessionId, proposals),
-  };
-
   return {
     id: "pair",
     kindLabel: "Pair session",
@@ -200,8 +189,8 @@ export function createPairPlugin(
       context.registerNotificationProvider({
         id: "pair-notifications",
         listNotifications: () => sessions.listAllNotifications(),
-        markRead: (notificationId: string) => {
-          sessions.markNotificationRead(notificationId);
+        markRead: (id: string) => {
+          sessions.markNotificationRead(id);
         },
       });
       context.registerSearchAdapter({
@@ -216,17 +205,13 @@ export function createPairPlugin(
       }
       registerRoutes(context);
     },
-    onCreateCollection: (input) =>
-      handlePairCreateCollection(collectionDeps, input),
-    onUpdateCollection: (input) =>
-      handlePairUpdateCollection(collectionDeps, input),
+    onCreateCollection: (input) => handlePairCreateCollection(state, input),
+    onUpdateCollection: (input) => handlePairUpdateCollection(state, input),
     onUpsertCollectionPage: (input) =>
-      handlePairUpsertCollectionPage(collectionDeps, input),
+      handlePairUpsertCollectionPage(state, input),
     getCollectionSnapshots: buildPairAgreedSnapshots,
-    validateSubmission: (input) =>
-      handlePairValidateSubmission(collectionDeps, input),
-    onFeedbackSubmitted: (input) =>
-      handlePairFeedbackSubmitted(collectionDeps, input),
+    validateSubmission: (input) => handlePairValidateSubmission(state, input),
+    onFeedbackSubmitted: (input) => handlePairFeedbackSubmitted(state, input),
     shouldNotifyFeedbackReply: resolvePairFeedbackReplyNotification,
     allowUnfinishedOnUpdatedReply: ({ batch }) =>
       Boolean(batch.intent && WORK_ONLY_SUBMISSION_INTENTS.has(batch.intent)),
@@ -261,20 +246,6 @@ export function createPairAppPlugin(
 }
 
 export default createPairAppPlugin;
-
-interface PairCollectionHookDeps {
-  readonly sessions: PairSessionStore;
-  readonly getPairStore: () => PairStore | null;
-  readonly onMutate: (kind: PairMutationKind, session: PairSession) => void;
-  readonly syncNotifications: (
-    before: PairSession | null | undefined,
-    after: PairSession,
-  ) => void;
-  readonly closeProposalRuns: (
-    sessionId: string,
-    proposals: readonly PairProposal[],
-  ) => void;
-}
 
 const AgreedMetadataSchema = z
   .object({
@@ -325,61 +296,44 @@ function mergeAgreedInput(
   };
 }
 
-function upsertProposals(
-  deps: PairCollectionHookDeps,
-  session: PairSession,
-  proposals: readonly UpsertProposalInput[] = [],
-): PairSession {
-  let latest = session;
-  const completed: PairProposal[] = [];
-  for (const proposal of proposals) {
-    const before = latest;
-    const existed = before.proposals.some((p) => p.id === proposal.id);
-    const result = deps.sessions.upsertProposal(session.id, proposal);
-    latest = result.session;
-    if (
-      result.proposal.state === "done" ||
-      result.proposal.state === "declined"
-    ) {
-      completed.push(result.proposal);
-    }
-    deps.onMutate(existed ? "proposal:updated" : "proposal:created", latest);
-    deps.syncNotifications(before, latest);
-  }
-  if (completed.length > 0) deps.closeProposalRuns(session.id, completed);
-  return latest;
-}
-
-function buildPlanExtras(
-  deps: PairCollectionHookDeps,
-  session: PairSession,
-): Record<string, unknown> {
-  const planUrl = `/s/${encodeURIComponent(session.id)}/plan`;
-  const round = session.rounds.find((r) => r.number === session.round);
-  if (round?.pages.some((p) => p.status !== "published")) {
-    return { phase: "plan", planUrl, streaming: true };
-  }
-  const { bundle, handoffPrompt } = deps.sessions.buildPlanBundle(session.id);
-  return { phase: "plan", planBundle: bundle, handoffPrompt, planUrl };
-}
-
 function buildMutationResult(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   session: PairSession,
   enteredPlan: boolean,
 ): PluginCollectionMutationResult {
-  const collection = deps.getPairStore()?.getCollection(session.id);
+  let extra: Record<string, unknown> = { phase: session.phase };
+  if (enteredPlan) {
+    const planUrl = `/s/${encodeURIComponent(session.id)}/plan`;
+    const round = session.rounds.find((r) => r.number === session.round);
+    if (round?.pages.some((p) => p.status !== "published")) {
+      extra = { phase: "plan", planUrl, streaming: true };
+    } else {
+      const { bundle, handoffPrompt } = buildPlanBundle(session);
+      extra = { phase: "plan", planBundle: bundle, handoffPrompt, planUrl };
+    }
+  }
   return {
-    collection: collection ?? undefined,
+    collection: state.pairStore?.getCollection(session.id) ?? undefined,
     href: `/s/${encodeURIComponent(session.id)}/agreed`,
-    extra: enteredPlan
-      ? buildPlanExtras(deps, session)
-      : { phase: session.phase },
+    extra,
   };
 }
 
+function closeFinishedProposals(
+  state: PluginState,
+  sessionId: string,
+  proposals: readonly PairProposal[],
+): void {
+  const completed = proposals.filter(
+    (p) => p.state === "done" || p.state === "declined",
+  );
+  if (completed.length > 0) {
+    closeCompletedProposalRuns(state, sessionId, completed);
+  }
+}
+
 function handlePairCreateCollection(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   input: PluginCreateCollectionInput,
 ): PluginCollectionMutationResult {
   const meta = PairMetadataPatchSchema.parse(input.metadata ?? {});
@@ -392,99 +346,140 @@ function handlePairCreateCollection(
       currentPhase: "iterate",
     });
   }
-  const created = deps.sessions.createSession({
-    id: input.id ?? `ses-${randomUUID().slice(0, 10)}`,
-    title: input.title,
-    namespace: input.namespace,
-    round,
-    phase,
-    scratch: input.scratch,
-    parentTargetId: input.parentTargetId,
-    lease: input.lease,
-    agreed: meta.agreed && {
-      task: meta.agreed.task ?? undefined,
-      items: meta.agreed.items,
-    },
-    pages: input.pages?.map((page) => toUpsertPageInput(page)),
-  });
-  deps.onMutate("session:created", created);
-  const session = upsertProposals(deps, created, meta.proposals);
-  return buildMutationResult(deps, session, phase === "plan");
-}
-
-function applyMeta(
-  deps: PairCollectionHookDeps,
-  session: PairSession,
-  {
-    title,
-    archived,
-    scratch,
-    parentTargetId,
-    lease,
-  }: PluginUpdateCollectionInput,
-): PairSession {
-  const unchanged =
-    title === undefined &&
-    archived === undefined &&
-    scratch === undefined &&
-    parentTargetId === undefined &&
-    lease === undefined;
-  return unchanged
-    ? session
-    : deps.sessions.updateSessionMeta(session.id, {
-        title,
-        archived,
-        scratch,
-        parentTargetId,
-        lease,
-      });
-}
-
-function applyPages(
-  deps: PairCollectionHookDeps,
-  session: PairSession,
-  { round = session.round, pages, replacePages }: PluginUpdateCollectionInput,
-): PairSession {
-  if (round > session.round) {
-    const next = deps.sessions.createRound(session.id, {
-      number: round,
-      pages: pages?.map((page) => toUpsertPageInput(page)),
-    });
-    deps.onMutate("round:created", next);
-    deps.syncNotifications(session, next);
-    return next;
-  }
-  if (!pages) return session;
-  if (replacePages) {
-    const latest = deps.sessions.replaceRoundPages(session.id, {
+  const { session, proposals } = state.sessions.createSessionWithProposals(
+    {
+      id: input.id ?? `ses-${randomUUID().slice(0, 10)}`,
+      title: input.title,
+      namespace: input.namespace,
       round,
-      pages: pages.map((page) => toUpsertPageInput(page, round)),
-    });
-    deps.onMutate("page:upserted", latest);
-    deps.syncNotifications(session, latest);
-    return latest;
-  }
-  let latest = session;
-  for (const page of pages) {
-    latest = deps.sessions.upsertPage(
-      session.id,
-      toUpsertPageInput(page, round),
-    );
-  }
-  deps.onMutate("page:upserted", latest);
-  deps.syncNotifications(session, latest);
-  return latest;
+      phase,
+      scratch: input.scratch,
+      parentTargetId: input.parentTargetId,
+      lease: input.lease,
+      agreed: meta.agreed && {
+        task: meta.agreed.task ?? undefined,
+        items: meta.agreed.items,
+      },
+      pages: input.pages?.map((page) => toUpsertPageInput(page)),
+    },
+    meta.proposals,
+  );
+  closeFinishedProposals(state, session.id, proposals);
+  emitMutation(state, "session:created", session);
+  broadcastNotificationDiff(state, null, session);
+  return buildMutationResult(state, session, phase === "plan");
 }
 
-function handlePairUpdateCollection(
-  deps: PairCollectionHookDeps,
+function appendPageUpdateEvents(options: {
+  readonly state: PluginState;
+  readonly existing: PairSession;
+  readonly input: PluginUpdateCollectionInput;
+  readonly timestamp: string;
+  readonly events: PairStateEvent[];
+}): {
+  readonly kind?: PairMutationKind;
+  readonly persistPages?: {
+    readonly round: number;
+    readonly pageIds?: ReadonlySet<string>;
+  };
+  readonly deletedPageIds?: readonly string[];
+} {
+  const { state, existing, input, timestamp, events } = options;
+  const round = input.round ?? existing.round;
+  if (round > existing.round) {
+    events.push({
+      type: "create_round",
+      input: {
+        number: round,
+        pages: input.pages?.map((p) => toUpsertPageInput(p)),
+      },
+      timestamp,
+      ...state.sessions.readPreviousRoundInputs(existing, round),
+    });
+    return { kind: "round:created", persistPages: { round } };
+  }
+  if (!input.pages) return {};
+  if (input.replacePages) {
+    const pages = input.pages.map((p) => toUpsertPageInput(p, round));
+    const kept = new Set(pages.map((p) => p.id));
+    const deletedPageIds =
+      round === existing.round
+        ? (existing.rounds.find((r) => r.number === round)?.pages ?? [])
+            .map((p) => p.id)
+            .filter((id) => !kept.has(id))
+        : undefined;
+    events.push({ type: "replace_round_pages", round, pages, timestamp });
+    return { kind: "page:upserted", persistPages: { round }, deletedPageIds };
+  }
+  const pageIds = new Set<string>();
+  for (const page of input.pages) {
+    pageIds.add(page.id);
+    events.push({
+      type: "upsert_page",
+      input: toUpsertPageInput(page, round),
+      timestamp,
+    });
+  }
+  return { kind: "page:upserted", persistPages: { round, pageIds } };
+}
+
+function appendMetadataUpdateEvents(options: {
+  readonly existing: PairSession;
+  readonly input: PluginUpdateCollectionInput;
+  readonly meta: z.output<typeof PairMetadataPatchSchema>;
+  readonly timestamp: string;
+  readonly events: PairStateEvent[];
+}): PairMutationKind | undefined {
+  const { existing, input, meta, timestamp, events } = options;
+  let kind: PairMutationKind | undefined;
+  if (meta.agreed) {
+    events.push({
+      type: "update_agreed",
+      input: mergeAgreedInput(existing.agreed, meta.agreed),
+      timestamp,
+    });
+    kind = "agreed:updated";
+  }
+  for (const proposal of meta.proposals ?? []) {
+    const existed = existing.proposals.some((p) => p.id === proposal.id);
+    events.push({
+      type: "upsert_proposal",
+      input: proposal,
+      idIfCreated: `prop-${randomUUID().slice(0, 10)}`,
+      notificationIdIfCreated: `pnotif-${randomUUID().slice(0, 10)}`,
+      timestamp,
+    });
+    kind ??= existed ? "proposal:updated" : "proposal:created";
+  }
+  if (meta.phase) {
+    events.push({
+      type: "update_phase",
+      input: { phase: meta.phase, round: input.round },
+      timestamp,
+    });
+    kind ??= "phase:updated";
+  }
+  return kind;
+}
+
+function hasMetaPatch(input: PluginUpdateCollectionInput): boolean {
+  return (
+    input.title !== undefined ||
+    input.archived !== undefined ||
+    input.scratch !== undefined ||
+    input.parentTargetId !== undefined ||
+    input.lease !== undefined
+  );
+}
+
+function validateCollectionUpdate(
+  state: PluginState,
+  existing: PairSession,
   input: PluginUpdateCollectionInput,
-): PluginCollectionMutationResult {
-  const existing = deps.sessions.getSession(input.collectionId);
-  if (!existing) throw new Error(`Session "${input.collectionId}" not found.`);
+): z.output<typeof PairMetadataPatchSchema> {
   const meta = PairMetadataPatchSchema.parse(input.metadata ?? {});
   assertCanAdvanceRound({
-    pairStore: deps.getPairStore(),
+    pairStore: state.pairStore,
     session: existing,
     nextRound: input.round,
     allowNewRound: meta.allowNewRound,
@@ -497,30 +492,63 @@ function handlePairUpdateCollection(
     });
   }
   assertAgentProposalsAllowed(existing, meta.proposals);
-
-  let session = applyPages(deps, applyMeta(deps, existing, input), input);
-  if (meta.agreed) {
-    session = deps.sessions.updateAgreed(
-      session.id,
-      mergeAgreedInput(session.agreed, meta.agreed),
-    );
-    deps.onMutate("agreed:updated", session);
-  }
-  session = upsertProposals(deps, session, meta.proposals);
-  if (meta.phase) {
-    session = deps.sessions.updatePhase(session.id, {
-      phase: meta.phase,
-      round: input.round,
-    });
-    deps.onMutate("phase:updated", session);
-  }
-  return buildMutationResult(deps, session, meta.phase === "plan");
+  return meta;
 }
 
-const WORK_ONLY_SUBMISSION_INTENTS = new Set([
-  "start-proposal",
-  "decline-proposal",
-]);
+function handlePairUpdateCollection(
+  state: PluginState,
+  input: PluginUpdateCollectionInput,
+): PluginCollectionMutationResult {
+  const col = state.pairStore?.getCollection(input.collectionId);
+  const existing = state.sessions.getSession(
+    input.collectionId,
+    col ? { hydrateRound: col.round } : undefined,
+  );
+  if (!existing) throw new Error(`Session "${input.collectionId}" not found.`);
+  const meta = validateCollectionUpdate(state, existing, input);
+  const timestamp = new Date().toISOString();
+  const events: PairStateEvent[] = [];
+  if (hasMetaPatch(input)) {
+    events.push({
+      type: "update_meta",
+      patch: {
+        title: input.title,
+        archived: input.archived,
+        scratch: input.scratch,
+        parentTargetId: input.parentTargetId,
+        lease: input.lease,
+      },
+      timestamp,
+    });
+  }
+  const pageBatch = appendPageUpdateEvents({
+    state,
+    existing,
+    input,
+    timestamp,
+    events,
+  });
+  const metaKind = appendMetadataUpdateEvents({
+    existing,
+    input,
+    meta,
+    timestamp,
+    events,
+  });
+  const { session, changed, proposals } = state.sessions.commitBatch(
+    existing,
+    events,
+    {
+      persistPages: pageBatch.persistPages,
+      deletedPageIds: pageBatch.deletedPageIds,
+    },
+  );
+  closeFinishedProposals(state, session.id, proposals);
+  const mutationKind = pageBatch.kind ?? metaKind;
+  if (changed && mutationKind) emitMutation(state, mutationKind, session);
+  if (changed) broadcastNotificationDiff(state, existing, session);
+  return buildMutationResult(state, session, meta.phase === "plan");
+}
 
 function extractAnswerLead(rawText: string | undefined): string | undefined {
   const firstLine = (rawText ?? "")
@@ -535,20 +563,16 @@ function extractAnswerLead(rawText: string | undefined): string | undefined {
     : `${collapsed.slice(0, 59).trimEnd()}…`;
 }
 
-/**
- * Silences plumbing reply notifications for work decisions, acknowledgements,
- * and round updates (which "Round N is ready" already announces).
- */
 function resolvePairFeedbackReplyNotification(
   input: PluginFeedbackReplyNotificationInput,
 ): PluginFeedbackReplyNotificationDecision {
-  const intent = input.batch.intent;
-  if (intent && WORK_ONLY_SUBMISSION_INTENTS.has(intent)) {
+  if (
+    input.batch.intent &&
+    WORK_ONLY_SUBMISSION_INTENTS.has(input.batch.intent)
+  ) {
     return { notify: false };
   }
-  if (input.outcome !== "answered") {
-    return { notify: false };
-  }
+  if (input.outcome !== "answered") return { notify: false };
   return {
     notify: true,
     title: extractAnswerLead(input.text ?? input.summary),
@@ -557,13 +581,13 @@ function resolvePairFeedbackReplyNotification(
 }
 
 function handlePairValidateSubmission(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   input: PluginValidateSubmissionInput,
 ): PluginValidateSubmissionResult | undefined {
   if (input.intent && WORK_ONLY_SUBMISSION_INTENTS.has(input.intent)) {
     return { allowed: true };
   }
-  const session = deps.sessions.getSession(input.collection.id, {
+  const session = state.sessions.getSession(input.collection.id, {
     includeContent: false,
   });
   if (!session) return undefined;
@@ -573,32 +597,31 @@ function handlePairValidateSubmission(
     : { allowed: true };
 }
 
-/** Send opens the next round, unless the current one is still empty. */
 function handlePairFeedbackSubmitted(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   { batch, collection }: PluginFeedbackSubmittedInput,
 ): void {
   if (batch.intent && WORK_ONLY_SUBMISSION_INTENTS.has(batch.intent)) return;
-  const session = deps.sessions.getSession(collection.id, {
+  const session = state.sessions.getSession(collection.id, {
     includeContent: false,
   });
   const round = session?.rounds.find((r) => r.number === session.round);
   if (!session || !round || round.pages.length === 0) return;
-  const next = deps.sessions.createRound(
+  const next = state.sessions.createRound(
     session.id,
     { number: session.round + 1 },
     { preserveContentUpdatedAt: true },
   );
-  deps.onMutate("round:created", next);
+  emitMutation(state, "round:created", next);
 }
 
 function assertCanPublishPage(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   session: PairSession,
   input: PluginUpsertCollectionPageInput,
 ): void {
   assertCanAdvanceRound({
-    pairStore: deps.getPairStore(),
+    pairStore: state.pairStore,
     session,
     nextRound: input.round,
   });
@@ -616,13 +639,15 @@ function assertCanPublishPage(
 }
 
 function handlePairUpsertCollectionPage(
-  deps: PairCollectionHookDeps,
+  state: PluginState,
   input: PluginUpsertCollectionPageInput,
 ): PluginCollectionPageResult {
   const { collectionId, pageId } = input;
-  const existing = deps.sessions.getSession(collectionId);
-  if (existing) assertCanPublishPage(deps, existing, input);
-  const updated = deps.sessions.upsertPage(collectionId, {
+  const existing = state.sessions.getSession(collectionId, {
+    includeContent: false,
+  });
+  if (existing) assertCanPublishPage(state, existing, input);
+  const updated = state.sessions.upsertPage(collectionId, {
     id: pageId,
     title: input.title,
     kind: input.kind,
@@ -633,8 +658,8 @@ function handlePairUpsertCollectionPage(
     round: input.round,
     artifactId: input.artifactId,
   });
-  deps.onMutate("page:upserted", updated);
-  deps.syncNotifications(existing, updated);
+  emitMutation(state, "page:upserted", updated);
+  broadcastNotificationDiff(state, existing, updated);
   const page = updated.rounds
     .find((r) => r.number === (input.round ?? updated.round))
     ?.pages.find((p) => p.id === pageId);

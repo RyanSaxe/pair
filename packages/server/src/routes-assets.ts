@@ -150,7 +150,7 @@ export interface StaticAssetHandlerOptions {
   readonly getAssetHash?: (relPath: string) => string | undefined;
 }
 
-interface StaticAssetHandler {
+export interface StaticAssetHandler {
   readonly getManifest: () => Readonly<Record<string, string>>;
   readonly getHash: (relPath: string) => string | undefined;
   readonly handle: (ctx: {

@@ -8,6 +8,7 @@ import {
   resolveActiveThreadOptions,
   type WorkbenchView,
 } from "./workbenchModel.ts";
+import { readActiveUndoToast } from "../state/undoStore.ts";
 import type { WorkbenchContextValue } from "./useCommandSheet.ts";
 
 type Delta = -1 | 1;
@@ -135,7 +136,7 @@ const hasCommandModifier = (ev: DialogKeyEvent): boolean =>
 const undoArchive: DialogKeyRule = (ev, { model, handlers }) => {
   const isUndo =
     (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key.toLowerCase() === "z";
-  const canUndo = model.isHubsView && model.state.hubArchiveToast !== null;
+  const canUndo = model.isHubsView && readActiveUndoToast("hubs") !== null;
   if (!isUndo || !canUndo || isEditable(ev)) return false;
   ev.preventDefault();
   handlers.undoArchive();

@@ -205,7 +205,11 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold,
   .pop-composer-fold,
   .send-sec-fold,
-  .send-banner-fold
+  .send-banner-fold,
+  .cw-find-fold,
+  .cw-footer-fold,
+  .send-sec-wrap-fold,
+  .send-msg-fold
 ) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -220,8 +224,27 @@ mark.pair-hit[data-active="true"] {
 :is(.tec-timeline-fold, .outline-revs-fold) {
   visibility: hidden;
 }
-:is(.pop-notice-fold, .pop-composer-fold, .send-banner-fold) {
+:is(
+  .pop-notice-fold,
+  .pop-composer-fold,
+  .send-banner-fold,
+  .cw-find-fold,
+  .cw-footer-fold,
+  .send-sec-wrap-fold,
+  .send-msg-fold
+) {
   pointer-events: none;
+}
+:is(.cw-find-fold, .cw-footer-fold) {
+  transition:
+    grid-template-rows 200ms var(--ease),
+    opacity 160ms ease;
+}
+:is(.send-sec-wrap-fold, .send-msg-fold) {
+  flex-shrink: 0;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease;
 }
 :is(
   .tec-timeline-fold[data-open="true"],
@@ -229,7 +252,11 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold[data-open="true"],
   .pop-composer-fold[data-open="true"],
   .send-sec[data-open="true"] > .send-sec-fold,
-  .send-banner-fold[data-open="true"]
+  .send-banner-fold[data-open="true"],
+  .cw-find-fold[data-open="true"],
+  .cw-footer-fold[data-open="true"],
+  .send-sec-wrap-fold[data-open="true"],
+  .send-msg-fold[data-open="true"]
 ) {
   grid-template-rows: 1fr;
   opacity: 1;
@@ -247,7 +274,11 @@ mark.pair-hit[data-active="true"] {
   .pop-notice-fold-inner,
   .pop-composer-fold-inner,
   .send-sec-fold-inner,
-  .send-banner-fold-inner
+  .send-banner-fold-inner,
+  .cw-find-fold-inner,
+  .cw-footer-fold-inner,
+  .send-sec-wrap-fold-inner,
+  .send-msg-fold-inner
 ) {
   overflow: hidden;
   min-height: 0;

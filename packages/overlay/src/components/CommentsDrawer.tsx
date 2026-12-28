@@ -19,7 +19,7 @@ import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   activeThreadStatus,
   resolveVisibleStatusText,
-} from "../store/optimisticFeedback.ts";
+} from "../state/runStatus.ts";
 import {
   collectPageComments,
   filterPageComments,

@@ -20,10 +20,10 @@ import { isRecord, parseSeenPagesPayload, parseShellBoot } from "./types.ts";
 import { createWorkController } from "./work.ts";
 
 function readBootPayload(): unknown {
-  const el = document.getElementById("__pair_shell_boot__");
-  if (!el?.textContent) return {};
+  const text = document.getElementById("__pair_shell_boot__")?.textContent;
+  if (!text) return {};
   try {
-    return JSON.parse(el.textContent);
+    return JSON.parse(text);
   } catch {
     return {};
   }
@@ -32,20 +32,36 @@ function readBootPayload(): unknown {
 function resolveSettingActionId(detail: unknown): string {
   if (typeof detail === "string") return detail;
   if (!isRecord(detail)) return "";
-  if (typeof detail.fieldId === "string") return detail.fieldId;
-  if (typeof detail.id === "string") return detail.id;
-  if (typeof detail.action === "string") return detail.action;
+  for (const key of ["fieldId", "id", "action"] as const) {
+    if (typeof detail[key] === "string") return detail[key];
+  }
   return "";
 }
 
-function hasModifier(evt: MouseEvent): boolean {
-  return evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey;
-}
+const hasModifier = (evt: MouseEvent): boolean =>
+  evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey;
 
 function swallow(evt: Event): void {
   evt.preventDefault();
   evt.stopPropagation();
   evt.stopImmediatePropagation();
+}
+
+function bindNavPrefetch(
+  navEl: HTMLElement | null,
+  prefetchUrl: (url: URL) => void,
+): void {
+  if (!navEl) return;
+  const warmNavLink = (evt: Event): void => {
+    const link =
+      evt.target instanceof Element ? evt.target.closest("a[href]") : null;
+    if (link instanceof HTMLAnchorElement) {
+      prefetchUrl(new URL(link.href, window.location.origin));
+    }
+  };
+  for (const type of ["pointerover", "touchstart", "focusin"] as const) {
+    navEl.addEventListener(type, warmNavLink, { passive: true });
+  }
 }
 
 function bootPairShell(): void {
@@ -118,18 +134,7 @@ function bootPairShell(): void {
   seen.syncLocalToHub();
   work.initView({ fresh: true });
   primeVideos(document.querySelector(".pair-doc"));
-  if (navEl) {
-    const warmNavLink = (evt: Event): void => {
-      const target = evt.target;
-      const link = target instanceof Element ? target.closest("a[href]") : null;
-      if (link instanceof HTMLAnchorElement) {
-        nav.prefetchUrl(new URL(link.href, window.location.origin));
-      }
-    };
-    navEl.addEventListener("pointerover", warmNavLink, { passive: true });
-    navEl.addEventListener("touchstart", warmNavLink, { passive: true });
-    navEl.addEventListener("focusin", warmNavLink, { passive: true });
-  }
+  bindNavPrefetch(navEl, nav.prefetchUrl);
   work.focusProposal(window.location.hash);
   tickLiveTimes();
   window.setInterval(tickLiveTimes, 15_000);
@@ -257,9 +262,7 @@ function bootPairShell(): void {
     const { target } = evt;
     if (!(target instanceof Element)) return;
     if (!hasModifier(evt)) work.handleDetailsClick(evt, target);
-    if (followShellLink(evt, target) || handleRailClick(target)) {
-      return;
-    }
+    if (followShellLink(evt, target) || handleRailClick(target)) return;
     if (work.handleClick(target)) return;
     if (!target.closest(".pair-prop-split")) work.closeMenu();
     if (!target.closest(".pair-pop")) rail.closeAllPops();
@@ -268,26 +271,17 @@ function bootPairShell(): void {
 
 const REFRESH_DELAY_MS = 120;
 const RESUME_DELAY_MS = 800;
-
-function isLiveView(sessionId: string): boolean {
-  const route = parseSameSessionRoute(window.location.pathname, sessionId);
-  return (
-    route?.view === "work" ||
-    document.querySelector(".pair-doc .pair-loading-card") !== null
-  );
-}
-
 const LIVE_REFRESH_EVENT_TYPES = new Set<unknown>([
   "progress:updated",
   "status:updated",
   "feedback:created",
 ]);
 
-function isDataOnlyCollectionUpdate(payload: Record<string, unknown>): boolean {
+function isLiveView(sessionId: string): boolean {
+  const route = parseSameSessionRoute(window.location.pathname, sessionId);
   return (
-    payload.kind === "artifact:data-updated" ||
-    payload.kind === "data:updated" ||
-    payload.dataOnly === true
+    route?.view === "work" ||
+    document.querySelector(".pair-doc .pair-loading-card") !== null
   );
 }
 
@@ -308,8 +302,14 @@ function installHubEvents(options: {
   }
 
   function handleCollectionUpdate(payload: Record<string, unknown>): void {
-    if (payload.collectionId !== options.getSessionId()) return;
-    if (isDataOnlyCollectionUpdate(payload)) return;
+    if (
+      payload.collectionId !== options.getSessionId() ||
+      payload.kind === "artifact:data-updated" ||
+      payload.kind === "data:updated" ||
+      payload.dataOnly === true
+    ) {
+      return;
+    }
     const pages =
       payload.kind === "pages:seen"
         ? parseSeenPagesPayload(payload.seenPages)
@@ -321,8 +321,13 @@ function installHubEvents(options: {
 
   window.addEventListener("pair:hub-event", (evt) => {
     const detail: unknown = evt instanceof CustomEvent ? evt.detail : null;
-    if (!isRecord(detail) || detail.type === "artifact:data-updated") return;
-    if (!isRecord(detail.payload)) return;
+    if (
+      !isRecord(detail) ||
+      detail.type === "artifact:data-updated" ||
+      !isRecord(detail.payload)
+    ) {
+      return;
+    }
     const { type, payload } = detail;
     const sessionId = options.getSessionId();
     if (type === "collection:updated") handleCollectionUpdate(payload);
@@ -353,20 +358,17 @@ const PAGE_EDGE: EdgeConfig = {
   variable: "--page-width",
   rest: 1160,
 };
-
 const SIDEBAR_EDGE: EdgeConfig = {
   key: "pair:sidebar-width",
   variable: "--sidebar-saved",
   rest: 248,
 };
-
 const SIDEBAR_WIDEST = 400;
 const SNAP_PX = 24;
 const TAB_ROOM_PX = 6;
 
-function clamped(width: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, Math.round(width)));
-}
+const clamped = (width: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, Math.round(width)));
 
 function pageWidthAt(x: number, windowWidth: number): number {
   if (x <= SNAP_PX || x >= windowWidth - SNAP_PX) return windowWidth;
@@ -375,10 +377,6 @@ function pageWidthAt(x: number, windowWidth: number): number {
     PAGE_EDGE.rest,
     windowWidth,
   );
-}
-
-function sidebarWidthAt(x: number, bodyLeft: number): number {
-  return clamped(x - bodyLeft, SIDEBAR_EDGE.rest, SIDEBAR_WIDEST);
 }
 
 function savedPageWidth(): number | null {
@@ -400,17 +398,17 @@ function saveEdgeWidth(edge: EdgeConfig, width: number): void {
 }
 
 function applyEdgeWidth(edge: EdgeConfig, width: number): void {
-  const root = document.documentElement;
-  if (width === edge.rest) root.style.removeProperty(edge.variable);
-  else root.style.setProperty(edge.variable, `${width}px`);
+  const { style } = document.documentElement;
+  if (width === edge.rest) style.removeProperty(edge.variable);
+  else style.setProperty(edge.variable, `${width}px`);
 }
 
 function keepPlace(): () => void {
   const middle = window.innerHeight / 2;
   const tsxPage = document.querySelector("#__pair_tsx_root__ .pk-page");
-  const blocks = tsxPage
-    ? Array.from(tsxPage.children)
-    : Array.from(document.querySelectorAll(".pair-doc > *"));
+  const blocks = Array.from(
+    tsxPage ? tsxPage.children : document.querySelectorAll(".pair-doc > *"),
+  );
   const block = blocks.find(
     (child) => child.getBoundingClientRect().bottom > middle,
   );
@@ -419,12 +417,19 @@ function keepPlace(): () => void {
   return (): void => {
     const delta = block.getBoundingClientRect().top - top;
     const pane = getInnerScrollPane();
-    if (pane) {
-      pane.scrollTop += delta;
-      return;
-    }
-    window.scrollBy(0, delta);
+    if (pane) pane.scrollTop += delta;
+    else window.scrollBy(0, delta);
   };
+}
+
+function withPreservedPlace(kind: "page" | "side", update: () => void): void {
+  const root = document.documentElement;
+  const restore = keepPlace();
+  root.dataset.edgeDrag = kind;
+  update();
+  root.getBoundingClientRect();
+  restore();
+  delete root.dataset.edgeDrag;
 }
 
 interface GripOptions {
@@ -444,64 +449,55 @@ function bindGripDrag(
   try {
     grip.setPointerCapture(event.pointerId);
     captured = true;
-  } catch {
-    // Fall back to window listeners if pointer capture fails.
-  }
+  } catch {}
   grip.classList.add("active");
   root.dataset.edgeDrag = options.kind;
   let width: number | null = null;
   let ended = false;
   const restore = keepPlace();
+  const moveTarget: EventTarget = captured ? grip : window;
 
-  const move = (moveEvent: PointerEvent): void => {
+  const move = (moveEvent: Event): void => {
+    if (!(moveEvent instanceof PointerEvent)) return;
     if (width === null && moveEvent.clientX === event.clientX) return;
     width = options.widthAt(moveEvent.clientX);
     options.setWidth(width);
     restore();
   };
 
+  const gripEndEvents = ["lostpointercapture", "pointercancel"] as const;
+  const winEndEvents = ["pointerup", "pointercancel", "blur"] as const;
   const finish = (): void => {
     if (ended) return;
     ended = true;
-    grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("lostpointercapture", finish);
-    grip.removeEventListener("pointercancel", finish);
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", finish);
-    window.removeEventListener("pointercancel", finish);
-    window.removeEventListener("blur", finish);
+    moveTarget.removeEventListener("pointermove", move);
+    for (const type of gripEndEvents) grip.removeEventListener(type, finish);
+    for (const type of winEndEvents) window.removeEventListener(type, finish);
     grip.classList.remove("active");
     delete root.dataset.edgeDrag;
     if (width !== null) saveEdgeWidth(options.edge, width);
   };
 
+  moveTarget.addEventListener("pointermove", move);
   if (captured) {
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("lostpointercapture", finish, { once: true });
-    grip.addEventListener("pointercancel", finish, { once: true });
-  } else {
-    window.addEventListener("pointermove", move);
+    for (const type of gripEndEvents) {
+      grip.addEventListener(type, finish, { once: true });
+    }
   }
-  window.addEventListener("pointerup", finish, { once: true });
-  window.addEventListener("pointercancel", finish, { once: true });
-  window.addEventListener("blur", finish, { once: true });
+  for (const type of winEndEvents) {
+    window.addEventListener(type, finish, { once: true });
+  }
 }
 
 function installGrip(grip: Element | null, options: GripOptions): void {
   if (!(grip instanceof HTMLElement)) return;
-  const root = document.documentElement;
   grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     bindGripDrag(grip, event, options);
   });
   grip.addEventListener("dblclick", () => {
-    const restore = keepPlace();
-    root.dataset.edgeDrag = options.kind;
-    options.setWidth(options.edge.rest);
-    root.getBoundingClientRect();
-    restore();
-    delete root.dataset.edgeDrag;
+    withPreservedPlace(options.kind, () => options.setWidth(options.edge.rest));
     saveEdgeWidth(options.edge, options.edge.rest);
   });
 }
@@ -533,20 +529,19 @@ function installEdges(appBody: HTMLElement | null): () => void {
   installGrip(document.querySelector(".pair-grip.side"), {
     kind: "side",
     edge: SIDEBAR_EDGE,
-    widthAt: (x) => {
-      const left = appBody ? appBody.getBoundingClientRect().left : 0;
-      return sidebarWidthAt(x, left);
-    },
+    widthAt: (x) =>
+      clamped(
+        x - (appBody ? appBody.getBoundingClientRect().left : 0),
+        SIDEBAR_EDGE.rest,
+        SIDEBAR_WIDEST,
+      ),
     setWidth: (width) => applyEdgeWidth(SIDEBAR_EDGE, width),
   });
   return (): void => {
-    const restore = keepPlace();
-    root.dataset.edgeDrag = "page";
-    setPageWidth(PAGE_EDGE.rest);
-    applyEdgeWidth(SIDEBAR_EDGE, SIDEBAR_EDGE.rest);
-    root.getBoundingClientRect();
-    restore();
-    delete root.dataset.edgeDrag;
+    withPreservedPlace("page", () => {
+      setPageWidth(PAGE_EDGE.rest);
+      applyEdgeWidth(SIDEBAR_EDGE, SIDEBAR_EDGE.rest);
+    });
     saveEdgeWidth(PAGE_EDGE, PAGE_EDGE.rest);
     saveEdgeWidth(SIDEBAR_EDGE, SIDEBAR_EDGE.rest);
   };

@@ -27,15 +27,15 @@ import type {
 } from "../store/overlayStore.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import {
+  computeTotalHubUnseenCount,
+  useHubSeenMap,
+} from "../state/seenStore.ts";
+import {
   getHubDataClient,
   useHubsSnapshot,
   useSearchSnapshot,
 } from "./hubDataClient.ts";
-import {
-  deriveHubs,
-  computeTotalHubUnseenCount,
-  useHubSeenMap,
-} from "./hubModel.ts";
+import { deriveHubs } from "./hubModel.ts";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
 import { deriveWorkbench } from "./workbenchItems.ts";
 import {
@@ -96,7 +96,6 @@ export interface CommandSheetProps {
     threadId: string,
     draft?: { readonly text: string; readonly attachments: Attachment[] },
   ) => void;
-  readonly undoDelete?: { noteNumber: number; undo: () => void };
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
   readonly onReaction: (

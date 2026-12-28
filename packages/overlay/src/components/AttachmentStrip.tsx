@@ -1,4 +1,5 @@
-import { type ReactElement, useRef, useState } from "react";
+import { memo, type ReactElement, useRef, useState } from "react";
+import { useInlineHtmlReply } from "../hooks/useInlineHtmlReply.ts";
 import { useReplyFrame } from "../hooks/useLivePagePreview.ts";
 import { resolveReplyBase, attachmentUrl } from "../transport.ts";
 import { FileText, Pencil, X } from "lucide-react";
@@ -8,7 +9,19 @@ import type {
   StepRef,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { isSafeLinkHref, renderInlineMarkdown } from "../lib/markdown.tsx";
-import { InlineHtmlReply, isWireIframeMarker } from "./InlineHtmlReply.tsx";
+
+const isWireIframeMarker = (html: string | undefined): boolean => {
+  const trimmed = html?.trim();
+  return trimmed === "1" || trimmed === "<table>";
+};
+
+const InlineHtmlReply = memo(function InlineHtmlReply(props: {
+  readonly html: string;
+}): ReactElement {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  useInlineHtmlReply(hostRef, props.html);
+  return <div ref={hostRef} className="reply-inline ov-min0" />;
+});
 
 function postReplyFrameInit(
   iframe: HTMLIFrameElement | null,

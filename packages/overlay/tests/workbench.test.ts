@@ -9,18 +9,15 @@ import {
 import {
   coalesceActivity,
   countActionableActivity,
-} from "../src/state/activity.ts";
-import {
-  notificationMatchesThread,
-  reconcileMarkedReadNotifications,
 } from "../src/state/notifications.ts";
-import { shouldSendThreadReadAck } from "../src/store/syncEffects.ts";
-import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 import {
   computeHubUnseenDelta,
-  deriveHubs,
-  pickBulkArchivable,
-} from "../src/workbench/hubModel.ts";
+  notificationMatchesThread,
+  reconcileMarkedReadNotifications,
+  shouldSendThreadReadAck,
+} from "../src/state/seenStore.ts";
+import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
+import { deriveHubs, pickBulkArchivable } from "../src/workbench/hubModel.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,

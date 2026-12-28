@@ -15,17 +15,16 @@ import {
 import {
   computeElapsedSeconds,
   type LiveClockSnapshot,
+  useLiveClock,
   useLiveSecondClock,
 } from "../state/liveClock.ts";
 import {
   canOfferSentPing,
+  formatStageElapsed,
   type RunActionPhase,
+  type ThreadDeliveryStage,
   useRunAction,
 } from "../state/runStatus.ts";
-import {
-  formatStageElapsed,
-  type ThreadDeliveryStage,
-} from "../store/optimisticFeedback.ts";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import {
   formatFullTimestamp,
@@ -177,30 +176,33 @@ function StageChevron(props: { readonly expanded: boolean }): ReactElement {
   );
 }
 
-function SentStageContent(props: {
-  readonly delayed: boolean;
+function StageRowContent(props: {
+  readonly glyph: ReactElement;
+  readonly label: string;
+  readonly working: boolean;
   readonly elapsedLabel: string | null;
   readonly hasSteps: boolean;
   readonly expanded: boolean;
 }): ReactElement {
-  const { delayed, elapsedLabel, hasSteps, expanded } = props;
   return (
     <span className="msg-stage-row">
       <span className="msg-stage-icon" aria-hidden="true">
-        <span
-          className={
-            delayed ? "status-dot is-warn" : "status-dot is-accent is-pulse"
-          }
-        />
+        {props.glyph}
       </span>
       <span className="msg-stage-main">
-        <span className={delayed ? "msg-stage-text" : "msg-stage-text working"}>
-          Waiting for agent
+        <span
+          className={
+            props.working ? "msg-stage-text working" : "msg-stage-text"
+          }
+        >
+          {props.label}
         </span>
-        {hasSteps && <StageChevron expanded={expanded} />}
+        {props.hasSteps && <StageChevron expanded={props.expanded} />}
       </span>
-      {elapsedLabel && (
-        <span className="msg-stage-age ov-num ov-fixed">{elapsedLabel}</span>
+      {props.elapsedLabel && (
+        <span className="msg-stage-age ov-num ov-fixed">
+          {props.elapsedLabel}
+        </span>
       )}
     </span>
   );
@@ -222,8 +224,16 @@ function SentDeliveryStage(props: {
   );
   const delayed = canOfferSentPing({ clock, sinceMs, settled });
   const content = (
-    <SentStageContent
-      delayed={delayed}
+    <StageRowContent
+      glyph={
+        <span
+          className={
+            delayed ? "status-dot is-warn" : "status-dot is-accent is-pulse"
+          }
+        />
+      }
+      label="Waiting for agent"
+      working={!delayed}
       elapsedLabel={elapsedLabel}
       hasSteps={hasSteps}
       expanded={expanded}
@@ -263,26 +273,14 @@ function ActiveStageLine(props: {
 }): ReactElement {
   const { stage, elapsedLabel, hasSteps, expanded, onToggle } = props;
   const body = (
-    <span className="msg-stage-row">
-      <span className="msg-stage-icon" aria-hidden="true">
-        <StageGlyph phase={stage.phase} />
-      </span>
-      <span className="msg-stage-main">
-        <span
-          className={
-            stage.phase === "working"
-              ? "msg-stage-text working"
-              : "msg-stage-text"
-          }
-        >
-          {stage.label}
-        </span>
-        {hasSteps && <StageChevron expanded={expanded} />}
-      </span>
-      {elapsedLabel && (
-        <span className="msg-stage-age ov-num ov-fixed">{elapsedLabel}</span>
-      )}
-    </span>
+    <StageRowContent
+      glyph={<StageGlyph phase={stage.phase} />}
+      label={stage.label}
+      working={stage.phase === "working"}
+      elapsedLabel={elapsedLabel}
+      hasSteps={hasSteps}
+      expanded={expanded}
+    />
   );
   if (!hasSteps) {
     return (
@@ -312,7 +310,7 @@ function formatVisibleStageElapsed(
   return elapsedSec >= minElapsed ? formatStageElapsed(elapsedSec) : null;
 }
 
-export function MessageDeliveryStage(props: {
+function MessageDeliveryStage(props: {
   readonly stage: ThreadDeliveryStage;
   readonly resetKey?: string;
   readonly onPingAgain?: () => Promise<unknown>;
@@ -356,9 +354,7 @@ export function MessageDeliveryStage(props: {
   );
 }
 
-export function ThreadRunErrorRow(props: {
-  readonly message: string;
-}): ReactElement {
+function ThreadRunErrorRow(props: { readonly message: string }): ReactElement {
   return (
     <div className="inline-error ov-split ov-fg ov-gap-8" role="alert">
       <span>{props.message}</span>
@@ -366,7 +362,7 @@ export function ThreadRunErrorRow(props: {
   );
 }
 
-export function ThreadWorkingRow(props: {
+function ThreadWorkingRow(props: {
   readonly statusText: string;
   readonly sinceMs?: number | null;
   readonly rowClassName?: string;
@@ -460,21 +456,32 @@ function shouldShowDeliveryStage(
   );
 }
 
-function WorkbenchStageFooterContent(props: {
+const WORKBENCH_WORKING_CLASSES = {
+  rowClassName: "cw-msg ov-msg is-agent",
+  whoClassName: "cw-msg-who ov-who",
+  iconClassName: "cw-agent-ic",
+} as const;
+
+const wrapStageRow = (isWorkbench: boolean, node: ReactElement): ReactElement =>
+  isWorkbench ? <div className="cw-msg-stage-row ov-row">{node}</div> : node;
+
+function StageFooterContent(props: {
+  readonly variant: "popover" | "workbench";
   readonly deliveryStage: ThreadDeliveryStage | null;
   readonly lastAuthor?: "reviewer" | "agent";
   readonly stalledSinceMs?: number;
   readonly resetKey: string;
   readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement | null {
-  const { deliveryStage, lastAuthor, stalledSinceMs, resetKey, onPingAgain } =
+  const { variant, deliveryStage, lastAuthor, stalledSinceMs, resetKey } =
     props;
+  const isWorkbench = variant === "workbench";
   const stalledBar =
     stalledSinceMs === undefined ? null : (
       <StalledWaitingBar
         sinceMs={stalledSinceMs}
         resetKey={resetKey}
-        onPing={onPingAgain}
+        onPing={props.onPingAgain}
       />
     );
   if (deliveryStage?.phase === "working" && lastAuthor !== "reviewer") {
@@ -483,34 +490,34 @@ function WorkbenchStageFooterContent(props: {
         <ThreadWorkingRow
           statusText={deliveryStage.label}
           sinceMs={deliveryStage.sinceMs}
-          rowClassName="cw-msg ov-msg is-agent"
-          whoClassName="cw-msg-who ov-who"
-          iconClassName="cw-agent-ic"
+          {...(isWorkbench ? WORKBENCH_WORKING_CLASSES : {})}
         />
         {stalledBar}
       </>
     );
   }
-  const showStage = shouldShowDeliveryStage(
-    deliveryStage,
-    stalledSinceMs !== undefined,
+  if (!isWorkbench && lastAuthor !== "reviewer") return null;
+  if (!shouldShowDeliveryStage(deliveryStage, stalledBar !== null)) {
+    return stalledBar;
+  }
+  const stageNode = (
+    <MessageDeliveryStage
+      stage={deliveryStage}
+      resetKey={resetKey}
+      onPingAgain={stalledBar ? undefined : props.onPingAgain}
+    />
   );
-  if (!showStage) return stalledBar;
   return (
     <>
-      <div className="cw-msg-stage-row ov-row">
-        <MessageDeliveryStage
-          stage={deliveryStage}
-          resetKey={resetKey}
-          onPingAgain={stalledBar ? undefined : onPingAgain}
-        />
-      </div>
+      {wrapStageRow(isWorkbench, stageNode)}
       {stalledBar}
     </>
   );
 }
 
-export function WorkbenchThreadFooter(props: {
+/** Unified delivery / working / error / stalled footer for Popover and Workbench threads. */
+export function ThreadStatusFooter(props: {
+  readonly variant: "popover" | "workbench";
   readonly threadId: string;
   readonly targetId: string;
   readonly lastMessageId?: string;
@@ -528,6 +535,7 @@ export function WorkbenchThreadFooter(props: {
     targetId?: string,
   ) => Promise<void> | void;
 }): ReactElement | null {
+  const clock = useLiveClock();
   const { undelivered, onRetryWake, onPingRun } = props;
   if (undelivered) {
     return (
@@ -544,12 +552,20 @@ export function WorkbenchThreadFooter(props: {
     );
   }
   if (props.runError) return <ThreadRunErrorRow message={props.runError} />;
-  const onPingAgain = onPingRun
-    ? () =>
-        Promise.resolve(onPingRun(`thread:${props.threadId}`, props.targetId))
-    : undefined;
+  const allowPing = props.variant === "workbench" || clock.staleAllowed;
+  const onPingAgain =
+    allowPing && onPingRun
+      ? () =>
+          Promise.resolve(
+            onPingRun(
+              `thread:${props.threadId}`,
+              props.variant === "workbench" ? props.targetId : undefined,
+            ),
+          )
+      : undefined;
   return (
-    <WorkbenchStageFooterContent
+    <StageFooterContent
+      variant={props.variant}
       deliveryStage={props.deliveryStage}
       lastAuthor={props.lastAuthor}
       stalledSinceMs={props.stalledSinceMs}

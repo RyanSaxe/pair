@@ -16,23 +16,17 @@ const STATE_ATTRS = new Set([
 ]);
 
 interface MorphHooks {
-  /** Return true to keep the live attribute instead of the server's value. */
   readonly keepAttribute?: (name: string, next: string | null) => boolean;
-  /** Return true to take over removing the element, such as to animate it. */
   readonly onRemove?: (el: Element) => boolean;
-  /** Called when an element's status or its own text changed. */
   readonly onChange?: (el: Element) => void;
-  /** Called when an element's attributes, text, or children were mutated. */
   readonly onMutate?: (el: Element) => void;
 }
 
 type AttributeMap = ReadonlyMap<string, string>;
-
 const serverAttributes = new WeakMap<Element, AttributeMap>();
 
-function readAttributes(el: Element): AttributeMap {
-  return new Map(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
-}
+const readAttributes = (el: Element): AttributeMap =>
+  new Map(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
 
 /** Records markup exactly as the server rendered it, before the client edits it. */
 export function rememberServerMarkup(root: Element | null): void {
@@ -98,10 +92,6 @@ function keyChildren(parent: Node): Map<string, ChildNode> {
   return keyed;
 }
 
-function isSkippable(node: ChildNode): boolean {
-  return !(node instanceof Element) || node.hasAttribute(EXIT_ATTR);
-}
-
 function morphNode(live: ChildNode, next: ChildNode, hooks: MorphHooks): void {
   if (live instanceof Element && next instanceof Element) {
     morphAttributes(live, next, hooks);
@@ -116,6 +106,19 @@ function morphNode(live: ChildNode, next: ChildNode, hooks: MorphHooks): void {
   }
 }
 
+function advanceTo(match: ChildNode, from: ChildNode | null): ChildNode | null {
+  let cursor = from;
+  if (!(match instanceof Element)) return cursor;
+  while (
+    cursor &&
+    cursor !== match &&
+    (!(cursor instanceof Element) || cursor.hasAttribute(EXIT_ATTR))
+  ) {
+    cursor = cursor.nextSibling;
+  }
+  return cursor;
+}
+
 function removeUnwanted(
   current: ReadonlyMap<string, ChildNode>,
   wanted: ReadonlyMap<string, ChildNode>,
@@ -124,23 +127,8 @@ function removeUnwanted(
   for (const [key, node] of current) {
     if (wanted.has(key)) continue;
     if (node.parentElement) hooks.onMutate?.(node.parentElement);
-    if (node instanceof Element && hooks.onRemove?.(node)) continue;
-    node.remove();
+    if (!(node instanceof Element && hooks.onRemove?.(node))) node.remove();
   }
-}
-
-/**
- * Finds where the walk continues. It steps over text and exiting nodes, so a
- * surviving element never moves (which would drop its focus) just because
- * whitespace shifted around it.
- */
-function advanceTo(match: ChildNode, from: ChildNode | null): ChildNode | null {
-  let cursor = from;
-  if (!(match instanceof Element)) return cursor;
-  while (cursor && cursor !== match && isSkippable(cursor)) {
-    cursor = cursor.nextSibling;
-  }
-  return cursor;
 }
 
 function morphChildren(live: Element, next: Node, hooks: MorphHooks): void {
@@ -217,16 +205,20 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function onSettled(anim: Animation, cb: (cancelled: boolean) => void): void {
+  anim.addEventListener("finish", () => cb(false), { once: true });
+  anim.addEventListener("cancel", () => cb(true), { once: true });
+}
+
 function readScrollOffset(root: Element): number {
   const pane = root.closest(".pair-scroll");
   if (pane instanceof HTMLElement) {
     const oy = getComputedStyle(pane).overflowY;
     if (oy === "auto" || oy === "scroll") return pane.scrollTop;
   }
-  if (root instanceof HTMLElement && root.scrollTop > 0) {
-    return root.scrollTop;
-  }
-  return window.scrollY;
+  return root instanceof HTMLElement && root.scrollTop > 0
+    ? root.scrollTop
+    : window.scrollY;
 }
 
 function readMotionBox(el: Element, scrollOffset: number): MotionBox {
@@ -251,12 +243,8 @@ function runLayout(
 ): void {
   cancelLayout(el);
   el.style.overflow = "hidden";
-  const [from, to] = frames;
   const animation = el.animate(
-    [
-      { boxSizing: "border-box", ...from },
-      { boxSizing: "border-box", ...to },
-    ],
+    frames.map((frame) => ({ boxSizing: "border-box", ...frame })),
     {
       duration: options.duration ?? 260,
       easing: EASE,
@@ -268,15 +256,13 @@ function runLayout(
     kind: options.kind ?? "other",
     onCancel: options.onCancel,
   });
-  const finish = (cancelled: boolean): void => {
+  onSettled(animation, (cancelled) => {
     if (layoutAnimations.get(el)?.animation !== animation) return;
     layoutAnimations.delete(el);
     el.style.overflow = "";
     if (cancelled) options.onCancel?.();
     else options.onFinish?.();
-  };
-  animation.addEventListener("finish", () => finish(false), { once: true });
-  animation.addEventListener("cancel", () => finish(true), { once: true });
+  });
 }
 
 function fullFrame(el: HTMLElement, height: number): Keyframe {
@@ -294,15 +280,16 @@ function fullFrame(el: HTMLElement, height: number): Keyframe {
 
 /** Takes no room at all, cancelling the gap a flex parent would still leave. */
 function collapsedFrame(el: HTMLElement): Keyframe {
-  const parent = el.parentElement;
-  const gap = parent ? Number.parseFloat(getComputedStyle(parent).rowGap) : 0;
+  const gap = el.parentElement
+    ? Number.parseFloat(getComputedStyle(el.parentElement).rowGap) || 0
+    : 0;
   return {
     height: "0px",
     opacity: 0,
     paddingTop: "0px",
     paddingBottom: "0px",
     marginTop: "0px",
-    marginBottom: `${-(gap || 0)}px`,
+    marginBottom: `${-gap}px`,
   };
 }
 
@@ -323,27 +310,28 @@ function washAccent(el: Element): void {
 }
 
 function animateChange(el: Element): void {
-  if (el.matches(NOTE_SELECTOR)) {
-    fadeIn(el, "translateY(3px)");
-  } else if (el.matches("[data-work-badge]")) {
-    fadeIn(el, "scale(0.88)");
-  } else if (el.matches("[data-status], [data-state]")) {
+  if (el.matches(NOTE_SELECTOR)) fadeIn(el, "translateY(3px)");
+  else if (el.matches("[data-work-badge]")) fadeIn(el, "scale(0.88)");
+  else if (el.matches("[data-status], [data-state]")) {
     washAccent(el.querySelector(".pair-nav-row") ?? el);
     const mark = el.querySelector(":scope > :is(.pk-pulse, [class*='-ic'])");
     if (mark) fadeIn(mark, "scale(0.88)");
   }
 }
 
-function queryHtml(root: Element, selector: string): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(selector));
-}
+const queryHtml = (root: Element, selector: string): HTMLElement[] =>
+  Array.from(root.querySelectorAll<HTMLElement>(selector));
 
 /** Glides or resizes an item from where it was before the morph. */
 function settle(el: HTMLElement, prev: MotionBox, scrollOffset: number): void {
   const { top, height } = readMotionBox(el, scrollOffset);
   const shift = prev.top - top;
-  if (height === 0) return;
-  if (Math.abs(shift) <= 1 && Math.abs(prev.height - height) <= 1) return;
+  if (
+    height === 0 ||
+    (Math.abs(shift) <= 1 && Math.abs(prev.height - height) <= 1)
+  ) {
+    return;
+  }
   runLayout(
     el,
     [
@@ -370,16 +358,6 @@ function leave(el: HTMLElement, height: number, duration = 200): void {
   });
 }
 
-function hasDescendantMutation(
-  el: HTMLElement,
-  mutated: ReadonlySet<Element>,
-): boolean {
-  for (const node of mutated) {
-    if (el.contains(node)) return true;
-  }
-  return false;
-}
-
 function shouldKeepEnter(
   el: HTMLElement,
   prev: MotionBox | undefined,
@@ -388,10 +366,11 @@ function shouldKeepEnter(
     readonly mutated: ReadonlySet<Element>;
   },
 ): boolean {
-  if (layoutAnimations.get(el)?.kind !== "enter") return false;
-  if (!prev || hasDescendantMutation(el, context.mutated)) return false;
-  const cur = readMotionBox(el, context.scrollOffset);
-  return Math.abs(prev.top - cur.top) <= 1;
+  if (layoutAnimations.get(el)?.kind !== "enter" || !prev) return false;
+  for (const node of context.mutated) {
+    if (el.contains(node)) return false;
+  }
+  return Math.abs(prev.top - readMotionBox(el, context.scrollOffset).top) <= 1;
 }
 
 /** Walks in document order. Items inside a new item open with it. */
@@ -415,23 +394,6 @@ function animateItems(
   }
 }
 
-function partitionExiting(
-  exiting: readonly HTMLElement[],
-  live: readonly HTMLElement[],
-): {
-  readonly topExiting: HTMLElement[];
-  readonly nestedExiting: HTMLElement[];
-} {
-  const topExiting: HTMLElement[] = [];
-  const nestedExiting: HTMLElement[] = [];
-  for (const ex of exiting) {
-    const insideLive = live.some((item) => item !== ex && item.contains(ex));
-    if (insideLive) nestedExiting.push(ex);
-    else topExiting.push(ex);
-  }
-  return { topExiting, nestedExiting };
-}
-
 export interface MorphMotion {
   readonly hooks: MorphHooks;
   readonly play: () => void;
@@ -439,8 +401,7 @@ export interface MorphMotion {
 
 /**
  * Measures `items` before a morph, then animates each one from where it was:
- * new items open up, removed ones close, and the rest glide or resize. Items
- * animate in document order, so each measures against its settled neighbours.
+ * new items open up, removed ones close, and the rest glide or resize.
  */
 export function trackMotion(root: Element, items: string): MorphMotion {
   for (const exiting of queryHtml(root, `[${EXIT_ATTR}]`)) exiting.remove();
@@ -472,8 +433,12 @@ export function trackMotion(root: Element, items: string): MorphMotion {
       const live = queryHtml(root, items).filter(
         (el) => !el.closest(`[${EXIT_ATTR}]`),
       );
-      const { topExiting, nestedExiting } = partitionExiting(exiting, live);
-      for (const el of topExiting) leave(el, before.get(el)?.height ?? 0);
+      const nestedExiting: HTMLElement[] = [];
+      for (const ex of exiting) {
+        if (live.some((item) => item !== ex && item.contains(ex))) {
+          nestedExiting.push(ex);
+        } else leave(ex, before.get(ex)?.height ?? 0);
+      }
       const savedDisplays = nestedExiting.map((el) => {
         const prev = el.style.display;
         el.style.display = "none";
@@ -489,9 +454,7 @@ export function trackMotion(root: Element, items: string): MorphMotion {
           })
         ) {
           kept.add(el);
-        } else {
-          cancelLayout(el);
-        }
+        } else cancelLayout(el);
       }
       animateItems(live, before, { scrollOffset: afterScroll, kept });
       nestedExiting.forEach((el, index) => {
@@ -522,11 +485,9 @@ export function swapView(update: () => void): Promise<void> {
       easing: "cubic-bezier(0.25, 0.46, 0.45, 0.94)",
     });
     activeSwapAnim = anim;
-    const clear = (): void => {
+    onSettled(anim, () => {
       if (activeSwapAnim === anim) activeSwapAnim = null;
-    };
-    anim.addEventListener("finish", clear, { once: true });
-    anim.addEventListener("cancel", clear, { once: true });
+    });
   }
   return Promise.resolve();
 }
@@ -579,24 +540,9 @@ export function toggleHeight(
   );
 }
 
-/** Computes a `<details>` element's border-box height when collapsed to its summary. */
-function measureClosedDetailsHeight(
-  details: HTMLDetailsElement,
-  summary: HTMLElement,
-): number {
-  const cs = getComputedStyle(details);
-  const summaryStyle = getComputedStyle(summary);
-  const padY =
-    (Number.parseFloat(cs.paddingTop) || 0) +
-    (Number.parseFloat(cs.paddingBottom) || 0);
-  const borderY =
-    (Number.parseFloat(cs.borderTopWidth) || 0) +
-    (Number.parseFloat(cs.borderBottomWidth) || 0);
-  const marginY =
-    (Number.parseFloat(summaryStyle.marginTop) || 0) +
-    (Number.parseFloat(summaryStyle.marginBottom) || 0);
-  return summary.getBoundingClientRect().height + marginY + padY + borderY;
-}
+const cssSum = (cs: CSSStyleDeclaration, a: string, b: string): number =>
+  (Number.parseFloat(cs.getPropertyValue(a)) || 0) +
+  (Number.parseFloat(cs.getPropertyValue(b)) || 0);
 
 /** Animates a `<details>` toggle. Returns false to let the browser do it. */
 export function animateDetails(
@@ -610,9 +556,14 @@ export function animateDetails(
   cancelLayout(details);
   details.open = true;
   details.dataset.animating = open ? "opening" : "closing";
-  const to = open
-    ? details.getBoundingClientRect().height
-    : measureClosedDetailsHeight(details, summary);
+  const ds = getComputedStyle(details);
+  const ss = getComputedStyle(summary);
+  const closedHeight =
+    summary.getBoundingClientRect().height +
+    cssSum(ss, "margin-top", "margin-bottom") +
+    cssSum(ds, "padding-top", "padding-bottom") +
+    cssSum(ds, "border-top-width", "border-bottom-width");
+  const to = open ? details.getBoundingClientRect().height : closedHeight;
   const settleDetails = (): void => {
     details.open = open;
     delete details.dataset.animating;

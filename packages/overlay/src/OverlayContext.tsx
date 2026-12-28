@@ -15,6 +15,7 @@ import type {
   SendUploads,
 } from "./hooks/useOverlayEffects.ts";
 import type { OverlayActions } from "./overlayActions.ts";
+import type { SurfaceTransitionStore } from "./state/surfaceStack.ts";
 import type { OverlayCommands } from "./store/commands.ts";
 import type { OverlayState, OverlayStore } from "./store/overlayStore.ts";
 import type { OverlaySyncRuntime } from "./store/syncEffects.ts";
@@ -28,6 +29,7 @@ export interface OverlayContextValue {
   readonly hostElement: HTMLElement;
   readonly transport: OverlayTransport;
   readonly store: OverlayStore;
+  readonly surfaceTransitionStore: SurfaceTransitionStore;
   readonly state: OverlayState;
   readonly runtime: OverlaySyncRuntime;
   readonly commands: OverlayCommands;

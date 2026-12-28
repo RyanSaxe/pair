@@ -26,12 +26,12 @@ import { useListMotion } from "../hooks/listMotion.ts";
 import { useLatestRef } from "../hooks/useDomPrimitives.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
 import { type LiveClockSnapshot, useLiveClock } from "../state/liveClock.ts";
-import { resolveStaleRunMinutes } from "../state/runStatus.ts";
 import {
   activeThreadStatus,
+  resolveStaleRunMinutes,
   resolveVisibleStatusText,
-} from "../store/optimisticFeedback.ts";
-import { markAllHubsSeen } from "./hubModel.ts";
+} from "../state/runStatus.ts";
+import { markAllHubsSeen } from "../state/seenStore.ts";
 import {
   type CommandSheetProps,
   useWorkbenchContext,

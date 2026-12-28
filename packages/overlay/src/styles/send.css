@@ -53,27 +53,6 @@
 .send-compose:first-child {
   border-top: 0;
 }
-:is(.send-sec-wrap-fold, .send-msg-fold) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 0fr;
-  min-width: 0;
-  opacity: 0;
-  pointer-events: none;
-  flex-shrink: 0;
-  transition:
-    grid-template-rows 190ms var(--ease),
-    opacity 150ms ease;
-}
-:is(.send-sec-wrap-fold[data-open="true"], .send-msg-fold[data-open="true"]) {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
-}
-:is(.send-sec-wrap-fold-inner, .send-msg-fold-inner) {
-  overflow: hidden;
-  min-height: 0;
-}
 .send-sec-wrap-fold-inner {
   display: flow-root;
 }

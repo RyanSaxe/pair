@@ -48,17 +48,22 @@ import {
   attachRouteToAnchor,
   currentNormalizedRoute,
 } from "./route.ts";
+import { readLiveClock, useCalmClock } from "./state/liveClock.ts";
 import {
   countActionableActivity,
   hasDeliveryFailureActivity,
-} from "./state/activity.ts";
-import { readLiveClock, useCalmClock } from "./state/liveClock.ts";
-import { resolveHubBase } from "./state/notifications.ts";
+  resolveHubBase,
+} from "./state/notifications.ts";
+import { resolveOutlineBadgeState } from "./state/seenStore.ts";
+import {
+  createSurfaceTransitionStore,
+  useSurfaceTransition,
+} from "./state/surfaceStack.ts";
+import { useNoteDeleteUndoToast } from "./state/undoStore.ts";
 import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
 import { createOverlayCommands } from "./store/commands.ts";
 import {
   shouldShowOutlineTrigger,
-  resolveOutlineBadgeState,
   createOverlaySyncRuntime,
 } from "./store/syncEffects.ts";
 import {
@@ -77,7 +82,7 @@ import {
 } from "./store/presentation.ts";
 import { createPointerStore } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
-import { createFileUploader } from "./store/feedbackSubmit.ts";
+import { createFileUploader } from "./state/threadActions.ts";
 import {
   createWorkbenchStore,
   sheetOpenKey,
@@ -99,7 +104,11 @@ import {
 import { usePointerLifecycle } from "./hooks/usePointerLifecycle.ts";
 import { PinsLayer } from "./pins/PinsLayer.tsx";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
-import { useSurfaceMode, useVisualViewportSelect } from "./viewport.ts";
+import {
+  readVisualViewport,
+  useSurfaceMode,
+  useVisualViewportSelect,
+} from "./viewport.ts";
 import { summarizeUnifiedThreads } from "./workbench/workbenchModel.ts";
 
 interface OverlayAppProps {
@@ -115,8 +124,16 @@ function createOverlayKernel({ config, transport }: OverlayAppProps) {
   const store = createOverlayStore(config);
   const runtime = createOverlaySyncRuntime({ store, config, transport });
   const workbenchStore = createWorkbenchStore();
-  const syncSheetSession = (): void => {
+  const surfaceTransitionStore = createSurfaceTransitionStore(
+    store.getState().surface.kind,
+  );
+  const syncOverlayDerived = (): void => {
     const { surface } = store.getState();
+    const vp = readVisualViewport();
+    surfaceTransitionStore.syncKind(surface.kind, {
+      isNarrow: vp.narrow,
+      isSheetMode: vp.surfaceMode === "sheet",
+    });
     if (surface.kind !== "sheet") return;
     workbenchStore.syncOpenSession({
       openKey: sheetOpenKey(surface),
@@ -126,10 +143,11 @@ function createOverlayKernel({ config, transport }: OverlayAppProps) {
       pendingReplyDraft: surface.pendingReplyDraft,
     });
   };
-  syncSheetSession();
-  store.subscribe(syncSheetSession);
+  syncOverlayDerived();
+  store.subscribe(syncOverlayDerived);
   return {
     store,
+    surfaceTransitionStore,
     runtime,
     commands: createOverlayCommands({ store, runtime, config, transport }),
     dockStore: createDockStore(config.artifactId),
@@ -163,12 +181,14 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
   const calmClock = useCalmClock(
     calmDelayMs === null ? null : baseNowMs + calmDelayMs,
   );
+  const undoDelete = useNoteDeleteUndoToast();
   const derived = selectDerivedStatus({
     state,
     config,
     loadedRevision,
     readOnlyNotes,
     hostStatus: dockActions.hostStatus,
+    undoDelete,
     nowMs: calmClock.nowMs,
   });
   const notifications = useInboxDataSync({
@@ -225,6 +245,7 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     hostElement,
     transport,
     store,
+    surfaceTransitionStore: kernel.surfaceTransitionStore,
     state,
     runtime,
     commands,
@@ -474,6 +495,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const { bellUnreadCount, bellHasWarning } = ctx;
   const dockSelection = visibleSel !== null && isSheetMode;
+  const surfaceTransition = useSurfaceTransition(kernel.surfaceTransitionStore);
 
   return (
     <OverlayStoreContext.Provider value={store}>
@@ -484,6 +506,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           data-theme={state.theme}
           data-sidebar-open={toDataFlag(sidebarOpen)}
           data-host-drawer-open={toDataFlag(hostDrawerOpen)}
+          data-chrome-returning={toDataFlag(surfaceTransition.chromeReturning)}
         >
           <NavProgressBar />
           <output

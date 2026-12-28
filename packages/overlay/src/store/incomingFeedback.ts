@@ -19,14 +19,16 @@ import {
   matchesActiveCollectionPage,
   notifyLiveOutlineUpdate,
 } from "../lib/navigation.ts";
+import { notifyBackgroundAgentReply } from "../state/notifications.ts";
 import {
-  notifyBackgroundAgentReply,
+  ackThreadRead,
+  latestMessageKey,
   latestSubmissionReplyId,
   threadLatestAgentReplyKey,
   writeSeenState,
   type SeenRepliesState,
-} from "../state/notifications.ts";
-import { ackThreadRead, latestMessageKey } from "./optimisticFeedback.ts";
+} from "../state/seenStore.ts";
+import { clearUndoScope, pushUndoToast } from "../state/undoStore.ts";
 
 interface PendingDelete {
   readonly timerId: number;
@@ -50,17 +52,28 @@ export function createPendingDeletes(deps: {
       ? { noteId: latest[0], noteNumber: latest[1].noteNumber }
       : null;
   };
+  const syncUndoToast = (toast: UndoDeleteToast | null): void => {
+    if (!toast) {
+      clearUndoScope("note-delete");
+      return;
+    }
+    pushUndoToast({
+      id: `note-delete:${toast.noteId}`,
+      scope: "note-delete",
+      label: `Note ${toast.noteNumber} deleted`,
+      durationMs: 0,
+      noteDelete: toast,
+      onUndo: () => cancel([toast.noteId]),
+    });
+  };
   const forget = (noteId: string): void => {
     window.clearTimeout(pending.get(noteId)?.timerId);
     pending.delete(noteId);
   };
   const cancel = (noteIds: readonly string[]): void => {
     for (const noteId of noteIds) forget(noteId);
-    store.dispatch({
-      type: "remove_pending_deletes",
-      noteIds,
-      toast: latestToast(),
-    });
+    syncUndoToast(latestToast());
+    store.dispatch({ type: "remove_pending_deletes", noteIds });
   };
 
   const sendDelete = async (noteId: string): Promise<void> => {
@@ -79,7 +92,7 @@ export function createPendingDeletes(deps: {
     if (existing) return existing;
     if (pending.has(noteId)) {
       forget(noteId);
-      store.patch({ undoDelete: latestToast() });
+      syncUndoToast(latestToast());
     }
     const task = sendDelete(noteId);
     inFlight.set(noteId, task);
@@ -109,11 +122,8 @@ export function createPendingDeletes(deps: {
         );
       }, UNDO_DELETE_DURATION_MS);
       pending.set(noteId, { timerId, noteNumber, updatedAt });
-      store.dispatch({
-        type: "add_pending_delete",
-        noteId,
-        toast: { noteId, noteNumber },
-      });
+      syncUndoToast({ noteId, noteNumber });
+      store.dispatch({ type: "add_pending_delete", noteId });
     },
     cancel: (noteId: string): void => cancel([noteId]),
     /** Drops deletes whose note was sent, edited, or removed elsewhere. */
@@ -131,7 +141,7 @@ export function createPendingDeletes(deps: {
     flush: async (): Promise<void> => {
       const tasks = [...inFlight.values(), ...[...pending.keys()].map(execute)];
       if (tasks.length === 0) return;
-      store.patch({ undoDelete: null });
+      syncUndoToast(null);
       await Promise.all(tasks);
     },
     flushOnUnload: (): void => {
@@ -147,6 +157,7 @@ export function createPendingDeletes(deps: {
     },
     dispose: (): void => {
       for (const noteId of pending.keys()) forget(noteId);
+      syncUndoToast(null);
     },
   };
 }
@@ -313,7 +324,7 @@ export function createIncomingFeedback(deps: {
     }
     settleAfterFeedback(next);
     if (opts.clearToastOnNew && hasNewFeedbackContent(prev, next)) {
-      store.patch({ undoDelete: null });
+      clearUndoScope("note-delete");
     }
   };
 
@@ -323,7 +334,7 @@ export function createIncomingFeedback(deps: {
   }: Extract<ServerEvent, { type: "thread_reply" }>): void => {
     if (seenReplyMsgIds.has(message.id)) return;
     seenReplyMsgIds.add(message.id);
-    store.patch({ undoDelete: null });
+    clearUndoScope("note-delete");
     notifyBackgroundAgentReply({
       title: config.title || "pair",
       body: (message.markdown.trim() || "Agent replied in thread").slice(
@@ -349,7 +360,7 @@ export function createIncomingFeedback(deps: {
   }: Extract<ServerEvent, { type: "reply_feedback" }>): void => {
     timers.clear("reply");
     timers.clear("sent");
-    store.patch({ undoDelete: null });
+    clearUndoScope("note-delete");
     store.dispatch({ type: "patch_status", status: undefined });
     notifyBackgroundAgentReply({
       title: config.title || "pair",
@@ -387,7 +398,8 @@ export function createIncomingFeedback(deps: {
   const announceUpdatedRevision = (revision: number): void => {
     if (revision <= deps.loadedRevision()) return;
     timers.clear("reply");
-    store.patch({ revision, undoDelete: null });
+    clearUndoScope("note-delete");
+    store.patch({ revision });
     store.dispatch({ type: "patch_status", status: undefined });
     store.dispatch({
       type: "set_banner",

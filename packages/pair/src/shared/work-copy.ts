@@ -181,30 +181,26 @@ export function formatDurationMs(durationMs: number): string {
   return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
 }
 
-export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
+function formatAge(iso: string, nowMs: number, compact: boolean): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return "";
-  const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-  if (deltaSec < 5) return "just now";
-  if (deltaSec < 60) return `${deltaSec}s ago`;
-  const mins = Math.floor(deltaSec / 60);
+  const secs = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (compact && secs < 60) return "Just now";
+  if (!compact && secs < 5) return "just now";
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.floor(secs / 60);
   if (mins < 60) return `${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+}
+
+export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
+  return formatAge(iso, nowMs, false);
 }
 
 export function formatCompactRelativeTime(
   iso: string,
   nowMs = Date.now(),
 ): string {
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return "";
-  const secs = Math.floor(Math.max(0, nowMs - parsed) / 1000);
-  if (secs < 60) return "Just now";
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  return formatAge(iso, nowMs, true);
 }

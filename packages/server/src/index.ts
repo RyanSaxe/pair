@@ -75,7 +75,10 @@ export {
 export type { ComposeHtmlDocumentOptions } from "./document-shell.ts";
 
 export { createStaticAssetHandler } from "./routes-assets.ts";
-export type { StaticAssetHandlerOptions } from "./routes-assets.ts";
+export type {
+  StaticAssetHandler,
+  StaticAssetHandlerOptions,
+} from "./routes-assets.ts";
 
 export { compileTailwindCss } from "./compiler/tailwind.ts";
 export {

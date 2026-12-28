@@ -12,7 +12,7 @@ import {
   buildOfflineHandoffPrompt,
   isPageUnseen,
   resolvePairSendDisabledReason,
-} from "./session-helpers.ts";
+} from "./session-rules.ts";
 import { getPhaseSendIntents } from "./session-types.ts";
 import type {
   PairPage,

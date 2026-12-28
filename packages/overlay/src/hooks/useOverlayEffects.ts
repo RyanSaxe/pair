@@ -53,17 +53,15 @@ import {
   currentNormalizedRoute,
   parseOverlayHashTarget,
 } from "../route.ts";
-import {
-  markOutlinePageSeen,
-  type OverlaySyncRuntime,
-} from "../store/syncEffects.ts";
+import { markOutlinePageSeen } from "../state/seenStore.ts";
+import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
 import {
   IDLE_SURFACE,
   isDockPopoverSurface,
   type OverlayState,
   type OverlayStore,
 } from "../store/overlayStore.ts";
-import type { FileUploader } from "../store/feedbackSubmit.ts";
+import type { FileUploader } from "../state/threadActions.ts";
 import {
   COMPACT_HEIGHT_MAX_PX,
   COMPACT_WIDTH_MAX_PX,

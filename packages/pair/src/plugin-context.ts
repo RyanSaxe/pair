@@ -24,10 +24,10 @@ import {
   resolvePairPageRevision,
   resolvePairSnapshotInputs,
 } from "./page-persistence.ts";
-import { ReviewerProposalError, proposalGroupKey } from "./proposal-helpers.ts";
+import { ReviewerProposalError, proposalGroupKey } from "./proposal-rules.ts";
 import { findFallbackRoundForPage, findLatestRound } from "./round-state.ts";
-import { PlanSnapshotError, RoundAdvanceError } from "./session-helpers.ts";
-import { toNotificationItem } from "./session-index.ts";
+import { PlanSnapshotError, RoundAdvanceError } from "./session-rules.ts";
+import { toNotificationItem } from "./session-rules.ts";
 import type { PairSessionStore } from "./session-store.ts";
 import type {
   PairPage,
@@ -119,8 +119,10 @@ export function broadcastNotificationDiff(
   }
 }
 
-function statusForMessage(message: string): number {
-  if (message.startsWith("Invalid sessionId")) return 400;
+function statusForMessage(error: unknown, message: string): number {
+  if (error instanceof SyntaxError || message.startsWith("Invalid sessionId")) {
+    return 400;
+  }
   return message.includes("not found") ? 404 : 500;
 }
 
@@ -143,18 +145,16 @@ function toErrorResponse(error: unknown): {
     return { status: error.statusCode, body: { error: error.message } };
   }
   if (error instanceof ZodError) {
-    const message = error.issues[0]?.message ?? "Validation failed.";
-    return { status: 400, body: { error: message } };
+    return {
+      status: 400,
+      body: { error: error.issues[0]?.message ?? "Validation failed." },
+    };
   }
   const message =
     error instanceof Error ? error.message : "Internal server error.";
-  return {
-    status: error instanceof SyntaxError ? 400 : statusForMessage(message),
-    body: { error: message },
-  };
+  return { status: statusForMessage(error, message), body: { error: message } };
 }
 
-/** Handles one route; `false` leaves the request to the hub's own routes. */
 type RouteHandler = (
   state: PluginState,
   ctx: PluginRouteContext,
@@ -219,10 +219,6 @@ export function requireRound(
   return found;
 }
 
-/**
- * Finds a page in the round it was asked for. Without a pinned round, a page
- * the latest round dropped still opens from the newest round that had it.
- */
 export function requirePage(
   session: PairSession,
   pageId: string,
@@ -246,13 +242,9 @@ function readSessionLiveContext(
   const { session, round, view } = target;
   const { status, runs } = readTargetLiveStatus(pairStore, session.id);
   if (view.kind !== "work") {
-    return {
-      liveStatus: status ?? undefined,
-      liveRuns: runs,
-    };
+    return { liveStatus: status ?? undefined, liveRuns: runs };
   }
   const cutoff = round.completedAt ?? round.createdAt;
-  // An empty later round is still answering the batch sent on the one before.
   const minRevision =
     round.pages.length === 0 && round.number > 1
       ? round.number - 1
@@ -289,16 +281,16 @@ export async function compilePageModule(
   state: PluginState,
   target: ViewTarget & { readonly page: PairPage },
 ): Promise<{ readonly code: string; readonly hash: string }> {
-  const { session, round, requestedRevision } = target;
   const { page } = resolvePairPageRevision({
     ...target,
     pairStore: state.pairStore,
-    requestedRevision,
   });
   if (page.kind !== "tsx") throw new HttpError(404, "TSX module not found.");
-  const { hash, key } = tsxCacheEntry(session, round, page);
-  const code = await state.tsxCompiler.compileModule(page.content, key);
-  return { code, hash };
+  const { hash, key } = tsxCacheEntry(target.session, target.round, page);
+  return {
+    code: await state.tsxCompiler.compileModule(page.content, key),
+    hash,
+  };
 }
 
 async function resolveTsxProps(
@@ -321,9 +313,10 @@ async function resolveTsxProps(
       tsxCompileError: err instanceof Error ? err.message : String(err),
     };
   }
-  const route = roundRoute(session, round.number, page.id);
   const rev = revision === undefined ? "" : `&rev=${revision}`;
-  return { tsxModuleUrl: `${route}/module.js?v=${hash}${rev}` };
+  return {
+    tsxModuleUrl: `${roundRoute(session, round.number, page.id)}/module.js?v=${hash}${rev}`,
+  };
 }
 
 async function compilePageTailwindCss(
@@ -333,7 +326,6 @@ async function compilePageTailwindCss(
   return compileTailwindCss(page.content);
 }
 
-/** Everything the shell page and the in-place view fragment both render from. */
 export async function buildViewContext(
   state: PluginState,
   target: ViewTarget,
@@ -401,28 +393,21 @@ function formatProposalDecisionSummary(
   return words && words !== proposal.title ? `${base}: ${words}` : `${base}.`;
 }
 
-function closeActiveProposalRunIds(options: {
-  readonly pairStore: PairStore;
-  readonly indexDb: PairIndexDb | null;
-  readonly sse: SseBroker;
-  readonly sessionId: string;
-  readonly proposal: PairProposal;
-}): void {
-  const { pairStore, indexDb, sse, sessionId, proposal } = options;
-  const runs = readOverlaySidecar(pairStore, sessionId).runs ?? {};
+function closeRunsForProposal(
+  statusDeps: {
+    readonly store: PairStore;
+    readonly sse: SseBroker;
+    readonly indexDb?: PairIndexDb;
+  },
+  sessionId: string,
+  proposal: PairProposal,
+): void {
+  const runs = readOverlaySidecar(statusDeps.store, sessionId).runs ?? {};
   const text = proposal.state === "declined" ? "Declined" : "Done";
   for (const runId of [`work:${proposal.id}`, proposal.id]) {
     const runState = runs[runId]?.state;
     if (runState === "running" || runState === "error") {
-      updateTargetStatus(
-        { store: pairStore, sse, ...(indexDb ? { indexDb } : {}) },
-        sessionId,
-        {
-          runId,
-          state: "done",
-          text,
-        },
-      );
+      updateTargetStatus(statusDeps, sessionId, { runId, state: "done", text });
     }
   }
 }
@@ -434,15 +419,10 @@ export function closeCompletedProposalRuns(
 ): void {
   const { pairStore, indexDb, sse } = state;
   if (!pairStore || !sse) return;
+  const statusDeps = { store: pairStore, sse, ...(indexDb ? { indexDb } : {}) };
   for (const proposal of proposals) {
     if (proposal.state === "done" || proposal.state === "declined") {
-      closeActiveProposalRunIds({
-        pairStore,
-        indexDb,
-        sse,
-        sessionId,
-        proposal,
-      });
+      closeRunsForProposal(statusDeps, sessionId, proposal);
     }
   }
 }

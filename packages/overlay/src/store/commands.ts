@@ -39,7 +39,10 @@ import {
   scrollAnchorToCenter,
   openFeedbackSelection,
 } from "./anchorReveal.ts";
-import { closePopoverDraft, createFeedbackSubmit } from "./feedbackSubmit.ts";
+import {
+  closePopoverDraft,
+  createFeedbackSubmit,
+} from "../state/threadActions.ts";
 import {
   EMPTY_DRAFT,
   IDLE_SURFACE,
@@ -50,9 +53,6 @@ import {
   type SurfaceAction,
 } from "./overlayStore.ts";
 import type { OverlaySyncRuntime } from "./syncEffects.ts";
-
-export { closePopoverDraft } from "./feedbackSubmit.ts";
-export * from "./optimisticFeedback.ts";
 
 export type OverlayCommands = ReturnType<typeof createOverlayCommands>;
 

@@ -3,7 +3,7 @@ import {
   formatDurationMs,
   formatRelativeAge,
 } from "../shared/work-copy.ts";
-import { morphHtml } from "./morph.ts";
+import { morphHtml, prefersReducedMotion } from "./morph.ts";
 import type {
   OverlayApi,
   OverlayRuntimeConfig,
@@ -13,6 +13,8 @@ import type {
 import { isRecord } from "./types.ts";
 
 const MOBILE_BREAKPOINT = 820;
+const POP_CLOSE_MS = 230;
+const popCloseTimers = new WeakMap<HTMLElement, number>();
 
 interface ShellViewportBox {
   readonly width: number;
@@ -31,25 +33,53 @@ export function isMobileViewport(): boolean {
   );
 }
 
+function readCssPx(cs: CSSStyleDeclaration, prop: string): number {
+  return Number.parseFloat(cs.getPropertyValue(prop)) || 0;
+}
+
 export function readShellViewportBox(): ShellViewportBox {
   const cs = getComputedStyle(document.documentElement);
   const vv = window.visualViewport;
-  const dockBottom =
-    Number.parseFloat(cs.getPropertyValue("--pair-dock-bottom")) || 0;
-  const statusBottom =
-    Number.parseFloat(cs.getPropertyValue("--pair-status-bottom")) || 0;
-  const dockTop =
-    Number.parseFloat(cs.getPropertyValue("--pair-dock-top")) || 0;
-  const statusTop =
-    Number.parseFloat(cs.getPropertyValue("--pair-status-top")) || 0;
+  const bottom =
+    readCssPx(cs, "--pair-dock-bottom") + readCssPx(cs, "--pair-status-bottom");
+  const top =
+    readCssPx(cs, "--pair-dock-top") + readCssPx(cs, "--pair-status-top");
   return {
     width: vv ? vv.width : window.innerWidth,
     height: vv ? vv.height : window.innerHeight,
     left: vv ? vv.offsetLeft : 0,
     top: vv ? vv.offsetTop : 0,
-    bottomClear: Math.max(12, dockBottom + statusBottom + 12),
-    topClear: Math.max(12, dockTop + statusTop + 12),
+    bottomClear: Math.max(12, bottom + 12),
+    topClear: Math.max(12, top + 12),
   };
+}
+
+/** Shows or animates-closed a popover/menu using `[data-closing="true"]`. */
+export function setPopVisible(el: HTMLElement, visible: boolean): void {
+  const prev = popCloseTimers.get(el);
+  if (prev !== undefined) {
+    window.clearTimeout(prev);
+    popCloseTimers.delete(el);
+  }
+  if (visible) {
+    delete el.dataset.closing;
+    el.hidden = false;
+    return;
+  }
+  if (el.hidden || prefersReducedMotion()) {
+    el.hidden = true;
+    delete el.dataset.closing;
+    return;
+  }
+  el.dataset.closing = "true";
+  popCloseTimers.set(
+    el,
+    window.setTimeout(() => {
+      popCloseTimers.delete(el);
+      if (el.dataset.closing === "true") el.hidden = true;
+      delete el.dataset.closing;
+    }, POP_CLOSE_MS),
+  );
 }
 
 export function getInnerScrollPane(): HTMLElement | null {
@@ -61,8 +91,13 @@ export function getInnerScrollPane(): HTMLElement | null {
 
 export function isEditableElement(el: unknown): boolean {
   if (!(el instanceof Element)) return false;
-  const tag = el.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (
+    el.tagName === "INPUT" ||
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "SELECT"
+  ) {
+    return true;
+  }
   if (el instanceof HTMLElement && el.isContentEditable) return true;
   return Boolean(
     el.closest(
@@ -71,20 +106,8 @@ export function isEditableElement(el: unknown): boolean {
   );
 }
 
-function isInteractivePopupTarget(el: unknown): boolean {
-  if (!(el instanceof Element)) return false;
-  return Boolean(
-    el.closest(
-      '[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="combobox"][aria-expanded="true"], [data-radix-popper-content-wrapper]',
-    ),
-  );
-}
-
-function isVisibleLayerElement(el: Element): boolean {
-  if (el.closest('[hidden], [aria-hidden="true"]')) return false;
-  return el.getAttribute("data-state") !== "closed";
-}
-
+const POPUP_TARGET_SEL =
+  '[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="combobox"][aria-expanded="true"], [data-radix-popper-content-wrapper]';
 const BASE_DIALOG_SEL =
   'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
 const FULL_DIALOG_SEL =
@@ -92,35 +115,33 @@ const FULL_DIALOG_SEL =
 const POPUP_SEL =
   '[data-radix-popper-content-wrapper], [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), [role="combobox"][aria-expanded="true"]';
 
+function isVisibleLayerElement(el: Element): boolean {
+  return (
+    !el.closest('[hidden], [aria-hidden="true"]') &&
+    el.getAttribute("data-state") !== "closed"
+  );
+}
+
 function queryLayerMatches(
   root: Document | ShadowRoot,
   includePopups: boolean,
 ): boolean {
   const suffix = includePopups ? `, ${POPUP_SEL}` : "";
-  const query = (sel: string): NodeListOf<Element> =>
-    root.querySelectorAll(sel);
   let list: NodeListOf<Element>;
   try {
-    list = query(`${FULL_DIALOG_SEL}${suffix}`);
+    list = root.querySelectorAll(`${FULL_DIALOG_SEL}${suffix}`);
   } catch {
-    list = query(`${BASE_DIALOG_SEL}${suffix}`);
+    list = root.querySelectorAll(`${BASE_DIALOG_SEL}${suffix}`);
   }
-  for (const el of list) {
-    if (!includePopups || isVisibleLayerElement(el)) return true;
-  }
-  return false;
+  return Array.from(list).some(
+    (el) => !includePopups || isVisibleLayerElement(el),
+  );
 }
 
 export function hasOpenDialog(): boolean {
   if (queryLayerMatches(document, true)) return true;
-  const overlayHost = document.getElementById("__pair_overlay_host__");
-  if (
-    overlayHost?.shadowRoot &&
-    queryLayerMatches(overlayHost.shadowRoot, false)
-  ) {
-    return true;
-  }
-  return false;
+  const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+  return Boolean(shadow && queryLayerMatches(shadow, false));
 }
 
 export function isEventInsideOverlayHost(evt: Event): boolean {
@@ -167,20 +188,18 @@ export function syncTailwindCss(css: string): void {
     el.id = "__pair_tw__";
     document.head.append(el);
   }
-  if (el.textContent === css) return;
-  el.textContent = css;
+  if (el.textContent !== css) el.textContent = css;
 }
 
 function syncReadonlyState(isReadOnly: boolean): void {
-  const root = document.documentElement;
-  const mainEl = document.querySelector(".pair-main");
-  if (isReadOnly) {
-    root.setAttribute("data-pair-readonly", "1");
-    mainEl?.setAttribute("data-pair-readonly", "1");
-    return;
+  for (const el of [
+    document.documentElement,
+    document.querySelector(".pair-main"),
+  ]) {
+    if (!el) continue;
+    if (isReadOnly) el.setAttribute("data-pair-readonly", "1");
+    else el.removeAttribute("data-pair-readonly");
   }
-  root.removeAttribute("data-pair-readonly");
-  mainEl?.removeAttribute("data-pair-readonly");
 }
 
 /** Reopens the disclosures an authored page had open before it was replaced. */
@@ -238,9 +257,10 @@ function isTypingOrInPopup(evt: KeyboardEvent): boolean {
   return [...evt.composedPath(), document.activeElement].some(
     (node) =>
       node instanceof ShadowRoot ||
-      (node instanceof Element && node.shadowRoot !== null) ||
-      isEditableElement(node) ||
-      isInteractivePopupTarget(node),
+      (node instanceof Element &&
+        (node.shadowRoot !== null ||
+          node.closest(POPUP_TARGET_SEL) !== null)) ||
+      isEditableElement(node),
   );
 }
 
@@ -279,11 +299,14 @@ const PAGE_KEYS: Readonly<Record<string, "prev" | "next">> = {
 /** The page link a bare "[" or "]" asks for, unless something else has focus. */
 export function findPageKeyLink(evt: KeyboardEvent): HTMLAnchorElement | null {
   const direction = PAGE_KEYS[evt.key];
-  const hasModifier = evt.metaKey || evt.ctrlKey || evt.altKey;
-  if (!direction || hasModifier || evt.defaultPrevented || evt.isComposing) {
-    return null;
-  }
-  if (isTypingOrInPopup(evt) || hasOpenDialog()) return null;
+  const blocked =
+    !direction ||
+    evt.metaKey ||
+    evt.ctrlKey ||
+    evt.altKey ||
+    evt.defaultPrevented ||
+    evt.isComposing;
+  if (blocked || isTypingOrInPopup(evt) || hasOpenDialog()) return null;
   return document.querySelector<HTMLAnchorElement>(
     `.pair-doc a.pg-foot-link[data-pg-nav="${direction}"]`,
   );
@@ -305,11 +328,8 @@ export function dispatchOverlayEvent(name: string, detail?: unknown): void {
 
 export function sendOverlayStatus(detail: OverlayStatusPayload): void {
   const api = getOverlayApi();
-  if (typeof api?.pushStatus === "function") {
-    api.pushStatus(detail);
-    return;
-  }
-  dispatchOverlayEvent("pair-overlay:push-status", detail);
+  if (typeof api?.pushStatus === "function") api.pushStatus(detail);
+  else dispatchOverlayEvent("pair-overlay:push-status", detail);
 }
 
 export function pushOverlayStatus(
@@ -324,9 +344,7 @@ export function setOverlayDockActionActive(id: string, active: boolean): void {
   const api = getOverlayApi();
   if (typeof api?.setDockActionActive === "function") {
     api.setDockActionActive(id, active);
-    return;
-  }
-  dispatchOverlayEvent("pair-overlay:set-dock-action", { id, active });
+  } else dispatchOverlayEvent("pair-overlay:set-dock-action", { id, active });
 }
 
 export function setOverlayDockActionBadge(
@@ -336,18 +354,13 @@ export function setOverlayDockActionBadge(
   const api = getOverlayApi();
   if (typeof api?.setDockActionBadge === "function") {
     api.setDockActionBadge(id, badge);
-    return;
-  }
-  dispatchOverlayEvent("pair-overlay:set-dock-action", { id, badge });
+  } else dispatchOverlayEvent("pair-overlay:set-dock-action", { id, badge });
 }
 
 export function setOverlayDockHidden(hidden: boolean): void {
   const api = getOverlayApi();
-  if (typeof api?.setDockHidden === "function") {
-    api.setDockHidden(hidden);
-    return;
-  }
-  dispatchOverlayEvent("pair-overlay:set-dock-hidden", { hidden });
+  if (typeof api?.setDockHidden === "function") api.setDockHidden(hidden);
+  else dispatchOverlayEvent("pair-overlay:set-dock-hidden", { hidden });
 }
 
 export function openOverlayModal(spec: Record<string, unknown>): boolean {
@@ -359,9 +372,7 @@ export function openOverlayModal(spec: Record<string, unknown>): boolean {
 
 export function closeOverlayModal(id: string): void {
   const api = getOverlayApi();
-  if (typeof api?.closeModal === "function") {
-    api.closeModal(id);
-  }
+  if (typeof api?.closeModal === "function") api.closeModal(id);
 }
 
 function dispatchRouteChange(

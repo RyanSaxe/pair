@@ -93,19 +93,23 @@ function PrimaryLabel(props: {
 function ConsoleHairline(props: {
   readonly status: StatusPillModel;
   readonly activityBar: ActivityBarMode;
+  readonly tucked: boolean;
+  readonly width: number;
 }): ReactElement {
-  const { status, activityBar } = props;
+  const { status, activityBar, tucked, width } = props;
   if (status.drainDurationMs) {
     return <DrainRail item={status} />;
   }
   const active =
     activityBar !== "off" && (status.busy || status.tone === "danger");
+  const sweepKey = `${tucked ? "t" : "e"}:${Math.round(width / 80)}`;
   return (
     <div
       className={active ? "tec-rail is-active" : "tec-rail"}
       aria-hidden="true"
     >
       <div
+        key={sweepKey}
         className={
           status.busy ? `tec-fill is-busy is-${activityBar}` : "tec-fill"
         }
@@ -446,6 +450,8 @@ export function TopEdgeConsole(
           <ConsoleHairline
             status={model.primary}
             activityBar={prefs.activityBar}
+            tucked={tuckedPrimary !== null}
+            width={vp.width}
           />
         )}
       </output>

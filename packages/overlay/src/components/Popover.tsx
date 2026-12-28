@@ -22,7 +22,7 @@ import {
   activeThreadError,
   activeThreadStatus,
   isWakeDeliveryFailed,
-} from "../store/optimisticFeedback.ts";
+} from "../state/runStatus.ts";
 import {
   hasWideHtmlContent,
   type PopoverTarget,
@@ -57,7 +57,7 @@ import {
   useSurfacePresence,
 } from "./OverlaySurface.tsx";
 import { SubmittedNoteView } from "./SubmittedNoteView.tsx";
-import { ThreadMessages } from "./ThreadMessages.tsx";
+import { ThreadConversation } from "./ThreadConversation.tsx";
 import {
   captureExternalFocus,
   usePopoverLifecycle,
@@ -440,17 +440,20 @@ function PopoverComposer(props: {
   );
 }
 
-function ThreadConversation(props: {
+function PopoverThreadBody(props: {
   readonly p: PopoverModel;
   readonly thread: Thread;
 }): ReactElement {
   const { p, thread } = props;
   const { commands, runtime, transport } = useOverlayContext();
   return (
-    <ThreadMessages
+    <ThreadConversation
+      variant="popover"
+      targetId={p.artifactId}
       threadId={thread.id}
       messages={thread.messages}
       hasOlderMessages={thread.hasOlderMessages}
+      resolved={thread.resolved}
       options={resolveActiveThreadOptions(thread)}
       acknowledgedMessageId={thread.acknowledgedMessageId}
       statusText={p.statusText}
@@ -481,7 +484,7 @@ function PopoverBody(props: {
   const { thread, submittedNote } = p;
   return (
     <div className="pop-body ov-col">
-      {thread && <ThreadConversation p={p} thread={thread} />}
+      {thread && <PopoverThreadBody p={p} thread={thread} />}
       {submittedNote && (
         <SubmittedNoteView
           note={submittedNote}

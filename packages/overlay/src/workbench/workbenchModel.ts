@@ -13,7 +13,7 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { UnifiedInboxThreadInput } from "../state/notifications.ts";
-import { isWakeDeliveryFailed } from "../store/optimisticFeedback.ts";
+import { isWakeDeliveryFailed } from "../state/runStatus.ts";
 
 export {
   formatFullTimestamp,
@@ -542,6 +542,7 @@ export interface PageVersionEntry {
 
 export interface PendingWorkbenchReply {
   readonly id: string;
+  readonly clientRequestId?: string;
   readonly targetId: string;
   readonly threadId: string;
   readonly text: string;

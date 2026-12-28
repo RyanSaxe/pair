@@ -93,6 +93,17 @@ export default function Metrics() {
     pageHtml,
     /<script id="pair-revision-data" type="application\/json" data-url="\/s\/dash-ses\/p\/metrics\/data\.json">/,
   );
+  assert.doesNotMatch(pageHtml, /<html[^>]*data-pair-preview="true"/);
+
+  // Preview iframe requests stamp data-pair-preview="true" on <html> so the rail starts settled
+  const previewPageHtml = await fetchText(
+    `${h.url}/s/dash-ses/p/metrics?__pair_preview=1`,
+  );
+  assert.match(previewPageHtml, /<html[^>]*data-pair-preview="true"/);
+  const previewAgreedHtml = await fetchText(
+    `${h.url}/s/dash-ses/agreed?__pair_preview=1`,
+  );
+  assert.match(previewAgreedHtml, /<html[^>]*data-pair-preview="true"/);
 
   const dataRes1 = await fetch(`${h.url}/s/dash-ses/p/metrics/data.json`);
   assert.equal(dataRes1.status, 200);

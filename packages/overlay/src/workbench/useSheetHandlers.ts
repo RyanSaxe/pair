@@ -23,11 +23,15 @@ import {
   isExplicitPreviewUrl,
   navigateHostOrAssign,
 } from "../route.ts";
-import {
-  isOriginRelativeHref,
-  notificationMatchesThread,
-} from "../state/notifications.ts";
+import { isOriginRelativeHref } from "../state/notifications.ts";
+import { notificationMatchesThread } from "../state/seenStore.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
+import { nextClientRequestId } from "../state/threadActions.ts";
+import {
+  clearUndoScope,
+  pushUndoToast,
+  triggerUndoToast,
+} from "../state/undoStore.ts";
 import type { PopoverDraft, SheetInitialTab } from "../store/overlayStore.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import {
@@ -58,7 +62,14 @@ function createReplyActions(
   const deliverReply = async (
     entry: PendingWorkbenchReply,
   ): Promise<boolean> => {
-    const { targetId, threadId, text, selectedOptionId, attachments } = entry;
+    const {
+      targetId,
+      threadId,
+      text,
+      selectedOptionId,
+      attachments,
+      clientRequestId,
+    } = entry;
     const isLocal = targetId === artifactId;
     const { ok, notFound } = await client.sendCrossTargetReply(artifactId, {
       targetId,
@@ -66,6 +77,7 @@ function createReplyActions(
       text,
       selectedOptionId,
       attachments,
+      clientRequestId,
     });
     if (!ok) {
       // A thread the hub has not saved yet still goes through this page.
@@ -98,6 +110,7 @@ function createReplyActions(
     const entry: PendingWorkbenchReply = {
       ...reply,
       id: `wb-send-${store.getState().pendingSeq + 1}`,
+      clientRequestId: nextClientRequestId(),
       targetId,
       threadId,
       status: "sending",
@@ -164,12 +177,14 @@ interface SheetRefs {
 
 function applyArchiveResultToStore(opts: {
   readonly store: WorkbenchStore;
+  readonly client: SheetModel["client"];
   readonly res: HubArchiveBatchResult;
   readonly archived: boolean;
   readonly orderedIds: readonly string[];
   readonly currentId: string | null;
+  readonly focusSearchHome: () => void;
 }): void {
-  const { store, res, archived, orderedIds, currentId } = opts;
+  const { store, client, res, archived, orderedIds, currentId } = opts;
   if (!res.ok || res.updatedIds.length === 0) return;
   const leaving = new Set([...res.updatedIds, ...res.cascadedIds]);
   const isLeaving = currentId !== null && leaving.has(currentId);
@@ -178,18 +193,23 @@ function applyArchiveResultToStore(opts: {
     : currentId;
   const count = res.updatedIds.length;
   const noun = count === 1 ? "Hub" : `${count} hubs`;
-  store.patch({
-    hubArchiveToast: {
-      updatedIds: res.updatedIds,
-      cascadedIds: res.cascadedIds,
-      archived,
-      label: `${noun} ${archived ? "archived" : "restored"}`,
+  const targetIds = [...res.updatedIds, ...res.cascadedIds];
+  pushUndoToast({
+    id: `hub-archive:${targetIds.join(",")}`,
+    scope: "hubs",
+    label: `${noun} ${archived ? "archived" : "restored"}`,
+    onUndo: () => {
+      store.patch({ selectedHubId: res.updatedIds[0] ?? null });
+      opts.focusSearchHome();
+      void client.archiveHubsBatch(targetIds, !archived);
     },
-    ...(isLeaving && {
+  });
+  if (isLeaving) {
+    store.patch({
       selectedHubId: nextHubId,
       ...(isPhoneViewport() ? { mobileView: "list" } : {}),
-    }),
-  });
+    });
+  }
 }
 
 function advanceSelectionAfterResolve(opts: {
@@ -515,10 +535,12 @@ export function useSheetHandlers(
       void request.then((res) =>
         applyArchiveResultToStore({
           store,
+          client,
           res,
           archived,
           orderedIds,
           currentId,
+          focusSearchHome,
         }),
       );
     },
@@ -527,15 +549,7 @@ export function useSheetHandlers(
       focusSearch();
     },
     undoArchive: (): void => {
-      const toast = state.hubArchiveToast;
-      if (!toast) return;
-      const targetIds = [...toast.updatedIds, ...toast.cascadedIds];
-      store.patch({
-        hubArchiveToast: null,
-        selectedHubId: toast.updatedIds[0] ?? null,
-      });
-      focusSearchHome();
-      void client.archiveHubsBatch(targetIds, !toast.archived);
+      triggerUndoToast("hubs");
     },
     resolveThread: (item: WorkbenchThreadItem): void => {
       const resolved = !item.resolved;
@@ -548,36 +562,30 @@ export function useSheetHandlers(
           selectedKey: selected?.key ?? null,
         });
         markThreadNotificationsRead(item.threadId);
-        store.patch({
-          resolveToast: {
-            key: item.key,
-            targetId: item.targetId,
-            threadId: item.threadId,
-            isLocal: item.isLocal,
-            label: "Thread resolved",
+        pushUndoToast({
+          id: `resolve:${item.key}`,
+          scope: "inbox",
+          label: "Thread resolved",
+          onUndo: () => {
+            store.patch({ selectedKey: item.key });
+            if (item.isLocal) props.onResolveThread(item.threadId, false);
+            else {
+              void client.patchCrossTargetThread(artifactId, apiBase, {
+                targetId: item.targetId,
+                threadId: item.threadId,
+                resolved: false,
+              });
+            }
+            focusSearchHome();
           },
         });
       } else {
-        store.patch({ resolveToast: null });
+        clearUndoScope("inbox");
       }
       if (item.isLocal) {
         if (resolved) props.onMarkThreadRead(item.threadId);
         props.onResolveThread(item.threadId, resolved);
       } else patchRemote(item, { resolved });
-      focusSearchHome();
-    },
-    undoResolve: (): void => {
-      const toast = state.resolveToast;
-      if (!toast) return;
-      store.patch({ resolveToast: null, selectedKey: toast.key });
-      if (toast.isLocal) props.onResolveThread(toast.threadId, false);
-      else {
-        void client.patchCrossTargetThread(artifactId, apiBase, {
-          targetId: toast.targetId,
-          threadId: toast.threadId,
-          resolved: false,
-        });
-      }
       focusSearchHome();
     },
     deleteNote: (item: WorkbenchNoteItem): void => {

@@ -37,19 +37,13 @@ import {
 import { useSheetHandlers } from "./useSheetHandlers.ts";
 import { WorkbenchDetailPaneContent } from "./WorkbenchDetailPane.tsx";
 import { WorkbenchHubListContent } from "./WorkbenchHubList.tsx";
-import {
-  HubArchiveToastView,
-  WorkbenchHubPaneContent,
-} from "./WorkbenchHubPane.tsx";
+import { WorkbenchHubPaneContent } from "./WorkbenchHubPane.tsx";
 import {
   WorkbenchFilterItems,
   WorkbenchHubFilterItems,
   WorkbenchListContent,
 } from "./WorkbenchList.tsx";
-import {
-  DeleteNoteUndoToastView,
-  ResolveUndoToastView,
-} from "./WorkbenchPaneHeader.tsx";
+import { WorkbenchUndoToast } from "./WorkbenchPaneHeader.tsx";
 import {
   hasHeaderMatchNav,
   SearchClearButton,
@@ -578,9 +572,7 @@ function CommandSheetBody(props: {
           <WorkbenchDetailPaneContent composerRef={props.composerRef} />
         )}
       </section>
-      <HubArchiveToastView visible={isHubsView} />
-      <ResolveUndoToastView visible={!isHubsView} />
-      <DeleteNoteUndoToastView visible={!isHubsView} />
+      <WorkbenchUndoToast scope={isHubsView ? "hubs" : "inbox"} />
     </>
   );
 }
@@ -623,8 +615,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     selected,
     markItemRead: handlers.markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,
-    hubArchiveToast: state.hubArchiveToast,
-    resolveToast: state.resolveToast,
     onRestoreSearchFocus: handlers.focusSearchHome,
   });
 

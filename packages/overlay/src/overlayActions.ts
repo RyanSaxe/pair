@@ -17,18 +17,19 @@ import {
   navigateToNotification,
 } from "./lib/navigation.ts";
 import { navigateHostOrAssign } from "./route.ts";
+import { isOriginRelativeHref } from "./state/notifications.ts";
 import {
-  isOriginRelativeHref,
   notificationMatchesThread,
-} from "./state/notifications.ts";
+  type HubUnseenSummary,
+} from "./state/seenStore.ts";
+import { dispatchStackEscape } from "./state/surfaceStack.ts";
 import {
   pickNextUnreadOrWaitingTarget,
   type UnreadJumpScope,
 } from "./state/threadCycle.ts";
+import { formatSubmissionError, SAVE_ERROR_TEXT } from "./state/runStatus.ts";
 import {
-  formatSubmissionError,
   openNewPopoverSurface,
-  SAVE_ERROR_TEXT,
   type OverlayCommands,
 } from "./store/commands.ts";
 import {
@@ -53,11 +54,8 @@ import {
 import type { OverlaySyncRuntime } from "./store/syncEffects.ts";
 import type { BoxRect } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
-import type { FileUploader } from "./store/feedbackSubmit.ts";
-import type {
-  HubUnseenSummary,
-  NotificationsController,
-} from "./workbench/hubDataClient.ts";
+import type { FileUploader } from "./state/threadActions.ts";
+import type { NotificationsController } from "./workbench/hubDataClient.ts";
 import type { WorkbenchStore } from "./workbench/workbenchStore.ts";
 
 interface OverlayActionDeps {
@@ -264,6 +262,7 @@ export function createOverlayActions(deps: OverlayActionDeps) {
   };
 
   const handleEscape = (trySheetEscape: () => boolean | undefined): boolean => {
+    if (dispatchStackEscape()) return true;
     const { surface, pickMode, captureMode } = store.getState();
     if (isEscapeBlockedByNestedControl(deps.hostElement, surface)) return false;
     if (pickMode || captureMode) {

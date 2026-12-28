@@ -8,7 +8,7 @@ import { readLiveClock } from "../state/liveClock.ts";
 import {
   computeUnreadThreadIds,
   threadLatestAgentReplyKey,
-} from "../state/notifications.ts";
+} from "../state/seenStore.ts";
 import {
   latestAwaitingReply,
   pendingTargetKey,

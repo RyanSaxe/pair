@@ -41,14 +41,12 @@ export function iconSvg(name: IconName): string {
 
 const PULSE = '<span class="pk-pulse" aria-hidden="true"></span>';
 const CHEVRON = `<span class="pair-disclosure-chevron" aria-hidden="true">${iconSvg("down")}</span>`;
-
 const DOT_ICONS: Readonly<Record<string, IconName>> = {
   done: "check",
   error: "cross",
   clock: "clock",
 };
 
-/** The status mark beside a step or page: a pulse while it runs, else an icon. */
 function statusDot(
   kind: "pair-step-ic" | "pair-prog-ic",
   status: "running" | "done" | "error" | "queued" | "clock" | "idle",
@@ -58,7 +56,6 @@ function statusDot(
   return `<span class="${kind} ${status}" aria-hidden="true">${icon ? iconSvg(icon) : ""}</span>`;
 }
 
-/** Elapsed time that the client keeps ticking. Empty for a missing date. */
 function elapsedTime(
   className: string,
   startedAt: string | undefined,
@@ -83,14 +80,6 @@ export function countLabel(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-const MAX_ACTIVITY_ROWS = 20;
-const MAX_LOG_ROWS = 8;
-
-interface AgreedCardInput {
-  readonly task?: PairAgreedTask;
-  readonly items: readonly PairAgreedItem[];
-}
-
 export interface WorkCardLive {
   readonly statusKind: WorkCardStatusKind;
   readonly liveText?: string;
@@ -98,35 +87,16 @@ export interface WorkCardLive {
   readonly liveRun?: LiveRun;
 }
 
-interface ProposalCardInput {
-  readonly proposal: PairProposal;
-  readonly tab: WorkTabId;
-  readonly hidden: boolean;
-  readonly live: WorkCardLive;
-}
-
-function renderTaskCard(task: PairAgreedTask): string {
-  return `<section class="pk-card pair-card pair-task-card" data-card="1">
-  <div class="pair-card-eyebrow">${escapeHtml(task.eyebrow ?? "Current task")}</div>
-  <h2 class="pair-card-title">${escapeHtml(task.title)}</h2>
-  ${paragraph("pair-task-summary", task.summary)}
-</section>`;
-}
-
-function agreedItemKey(item: PairAgreedItem): string {
-  if (item.id) return item.id;
-  return item.title
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-|-$/g, "");
-}
-
 function renderAgreedItem(item: PairAgreedItem): string {
   const id = item.id ? escapeHtml(item.id) : "";
-  const key = escapeHtml(agreedItemKey(item));
-  const idAttrs = id ? ` id="agreed-${id}" data-agreed-id="${id}"` : "";
-  const keyAttr = key ? ` data-key="${key}"` : "";
+  const key = escapeHtml(
+    item.id ??
+      item.title
+        .trim()
+        .toLowerCase()
+        .replaceAll(/[^a-z0-9]+/g, "-")
+        .replaceAll(/^-|-$/g, ""),
+  );
   const badge = item.badge
     ? `<span class="pk-sig">${escapeHtml(item.badge)}</span>`
     : "";
@@ -140,21 +110,34 @@ function renderAgreedItem(item: PairAgreedItem): string {
     label || quote
       ? `<div class="pair-agreed-source">${label}${quote}</div>`
       : "";
-  return `<li class="pair-agreed-item"${idAttrs}${keyAttr}>
+  return `<li class="pair-agreed-item"${id ? ` id="agreed-${id}" data-agreed-id="${id}"` : ""}${key ? ` data-key="${key}"` : ""}>
   <div class="pair-agreed-head"><span class="pair-agreed-title">${escapeHtml(item.title)}</span>${badge}</div>
   ${paragraph("pair-agreed-detail", item.detail)}
   ${source}
 </li>`;
 }
 
-export function renderAgreedCard({ task, items }: AgreedCardInput): string {
+export function renderAgreedCard({
+  task,
+  items,
+}: {
+  readonly task?: PairAgreedTask;
+  readonly items: readonly PairAgreedItem[];
+}): string {
   const empty = '<p class="pair-empty-state">No alignments recorded yet.</p>';
   if (!task && items.length === 0) return empty;
+  const taskCard = task
+    ? `<section class="pk-card pair-card pair-task-card" data-card="1">
+  <div class="pair-card-eyebrow">${escapeHtml(task.eyebrow ?? "Current task")}</div>
+  <h2 class="pair-card-title">${escapeHtml(task.title)}</h2>
+  ${paragraph("pair-task-summary", task.summary)}
+</section>`
+    : "";
   const list =
     items.length > 0
       ? `<section class="pk-card pair-card pair-agreed-list" data-card="1"><ul class="pair-agreed-rows">${items.map(renderAgreedItem).join("\n")}</ul></section>`
       : empty;
-  return `<div class="pk-stack">${task ? renderTaskCard(task) : ""}\n${list}</div>`;
+  return `<div class="pk-stack">${taskCard}\n${list}</div>`;
 }
 
 function renderStepList(
@@ -171,16 +154,12 @@ function renderStepList(
 
 function renderImages(images: readonly PairProposalImage[]): string {
   if (images.length === 0) return "";
-  const items = images.map(
-    ({ url, name }) =>
-      `<figure class="pair-prop-img-link"><img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" data-pair-zoom="1" loading="lazy" /></figure>`,
-  );
-  return `<div class="pair-prop-images">${items.join("")}</div>`;
-}
-
-function renderStatusBadge(status: WorkCardStatusKind): string {
-  const pulse = status === "running" ? PULSE : "";
-  return `<span class="${resolveWorkCardBadgeClass(status)}" data-work-badge="1" data-work-status="${status}">${pulse}${WORK_CARD_STATUS_LABELS[status]}</span>`;
+  return `<div class="pair-prop-images">${images
+    .map(
+      ({ url, name }) =>
+        `<figure class="pair-prop-img-link"><img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" data-pair-zoom="1" loading="lazy" /></figure>`,
+    )
+    .join("")}</div>`;
 }
 
 function renderLiveStrip(live: WorkCardLive): string {
@@ -193,13 +172,11 @@ function renderLiveStrip(live: WorkCardLive): string {
     live.statusKind === "running"
       ? elapsedTime("pair-work-live-elapsed", live.liveStartedAt)
       : "";
-  const errorCls = live.statusKind === "error" ? " is-error" : "";
-  return textEl || elapsed
-    ? `<div class="pair-work-live${errorCls}" data-work-live="1">${textEl}${elapsed}</div>`
-    : "";
+  if (!textEl && !elapsed) return "";
+  return `<div class="pair-work-live${live.statusKind === "error" ? " is-error" : ""}" data-work-live="1">${textEl}${elapsed}</div>`;
 }
 
-function resolveActivityStepVisual(
+function stepVisual(
   status: "running" | "done" | "error" | undefined,
   runActive: boolean,
 ): "running" | "done" | "error" | "clock" {
@@ -207,17 +184,22 @@ function resolveActivityStepVisual(
   return resolved === "running" && !runActive ? "clock" : resolved;
 }
 
-function resolveActivitySummaryIcon(
+function activitySummaryIcon(
   live: WorkCardLive,
   isError: boolean,
-  latestVisual: "running" | "done" | "error" | "clock",
+  latest: {
+    readonly status?: "running" | "done" | "error";
+    readonly runActive: boolean;
+  },
 ): string {
   if (live.statusKind === "running") return PULSE;
-  if (isError) return statusDot("pair-step-ic", "error");
-  return statusDot("pair-step-ic", latestVisual);
+  return statusDot(
+    "pair-step-ic",
+    isError ? "error" : stepVisual(latest.status, latest.runActive),
+  );
 }
 
-function renderActivityElapsedPart(live: WorkCardLive): string {
+function renderActivityElapsed(live: WorkCardLive): string {
   if (live.statusKind !== "running") return "";
   const elapsed = elapsedTime("pair-work-live-elapsed", live.liveStartedAt);
   return elapsed
@@ -225,39 +207,32 @@ function renderActivityElapsedPart(live: WorkCardLive): string {
     : "";
 }
 
-function renderActivityRow(
-  step: LiveRun["steps"][number],
-  runActive: boolean,
-): string {
-  const { text, at, status } = step;
-  const key = escapeHtml(`${at}:${text}`);
-  const visual = resolveActivityStepVisual(status, runActive);
-  return `<li class="pair-work-activity-row" data-key="${key}" data-status="${visual}">${statusDot("pair-step-ic", visual)}<span class="pair-work-activity-note">${escapeHtml(text)}</span>${relativeTime("pair-work-activity-time", at)}</li>`;
-}
-
 function renderActivityLog(live: WorkCardLive): string {
   const run = live.liveRun;
   if (!run || run.steps.length === 0) return "";
-  const steps = run.steps.slice(-MAX_ACTIVITY_ROWS);
+  const steps = run.steps.slice(-20);
   const runActive = run.state === "running";
   const isError = live.statusKind === "error" || run.state === "error";
-  const latest = steps.at(-1);
-  const summaryIcon = resolveActivitySummaryIcon(
-    live,
-    isError,
-    resolveActivityStepVisual(latest?.status, runActive),
-  );
-  const latestText = latest?.text.trim() || live.liveText?.trim() || "Activity";
+  const latest = steps[steps.length - 1];
+  const summaryIcon = activitySummaryIcon(live, isError, {
+    status: latest ? latest.status : undefined,
+    runActive,
+  });
+  const label =
+    (latest ? latest.text : "").trim() || (live.liveText ?? "").trim();
+  const escapedLatest = escapeHtml(label || "Activity");
   const countText = countLabel(steps.length, "step");
-  const rows = steps.map((step) => renderActivityRow(step, runActive));
-  const escapedLatest = escapeHtml(latestText);
+  const rows = steps.map(({ text, at, status }) => {
+    const visual = stepVisual(status, runActive);
+    return `<li class="pair-work-activity-row" data-key="${escapeHtml(`${at}:${text}`)}" data-status="${visual}">${statusDot("pair-step-ic", visual)}<span class="pair-work-activity-note">${escapeHtml(text)}</span>${relativeTime("pair-work-activity-time", at)}</li>`;
+  });
   return `<details class="pair-work-activity${isError ? " is-error" : ""}" data-work-activity="1">
   <summary class="pair-work-activity-head">
     <span class="pair-work-activity-collapsed">
       ${summaryIcon}
       <span class="pair-work-activity-latest" data-work-live-text="1" data-latest="${escapedLatest}" aria-label="${escapedLatest}"></span>
       <span class="pair-work-activity-count" data-work-activity-count="1">${countText}</span>
-      ${renderActivityElapsedPart(live)}
+      ${renderActivityElapsed(live)}
     </span>
     <span class="pair-work-activity-expanded">Activity · ${countText}</span>
     ${CHEVRON}
@@ -266,24 +241,20 @@ function renderActivityLog(live: WorkCardLive): string {
 </details>`;
 }
 
-function resolvePrimaryAction(
-  recommend: PairProposal["recommend"],
-): ProposalPrimaryAction {
-  if (recommend === "sub-session") return "sub";
-  return recommend === "new-agent" ? "agent" : "here";
-}
+const RECOMMEND_TO_ACTION: Readonly<Record<string, ProposalPrimaryAction>> = {
+  "sub-session": "sub",
+  "new-agent": "agent",
+};
 
 function renderProposalFooter(proposal: PairProposal): string {
   const { planItFirst, savedDraft } = proposal;
-  const primary = resolvePrimaryAction(proposal.recommend);
+  const primary: ProposalPrimaryAction =
+    RECOMMEND_TO_ACTION[proposal.recommend ?? ""] ?? "here";
   const [startLabel, planLabel] = PROPOSAL_PRIMARY_LABELS[primary];
-  const menuItems = PROPOSAL_MENU_OPTIONS.map((option) => {
-    const title = planItFirst ? option.planTitle : option.title;
-    const description = planItFirst
-      ? option.planDescription
-      : option.description;
-    return `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${option.action === primary}" data-proposal-action="${option.action}"><span class="pair-prop-menu-check" aria-hidden="true">${iconSvg("check")}</span><span class="pair-grow"><span class="pair-t">${title}</span><span class="pair-s">${description}</span></span></button>`;
-  });
+  const menuItems = PROPOSAL_MENU_OPTIONS.map(
+    (option) =>
+      `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${option.action === primary}" data-proposal-action="${option.action}"><span class="pair-prop-menu-check" aria-hidden="true">${iconSvg("check")}</span><span class="pair-grow"><span class="pair-t">${planItFirst ? option.planTitle : option.title}</span><span class="pair-s">${planItFirst ? option.planDescription : option.description}</span></span></button>`,
+  );
   const secondary = savedDraft
     ? '<button type="button" class="pk-btn" data-variant="outline" data-proposal-delete="1">Delete</button>'
     : '<button type="button" class="pk-btn" data-variant="outline" data-proposal-action="decline">Decline</button>';
@@ -309,54 +280,77 @@ const DECLINED_ACTIONS = `<span class="pair-declined-actions">
       <button type="button" class="pk-btn pair-btn-ghost" data-variant="ghost" data-proposal-action="undo">Undo</button>
     </span>`;
 
-function resolveCardParts(input: ProposalCardInput): {
+function renderActiveWorkParts(
+  proposal: PairProposal,
+  live: WorkCardLive,
+  shared: readonly [string, string, string],
+): {
   readonly className: string;
   readonly aside: string;
-  readonly body: readonly string[];
+  readonly body: string;
 } {
-  const { proposal, live } = input;
-  const delivers = paragraph("pair-card-sub", proposal.delivers);
-  const images = renderImages(proposal.images);
-  const steps = renderStepList(proposal.steps, live.statusKind === "running");
+  const [delivers, images, steps] = shared;
+  const trimmedResult =
+    proposal.state === "done" ? proposal.result?.trim() : "";
+  const resultText = trimmedResult
+    ? `<p class="pair-card-sub pair-proposal-result" data-proposal-result="1">${escapeHtml(trimmedResult)}</p>`
+    : "";
+  const hasSteps = Boolean(live.liveRun && live.liveRun.steps.length > 0);
+  const pulse = live.statusKind === "running" ? PULSE : "";
+  return {
+    className: "pair-work-card",
+    aside: `<span class="${resolveWorkCardBadgeClass(live.statusKind)}" data-work-badge="1" data-work-status="${live.statusKind}">${pulse}${WORK_CARD_STATUS_LABELS[live.statusKind]}</span>`,
+    body: [
+      resultText,
+      delivers,
+      hasSteps ? "" : renderLiveStrip(live),
+      renderActivityLog(live),
+      images,
+      steps,
+    ].join("\n  "),
+  };
+}
+
+function renderProposalCardParts(
+  proposal: PairProposal,
+  live: WorkCardLive,
+): {
+  readonly className: string;
+  readonly aside: string;
+  readonly body: string;
+} {
   if (proposal.state === "declined") {
     return {
       className: "pair-proposal-card is-declined",
       aside: DECLINED_ACTIONS,
-      body: [],
+      body: "",
     };
   }
+  const shared = [
+    paragraph("pair-card-sub", proposal.delivers),
+    renderImages(proposal.images),
+    renderStepList(proposal.steps, live.statusKind === "running"),
+  ] as const;
   if (proposal.state === "open") {
     return {
       className: "pair-proposal-card",
       aside: proposal.savedDraft
         ? '<span class="pair-status-pill pair-draft-pill">Draft</span>'
         : "",
-      body: [delivers, images, steps, renderProposalFooter(proposal)],
+      body: [...shared, renderProposalFooter(proposal)].join("\n  "),
     };
   }
-  const resultText =
-    proposal.state === "done" && proposal.result?.trim()
-      ? `<p class="pair-card-sub pair-proposal-result" data-proposal-result="1">${escapeHtml(proposal.result.trim())}</p>`
-      : "";
-  const hasActivitySteps = (live.liveRun?.steps.length ?? 0) > 0;
-  return {
-    className: "pair-work-card",
-    aside: renderStatusBadge(live.statusKind),
-    body: [
-      resultText,
-      delivers,
-      hasActivitySteps ? "" : renderLiveStrip(live),
-      renderActivityLog(live),
-      images,
-      steps,
-    ],
-  };
+  return renderActiveWorkParts(proposal, live, shared);
 }
 
-/** One work item. Every state shares this shell, so a card morphs in place. */
-export function renderProposalCard(input: ProposalCardInput): string {
-  const { proposal, tab, hidden } = input;
-  const { className, aside, body } = resolveCardParts(input);
+export function renderProposalCard(input: {
+  readonly proposal: PairProposal;
+  readonly tab: WorkTabId;
+  readonly hidden: boolean;
+  readonly live: WorkCardLive;
+}): string {
+  const { proposal, tab, hidden, live } = input;
+  const { className, aside, body } = renderProposalCardParts(proposal, live);
   const id = escapeHtml(proposal.id);
   const draftAttr = proposal.savedDraft ? ' data-saved-draft="1"' : "";
   return `<section id="proposal-${id}" class="pair-card ${className}" data-proposal="${id}" data-proposal-state="${proposal.state}" data-work-tab="${tab}" data-pair-tab-id="${tab}"${draftAttr}${hidden ? " hidden" : ""}>
@@ -364,7 +358,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
     <h2 class="pair-card-title">${escapeHtml(proposal.title)}</h2>
     ${aside}
   </div>
-  ${body.join("\n  ")}
+  ${body}
 </section>`;
 }
 
@@ -376,29 +370,6 @@ export interface RoundProgressItem {
   readonly note?: string;
   readonly startedAt?: string;
   readonly updatedAt?: string;
-}
-
-interface RoundProgressCardInput {
-  readonly roundNumber?: number;
-  readonly title?: string;
-  readonly startedAt?: string;
-  readonly items: readonly RoundProgressItem[];
-  readonly activityItems?: readonly RoundProgressItem[];
-  readonly threadItems?: readonly RoundProgressItem[];
-  readonly hasActiveRuns?: boolean;
-  readonly nowMs?: number;
-}
-
-interface RoundTimingSummaryInput {
-  readonly roundNumber: number;
-  readonly startedAt: string;
-  readonly completedAt: string;
-  readonly pages: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string;
-    readonly startedAt?: string;
-    readonly publishedAt?: string;
-  }>;
 }
 
 export interface InProgressPageCardInput {
@@ -414,36 +385,35 @@ export interface InProgressPageCardInput {
   }>;
 }
 
-function isSafeHref(href: string): boolean {
-  return /^(?:\/(?!\/)|https?:\/\/)/i.test(href);
+const ROW_STATE_LABELS = {
+  done: "Done",
+  queued: "Queued",
+  now: "Building",
+  error: "Error",
+} as const;
+
+function renderProgressTitle(item: RoundProgressItem): string {
+  const title = escapeHtml(item.title);
+  const href = item.href?.trim() ?? "";
+  if (item.state !== "queued" && /^(?:\/(?!\/)|https?:\/\/)/i.test(href)) {
+    return `<a class="pair-prog-title pair-prog-link" href="${escapeHtml(href)}">${title}</a>`;
+  }
+  return `<span class="pair-prog-title">${title}</span>`;
 }
 
-function renderRowMeta(item: RoundProgressItem, nowMs: number): string {
-  const label = {
-    done: "Done",
-    queued: "Queued",
-    now: "Building",
-    error: "Error",
-  }[item.state];
+function renderProgressRow(item: RoundProgressItem, nowMs: number): string {
+  const id = escapeHtml(item.id);
   const elapsed =
     item.state === "now"
       ? elapsedTime("pair-prog-meta", item.startedAt ?? item.updatedAt, nowMs)
       : "";
-  return elapsed || `<span class="pair-prog-meta">${label}</span>`;
-}
-
-function renderRow(item: RoundProgressItem, nowMs: number): string {
-  const { state } = item;
-  const id = escapeHtml(item.id);
-  const title = escapeHtml(item.title);
-  const href = item.href?.trim() ?? "";
-  const titleEl =
-    state !== "queued" && isSafeHref(href)
-      ? `<a class="pair-prog-title pair-prog-link" href="${escapeHtml(href)}">${title}</a>`
-      : `<span class="pair-prog-title">${title}</span>`;
-  const note = state === "now" || state === "error" ? item.note?.trim() : "";
-  return `<li class="pair-prog-row" data-page-id="${id}" data-state="${state}" data-key="${id}">
-  ${statusDot("pair-prog-ic", state === "now" ? "running" : state)}${titleEl}${renderRowMeta(item, nowMs)}${paragraph("pair-prog-note", note)}
+  const meta =
+    elapsed ||
+    `<span class="pair-prog-meta">${ROW_STATE_LABELS[item.state]}</span>`;
+  const showNote = item.state === "now" || item.state === "error";
+  const note = showNote ? item.note?.trim() : "";
+  return `<li class="pair-prog-row" data-page-id="${id}" data-state="${item.state}" data-key="${id}">
+  ${statusDot("pair-prog-ic", item.state === "now" ? "running" : item.state)}${renderProgressTitle(item)}${meta}${paragraph("pair-prog-note", note)}
 </li>`;
 }
 
@@ -453,8 +423,7 @@ function renderRows(
   extraClass = "",
 ): string {
   if (items.length === 0) return "";
-  const rows = items.map((item) => renderRow(item, nowMs)).join("\n");
-  return `<ul class="pair-prog-list${extraClass}">${rows}</ul>`;
+  return `<ul class="pair-prog-list${extraClass}">${items.map((item) => renderProgressRow(item, nowMs)).join("\n")}</ul>`;
 }
 
 export function renderIdleWorkProgressCard(
@@ -479,55 +448,66 @@ export function renderIdleWorkProgressCard(
 </details>`;
 }
 
-function resolveProgressTitle(input: RoundProgressCardInput): string {
-  const { title, roundNumber } = input;
-  if (title) return title;
-  return roundNumber === undefined
-    ? "Building round"
-    : `Building Round ${roundNumber}`;
-}
-
-type ProgressHeadState = "running" | "error" | "queued" | "done";
-
 function resolveProgressHeadState(
-  items: readonly RoundProgressItem[],
-  hasActiveRuns = false,
-): ProgressHeadState {
-  if (hasActiveRuns || items.some((item) => item.state === "now")) {
-    return "running";
-  }
-  if (items.some((item) => item.state === "error")) return "error";
-  return items.some((item) => item.state === "queued") ? "queued" : "done";
+  all: readonly RoundProgressItem[],
+  hasActiveRuns: boolean,
+): "running" | "error" | "queued" | "done" {
+  if (hasActiveRuns || all.some((i) => i.state === "now")) return "running";
+  if (all.some((i) => i.state === "error")) return "error";
+  if (all.some((i) => i.state === "queued")) return "queued";
+  return "done";
 }
 
 function renderProgressMeta(options: {
-  readonly itemCount: number;
-  readonly headState: ProgressHeadState;
-  readonly startedAt: string | undefined;
+  readonly total: number;
+  readonly isRunning: boolean;
+  readonly startedAt?: string;
   readonly nowMs: number;
 }): string {
-  const { itemCount, headState, startedAt, nowMs } = options;
   const count =
-    itemCount > 1
-      ? `<span class="pair-round-progress-count">${itemCount} items</span>`
+    options.total > 1
+      ? `<span class="pair-round-progress-count">${options.total} items</span>`
       : "";
   const elapsed =
-    headState === "running" && itemCount !== 1
-      ? elapsedTime("pair-round-elapsed", startedAt, nowMs)
+    options.isRunning && options.total !== 1
+      ? elapsedTime("pair-round-elapsed", options.startedAt, options.nowMs)
       : "";
-  if (count && elapsed) {
-    return `${count}\n    <span class="pair-round-meta-sep" aria-hidden="true">·</span>\n    ${elapsed}`;
+  return count && elapsed
+    ? `${count}\n    <span class="pair-round-meta-sep" aria-hidden="true">·</span>\n    ${elapsed}`
+    : `${count}${elapsed}`;
+}
+
+function renderProgressSections(
+  sections: ReadonlyArray<{
+    readonly items: readonly RoundProgressItem[];
+    readonly divider?: string;
+    readonly extraClass?: string;
+  }>,
+  nowMs: number,
+): string {
+  let rendered = "";
+  let hasPrior = false;
+  for (const section of sections) {
+    if (section.items.length === 0) continue;
+    if (hasPrior && section.divider) {
+      rendered += `<div class="pair-prog-divider"><span>${section.divider}</span></div>`;
+    }
+    rendered += renderRows(section.items, nowMs, section.extraClass);
+    hasPrior = true;
   }
-  return `${count}${elapsed}`;
+  return rendered;
 }
 
-function renderProgressDivider(label: string, show: boolean): string {
-  return show
-    ? `<div class="pair-prog-divider"><span>${label}</span></div>`
-    : "";
-}
-
-export function renderRoundProgressCard(input: RoundProgressCardInput): string {
+export function renderRoundProgressCard(input: {
+  readonly roundNumber?: number;
+  readonly title?: string;
+  readonly startedAt?: string;
+  readonly items: readonly RoundProgressItem[];
+  readonly activityItems?: readonly RoundProgressItem[];
+  readonly threadItems?: readonly RoundProgressItem[];
+  readonly hasActiveRuns?: boolean;
+  readonly nowMs?: number;
+}): string {
   const {
     items,
     roundNumber,
@@ -538,25 +518,42 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   } = input;
   const all = [...items, ...activityItems, ...threadItems];
   const headState = resolveProgressHeadState(all, hasActiveRuns);
-  const activityDivider = renderProgressDivider(
-    "Active runs",
-    items.length > 0 && activityItems.length > 0,
-  );
-  const threadDivider = renderProgressDivider(
-    "Threads",
-    (items.length > 0 || activityItems.length > 0) && threadItems.length > 0,
+  const fallbackTitle =
+    roundNumber === undefined
+      ? "Building round"
+      : `Building Round ${roundNumber}`;
+  const meta = renderProgressMeta({
+    total: all.length,
+    isRunning: headState === "running",
+    startedAt: input.startedAt,
+    nowMs,
+  });
+  const body = renderProgressSections(
+    [
+      { items },
+      {
+        items: activityItems,
+        divider: "Active runs",
+        extraClass: " pair-prog-runs",
+      },
+      {
+        items: threadItems,
+        divider: "Threads",
+        extraClass: " pair-prog-threads",
+      },
+    ],
+    nowMs,
   );
   const idAttr =
     roundNumber === undefined ? "" : ` id="round-progress-r${roundNumber}"`;
-  const openAttr = headState === "done" ? "" : " open";
-  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active" data-key="active"${openAttr}>
+  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active" data-key="active"${headState === "done" ? "" : " open"}>
   <summary class="pair-round-progress-head">
     ${statusDot("pair-prog-ic", headState)}
-    <span class="pair-round-progress-title">${escapeHtml(resolveProgressTitle(input))}</span>
-    ${renderProgressMeta({ itemCount: all.length, headState, startedAt: input.startedAt, nowMs })}
+    <span class="pair-round-progress-title">${escapeHtml(input.title ?? fallbackTitle)}</span>
+    ${meta}
     ${CHEVRON}
   </summary>
-  ${renderRows(items, nowMs)}${activityDivider}${renderRows(activityItems, nowMs, " pair-prog-runs")}${threadDivider}${renderRows(threadItems, nowMs, " pair-prog-threads")}
+  ${body}
 </details>`;
 }
 
@@ -569,9 +566,17 @@ function formatSpan(
   return escapeHtml(ms >= 0 ? formatDurationMs(ms) : fallback);
 }
 
-export function renderRoundTimingSummary(
-  input: RoundTimingSummaryInput,
-): string {
+export function renderRoundTimingSummary(input: {
+  readonly roundNumber: number;
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly pages: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly startedAt?: string;
+    readonly publishedAt?: string;
+  }>;
+}): string {
   const { roundNumber, pages } = input;
   const total = formatSpan(input.startedAt, input.completedAt, "< 1s");
   const done = statusDot("pair-step-ic", "done");
@@ -589,7 +594,6 @@ export function renderRoundTimingSummary(
 </details>`;
 }
 
-/** Stands in for a page the agent has queued or is still writing. */
 export function renderInProgressPageCard(
   page: InProgressPageCardInput,
 ): string {
@@ -604,7 +608,7 @@ export function renderInProgressPageCard(
     elapsedTime("pair-loading-elapsed", startedAt) ||
     '<span class="pair-loading-state">Queued</span>';
   const rows = (page.progressLog ?? [])
-    .slice(-MAX_LOG_ROWS)
+    .slice(-8)
     .map(
       (entry) =>
         `<li class="pair-loading-log-row" data-key="${escapeHtml(`${entry.at}:${entry.note}`)}">${relativeTime("pair-loading-log-time", entry.at)}<span class="pair-loading-log-note">${escapeHtml(entry.note)}</span></li>`,

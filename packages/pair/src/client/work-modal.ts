@@ -27,15 +27,58 @@ interface NewWorkModalController {
   readonly syncToggleExpanded: () => void;
 }
 
-function defaultNewWorkDraft(): NewWorkDraft {
-  return {
-    title: "",
-    delivers: "",
-    place: "here",
-    planItFirst: false,
-    images: [],
-  };
-}
+const EMPTY_DRAFT: NewWorkDraft = {
+  title: "",
+  delivers: "",
+  place: "here",
+  planItFirst: false,
+  images: [],
+};
+
+const MODAL_FIELDS = [
+  {
+    kind: "text",
+    id: "title",
+    label: "Title",
+    placeholder: "Short title for the work",
+    maxLength: 240,
+    required: true,
+  },
+  {
+    kind: "composer",
+    id: "delivers",
+    label: "Description",
+    placeholder: "What this work should deliver",
+    maxLength: 4000,
+    counterThreshold: 3000,
+    allowAttach: true,
+    accept: "image/*",
+    allowDraw: true,
+    maxAttachments: 12,
+  },
+  {
+    kind: "radio-cards",
+    id: "place",
+    label: "Where it runs",
+    options: [
+      {
+        value: "here",
+        title: "Here",
+        description: "This agent builds it in this session.",
+      },
+      {
+        value: "sub",
+        title: "Sub-session",
+        description: "A child agent builds it separately.",
+      },
+      {
+        value: "agent",
+        title: "New agent",
+        description: "A fresh agent builds it on its own.",
+      },
+    ],
+  },
+] as const;
 
 function isSafeRelativeUrl(value: unknown): value is string {
   return (
@@ -45,18 +88,29 @@ function isSafeRelativeUrl(value: unknown): value is string {
   );
 }
 
+function resolveDraftImageUrl(
+  item: Record<string, unknown>,
+  allowFilePath: boolean,
+): string | null {
+  if (isSafeRelativeUrl(item.url)) return item.url;
+  return allowFilePath && isSafeRelativeUrl(item.filePath)
+    ? item.filePath
+    : null;
+}
+
 function toDraftImage(
   item: Record<string, unknown>,
-  url: string,
+  allowFilePath: boolean,
 ): DraftImage | null {
-  if (typeof item.id !== "string") return null;
+  const url = resolveDraftImageUrl(item, allowFilePath);
+  if (typeof item.id !== "string" || !url) return null;
   const rawName = typeof item.name === "string" ? item.name : item.fileName;
   const name = typeof rawName === "string" && rawName ? rawName : "image";
   const mimeType =
     typeof item.mimeType === "string" && item.mimeType
       ? item.mimeType
       : "image/png";
-  const out: DraftImage = {
+  return {
     id: item.id,
     name,
     mimeType,
@@ -64,50 +118,37 @@ function toDraftImage(
     ...(item.kind === "drawing" ? { kind: "drawing" } : {}),
     ...(item.scene === undefined ? {} : { scene: item.scene }),
   };
-  return out;
 }
 
-function sanitizeDraftImages(raw: unknown): DraftImage[] {
+function parseDraftImages(raw: unknown, allowFilePath: boolean): DraftImage[] {
   if (!Array.isArray(raw)) return [];
   const out: DraftImage[] = [];
   for (const item of raw) {
-    if (!isRecord(item) || !isSafeRelativeUrl(item.url)) continue;
-    const img = toDraftImage(item, item.url);
+    if (!isRecord(item)) continue;
+    const img = toDraftImage(item, allowFilePath);
     if (img) out.push(img);
   }
   return out.slice(0, 12);
 }
 
-function resolveAttachmentUrl(att: Record<string, unknown>): string | null {
-  if (isSafeRelativeUrl(att.url)) return att.url;
-  if (isSafeRelativeUrl(att.filePath)) return att.filePath;
-  return null;
-}
-
-function modalAttachmentsToDraftImages(attachments: unknown): DraftImage[] {
-  if (!Array.isArray(attachments)) return [];
-  const mapped: DraftImage[] = [];
-  for (const att of attachments) {
-    if (!isRecord(att)) continue;
-    const url = resolveAttachmentUrl(att);
-    if (!url) continue;
-    const img = toDraftImage(att, url);
-    if (img) mapped.push(img);
-  }
-  return mapped.slice(0, 12);
+function normalizeDraft(
+  rec: Record<string, unknown>,
+  images: readonly DraftImage[],
+): NewWorkDraft {
+  return {
+    title: typeof rec.title === "string" ? rec.title : "",
+    delivers: typeof rec.delivers === "string" ? rec.delivers : "",
+    place: isProposalPrimaryAction(rec.place) ? rec.place : "here",
+    planItFirst: rec.planItFirst === true,
+    images,
+  };
 }
 
 function modalStateToDraft(
   state: OverlayModalState | null | undefined,
 ): NewWorkDraft {
   const vals = state && isRecord(state.values) ? state.values : {};
-  return {
-    title: typeof vals.title === "string" ? vals.title : "",
-    delivers: typeof vals.delivers === "string" ? vals.delivers : "",
-    place: isProposalPrimaryAction(vals.place) ? vals.place : "here",
-    planItFirst: vals.planItFirst === true,
-    images: modalAttachmentsToDraftImages(state?.attachments),
-  };
+  return normalizeDraft(vals, parseDraftImages(state?.attachments, true));
 }
 
 function buildNewWorkModalSpec(
@@ -125,50 +166,7 @@ function buildNewWorkModalSpec(
     id: "new-work-item",
     title: "New work item",
     restoreSelector: "[data-work-new-toggle]",
-    fields: [
-      {
-        kind: "text",
-        id: "title",
-        label: "Title",
-        placeholder: "Short title for the work",
-        maxLength: 240,
-        required: true,
-      },
-      {
-        kind: "composer",
-        id: "delivers",
-        label: "Description",
-        placeholder: "What this work should deliver",
-        maxLength: 4000,
-        counterThreshold: 3000,
-        allowAttach: true,
-        accept: "image/*",
-        allowDraw: true,
-        maxAttachments: 12,
-      },
-      {
-        kind: "radio-cards",
-        id: "place",
-        label: "Where it runs",
-        options: [
-          {
-            value: "here",
-            title: "Here",
-            description: "This agent builds it in this session.",
-          },
-          {
-            value: "sub",
-            title: "Sub-session",
-            description: "A child agent builds it separately.",
-          },
-          {
-            value: "agent",
-            title: "New agent",
-            description: "A fresh agent builds it on its own.",
-          },
-        ],
-      },
-    ],
+    fields: MODAL_FIELDS,
     footerToggle: { id: "planItFirst", label: "Plan it first" },
     actions: [
       { id: "save", label: "Save for later" },
@@ -188,9 +186,7 @@ function buildNewWorkModalSpec(
       filePath: img.url,
       ...(img.scene === undefined ? {} : { scene: img.scene }),
     })),
-    onDraftChange: callbacks.onDraftChange,
-    onSubmit: callbacks.onSubmit,
-    onClose: callbacks.onClose,
+    ...callbacks,
   };
 }
 
@@ -252,18 +248,11 @@ export function createNewWorkModalController(deps: {
   function readDraft(): NewWorkDraft {
     try {
       const raw = window.localStorage.getItem(storageKey());
-      if (!raw) return defaultNewWorkDraft();
-      const parsed: unknown = JSON.parse(raw);
-      if (!isRecord(parsed)) return defaultNewWorkDraft();
-      return {
-        title: typeof parsed.title === "string" ? parsed.title : "",
-        delivers: typeof parsed.delivers === "string" ? parsed.delivers : "",
-        place: isProposalPrimaryAction(parsed.place) ? parsed.place : "here",
-        planItFirst: parsed.planItFirst === true,
-        images: sanitizeDraftImages(parsed.images),
-      };
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      if (!isRecord(parsed)) return EMPTY_DRAFT;
+      return normalizeDraft(parsed, parseDraftImages(parsed.images, false));
     } catch {
-      return defaultNewWorkDraft();
+      return EMPTY_DRAFT;
     }
   }
 

@@ -1,11 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import path from "node:path";
-import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import {
   HttpError,
   compileTailwindCss,
   isPreviewOrAutomationRequest,
+  loadUserThemeCss,
   readJsonBody,
   readOverlaySidecar,
   sendJson,
@@ -27,42 +25,36 @@ import {
   requireRound,
 } from "./plugin-context.ts";
 import type { PairRoute, PluginState, ViewTarget } from "./plugin-context.ts";
-import { mergeSeenPagesAcrossRounds } from "./session-helpers.ts";
+import { mergeSeenPagesAcrossRounds } from "./session-rules.ts";
 import type { GetSessionOptions } from "./session-store.ts";
 import {
   CreateWorkItemInputSchema,
   MarkSeenPagesInputSchema,
   ProposalActionInputSchema,
 } from "./session-types.ts";
-import type { PairRound, PairSession } from "./session-types.ts";
+import type { PairSession } from "./session-types.ts";
+import { hasPreviewQueryParam } from "./shared/routes.ts";
 import {
   renderPairRoundExportHtml,
   renderPlanSnapshotHtml,
 } from "./shell-export.ts";
 import {
-  getPairClientManifest,
-  readPairClientAsset,
+  pairClientAssets,
   renderPairShellPage,
   renderPairViewFragment,
 } from "./shell.ts";
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
-function parseRoundParam(raw: string | null | undefined): number | undefined {
-  if (!raw) return undefined;
-  const number = Number(raw);
-  return Number.isInteger(number) && number >= 1 ? number : undefined;
-}
-
 function pageHydrationOptions(
   pageId: string,
   rawRound: string | null | undefined,
 ): GetSessionOptions {
   if (!rawRound) return { hydratePageId: pageId };
-  const round = parseRoundParam(rawRound);
-  return round === undefined
-    ? { includeContent: false }
-    : { hydrateRound: round, hydratePageId: pageId };
+  const round = Number(rawRound);
+  return Number.isInteger(round) && round >= 1
+    ? { hydrateRound: round, hydratePageId: pageId }
+    : { includeContent: false };
 }
 
 function requireSession(
@@ -142,17 +134,6 @@ async function handleView(
   );
 }
 
-function readExportInputs(
-  state: PluginState,
-  session: PairSession,
-  round: PairRound,
-): Record<string, unknown> | undefined {
-  const { pairStore } = state;
-  return round.number === session.round && pairStore
-    ? readOverlaySidecar(pairStore, session.id).inputs
-    : resolvePairSnapshotInputs({ pairStore, session, round });
-}
-
 async function handleExport(
   state: PluginState,
   { res, url }: PluginRouteContext,
@@ -165,12 +146,20 @@ async function handleExport(
     .filter((p) => p.status === "published")
     .map((p) => p.content)
     .join("\n");
+  const snapshotInputs =
+    round.number === session.round && state.pairStore
+      ? readOverlaySidecar(state.pairStore, session.id).inputs
+      : resolvePairSnapshotInputs({
+          pairStore: state.pairStore,
+          session,
+          round,
+        });
   const html = renderPairRoundExportHtml({
     session,
     round,
     theme: state.getTheme(),
     tailwindCss: sources ? await compileTailwindCss(sources) : "",
-    snapshotInputs: readExportInputs(state, session, round),
+    snapshotInputs,
   });
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
@@ -232,16 +221,6 @@ async function handleCreateWorkItem(
     });
   }
   sendJson(res, 201, result);
-}
-
-function handleDeleteWorkItem(
-  state: PluginState,
-  { res }: PluginRouteContext,
-  [sessionId = "", proposalId = ""]: readonly string[],
-): void {
-  const session = state.sessions.deleteSavedWorkItem(sessionId, proposalId);
-  emitMutation(state, "proposal:updated", session);
-  sendJson(res, 200, { ok: true, session });
 }
 
 async function handleMarkSeen(
@@ -315,40 +294,13 @@ export const API_ROUTES: readonly PairRoute[] = [
   {
     method: "DELETE",
     pattern: /^\/api\/pair\/sessions\/([^/]+)\/work-items\/([^/]+)$/,
-    handle: handleDeleteWorkItem,
+    handle: (state, { res }, [sessionId = "", proposalId = ""]) => {
+      const session = state.sessions.deleteSavedWorkItem(sessionId, proposalId);
+      emitMutation(state, "proposal:updated", session);
+      sendJson(res, 200, { ok: true, session });
+    },
   },
 ];
-
-const SHELL_ASSET_TYPES: Readonly<Record<string, string>> = {
-  "shell.js": "application/javascript; charset=utf-8",
-  "shell.js.map": "application/json; charset=utf-8",
-  "shell.css": "text/css; charset=utf-8",
-};
-
-function handleShellAsset(
-  _state: PluginState,
-  { res, url }: PluginRouteContext,
-  [name = ""]: readonly string[],
-): void {
-  const contentType = SHELL_ASSET_TYPES[name];
-  const bytes = contentType ? readPairClientAsset(name) : null;
-  if (!contentType || !bytes) {
-    const reason = contentType ? "not built" : "not found";
-    sendJson(res, 404, { error: `Pair shell asset ${reason}.` });
-    return;
-  }
-  const hash = getPairClientManifest()[name];
-  const pinned = hash !== undefined && url.searchParams.get("v") === hash;
-  res.writeHead(200, {
-    "Access-Control-Allow-Origin": "*",
-    "Content-Type": contentType,
-    "Content-Length": bytes.length,
-    "Cache-Control": pinned
-      ? "public, max-age=31536000, immutable"
-      : "no-cache",
-  });
-  res.end(bytes);
-}
 
 function sendSessionHtml(
   ctx: Pick<PluginRouteContext, "req" | "res">,
@@ -368,34 +320,6 @@ function sendSessionHtml(
   ctx.res.end(html);
 }
 
-function readOptionalCss(filePath: string): string {
-  if (!existsSync(filePath)) return "";
-  try {
-    return readFileSync(filePath, "utf8").trim();
-  } catch {
-    return "";
-  }
-}
-
-/** The reviewer's `theme.css`, then the file their theme config names. */
-function readUserThemeCss(
-  configDir: string | undefined,
-  theme: Partial<ThemeConfig> | undefined,
-): string {
-  if (!configDir) return "";
-  const root = path.resolve(configDir);
-  const files = new Set([path.join(root, "theme.css")]);
-  const custom = theme?.cssFile?.trim();
-  if (custom && !path.isAbsolute(custom)) {
-    const resolved = path.resolve(root, custom);
-    if (resolved.startsWith(`${root}${path.sep}`)) files.add(resolved);
-  }
-  return [...files]
-    .map(readOptionalCss)
-    .filter((css) => css.length > 0)
-    .join("\n\n");
-}
-
 async function sendShell(
   state: PluginState,
   { req, res, url }: PluginRouteContext,
@@ -410,9 +334,10 @@ async function sendShell(
     ...context,
     allSessions: state.sessions.listSessionSummaries(),
     theme,
-    userThemeCss: readUserThemeCss(state.configDir, theme),
+    userThemeCss: loadUserThemeCss(state.configDir, theme),
     overlayScriptUrl: state.overlayScriptUrl,
     overlayPrefs: state.getOverlayPrefs(),
+    isPreview: hasPreviewQueryParam(url.search),
   });
   sendSessionHtml({ req, res }, target.session.id, html);
 }
@@ -426,9 +351,11 @@ async function handleAgreedOrWork(
     includeContent: false,
   });
   if (!session) return false;
-  const kind = view === "work" ? "work" : "agreed";
-  const round = requireRound(session, null);
-  await sendShell(state, ctx, { session, round, view: { kind } });
+  await sendShell(state, ctx, {
+    session,
+    round: requireRound(session, null),
+    view: { kind: view === "work" ? "work" : "agreed" },
+  });
   return true;
 }
 
@@ -441,8 +368,11 @@ async function handleRoundAgreed(
     includeContent: false,
   });
   if (!session) return false;
-  const round = requireRound(session, rawRound);
-  await sendShell(state, ctx, { session, round, view: { kind: "agreed" } });
+  await sendShell(state, ctx, {
+    session,
+    round: requireRound(session, rawRound),
+    view: { kind: "agreed" },
+  });
   return true;
 }
 
@@ -555,7 +485,7 @@ export const BROWSER_ROUTES: readonly PairRoute[] = [
   {
     method: "GET",
     pattern: /^\/__pair\/pair-shell\/(.+)$/,
-    handle: handleShellAsset,
+    handle: (_state, ctx) => pairClientAssets.handle(ctx),
   },
   {
     method: "GET",

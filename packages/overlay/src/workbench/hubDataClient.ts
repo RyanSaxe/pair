@@ -12,12 +12,16 @@ import type {
   SnapshotSummary,
   Attachment,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  createCoalescedTask,
+  type CoalescedTaskController,
+} from "../hub/hubConnection.ts";
 import { readList, readStrings, toRecord } from "../lib/decode.ts";
 import {
   isOriginRelativeHref,
   parseNotificationListPayload,
-  reconcileMarkedReadNotifications,
 } from "../state/notifications.ts";
+import { reconcileMarkedReadNotifications } from "../state/seenStore.ts";
 import {
   type RemoteEnrichedThread,
   type WorkbenchMessage,
@@ -31,21 +35,8 @@ import {
   applyArchivedIds,
   buildSnapshotsUrl,
   buildVersionHref,
-  createCoalescedPoll,
   createTopic,
   requestHub,
-  type CoalescedPollController,
-} from "./hubModel.ts";
-
-export { createCoalescedPoll } from "./hubModel.ts";
-export {
-  computeTotalHubUnseenCount,
-  isDocumentVisibleAndFocused,
-  markAllHubsSeen,
-  recordHubSeen,
-  syncHubSeenToServer,
-  useHubSeenMap,
-  type HubUnseenSummary,
 } from "./hubModel.ts";
 
 type HubAttachment = NonNullable<
@@ -279,6 +270,7 @@ interface CrossTargetReplyInput extends ThreadRef {
   readonly text: string;
   readonly selectedOptionId?: string;
   readonly attachments?: readonly Attachment[];
+  readonly clientRequestId?: string;
 }
 
 export interface CrossTargetPatch {
@@ -295,7 +287,7 @@ function createHubsTopic(hubBase: string) {
   });
   const api = `${hubBase}/__pair/api/artifacts`;
   const batchApi = `${hubBase}/__pair/api/targets/archive-batch`;
-  const poll = createCoalescedPoll({
+  const poll = createCoalescedTask({
     coalesceMs: 250,
     shouldRun: topic.hasListeners,
     run: async () => {
@@ -369,7 +361,7 @@ function createHubsTopic(hubBase: string) {
 interface InboxBucket {
   readonly topic: ReturnType<typeof createTopic<InboxSnapshot>>;
   readonly markedReadIds: Set<string>;
-  readonly poll: CoalescedPollController;
+  readonly poll: CoalescedTaskController;
   readonly isActive: () => boolean;
   readonly syncNow: () => Promise<boolean>;
 }
@@ -427,7 +419,7 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
     return inFlightSync;
   };
 
-  const poll = createCoalescedPoll({
+  const poll = createCoalescedTask({
     coalesceMs: 200,
     shouldRun: topic.hasListeners,
     run: async () => {

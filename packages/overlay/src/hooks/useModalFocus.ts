@@ -1,8 +1,9 @@
 /**
- * Modal dialog accessibility hook: saves previously focused element (across
- * Shadow DOM), moves initial focus inside the modal, traps Tab focus, locks
- * background scroll (preserving interactive button touch-taps for iOS keyboard
- * Send), and restores focus on close.
+ * Modal dialog accessibility hook + low-level document scroll-lock primitive:
+ * saves previously focused element (across Shadow DOM), moves initial focus
+ * inside the modal, traps Tab focus, locks background scroll (preserving
+ * interactive button touch-taps for iOS keyboard Send), and restores focus on
+ * close.
  */
 import { useEffect, useRef, type RefObject } from "react";
 import { OVERLAY_HOST_ID } from "../lib/dom.ts";
@@ -53,9 +54,7 @@ function canScrollWithinBounds(opts: {
 }): boolean {
   const { pos, maxOffset, delta, reversed } = opts;
   if (delta === 0) return true;
-  if (reversed) {
-    return delta < 0 ? -pos < maxOffset - 1 : pos < -1;
-  }
+  if (reversed) return delta < 0 ? -pos < maxOffset - 1 : pos < -1;
   return delta < 0 ? pos > 0 : pos < maxOffset - 1;
 }
 
@@ -101,7 +100,44 @@ function canConsumeScrollInContainer(
   return false;
 }
 
-function acquireRootOverflowLock(): () => void {
+function hasScrollableAncestor(
+  path: readonly EventTarget[],
+  container: HTMLElement,
+): boolean {
+  for (const node of path) {
+    if (
+      node instanceof HTMLElement &&
+      (canElementScrollAxis(node, "y", 0) || canElementScrollAxis(node, "x", 0))
+    ) {
+      return true;
+    }
+    if (node === container) break;
+  }
+  return false;
+}
+
+function isInteractiveTouchControl(
+  path: readonly EventTarget[],
+  container: HTMLElement,
+): boolean {
+  for (const node of path) {
+    if (node === container) break;
+    if (
+      node instanceof Element &&
+      node.matches(
+        'button, a, [role="button"], input, textarea, select, label, [contenteditable=""], [contenteditable="true"]',
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function acquireRootOverflowLock(): () => void {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return () => undefined;
+  }
   const docEl = document.documentElement;
   if (rootOverflowLockCount === 0) {
     savedHostScrollX = window.scrollX;
@@ -138,42 +174,10 @@ function acquireRootOverflowLock(): () => void {
   };
 }
 
-function hasScrollableAncestorInContainer(
-  path: readonly EventTarget[],
-  container: HTMLElement,
-): boolean {
-  for (const node of path) {
-    if (
-      node instanceof HTMLElement &&
-      (canElementScrollAxis(node, "y", 0) || canElementScrollAxis(node, "x", 0))
-    ) {
-      return true;
-    }
-    if (node === container) break;
-  }
-  return false;
-}
-
-function isInteractiveTouchControl(
-  path: readonly EventTarget[],
-  container: HTMLElement,
-): boolean {
-  for (const node of path) {
-    if (node === container) break;
-    if (
-      node instanceof Element &&
-      node.matches(
-        'button, a, [role="button"], input, textarea, select, label, [contenteditable=""], [contenteditable="true"]',
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function attachModalScrollLock(container: HTMLElement): () => void {
   const releaseRootOverflow = acquireRootOverflowLock();
+  const abort = new AbortController();
+  const { signal } = abort;
   let touchStart: {
     x: number;
     y: number;
@@ -208,8 +212,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
       lastX: first.clientX,
       lastY: first.clientY,
       insideContainer,
-      inScrollable:
-        insideContainer && hasScrollableAncestorInContainer(path, container),
+      inScrollable: insideContainer && hasScrollableAncestor(path, container),
       interactiveControl:
         insideContainer && isInteractiveTouchControl(path, container),
     };
@@ -246,29 +249,33 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     if (!consumed) event.preventDefault();
   };
 
-  window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+  window.addEventListener("wheel", onWheel, {
+    passive: false,
+    capture: true,
+    signal,
+  });
   window.addEventListener("touchstart", onTouchStart, {
     passive: true,
     capture: true,
+    signal,
   });
   window.addEventListener("touchend", onTouchEnd, {
     passive: true,
     capture: true,
+    signal,
   });
   window.addEventListener("touchcancel", onTouchEnd, {
     passive: true,
     capture: true,
+    signal,
   });
   window.addEventListener("touchmove", onTouchMove, {
     passive: false,
     capture: true,
+    signal,
   });
   return (): void => {
-    window.removeEventListener("wheel", onWheel, true);
-    window.removeEventListener("touchstart", onTouchStart, true);
-    window.removeEventListener("touchend", onTouchEnd, true);
-    window.removeEventListener("touchcancel", onTouchEnd, true);
-    window.removeEventListener("touchmove", onTouchMove, true);
+    abort.abort();
     releaseRootOverflow();
   };
 }

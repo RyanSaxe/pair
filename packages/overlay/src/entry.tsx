@@ -34,7 +34,9 @@ import {
   writeStoredOverlayTheme,
 } from "./store/overlayTheme.ts";
 import { getHubConfigStore } from "./hub/hubConnection.ts";
+import { acquireRootOverflowLock } from "./hooks/useModalFocus.ts";
 import { resolveHubBase } from "./state/notifications.ts";
+import { registerRootScrollLockProvider } from "./state/surfaceStack.ts";
 import { consumeCrossDocNavTransition, navigateHostOrAssign } from "./route.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
 import { initOverlayPrefs } from "./state/overlayPrefs.ts";
@@ -248,6 +250,7 @@ function mountOverlay(): void {
     config.dockActions,
     config.settingsSections,
   );
+  registerRootScrollLockProvider(acquireRootOverflowLock);
   installOverlayApi(dockActionRegistry);
   initOverlayPrefs({
     initial: config.overlayPrefs,

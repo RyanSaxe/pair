@@ -1,40 +1,57 @@
+/**
+ * Single-owner Thread & Feedback Action Pipeline:
+ *  - Binary & legacy asset upload (`createFileUploader`)
+ *  - Idempotent `clientRequestId` generation for retry-safe sends
+ *  - Unified Popover submit / note edit / draft close / Ask conversion
+ *  - Unified cross-target & local Workbench reply delivery
+ */
 import type {
-  Attachment,
   Anchor,
+  Attachment,
   Note,
   Thread,
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import type { StageEnv } from "../drawing/stageSession.ts";
 import {
   readFiniteOr,
   readFirstString,
   readOptionalFiniteNumber,
   toRecord,
 } from "../lib/decode.ts";
-import { isAttachment, type OverlayTransport } from "../transport.ts";
-import type { StageEnv } from "../drawing/stageSession.ts";
 import {
-  aliasItemKey,
+  extractCreatedId,
+  popoverTargetIdentity,
+  type PopoverTarget,
+} from "../store/anchorReveal.ts";
+import {
   EMPTY_DRAFT,
   IDLE_SURFACE,
-  nextOptimisticId,
-  OPTIMISTIC_ID_PREFIX,
-  resolveAliasedId,
   upsertAttachment,
   type OverlayStore,
   type PopoverDraft,
   type PopoverSurface,
   type StageOrigin,
-} from "./overlayStore.ts";
+} from "../store/overlayStore.ts";
+import { draftKeyForSelection } from "../store/surfaceMachine.ts";
+import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
+import { isAttachment, type OverlayTransport } from "../transport.ts";
+import { OPTIMISTIC_ID_PREFIX, SAVE_ERROR_TEXT } from "./runStatus.ts";
 import {
-  extractCreatedId,
-  popoverTargetIdentity,
-  type PopoverTarget,
-} from "./anchorReveal.ts";
-import { SAVE_ERROR_TEXT } from "./optimisticFeedback.ts";
-import { draftKeyForSelection } from "./surfaceMachine.ts";
-import type { OverlaySyncRuntime } from "./syncEffects.ts";
+  aliasItemKey,
+  nextOptimisticId,
+  resolveAliasedId,
+} from "./threadStore.ts";
+
+let clientRequestSeq = 0;
+
+export function nextClientRequestId(): string {
+  clientRequestSeq += 1;
+  return `req-${Date.now().toString(36)}-${clientRequestSeq}`;
+}
+
+// ── File upload ──
 
 function parseBinaryUploadResponse(raw: unknown): Attachment | null {
   const rec = toRecord(raw);
@@ -156,6 +173,8 @@ export function createFileUploader(deps: {
   };
 }
 
+// ── Note & Thread Submit Pipeline ──
+
 interface SubmitDeps {
   readonly store: OverlayStore;
   readonly runtime: OverlaySyncRuntime;
@@ -255,12 +274,6 @@ function makeReviewerMessage(
   };
 }
 
-let clientRequestSeq = 0;
-function nextClientRequestId(): string {
-  clientRequestSeq += 1;
-  return `req-${Date.now().toString(36)}-${clientRequestSeq}`;
-}
-
 export function createFeedbackSubmit({
   store,
   runtime,
@@ -277,7 +290,6 @@ export function createFeedbackSubmit({
     }>
   >();
 
-  /** Blocks a second submit in the same tick, such as Enter plus a click. */
   const acquireSubmit = (): boolean => {
     if (submitting) return false;
     submitting = true;
@@ -327,105 +339,6 @@ export function createFeedbackSubmit({
       .catch(() => {
         settle();
         restorePopover(note.id, { ...popover, draft });
-      });
-  };
-
-  const submitNewAsk = (input: {
-    readonly anchor: Anchor;
-    readonly popover: PopoverSurface;
-    readonly draft: PopoverDraft;
-    readonly target: PopoverTarget;
-    readonly onCreated?: () => void;
-  }): void => {
-    const { anchor, popover, draft } = input;
-    const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
-    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
-    const mountKey = popover.mountKey ?? popoverTargetIdentity(input.target);
-    const msg = makeReviewerMessage(draft);
-    const thread: Thread = {
-      id: nextOptimisticId("thread"),
-      anchor,
-      messages: [msg],
-      includeInReview: true,
-      resolved: false,
-      unread: false,
-      createdAt: msg.createdAt,
-      updatedAt: msg.createdAt,
-    };
-    const askDraftKey =
-      draftKeyForSelection({
-        kind: "new",
-        mode: "ask",
-        anchor,
-        rect: { left: 0, top: 0, width: 0, height: 0 },
-      }) ?? "new-ask";
-    const settle = (saved?: Thread): void =>
-      store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
-    store.dispatch({ type: "clear_popover_draft", key: askDraftKey });
-    store.dispatch({ type: "opt_add_thread", thread });
-    store.setSurface({
-      kind: "popover",
-      selection: { kind: "thread", threadId: thread.id },
-      draft: EMPTY_DRAFT,
-      mountKey,
-    });
-    void transport
-      .send({
-        type: "create_thread",
-        anchor,
-        markdown: draft.text,
-        attachments: draft.attachments,
-        includeInReview: true,
-        clientRequestId,
-      })
-      .then((res) => {
-        const id = extractCreatedId(res, "thread");
-        if (id) aliasItemKey(thread.id, id);
-        settle(id ? { ...thread, id } : undefined);
-        if (id) {
-          store.dispatch({
-            type: "remap_thread_id",
-            fromId: thread.id,
-            toId: id,
-          });
-          const queued = queuedOptimisticReplies.get(thread.id);
-          queuedOptimisticReplies.delete(thread.id);
-          if (queued) {
-            for (const entry of queued) {
-              store.dispatch({
-                type: "opt_resolve_thread_message",
-                threadId: thread.id,
-                tempId: entry.msg.id,
-              });
-              sendReply(id, entry.draft, {
-                optionId: entry.optionId,
-                onFail: entry.onFail,
-                existingMsg: entry.msg,
-              });
-            }
-          }
-        }
-        input.onCreated?.();
-      })
-      .catch(() => {
-        const queued = queuedOptimisticReplies.get(thread.id);
-        queuedOptimisticReplies.delete(thread.id);
-        if (queued) {
-          for (const entry of queued) {
-            store.dispatch({
-              type: "opt_resolve_thread_message",
-              threadId: thread.id,
-              tempId: entry.msg.id,
-            });
-          }
-        }
-        settle();
-        store.dispatch({
-          type: "set_popover_draft",
-          key: askDraftKey,
-          draft: retryDraft,
-        });
-        restorePopover(thread.id, { ...popover, draft: retryDraft, mountKey });
       });
   };
 
@@ -488,21 +401,100 @@ export function createFeedbackSubmit({
       });
   };
 
-  const submitNoteEdit = (
-    note: Note,
-    popover: PopoverSurface,
-    draft: PopoverDraft,
+  const drainQueuedReplies = (
+    tempThreadId: string,
+    realThreadId?: string,
   ): void => {
-    patchAndPersistNote(
-      note,
-      { ...draft, draft: false },
-      {
-        transport,
-        store,
-        onError: () => restorePopover(note.id, { ...popover, draft }),
-      },
-    );
-    store.setSurface(IDLE_SURFACE);
+    const queued = queuedOptimisticReplies.get(tempThreadId);
+    queuedOptimisticReplies.delete(tempThreadId);
+    for (const entry of queued ?? []) {
+      store.dispatch({
+        type: "opt_resolve_thread_message",
+        threadId: tempThreadId,
+        tempId: entry.msg.id,
+      });
+      if (realThreadId) {
+        sendReply(realThreadId, entry.draft, {
+          optionId: entry.optionId,
+          onFail: entry.onFail,
+          existingMsg: entry.msg,
+        });
+      }
+    }
+  };
+
+  const submitNewAsk = (input: {
+    readonly anchor: Anchor;
+    readonly popover: PopoverSurface;
+    readonly draft: PopoverDraft;
+    readonly target: PopoverTarget;
+    readonly onCreated?: () => void;
+  }): void => {
+    const { anchor, popover, draft } = input;
+    const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
+    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
+    const mountKey = popover.mountKey ?? popoverTargetIdentity(input.target);
+    const msg = makeReviewerMessage(draft);
+    const thread: Thread = {
+      id: nextOptimisticId("thread"),
+      anchor,
+      messages: [msg],
+      includeInReview: true,
+      resolved: false,
+      unread: false,
+      createdAt: msg.createdAt,
+      updatedAt: msg.createdAt,
+    };
+    const askDraftKey =
+      draftKeyForSelection({
+        kind: "new",
+        mode: "ask",
+        anchor,
+        rect: { left: 0, top: 0, width: 0, height: 0 },
+      }) ?? "new-ask";
+    const settle = (saved?: Thread): void =>
+      store.dispatch({ type: "opt_resolve_thread", tempId: thread.id, saved });
+    store.dispatch({ type: "clear_popover_draft", key: askDraftKey });
+    store.dispatch({ type: "opt_add_thread", thread });
+    store.setSurface({
+      kind: "popover",
+      selection: { kind: "thread", threadId: thread.id },
+      draft: EMPTY_DRAFT,
+      mountKey,
+    });
+    void transport
+      .send({
+        type: "create_thread",
+        anchor,
+        markdown: draft.text,
+        attachments: draft.attachments,
+        includeInReview: true,
+        clientRequestId,
+      })
+      .then((res) => {
+        const id = extractCreatedId(res, "thread");
+        if (id) aliasItemKey(thread.id, id);
+        settle(id ? { ...thread, id } : undefined);
+        if (id) {
+          store.dispatch({
+            type: "remap_thread_id",
+            fromId: thread.id,
+            toId: id,
+          });
+          drainQueuedReplies(thread.id, id);
+        }
+        input.onCreated?.();
+      })
+      .catch(() => {
+        drainQueuedReplies(thread.id);
+        settle();
+        store.dispatch({
+          type: "set_popover_draft",
+          key: askDraftKey,
+          draft: retryDraft,
+        });
+        restorePopover(thread.id, { ...popover, draft: retryDraft, mountKey });
+      });
   };
 
   const submitPopover = (args: {
@@ -514,16 +506,27 @@ export function createFeedbackSubmit({
     const draft = readTrimmedDraft(popover.draft);
     if (!draft || !acquireSubmit()) return;
     if (target.kind === "new") {
-      const { anchor } = target;
       if (target.mode === "note" && !readOnlyNotes) {
-        submitNewNote(anchor, popover, draft);
+        submitNewNote(target.anchor, popover, draft);
       } else {
-        submitNewAsk({ anchor, popover, draft, target });
+        submitNewAsk({ anchor: target.anchor, popover, draft, target });
       }
       return;
     }
     if (target.kind === "note") {
-      if (!readOnlyNotes) submitNoteEdit(target.note, popover, draft);
+      if (!readOnlyNotes) {
+        patchAndPersistNote(
+          target.note,
+          { ...draft, draft: false },
+          {
+            transport,
+            store,
+            onError: () =>
+              restorePopover(target.note.id, { ...popover, draft }),
+          },
+        );
+        store.setSurface(IDLE_SURFACE);
+      }
       return;
     }
     store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
@@ -567,7 +570,6 @@ export function createFeedbackSubmit({
         { optionId: option.id },
       );
     },
-    /** Saves a drawing attached to an already-saved note right away. */
     persistStageAttachment: (
       origin: StageOrigin,
       attachment: Attachment,

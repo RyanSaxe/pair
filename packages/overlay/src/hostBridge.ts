@@ -6,6 +6,13 @@ import type {
   SettingsSectionConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  getHubConfigStore,
+  onBeforeUnload,
+  onUserEngaged,
+  onVisibilityChange,
+  subscribeHubConnection,
+} from "./hub/hubConnection.ts";
+import {
   normalizeDockBadge,
   parseDockActionConfig,
   parseHostStatusMessage,
@@ -17,6 +24,8 @@ import {
 } from "./overlayConfig.ts";
 import { readBool, readOptionalTrimmed, toRecord } from "./lib/decode.ts";
 import { navigateHostOrAssign } from "./route.ts";
+import { pushHostLayer } from "./state/surfaceStack.ts";
+import { requestHub } from "./workbench/hubModel.ts";
 
 export type { HostStatusMessage } from "./overlayConfig.ts";
 
@@ -360,6 +369,18 @@ function applyDockActionEvent(
   }
 }
 
+const SHARED_OVERLAY_HUB_API = {
+  subscribe: subscribeHubConnection,
+  getConfig: (hubBase = ""): Promise<unknown> =>
+    getHubConfigStore(hubBase).ensureLoaded(),
+  subscribeConfig: (listener: () => void, hubBase = ""): (() => void) =>
+    getHubConfigStore(hubBase).subscribe(listener),
+  onVisibilityChange,
+  onUserEngaged,
+  onBeforeUnload,
+  fetchJson: requestHub,
+} as const;
+
 export function installOverlayApi(registry: DockActionRegistry): () => void {
   Object.defineProperty(window, "__PAIR_OVERLAY_API__", {
     value: {
@@ -371,6 +392,8 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
       registerSettingsSection: registry.registerSettingsSection,
       openModal: registry.openModal,
       closeModal: registry.closeModal,
+      pushHostLayer,
+      hub: SHARED_OVERLAY_HUB_API,
     },
     configurable: true,
     writable: true,

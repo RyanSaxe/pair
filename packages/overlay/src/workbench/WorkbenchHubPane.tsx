@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode, useState } from "react";
+import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import {
   Archive,
   ArrowUpRight,
@@ -17,8 +17,8 @@ import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { navigateHostOrAssign } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { formatRelativeAge } from "../state/storeUtils.ts";
+import { computeHubUnseenDelta } from "../state/seenStore.ts";
 import {
-  computeHubUnseenDelta,
   formatHubContext,
   formatHubKind,
   formatHubSubtitle,
@@ -32,7 +32,6 @@ import {
   PaneActionSep,
   PaneBackButton,
   PaneCloseButton,
-  UndoToast,
 } from "./WorkbenchPaneHeader.tsx";
 
 interface HubProps {
@@ -251,7 +250,19 @@ function HubDrafts({ item }: HubProps): ReactElement | null {
 function HubLivePreview({ item }: HubProps): ReactElement {
   const { handlers } = useWorkbenchContext();
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const revealRafRef = useRef<number | null>(null);
   const previewSrc = buildCanonicalPreviewSrc(item.url, detectDocumentTheme());
+  const isLoaded = loadedSrc === previewSrc;
+  const handleLoad = (): void => {
+    if (revealRafRef.current !== null) {
+      window.cancelAnimationFrame(revealRafRef.current);
+    }
+    revealRafRef.current = window.requestAnimationFrame(() => {
+      revealRafRef.current = null;
+      setLoadedSrc(previewSrc);
+    });
+  };
   if (item.format === "proxy" && failedSrc === previewSrc) {
     return (
       <p className="cw-hub-muted-note ov-fg-3">
@@ -274,9 +285,11 @@ function HubLivePreview({ item }: HubProps): ReactElement {
           src={previewSrc}
           title={`${item.title} preview`}
           className="cw-hub-preview-frame"
+          data-loaded={isLoaded ? "true" : undefined}
           sandbox="allow-scripts"
           tabIndex={-1}
           loading="lazy"
+          onLoad={handleLoad}
           onError={() => setFailedSrc(previewSrc)}
         />
       </span>
@@ -454,21 +467,6 @@ function HubArticle({ item }: HubProps): ReactElement {
       <HubThreads item={item} />
       <HubDrafts item={item} />
     </article>
-  );
-}
-
-export function HubArchiveToastView(props: {
-  readonly visible?: boolean;
-}): ReactElement | null {
-  const { model, handlers } = useWorkbenchContext();
-  const toast = props.visible === false ? null : model.state.hubArchiveToast;
-  return (
-    <UndoToast
-      className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-hub-toast"
-      toast={
-        toast ? { label: toast.label, onUndo: handlers.undoArchive } : null
-      }
-    />
   );
 }
 

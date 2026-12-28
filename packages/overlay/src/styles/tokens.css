@@ -159,6 +159,7 @@
   --ov-float-out: 300ms;
   --ov-dock-in: 320ms;
   --ov-dock-out: 320ms;
+  --ov-chrome-return-delay: 120ms;
   --ov-dock-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   --ov-motion-in: 340ms;
   --ov-motion-out: 340ms;
@@ -211,6 +212,7 @@
     --ov-float-out: 0ms;
     --ov-dock-in: 0ms;
     --ov-dock-out: 0ms;
+    --ov-chrome-return-delay: 0ms;
     --ov-motion-in: 0ms;
     --ov-motion-out: 0ms;
     --ov-handoff-ms: 0ms;

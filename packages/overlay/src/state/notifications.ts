@@ -1,13 +1,5 @@
-import {
-  readStorageString,
-  writeStorageString,
-  readStorageJson,
-  writeStorageJson,
-} from "./storeUtils.ts";
-import type {
-  NotificationAttention,
-  NotificationItem,
-} from "@ryansaxe/pair-protocol";
+import { readStorageString, writeStorageString } from "./storeUtils.ts";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   DeliveryReceipt,
   FeedbackState,
@@ -23,6 +15,11 @@ import {
   toRecord,
 } from "../lib/decode.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import {
+  isNotificationActionable,
+  NOTIFICATION_ATTENTION_VALUES,
+  notificationMatchesThread,
+} from "./seenStore.ts";
 
 const NOTIF_DESKTOP_KEY = "pair:notif-desktop";
 const NOTIF_SOUND_KEY = "pair:notif-sound";
@@ -78,7 +75,6 @@ function scheduleChimeTones(ctx: AudioContext): void {
 
 function playNotificationChime(): void {
   const ctx = new AudioContext();
-  // Autoplay policy keeps the context suspended until the page has been used.
   void ctx
     .resume()
     .then(() => scheduleChimeTones(ctx))
@@ -137,55 +133,6 @@ export interface UnifiedInboxThreadInput {
   readonly hasDeliveryFailure?: boolean;
 }
 
-function notifHrefMatchesThreadId(href: string, id: string): boolean {
-  try {
-    const { searchParams, hash } = new URL(href, "http://127.0.0.1");
-    const encoded = encodeURIComponent(id);
-    return (
-      searchParams.get("thread") === id ||
-      [id, encoded, `thread=${id}`, `thread=${encoded}`].includes(hash.slice(1))
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function reconcileMarkedReadNotifications(
-  items: readonly NotificationItem[],
-  markedReadIds: Set<string>,
-): NotificationItem[] {
-  if (markedReadIds.size === 0) return [...items];
-  return items.map((item) => {
-    if (!markedReadIds.has(item.id)) return item;
-    if (!item.unread) {
-      markedReadIds.delete(item.id);
-      return item;
-    }
-    return { ...item, unread: false };
-  });
-}
-
-const ATTENTION_VALUES: ReadonlySet<NotificationAttention> = new Set([
-  "review",
-  "quiet",
-]);
-
-/** Quiet never rings; all other notifications are actionable while unread. */
-export function isNotificationActionable(
-  item: Pick<NotificationItem, "attention" | "unread">,
-): boolean {
-  if (item.attention === "quiet") return false;
-  return item.unread;
-}
-
-export const notificationMatchesThread = (
-  notif: Pick<NotificationItem, "id" | "href" | "attention">,
-  threadIds: ReadonlySet<string>,
-): boolean =>
-  notif.attention !== "review" &&
-  (threadIds.has(notif.id) ||
-    [...threadIds].some((id) => notifHrefMatchesThreadId(notif.href, id)));
-
 export function hasSubstantiveContent(
   msg:
     | {
@@ -206,7 +153,7 @@ export function hasSubstantiveContent(
 }
 
 function parseNotificationMeta(rec: Record<string, unknown>) {
-  const attention = readEnum(rec.attention, ATTENTION_VALUES);
+  const attention = readEnum(rec.attention, NOTIFICATION_ATTENTION_VALUES);
   const groupKey = readOptionalString(rec, "groupKey");
   const threadId = readOptionalString(rec, "threadId");
   const statusLabel = readOptionalString(rec, "statusLabel");
@@ -249,47 +196,6 @@ export function parseNotificationListPayload(
 ): NotificationItem[] | null {
   const list = Array.isArray(raw) ? raw : toRecord(raw)?.items;
   return Array.isArray(list) ? readList(list, parseNotificationItem) : null;
-}
-
-// ── Seen replies & delivery receipts ──
-
-export interface SeenRepliesState {
-  threads: Record<string, string>;
-  submissionReplyId: string | null;
-}
-
-export function threadLatestAgentReplyKey(thread: Thread): string | null {
-  const replies = thread.messages.filter((msg) => msg.author === "agent");
-  const last = replies.at(-1);
-  return last ? `${replies.length}:${last.id}:${last.createdAt}` : null;
-}
-
-export const latestSubmissionReplyId = (
-  feedback: FeedbackState,
-): string | null =>
-  feedback.submissions.findLast((s) => s.reply)?.reply?.id ?? null;
-
-export function readSeenState(artifactId: string): SeenRepliesState {
-  const rec = toRecord(
-    readStorageJson("session", `pair-mcp:seen:${artifactId}`),
-  );
-  if (!rec) return { threads: {}, submissionReplyId: null };
-  const threads: Record<string, string> = {};
-  for (const [k, v] of Object.entries(toRecord(rec.threads) ?? {})) {
-    if (typeof v === "string") threads[k] = v;
-  }
-  return {
-    threads,
-    submissionReplyId:
-      typeof rec.submissionReplyId === "string" ? rec.submissionReplyId : null,
-  };
-}
-
-export function writeSeenState(
-  artifactId: string,
-  next: SeenRepliesState,
-): void {
-  writeStorageJson("session", `pair-mcp:seen:${artifactId}`, next);
 }
 
 function patchThreadDelivery(
@@ -339,15 +245,149 @@ export function applyDeliveryEvent(
     : patched;
 }
 
-export function computeUnreadThreadIds(
-  feedback: FeedbackState,
-  seenThreadReplyKeys: Readonly<Record<string, string>>,
-  openThreadId?: string | null,
-): Set<string> {
-  const unread = feedback.threads.filter((thread) => {
-    if (thread.id === openThreadId || !thread.unread) return false;
-    const key = threadLatestAgentReplyKey(thread);
-    return key === null || seenThreadReplyKeys[thread.id] !== key;
-  });
-  return new Set(unread.map((thread) => thread.id));
+// ── Explicit-link notification coalescing & actionable activity counts ──
+
+interface ThreadActivity<T extends UnifiedInboxThreadInput> {
+  readonly thread: T;
+  readonly updates: readonly NotificationItem[];
 }
+
+export interface UpdateActivity {
+  readonly latest: NotificationItem;
+  readonly updates: readonly NotificationItem[];
+}
+
+interface CoalescedActivity<T extends UnifiedInboxThreadInput> {
+  readonly threads: readonly ThreadActivity<T>[];
+  readonly standalone: readonly UpdateActivity[];
+}
+
+const subjectKey = ({ targetId, groupKey }: NotificationItem): string | null =>
+  groupKey ? `${targetId}\0${groupKey}` : null;
+
+const newestFirst = (items: readonly NotificationItem[]): NotificationItem[] =>
+  items.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+function dropSupersededStatuses(
+  newest: readonly NotificationItem[],
+): NotificationItem[] {
+  const reported = new Set<string>();
+  return newest.filter((item) => {
+    const key = subjectKey(item);
+    if (!key || !item.statusLabel) return true;
+    const superseded = reported.has(key) && !isNotificationActionable(item);
+    reported.add(key);
+    return !superseded;
+  });
+}
+
+function buildThreadByGroupMap(
+  items: readonly NotificationItem[],
+  openThreadIds: ReadonlySet<string>,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const item of items) {
+    if (item.attention === "review") continue;
+    const key = subjectKey(item);
+    if (key && item.threadId && openThreadIds.has(item.threadId)) {
+      map.set(key, item.threadId);
+    }
+  }
+  return map;
+}
+
+function resolveLinkedThreadId(
+  item: NotificationItem,
+  openThreadIds: ReadonlySet<string>,
+  threadByGroup: ReadonlyMap<string, string>,
+): string | undefined {
+  if (item.threadId && openThreadIds.has(item.threadId)) return item.threadId;
+  const key = subjectKey(item);
+  return key ? threadByGroup.get(key) : undefined;
+}
+
+export function coalesceActivity<T extends UnifiedInboxThreadInput>(options: {
+  readonly threads: readonly T[];
+  readonly notifications: readonly NotificationItem[];
+}): CoalescedActivity<T> {
+  const { threads } = options;
+  const allThreadIds = new Set(threads.map((t) => t.id));
+  const openIds = new Set(threads.filter((t) => !t.resolved).map((t) => t.id));
+  const items = dropSupersededStatuses(
+    newestFirst(
+      options.notifications.filter(
+        (n) =>
+          n.attention === "review" ||
+          Boolean(n.groupKey) ||
+          !notificationMatchesThread(n, allThreadIds),
+      ),
+    ),
+  );
+  const threadByGroup = buildThreadByGroupMap(items, openIds);
+  const byThread = new Map<string, NotificationItem[]>();
+  const standalone: NotificationItem[][] = [];
+  const groupBySubject = new Map<string, NotificationItem[]>();
+
+  const addStandalone = (item: NotificationItem): void => {
+    const key = subjectKey(item);
+    const existing = key ? groupBySubject.get(key) : undefined;
+    if (existing) {
+      existing.push(item);
+      return;
+    }
+    const created = [item];
+    standalone.push(created);
+    if (key) groupBySubject.set(key, created);
+  };
+
+  for (const item of items) {
+    if (item.attention === "review") {
+      standalone.push([item]);
+      continue;
+    }
+    const threadId = resolveLinkedThreadId(item, openIds, threadByGroup);
+    if (threadId) {
+      byThread.set(threadId, [...(byThread.get(threadId) ?? []), item]);
+    } else {
+      addStandalone(item);
+    }
+  }
+
+  return {
+    threads: threads.map((thread) => ({
+      thread,
+      updates: byThread.get(thread.id) ?? [],
+    })),
+    standalone: standalone.flatMap((updates) =>
+      updates[0] ? [{ latest: updates[0], updates }] : [],
+    ),
+  };
+}
+
+export const hasActionableUpdate = (
+  updates: readonly NotificationItem[],
+): boolean => updates.some(isNotificationActionable);
+
+export function countActionableActivity(options: {
+  readonly threads: readonly UnifiedInboxThreadInput[];
+  readonly notifications: readonly NotificationItem[];
+}): number {
+  const { threads, standalone } = coalesceActivity(options);
+  return (
+    threads.filter(
+      ({ thread, updates }) =>
+        !thread.resolved &&
+        (thread.unread ||
+          thread.hasDeliveryFailure === true ||
+          hasActionableUpdate(updates)),
+    ).length +
+    standalone.filter(({ updates }) => hasActionableUpdate(updates)).length
+  );
+}
+
+export const hasDeliveryFailureActivity = (
+  threads: readonly UnifiedInboxThreadInput[],
+): boolean =>
+  threads.some(
+    (thread) => !thread.resolved && thread.hasDeliveryFailure === true,
+  );

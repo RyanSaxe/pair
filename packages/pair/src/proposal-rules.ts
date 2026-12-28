@@ -1,3 +1,4 @@
+import { maxSeenPageRevision } from "./session-rules.ts";
 import {
   CreateWorkItemInputSchema,
   PairProposalSchema,
@@ -12,16 +13,11 @@ import type {
   PairRound,
   PairSession,
   PairSessionNotification,
+  PairWorkStep,
   ProposalActionInput,
   UpsertProposalInput,
   WorkItemPlace,
 } from "./session-types.ts";
-import {
-  buildUpdatedProposalSteps,
-  mapActionToProposalState,
-  maxSeenPageRevision,
-  normalizeSteps,
-} from "./session-helpers.ts";
 
 export class ReviewerProposalError extends Error {
   readonly statusCode = 409;
@@ -32,11 +28,23 @@ export class ReviewerProposalError extends Error {
   }
 }
 
-function recommendFromWorkPlace(place: WorkItemPlace): PairProposalRecommend {
-  if (place === "sub") return "sub-session";
-  if (place === "agent") return "new-agent";
-  return "here";
+export function normalizeSteps(
+  steps: readonly (string | PairWorkStep)[],
+): PairWorkStep[] {
+  return steps.map((step, index) =>
+    typeof step === "string"
+      ? { id: `step-${index + 1}`, label: step, status: "queued" }
+      : {
+          id: step.id ?? `step-${index + 1}`,
+          label: step.label,
+          status: step.status,
+        },
+  );
 }
+
+const WORK_PLACE_RECOMMEND: Readonly<
+  Record<WorkItemPlace, PairProposalRecommend>
+> = { here: "here", sub: "sub-session", agent: "new-agent" };
 
 export function buildSyncedProposalsMetadata(
   proposals: readonly PairProposal[],
@@ -63,7 +71,7 @@ export function buildSyncedProposalsMetadata(
   return out;
 }
 
-function changesReviewerOwnedFields(
+function mutatesReviewerOwnedFields(
   existing: PairProposal,
   input: ReturnType<typeof UpsertProposalInputSchema.parse>,
 ): boolean {
@@ -87,7 +95,7 @@ function assertAgentProposalMutationAllowed(
 ): void {
   if (existing.origin !== "reviewer") return;
   const input = UpsertProposalInputSchema.parse(rawInput);
-  if (existing.savedDraft || changesReviewerOwnedFields(existing, input)) {
+  if (existing.savedDraft || mutatesReviewerOwnedFields(existing, input)) {
     throw new ReviewerProposalError(
       `The reviewer wrote proposal "${existing.id}", so an agent cannot revise, overwrite, or decline it.`,
     );
@@ -98,13 +106,10 @@ export function assertAgentProposalsAllowed(
   session: PairSession,
   proposals: readonly UpsertProposalInput[] | undefined,
 ): void {
-  if (!proposals || proposals.length === 0) return;
-  for (const incoming of proposals) {
+  for (const incoming of proposals ?? []) {
     if (!incoming.id) continue;
     const existing = session.proposals.find((p) => p.id === incoming.id);
-    if (existing) {
-      assertAgentProposalMutationAllowed(existing, incoming);
-    }
+    if (existing) assertAgentProposalMutationAllowed(existing, incoming);
   }
 }
 
@@ -115,19 +120,18 @@ export function buildReviewerWorkItemProposal(options: {
 }): PairProposal {
   const input = CreateWorkItemInputSchema.parse(options.rawInput);
   const isStart = input.mode === "start";
-  const words = input.delivers || input.title;
   return PairProposalSchema.parse({
     id: options.id,
     title: input.title,
     delivers: input.delivers,
     steps: [],
-    recommend: recommendFromWorkPlace(input.place),
+    recommend: WORK_PLACE_RECOMMEND[input.place],
     planItFirst: input.planItFirst,
     state: isStart ? input.place : "open",
     origin: "reviewer",
     savedDraft: !isStart,
     images: input.images,
-    ...(isStart ? { startedWords: words } : {}),
+    ...(isStart ? { startedWords: input.delivers || input.title } : {}),
     createdAt: options.timestamp,
     updatedAt: options.timestamp,
   });
@@ -141,24 +145,6 @@ export function assertCanDeleteSavedWorkItem(proposal: PairProposal): void {
   }
 }
 
-function resolveAgentEditableFields(
-  existing: PairProposal,
-  input: ReturnType<typeof UpsertProposalInputSchema.parse>,
-): Pick<PairProposal, "title" | "delivers" | "recommend"> {
-  if (existing.origin === "reviewer") {
-    return {
-      title: existing.title,
-      delivers: existing.delivers,
-      recommend: existing.recommend,
-    };
-  }
-  return {
-    title: input.title ?? existing.title,
-    delivers: input.delivers ?? existing.delivers,
-    recommend: input.recommend ?? existing.recommend,
-  };
-}
-
 export function mergeAgentUpsertProposal(options: {
   readonly existing: PairProposal;
   readonly rawInput: UpsertProposalInput;
@@ -167,9 +153,17 @@ export function mergeAgentUpsertProposal(options: {
   const { existing, timestamp } = options;
   const input = UpsertProposalInputSchema.parse(options.rawInput);
   assertAgentProposalMutationAllowed(existing, input);
+  const editable =
+    existing.origin === "reviewer"
+      ? {}
+      : {
+          title: input.title ?? existing.title,
+          delivers: input.delivers ?? existing.delivers,
+          recommend: input.recommend ?? existing.recommend,
+        };
   return PairProposalSchema.parse({
     ...existing,
-    ...resolveAgentEditableFields(existing, input),
+    ...editable,
     steps:
       input.steps === undefined ? existing.steps : normalizeSteps(input.steps),
     planItFirst: input.planItFirst ?? existing.planItFirst,
@@ -180,8 +174,35 @@ export function mergeAgentUpsertProposal(options: {
   });
 }
 
-function isStartedProposalState(state: PairProposalState): boolean {
-  return state === "here" || state === "sub" || state === "agent";
+function updateStepsForState(
+  steps: readonly PairWorkStep[],
+  nextState: PairProposalState,
+): PairWorkStep[] {
+  if (nextState === "done") return steps.map((step) => ({ ...step }));
+  if (nextState === "open" || nextState === "declined") {
+    return steps.map((step) => ({
+      ...step,
+      status: step.status === "done" ? "done" : "queued",
+    }));
+  }
+  let promoted = false;
+  return steps.map((step) => {
+    if (step.status === "done") return step;
+    if (!promoted) {
+      promoted = true;
+      return { ...step, status: "running" };
+    }
+    return { ...step, status: "queued" };
+  });
+}
+
+function mapActionToState(
+  action: ProposalActionInput["action"],
+  current: PairProposalState,
+): PairProposalState {
+  if (!action || action === "toggle-plan") return current;
+  if (action === "decline") return "declined";
+  return action === "undo" ? "open" : action;
 }
 
 function resolveStartedWords(
@@ -200,41 +221,32 @@ export function buildProposalAfterAction(options: {
   readonly timestamp: string;
 }): PairProposal {
   const { existing, timestamp } = options;
-  const input = ProposalActionInputSchema.parse(options.rawInput);
-  const nextState = mapActionToProposalState(input.action, existing.state);
-  const nextPlanItFirst =
-    input.planItFirst ??
-    (input.action === "toggle-plan"
-      ? !existing.planItFirst
-      : existing.planItFirst);
-  const starting = isStartedProposalState(nextState);
+  const { action, planItFirst } = ProposalActionInputSchema.parse(
+    options.rawInput,
+  );
+  const nextState = mapActionToState(action, existing.state);
+  const starting =
+    nextState === "here" || nextState === "sub" || nextState === "agent";
   const startedWords = resolveStartedWords(existing, starting);
   return {
     ...existing,
     state: nextState,
-    planItFirst: nextPlanItFirst,
+    planItFirst:
+      planItFirst ??
+      (action === "toggle-plan" ? !existing.planItFirst : existing.planItFirst),
     savedDraft: starting ? false : existing.savedDraft,
     ...(startedWords ? { startedWords } : {}),
-    steps: buildUpdatedProposalSteps(existing.steps, nextState),
+    steps: updateStepsForState(existing.steps, nextState),
     updatedAt: timestamp,
   };
 }
+
+// ---- Session notification reconciliation ----
 
 const MAX_SESSION_NOTIFICATIONS = 50;
 
 export function proposalGroupKey(proposalId: string): string {
   return `proposal:${proposalId}`;
-}
-
-function roundReadyGroupKey(roundNumber: number): string {
-  return `round:${roundNumber}`;
-}
-
-function roundReadyNotificationId(
-  sessionId: string,
-  roundNumber: number,
-): string {
-  return `round-ready-r${roundNumber}-${sessionId.slice(0, 96)}`;
 }
 
 const PROPOSAL_STATE_LABELS: Readonly<Record<PairProposalState, string>> = {
@@ -246,20 +258,20 @@ const PROPOSAL_STATE_LABELS: Readonly<Record<PairProposalState, string>> = {
   declined: "Declined",
 };
 
-const PROPOSAL_NOTIFICATION_MODES = {
+const PROPOSAL_NOTIF_META = {
   proposed: {
     prefix: "",
-    category: "proposal",
-    attention: "review",
+    category: "proposal" as const,
+    attention: "review" as const,
     statusLabel: "Proposed",
   },
   done: {
     prefix: "Done: ",
-    category: "work-done",
-    attention: "quiet",
+    category: "work-done" as const,
+    attention: "quiet" as const,
     statusLabel: "Done",
   },
-} as const;
+};
 
 function buildProposalNotification(options: {
   readonly sessionId: string;
@@ -270,7 +282,7 @@ function buildProposalNotification(options: {
   readonly unread: boolean;
 }): PairSessionNotification {
   const { sessionId, proposal, id, timestamp, mode, unread } = options;
-  const meta = PROPOSAL_NOTIFICATION_MODES[mode];
+  const meta = PROPOSAL_NOTIF_META[mode];
   const workHref = `/s/${sessionId}/work`;
   const summary =
     mode === "done"
@@ -292,73 +304,7 @@ function buildProposalNotification(options: {
   };
 }
 
-function isLiveProposalNotification(
-  notif: PairSessionNotification,
-  groupKey: string,
-): boolean {
-  return (
-    notif.groupKey === groupKey &&
-    (notif.attention === "review" || notif.unread)
-  );
-}
-
-function settleProposalGroup(options: {
-  readonly notifications: readonly PairSessionNotification[];
-  readonly proposal: PairProposal;
-}): {
-  readonly notifications: PairSessionNotification[];
-  readonly settledIds: string[];
-} {
-  const { notifications, proposal } = options;
-  const groupKey = proposalGroupKey(proposal.id);
-  const statusLabel = PROPOSAL_STATE_LABELS[proposal.state];
-  const settledIds: string[] = [];
-  const next: PairSessionNotification[] = [];
-  for (const n of notifications) {
-    if (!isLiveProposalNotification(n, groupKey)) {
-      next.push(n);
-      continue;
-    }
-    settledIds.push(n.id);
-    next.push({
-      ...n,
-      attention: "quiet",
-      statusLabel,
-      threadId: proposal.threadId ?? n.threadId,
-      unread: false,
-    });
-  }
-  return { notifications: next, settledIds };
-}
-
-function refreshOpenProposalGroup(options: {
-  readonly notifications: readonly PairSessionNotification[];
-  readonly proposal: PairProposal;
-}): {
-  readonly notifications: PairSessionNotification[];
-  readonly updatedIds: string[];
-} {
-  const { notifications, proposal } = options;
-  const groupKey = proposalGroupKey(proposal.id);
-  const updatedIds: string[] = [];
-  const next: PairSessionNotification[] = [];
-  for (const n of notifications) {
-    if (n.groupKey !== groupKey || n.attention !== "review") {
-      next.push(n);
-      continue;
-    }
-    updatedIds.push(n.id);
-    next.push({
-      ...n,
-      title: proposal.title,
-      summary: proposal.delivers || proposal.title,
-      threadId: proposal.threadId ?? n.threadId,
-    });
-  }
-  return { notifications: next, updatedIds };
-}
-
-function buildTransitionFollowUpNotification(options: {
+function buildFollowUpProposalNotification(options: {
   readonly sessionId: string;
   readonly previous: PairProposal;
   readonly next: PairProposal;
@@ -396,6 +342,25 @@ function buildTransitionFollowUpNotification(options: {
   return null;
 }
 
+function mapProposalGroupNotifications(
+  notifications: readonly PairSessionNotification[],
+  groupKey: string,
+  transform: (notif: PairSessionNotification) => PairSessionNotification | null,
+): {
+  readonly notifications: PairSessionNotification[];
+  readonly changedIds: string[];
+} {
+  const changedIds: string[] = [];
+  const next = notifications.map((notif) => {
+    if (notif.groupKey !== groupKey) return notif;
+    const updated = transform(notif);
+    if (!updated) return notif;
+    changedIds.push(notif.id);
+    return updated;
+  });
+  return { notifications: next, changedIds };
+}
+
 export function reconcileProposalNotifications(options: {
   readonly session: PairSession;
   readonly previous?: PairProposal;
@@ -409,6 +374,7 @@ export function reconcileProposalNotifications(options: {
 } {
   const { session, previous, next, notificationId, timestamp, byAgent } =
     options;
+  const groupKey = proposalGroupKey(next.id);
   if (!previous) {
     if (next.origin !== "agent" || next.state !== "open" || !notificationId) {
       return { notifications: session.notifications, notificationIds: [] };
@@ -430,20 +396,40 @@ export function reconcileProposalNotifications(options: {
     };
   }
   if (previous.state === "open" && next.state === "open") {
-    const refreshed = refreshOpenProposalGroup({
-      notifications: session.notifications,
-      proposal: next,
-    });
+    const refreshed = mapProposalGroupNotifications(
+      session.notifications,
+      groupKey,
+      (n) =>
+        n.attention === "review"
+          ? {
+              ...n,
+              title: next.title,
+              summary: next.delivers || next.title,
+              threadId: next.threadId ?? n.threadId,
+            }
+          : null,
+    );
     return {
       notifications: refreshed.notifications,
-      notificationIds: refreshed.updatedIds,
+      notificationIds: refreshed.changedIds,
     };
   }
-  const settled = settleProposalGroup({
-    notifications: session.notifications,
-    proposal: next,
-  });
-  const followUp = buildTransitionFollowUpNotification({
+  const statusLabel = PROPOSAL_STATE_LABELS[next.state];
+  const settled = mapProposalGroupNotifications(
+    session.notifications,
+    groupKey,
+    (n) =>
+      n.attention === "review" || n.unread
+        ? {
+            ...n,
+            attention: "quiet",
+            statusLabel,
+            threadId: next.threadId ?? n.threadId,
+            unread: false,
+          }
+        : null,
+  );
+  const followUp = buildFollowUpProposalNotification({
     sessionId: session.id,
     previous,
     next,
@@ -451,13 +437,15 @@ export function reconcileProposalNotifications(options: {
     timestamp,
     byAgent,
   });
-  const createdList = followUp ? [followUp] : [];
+  const list = followUp
+    ? [followUp, ...settled.notifications]
+    : settled.notifications;
+  const ids = followUp
+    ? [...settled.changedIds, followUp.id]
+    : settled.changedIds;
   return {
-    notifications: [...createdList, ...settled.notifications].slice(
-      0,
-      MAX_SESSION_NOTIFICATIONS,
-    ),
-    notificationIds: [...settled.settledIds, ...createdList.map((n) => n.id)],
+    notifications: list.slice(0, MAX_SESSION_NOTIFICATIONS),
+    notificationIds: ids,
   };
 }
 
@@ -485,20 +473,18 @@ export function reconcileRoundReadyNotification(options: {
     return { notifications: session.notifications };
   }
   if (!nextRound) return { notifications: session.notifications };
-  const id = roundReadyNotificationId(session.id, targetRound);
-  if (session.notifications.some((n) => n.id === id)) {
-    return { notifications: session.notifications };
-  }
+  const id = `round-ready-r${targetRound}-${session.id.slice(0, 96)}`;
   const firstPage =
     nextRound.pages.find((p) => p.updated) ?? nextRound.pages[0];
-  if (!firstPage) return { notifications: session.notifications };
-  const summary = nextRound.pages.map((p) => p.title).join(" · ");
+  if (!firstPage || session.notifications.some((n) => n.id === id)) {
+    return { notifications: session.notifications };
+  }
   const notif: PairSessionNotification = {
     id,
     title: `Round ${targetRound} is ready`,
-    summary: summary || firstPage.title,
+    summary: nextRound.pages.map((p) => p.title).join(" · ") || firstPage.title,
     category: "round-ready",
-    groupKey: roundReadyGroupKey(targetRound),
+    groupKey: `round:${targetRound}`,
     statusLabel: "Ready",
     href: `/s/${session.id}/p/${encodeURIComponent(firstPage.id)}`,
     fallbackHref: `/s/${session.id}/agreed`,
@@ -514,28 +500,31 @@ export function reconcileRoundReadyNotification(options: {
   };
 }
 
-function isAnyRoundUpdatedPageSeen(
-  seenPages: PairSession["seenPages"],
-  round: PairRound,
+function shouldSettleRoundNotif(
+  session: PairSession,
+  notif: PairSessionNotification,
+  nextSeenPages: PairSession["seenPages"],
 ): boolean {
-  const publishedUpdated = round.pages.filter(
-    (p) => p.status === "published" && p.updated,
+  if (
+    notif.category !== "round-ready" ||
+    (notif.attention !== "review" && !notif.unread) ||
+    !notif.groupKey?.startsWith("round:")
+  ) {
+    return false;
+  }
+  const roundNum = Number(notif.groupKey.slice("round:".length));
+  const round =
+    Number.isInteger(roundNum) && roundNum > 0
+      ? session.rounds.find((r) => r.number === roundNum)
+      : undefined;
+  if (!round) return false;
+  const published = round.pages.filter((p) => p.status === "published");
+  const updated = published.filter((p) => p.updated);
+  const toCheck = updated.length > 0 ? updated : published;
+  return toCheck.some(
+    (page) =>
+      maxSeenPageRevision(nextSeenPages, page.id) >= (page.revision ?? 1),
   );
-  const pagesToCheck =
-    publishedUpdated.length > 0
-      ? publishedUpdated
-      : round.pages.filter((p) => p.status === "published");
-  return pagesToCheck.some(
-    (page) => maxSeenPageRevision(seenPages, page.id) >= (page.revision ?? 1),
-  );
-}
-
-function parseRoundNumberFromGroupKey(
-  groupKey: string | undefined,
-): number | null {
-  if (!groupKey?.startsWith("round:")) return null;
-  const parsed = Number(groupKey.slice("round:".length));
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function settleSeenRoundNotifications(
@@ -547,20 +536,7 @@ export function settleSeenRoundNotifications(
 } {
   const settledIds: string[] = [];
   const notifications = session.notifications.map((notif) => {
-    if (
-      notif.category !== "round-ready" ||
-      (notif.attention !== "review" && !notif.unread)
-    ) {
-      return notif;
-    }
-    const roundNum = parseRoundNumberFromGroupKey(notif.groupKey);
-    const round =
-      roundNum === null
-        ? undefined
-        : session.rounds.find((r) => r.number === roundNum);
-    if (!round || !isAnyRoundUpdatedPageSeen(nextSeenPages, round)) {
-      return notif;
-    }
+    if (!shouldSettleRoundNotif(session, notif, nextSeenPages)) return notif;
     settledIds.push(notif.id);
     return {
       ...notif,

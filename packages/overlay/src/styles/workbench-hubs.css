@@ -287,6 +287,11 @@
   transform-origin: 0 0;
   pointer-events: none;
   background: var(--page);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.cw-hub-preview-frame[data-loaded="true"] {
+  opacity: 1;
 }
 .cw-hub-preview-badge {
   position: absolute;
@@ -472,6 +477,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .cw-hub-preview-frame {
+    transition: none;
+  }
   .cw-preview-progress::before {
     width: 100%;
     background: var(--accent);

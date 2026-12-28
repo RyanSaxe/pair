@@ -34,6 +34,10 @@
   transition-property:
     transform, opacity, visibility, background-color, border-color, box-shadow;
 }
+.ov-root[data-chrome-returning="true"]
+  .dock:not([data-dock-hidden="true"]):not(.dragging):not(.still) {
+  transition-delay: var(--ov-chrome-return-delay, 120ms);
+}
 :host([data-nav-settled="true"]) .dock,
 :host([data-nav-settled="true"]) .dock-items-inner {
   transition: none !important;

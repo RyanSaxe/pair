@@ -2,18 +2,15 @@ import type {
   FeedbackState,
   OverlayConfig,
   OverlayOutlineConfig,
-  OverlayOutlinePage,
   OverlayRevisionEntry,
-  Thread,
   Attachment,
   DeliveryReceipt,
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { onBeforeUnload, onVisibilityChange } from "../hub/hubConnection.ts";
 import { createSingleTimer } from "../hooks/useDomPrimitives.ts";
-import { readPositiveInt, readString, toRecord } from "../lib/decode.ts";
+import { readString, toRecord } from "../lib/decode.ts";
 import {
-  anchorMatchesRoute,
   canonicalizeRevisionHref,
   stripRevisionQuery,
   isExplicitPreviewUrl,
@@ -25,11 +22,7 @@ import {
   setLiveClockConnected,
 } from "../state/liveClock.ts";
 import { resolveHubBase } from "../state/notifications.ts";
-import {
-  readStorageJson,
-  writeStorageJson,
-  writeStorageString,
-} from "../state/storeUtils.ts";
+import { writeStorageString } from "../state/storeUtils.ts";
 import { subscribeDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { SENT_TOAST_DURATION_MS } from "../console/statusModel.ts";
 import {
@@ -45,8 +38,6 @@ import {
   createPendingDeletes,
 } from "./incomingFeedback.ts";
 import type { OverlayStore } from "./overlayStore.ts";
-
-export { shouldSendThreadReadAck } from "./optimisticFeedback.ts";
 
 export const revisionHref = (
   entry: OverlayRevisionEntry,
@@ -99,98 +90,6 @@ export function buildPastRevisionConsoleInfo(
         ? latestHref
         : null),
   };
-}
-
-const OUTLINE_SEEN_PREFIX = "pair-overlay:outline-seen:";
-
-function readOutlineSeenRevisions(
-  outlineId: string,
-): Readonly<Record<string, number>> {
-  const raw = outlineId
-    ? toRecord(readStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outlineId}`))
-    : null;
-  if (!raw) return {};
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (typeof v === "number" && Number.isFinite(v) && v > 0) {
-      out[k] = Math.floor(v);
-    }
-  }
-  return out;
-}
-
-export function markOutlinePageSeen(
-  outline: OverlayOutlineConfig | undefined,
-): void {
-  const current = outline?.pages.find((p) => p.current);
-  if (!outline || !current) return;
-  const viewedRev = Math.max(
-    1,
-    current.currentRevision || outline.currentRevision,
-  );
-  const seen = readOutlineSeenRevisions(outline.id);
-  if ((seen[current.id] ?? 0) >= viewedRev) return;
-  writeStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outline.id}`, {
-    ...seen,
-    [current.id]: viewedRev,
-  });
-}
-
-export function isOutlinePageNew(
-  page: OverlayOutlinePage,
-  seen: Readonly<Record<string, number>>,
-): boolean {
-  if (page.current === true) return false;
-  const seenRev = seen[page.id];
-  return seenRev === undefined || page.latestRevision > seenRev;
-}
-
-export function resolveOutlineBadgeState(
-  outline: OverlayOutlineConfig | undefined,
-): {
-  readonly seen: Readonly<Record<string, number>>;
-  readonly badgeCount: number;
-} {
-  if (!outline) return { seen: {}, badgeCount: 0 };
-  const seen = readOutlineSeenRevisions(outline.id);
-  const badgeCount =
-    outline.pages.length <= 1
-      ? 0
-      : outline.pages.filter((page) => isOutlinePageNew(page, seen)).length;
-  return { seen, badgeCount };
-}
-
-function threadTargetsPage(
-  thread: Thread,
-  page: OverlayOutlinePage,
-  outlineId: string,
-): boolean {
-  if (thread.anchor.pageId) return thread.anchor.pageId === page.id;
-  return Boolean(
-    thread.anchor.route &&
-    anchorMatchesRoute(thread.anchor, page.href, outlineId),
-  );
-}
-
-export function countUnreadRepliesForPage(opts: {
-  readonly page: OverlayOutlinePage;
-  readonly outlineId: string;
-  readonly threads: readonly Thread[];
-  readonly unreadThreadIds: ReadonlySet<string>;
-}): number {
-  let localCount = 0;
-  for (const thread of opts.threads) {
-    if (
-      !thread.resolved &&
-      opts.unreadThreadIds.has(thread.id) &&
-      thread.messages.at(-1)?.author === "agent" &&
-      threadTargetsPage(thread, opts.page, opts.outlineId)
-    ) {
-      localCount += 1;
-    }
-  }
-  const serverCount = readPositiveInt(toRecord(opts.page)?.unreadCount);
-  return Math.max(localCount, serverCount ?? 0);
 }
 
 export function buildOutlineExportHref(

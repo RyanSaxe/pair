@@ -9,6 +9,7 @@ import {
   sendOverlayStatus,
   setOverlayDockActionActive,
   setOverlayDockHidden,
+  setPopVisible,
 } from "./dom.ts";
 import {
   morphHtml,
@@ -23,6 +24,8 @@ import type {
 } from "./types.ts";
 
 const SIDEBAR_STORAGE_KEY = "pair:sidebar";
+const SCROLL_LOCK_OPTS = { capture: true, passive: false } as const;
+const SCROLL_LOCK_EVENTS = ["touchmove", "wheel"] as const;
 
 export type RailController = ReturnType<typeof createRailController>;
 
@@ -41,6 +44,12 @@ interface RoundState {
   readonly latestRound: number;
 }
 
+interface RoundNavTarget {
+  readonly href: string;
+  readonly route: ParsedSessionRoute;
+  readonly label: string;
+}
+
 function isStoredClosed(): boolean {
   try {
     return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "closed";
@@ -56,55 +65,14 @@ function storeClosed(closed: boolean): void {
   } catch {}
 }
 
-const POP_CLOSE_MS = 230;
-const popCloseTimers = new WeakMap<HTMLElement, number>();
-const SCROLL_LOCK_LISTENER_OPTS = { capture: true, passive: false } as const;
-
-function isScrollableRailTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  const scroller = target.closest<HTMLElement>(".pair-nav, .pair-pop");
-  return scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
-}
-
 function preventBackgroundScroll(evt: Event): void {
-  if (!isScrollableRailTarget(evt.target) && evt.cancelable) {
-    evt.preventDefault();
-  }
-}
-
-function finishClosePop(el: HTMLElement): void {
-  popCloseTimers.delete(el);
-  if (el.dataset.closing === "true") el.hidden = true;
-  delete el.dataset.closing;
-}
-
-function setPopVisible(el: HTMLElement, visible: boolean): void {
-  const prev = popCloseTimers.get(el);
-  if (prev !== undefined) {
-    window.clearTimeout(prev);
-    popCloseTimers.delete(el);
-  }
-  if (visible) {
-    delete el.dataset.closing;
-    el.hidden = false;
-    return;
-  }
-  if (el.hidden || prefersReducedMotion()) {
-    el.hidden = true;
-    delete el.dataset.closing;
-    return;
-  }
-  el.dataset.closing = "true";
-  popCloseTimers.set(
-    el,
-    window.setTimeout(() => finishClosePop(el), POP_CLOSE_MS),
-  );
-}
-
-function activeNavTarget(navEl: HTMLElement): HTMLElement | null {
-  const current = navEl.querySelector<HTMLElement>('[aria-current="page"]');
-  if (!current) return null;
-  return current.closest<HTMLElement>(".pair-nav-row") ?? current;
+  const scroller =
+    evt.target instanceof Element
+      ? evt.target.closest<HTMLElement>(".pair-nav, .pair-pop")
+      : null;
+  const scrollable =
+    scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
+  if (!scrollable && evt.cancelable) evt.preventDefault();
 }
 
 function measureNavIndicator(navEl: HTMLElement): {
@@ -113,18 +81,18 @@ function measureNavIndicator(navEl: HTMLElement): {
   readonly height: string;
 } | null {
   const indicator = navEl.querySelector<HTMLElement>(".pair-nav-indicator");
-  const target = activeNavTarget(navEl);
+  const current = navEl.querySelector<HTMLElement>('[aria-current="page"]');
+  const target = current?.closest<HTMLElement>(".pair-nav-row") ?? current;
   if (!indicator || !target) return null;
   const navRect = navEl.getBoundingClientRect();
   const rowRect = target.getBoundingClientRect();
   if (rowRect.height <= 0 || navRect.height <= 0) return null;
   const top =
     Math.round((rowRect.top - navRect.top + navEl.scrollTop) * 100) / 100;
-  const height = Math.round(rowRect.height * 100) / 100;
   return {
     indicator,
     transform: `translateY(${top}px)`,
-    height: `${height}px`,
+    height: `${Math.round(rowRect.height * 100) / 100}px`,
   };
 }
 
@@ -186,28 +154,20 @@ export function createRailController(deps: RailControllerDeps) {
   function syncScrollLock(locked: boolean): void {
     if (locked === scrollLocked) return;
     scrollLocked = locked;
-    if (locked) {
-      window.addEventListener(
-        "touchmove",
-        preventBackgroundScroll,
-        SCROLL_LOCK_LISTENER_OPTS,
-      );
-      window.addEventListener(
-        "wheel",
-        preventBackgroundScroll,
-        SCROLL_LOCK_LISTENER_OPTS,
-      );
-    } else {
-      window.removeEventListener(
-        "touchmove",
-        preventBackgroundScroll,
-        SCROLL_LOCK_LISTENER_OPTS,
-      );
-      window.removeEventListener(
-        "wheel",
-        preventBackgroundScroll,
-        SCROLL_LOCK_LISTENER_OPTS,
-      );
+    for (const type of SCROLL_LOCK_EVENTS) {
+      if (locked) {
+        window.addEventListener(
+          type,
+          preventBackgroundScroll,
+          SCROLL_LOCK_OPTS,
+        );
+      } else {
+        window.removeEventListener(
+          type,
+          preventBackgroundScroll,
+          SCROLL_LOCK_OPTS,
+        );
+      }
     }
   }
 
@@ -299,11 +259,7 @@ export function createRailController(deps: RailControllerDeps) {
     links: readonly HTMLAnchorElement[],
     page: string,
     afterRound: number,
-  ): {
-    readonly href: string;
-    readonly route: ParsedSessionRoute;
-    readonly label: string;
-  } | null {
+  ): RoundNavTarget | null {
     for (const link of links) {
       const href = link.getAttribute("href");
       if (!href) continue;
@@ -311,23 +267,19 @@ export function createRailController(deps: RailControllerDeps) {
         new URL(href, window.location.origin).pathname,
         boot.sessionId,
       );
-      const isNewer =
+      if (
         parsed?.view === "page" &&
         parsed.page === page &&
         parsed.round !== undefined &&
-        parsed.round > afterRound;
-      if (isNewer) {
+        parsed.round > afterRound
+      ) {
         return { href, route: parsed, label: `Round ${parsed.round} →` };
       }
     }
     return null;
   }
 
-  function resolveLatestRoundTarget(): {
-    readonly href: string;
-    readonly route: ParsedSessionRoute;
-    readonly label: string;
-  } {
+  function resolveLatestRoundTarget(): RoundNavTarget {
     const base = `/s/${encodeURIComponent(boot.sessionId)}`;
     const { round, latestRound } = roundState;
     const { page } =
@@ -356,12 +308,6 @@ export function createRailController(deps: RailControllerDeps) {
     };
   }
 
-  function navigateToLatestRound(): void {
-    closeAllPops();
-    const target = resolveLatestRoundTarget();
-    void deps.navigate(target.href, target.route);
-  }
-
   function syncPastRoundStatus(): void {
     const { round, latestRound } = roundState;
     const key = "pair-past-round";
@@ -377,7 +323,11 @@ export function createRailController(deps: RailControllerDeps) {
       bypassSuppress: true,
       text: `Round ${round} · Read only`,
       actionLabel: target.label,
-      onAction: navigateToLatestRound,
+      onAction: () => {
+        closeAllPops();
+        const latest = resolveLatestRoundTarget();
+        void deps.navigate(latest.href, latest.route);
+      },
     });
   }
 

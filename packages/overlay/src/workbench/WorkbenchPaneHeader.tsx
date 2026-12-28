@@ -49,6 +49,7 @@ import {
   useMenuDismiss,
   usePageVersions,
 } from "../hooks/useWorkbenchLifecycle.ts";
+import { triggerUndoToast, useUndoToast } from "../state/undoStore.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { useWorkbenchContext } from "./useCommandSheet.ts";
 
@@ -186,7 +187,7 @@ interface UndoToastSpec {
   readonly onUndo: () => void;
 }
 
-export function UndoToast(props: {
+function UndoToast(props: {
   readonly className?: string;
   readonly toast: UndoToastSpec | null;
 }): ReactElement | null {
@@ -212,45 +213,35 @@ export function UndoToast(props: {
   );
 }
 
-export function ResolveUndoToastView(props: {
-  readonly visible?: boolean;
+/** Unified undo toast covering note delete, thread resolve, and hub archive. */
+export function WorkbenchUndoToast(props: {
+  readonly scope: "inbox" | "hubs";
 }): ReactElement | null {
-  const { props: sheet, model, handlers } = useWorkbenchContext();
-  const toast =
-    props.visible === false || sheet.undoDelete
-      ? null
-      : model.state.resolveToast;
-  return (
-    <UndoToast
-      className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast"
-      toast={
-        toast ? { label: toast.label, onUndo: handlers.undoResolve } : null
-      }
-    />
-  );
-}
-
-export function DeleteNoteUndoToastView(props: {
-  readonly visible?: boolean;
-}): ReactElement | null {
-  const { props: sheet, handlers } = useWorkbenchContext();
-  const undoDelete = props.visible === false ? undefined : sheet.undoDelete;
-  return (
-    <UndoToast
-      className="cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast"
-      toast={
-        undoDelete
-          ? {
-              label: `Note ${undoDelete.noteNumber} deleted`,
-              onUndo: () => {
-                undoDelete.undo();
-                handlers.focusSearchHome();
-              },
-            }
-          : null
-      }
-    />
-  );
+  const { handlers } = useWorkbenchContext();
+  const noteDelete = useUndoToast("note-delete");
+  const scoped = useUndoToast(props.scope);
+  let chosen: UndoToastSpec | null = null;
+  if (props.scope === "inbox" && noteDelete) {
+    chosen = {
+      label: noteDelete.label,
+      onUndo: () => {
+        triggerUndoToast("note-delete");
+        handlers.focusSearchHome();
+      },
+    };
+  } else if (scoped) {
+    chosen = {
+      label: scoped.label,
+      onUndo: () => {
+        triggerUndoToast(props.scope);
+      },
+    };
+  }
+  const className =
+    props.scope === "hubs"
+      ? "cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-hub-toast"
+      : "cw-toast ov-row ov-nowrap ov-fg-2 ov-gap-8 cw-resolve-toast";
+  return <UndoToast className={className} toast={chosen} />;
 }
 
 function formatThreadMeta(

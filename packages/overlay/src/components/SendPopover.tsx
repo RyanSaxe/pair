@@ -15,6 +15,7 @@ import {
   useUnmountCallback,
 } from "../hooks/useSurfaceLifecycle.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
+import { triggerUndoToast, useUndoToast } from "../state/undoStore.ts";
 import {
   type SendQueueView,
   deriveSendQueueView,
@@ -26,8 +27,8 @@ import {
   InlineError,
   CopyActionButton,
   IconButton,
+  WakeDeliveryBanner,
 } from "./OverlayControls.tsx";
-import { WakeDeliveryBanner } from "./ThreadMessages.tsx";
 import { Paperclip, Pencil, Plus } from "lucide-react";
 import { edgeOfSlot } from "../dock/dockGeometry.ts";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
@@ -119,25 +120,24 @@ function ErrorFold(props: {
 }
 
 function UndoDeleteFold(): ReactElement {
-  const { runtime, state } = useOverlayContext();
-  const { undoDelete } = state;
+  const toast = useUndoToast("note-delete");
   return (
     <Fold
       className="send-banner-fold"
       innerClassName="send-banner-fold-inner"
-      open={undoDelete !== null}
+      open={toast !== null}
     >
-      {undoDelete && (
+      {toast && (
         <output
-          key={undoDelete.noteId}
+          key={toast.id}
           className="send-undo-row ov-split ov-fg ov-gap-8"
           aria-live="polite"
         >
-          <span>Note {undoDelete.noteNumber} deleted</span>
+          <span>{toast.label}</span>
           <button
             type="button"
             className="inline-warn-btn"
-            onClick={() => runtime.cancelPendingDelete(undoDelete.noteId)}
+            onClick={() => triggerUndoToast("note-delete")}
           >
             Undo
           </button>

@@ -17,7 +17,7 @@ import {
   countActionableActivity,
   hasActionableUpdate,
   type UpdateActivity,
-} from "../state/activity.ts";
+} from "../state/notifications.ts";
 import { readLiveClock } from "../state/liveClock.ts";
 import {
   DEFAULT_STALE_WAIT_MINUTES,
