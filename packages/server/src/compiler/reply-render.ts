@@ -23,7 +23,14 @@ function formatReplyTokensTag(userKitCss?: string): string {
   return `<style data-pair-reply-tokens="1">${escapeInlineStyleCss(css)}</style>`;
 }
 
-const REPLY_BASE_STYLE = `
+function formatReplyTailwindTag(tailwindCss?: string): string {
+  const css = tailwindCss?.trim();
+  return css
+    ? `<style id="__pair_tw__">${escapeInlineStyleCss(css)}</style>`
+    : "";
+}
+
+const REPLY_BASE_STYLE = `@layer base {
 :root{--reply-bg-soft:color-mix(in srgb,var(--foreground) 6%,transparent);--reply-page:var(--page)}
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;padding:0;background:transparent!important;color:var(--foreground);font-family:var(--sans);font-size:13px;line-height:1.5;overflow:hidden;touch-action:pan-y;-webkit-font-smoothing:antialiased}
@@ -45,7 +52,7 @@ html,body{margin:0;padding:0;background:transparent!important;color:var(--foregr
 #__pair_reply_root__ a[href]{color:var(--primary);text-decoration:underline;text-underline-offset:2px}
 #__pair_reply_root__ img,#__pair_reply_root__ svg,#__pair_reply_root__ video{max-width:100%;height:auto}
 #__pair_reply_root__ img:not(a img):not(button img):not([data-no-zoom]){cursor:zoom-in}
-`.trim();
+}`.trim();
 
 function buildResizeAndThemeScript(
   frameId: string,
@@ -130,10 +137,12 @@ export function buildHtmlReplyShellHtml(options: {
   frameId: string;
   getAssetHash?: (relPath: string) => string | undefined;
   userKitCss?: string;
+  tailwindCss?: string;
 }): string {
   const trimmed = options.html.trim();
   const resizeScript = buildResizeAndThemeScript(options.frameId, true);
   const tokenStyle = formatReplyTokensTag(options.userKitCss);
+  const tailwindStyle = formatReplyTailwindTag(options.tailwindCss);
   if (/^<!doctype\s|^<html[\s>]/i.test(trimmed)) {
     const withTheme = trimmed.replace(/<html(\s[^>]*)?>/i, (tag) =>
       tag.includes("data-theme=")
@@ -141,9 +150,12 @@ export function buildHtmlReplyShellHtml(options: {
         : tag.replace(/>$/, ` data-theme="${options.theme}">`),
     );
     const headOpen = /<head(\s[^>]*)?>/i;
+    const headInject = tailwindStyle
+      ? `${tokenStyle}\n${tailwindStyle}`
+      : tokenStyle;
     const withTokens = headOpen.test(withTheme)
-      ? withTheme.replace(headOpen, (m) => `${m}\n${tokenStyle}`)
-      : `${tokenStyle}\n${withTheme}`;
+      ? withTheme.replace(headOpen, (m) => `${m}\n${headInject}`)
+      : `${headInject}\n${withTheme}`;
     const bodyClose = /<\/body\s*>/i;
     return bodyClose.test(withTokens)
       ? withTokens.replace(bodyClose, `${resizeScript}\n</body>`)
@@ -156,6 +168,7 @@ export function buildHtmlReplyShellHtml(options: {
       `<link rel="stylesheet" href="${vendorAssetUrl("kit.css", options.getAssetHash)}" />`,
       tokenStyle,
       `<style>${REPLY_BASE_STYLE}</style>`,
+      ...(tailwindStyle ? [tailwindStyle] : []),
     ],
     body: [`<div id="__pair_reply_root__">${options.html}</div>`, resizeScript],
   });
@@ -168,6 +181,7 @@ export function buildTsxReplyShellHtml(options: {
   frameId: string;
   getAssetHash?: (relPath: string) => string | undefined;
   userKitCss?: string;
+  tailwindCss?: string;
 }): string {
   const importMapJson = escapeJsonForScript(
     buildVendorImportMap(options.vendorEntries, options.getAssetHash),
@@ -175,6 +189,7 @@ export function buildTsxReplyShellHtml(options: {
   const safeMountUrl = escapeJsonForScript(
     vendorAssetUrl("mount.js", options.getAssetHash),
   );
+  const tailwindStyle = formatReplyTailwindTag(options.tailwindCss);
   return composeHtmlDocument({
     htmlAttrs: `data-theme="${options.theme}"`,
     head: [
@@ -182,6 +197,7 @@ export function buildTsxReplyShellHtml(options: {
       `<link rel="stylesheet" href="${vendorAssetUrl("kit.css", options.getAssetHash)}" />`,
       formatReplyTokensTag(options.userKitCss),
       `<style>${REPLY_BASE_STYLE}</style>`,
+      ...(tailwindStyle ? [tailwindStyle] : []),
       `<script type="importmap">${importMapJson}</script>`,
     ],
     body: [

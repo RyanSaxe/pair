@@ -77,7 +77,7 @@ const RAW_BUTTON_RE = /<button\b|\btype\s*=\s*["'](?:button|submit|reset)["']/i;
 const TSX_BUTTON_RESET_CSS = `
 @layer theme, base, components, utilities;
 @layer base {
-  :where(#__pair_tsx_root__) :where(button, [type="button"], [type="submit"], [type="reset"]) {
+  :where(#__pair_tsx_root__, #__pair_reply_root__) :where(button, [type="button"], [type="submit"], [type="reset"]) {
     appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit;
     color: inherit; background-color: transparent; border: 0 solid var(--border); padding: 0; margin: 0;
   }

@@ -72,13 +72,19 @@ void test("compileTailwindCss compiles offline with semantic theme tokens, dark 
   const baseIdx = tsxBtnCss.indexOf("@layer base{");
   const utilIdx = tsxBtnCss.indexOf("@layer utilities{");
   assert.ok(baseIdx >= 0 && utilIdx > baseIdx);
-  assert.match(tsxBtnCss, /:where\(#__pair_tsx_root__\)\s*:where\(button/);
+  assert.match(
+    tsxBtnCss,
+    /:where\(#__pair_tsx_root__,\s*#__pair_reply_root__\)\s*:where\(button/,
+  );
   assert.match(tsxBtnCss, /appearance:none/);
 
   const bareBtnCss = await compileTailwindCss(
     `export default function Bare() { return <button type="button">Plain</button>; }`,
   );
-  assert.match(bareBtnCss, /:where\(#__pair_tsx_root__\)\s*:where\(button/);
+  assert.match(
+    bareBtnCss,
+    /:where\(#__pair_tsx_root__,\s*#__pair_reply_root__\)\s*:where\(button/,
+  );
 
   const fullDocBtnCss = await compileTailwindCss(
     `<!doctype html><html><body><button class="p-6">Host Button</button></body></html>`,

@@ -156,7 +156,7 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
     thread.id,
     {
       author: "agent",
-      tsx: `import { Badge } from "@/ui"; export default function R() { return <Badge>Ready</Badge>; }`,
+      tsx: `import { Badge } from "@/ui"; export default function R() { return <div className="relative overflow-hidden"><Badge>Ready</Badge><span className="absolute inset-0" /></div>; }`,
     },
   );
   const tsxMsg = afterTsx?.messages.at(-1);
@@ -168,6 +168,10 @@ void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with COR
   const tsxFrameBody = await tsxFrameRes.text();
   assert.match(tsxFrameBody, /type="importmap"/);
   assert.match(tsxFrameBody, /\/module\.js/);
+  assert.match(tsxFrameBody, /<style id="__pair_tw__">/);
+  assert.match(tsxFrameBody, /\.relative\{/);
+  assert.match(tsxFrameBody, /\.inset-0\{/);
+  assert.match(tsxFrameBody, /\.overflow-hidden\{/);
   assert.doesNotMatch(tsxFrameBody, /var\(--pk-/);
   assert.match(tsxFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
 

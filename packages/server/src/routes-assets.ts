@@ -16,6 +16,7 @@ import {
   normalizeReplyTheme,
 } from "./compiler/reply-render.ts";
 import type { ReplyTheme } from "./compiler/reply-render.ts";
+import { compileTailwindCss } from "./compiler/tailwind.ts";
 import { VENDOR_IMPORT_ENTRIES } from "./compiler/tsx.ts";
 import { formatPageThemeCss } from "./document-shell.ts";
 import { escapeHtml, readJsonBody, sendError } from "./http-utils.ts";
@@ -334,6 +335,7 @@ async function serveTsxReplyView(options: {
     return;
   }
   const moduleUrl = `/__pair/reply/${encodeURIComponent(targetId)}/${encodeURIComponent(threadId)}/${encodeURIComponent(message.id)}/module.js`;
+  const tailwindCss = await compileTailwindCss(message.tsx);
   sendHtmlWithCors(
     ctx.res,
     buildTsxReplyShellHtml({
@@ -343,6 +345,7 @@ async function serveTsxReplyView(options: {
       frameId,
       getAssetHash: getOverlayAssetHash,
       userKitCss,
+      tailwindCss,
     }),
   );
 }
@@ -437,17 +440,20 @@ async function handleReplyView(
   const externalized =
     externalizeInlineReplyMedia(ctx.store, targetId, message.html) ??
     message.html;
+  const html = enhanceServedReplyHtml(externalized, {
+    store: ctx.store,
+    targetId,
+  });
+  const tailwindCss = await compileTailwindCss(html);
   sendHtmlWithCors(
     ctx.res,
     buildHtmlReplyShellHtml({
-      html: enhanceServedReplyHtml(externalized, {
-        store: ctx.store,
-        targetId,
-      }),
+      html,
       theme,
       frameId,
       getAssetHash: getOverlayAssetHash,
       userKitCss: formatPageThemeCss(ctx.getConfig().theme),
+      tailwindCss,
     }),
   );
   return true;
