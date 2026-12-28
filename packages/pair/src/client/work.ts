@@ -153,10 +153,20 @@ export function createWorkController(deps: WorkControllerDeps) {
     menu.close();
     const cards = queryCards();
     const isNew = tab !== selectedTab;
+    const prevScrollY = window.scrollY;
+    const prevCardsTop = cards ? cards.getBoundingClientRect().top : 0;
     selectedTab = tab;
     staying.clear();
     syncTabs(isNew);
-    if (isNew && cards) animateSwap(cards);
+    if (isNew && cards) {
+      if (prevScrollY > 0) {
+        const needed = Math.ceil(window.innerHeight - prevCardsTop);
+        cards.style.minHeight = needed > 0 ? `${needed}px` : "";
+      } else {
+        cards.style.minHeight = "";
+      }
+      animateSwap(cards);
+    }
     if (focus) {
       document
         .querySelector<HTMLElement>(`[data-work-tab-btn="${tab}"]`)
