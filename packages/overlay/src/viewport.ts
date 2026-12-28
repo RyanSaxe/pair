@@ -226,14 +226,10 @@ function deepActiveElement(): Element | null {
 
 function isEditableElementFocused(): boolean {
   const active = deepActiveElement();
-  if (!active) return false;
-  if (active.tagName === "TEXTAREA") return true;
-  if (active.tagName === "INPUT") {
-    return !NON_TEXT_INPUT_TYPES.has(
-      (active.getAttribute("type") ?? "text").toLowerCase(),
-    );
-  }
-  return active instanceof HTMLElement && active.isContentEditable;
+  return (
+    isFocusableTextInput(active ?? undefined) ||
+    (active instanceof HTMLElement && active.isContentEditable)
+  );
 }
 
 function readLayoutDimensions(coarse: boolean) {
@@ -247,11 +243,7 @@ function readLayoutDimensions(coarse: boolean) {
   };
 }
 
-function readVisualBox(
-  coarse: boolean,
-  editableFocused: boolean,
-  wasKeyboardOpen: boolean,
-) {
+function readVisualBox(coarse: boolean, editableFocused: boolean) {
   const layout = readLayoutDimensions(coarse);
   const vv = window.visualViewport;
   if (!vv) {
@@ -270,10 +262,10 @@ function readVisualBox(
   const height = Math.max(1, Math.round(vv.height));
   const top = Math.max(0, Math.round(vv.offsetTop));
   const delta = layout.layoutHeight - height;
+  // Require delta or offsetTop > 100px so iPadOS's 69px floating shortcut bar after Hide Keyboard never flips keyboardOpen true.
   const keyboardOpen =
     delta > KEYBOARD_OPEN_DELTA_PX ||
-    (wasKeyboardOpen && delta > 40) ||
-    (editableFocused && coarse && (top > 0 || delta > 40));
+    (editableFocused && coarse && top > KEYBOARD_OPEN_DELTA_PX);
   return {
     ...layout,
     top,
@@ -286,11 +278,7 @@ function readVisualBox(
 
 function measureVisualViewport(kbState: KeyboardState, prevTop: number | null) {
   const coarse = isCoarsePointer();
-  const box = readVisualBox(
-    coarse,
-    isEditableElementFocused(),
-    kbState.inset > 0,
-  );
+  const box = readVisualBox(coarse, isEditableElementFocused());
   const narrow = box.width <= NARROW_VIEWPORT_MAX_PX;
   const rawInset = box.keyboardOpen
     ? Math.max(0, Math.round(box.layoutHeight - box.height))
@@ -340,6 +328,7 @@ let tapGeometryLockUntilMs = 0;
 let lockedTapGeometry: TapGeometry | null = null;
 let touchDownPos: { readonly x: number; readonly y: number } | null = null;
 let activeTouchInput = false;
+let dismissedWhileFocused = false;
 
 function measureWithState(kbState: KeyboardState) {
   if (typeof window === "undefined") {
@@ -392,11 +381,7 @@ function syncCoarseComposerHitTest(): void {
 
 function settleKeyboardPhase(): void {
   const settled = reduceKeyboardState(keyboardState, { type: "settle" });
-  const box = readVisualBox(
-    isCoarsePointer(),
-    isEditableElementFocused(),
-    keyboardState.inset > 0,
-  );
+  const box = readVisualBox(isCoarsePointer(), isEditableElementFocused());
   const liveInset = box.keyboardOpen
     ? Math.max(0, Math.round(box.layoutHeight - box.height))
     : 0;
@@ -425,7 +410,12 @@ function commitViewportChange(): void {
     (lockedTapGeometry === null || Date.now() >= tapGeometryLockUntilMs) &&
     nextKb !== keyboardState
   ) {
+    const prevInset = keyboardState.inset;
     keyboardState = nextKb;
+    if (nextKb.inset > 0) dismissedWhileFocused = false;
+    else if (prevInset > 0 && isEditableElementFocused()) {
+      dismissedWhileFocused = true;
+    }
     if (nextKb.phase === "opening" || nextKb.phase === "closing") {
       keyboardSettleTimer.start(settleKeyboardPhase, nextKb.transitionMs);
     } else {
@@ -519,41 +509,78 @@ function handleTouchStart(event: TouchEvent): void {
   touchDownPos = touch ? { x: touch.clientX, y: touch.clientY } : null;
 }
 
+function tryFocusTappedInput(event: Event, preventDefault: boolean): void {
+  const target = findTappedOverlayTextInput(event.composedPath());
+  if (!target) return;
+  const reopen = deepActiveElement() === target;
+  if (reopen && !dismissedWhileFocused) return;
+  if (preventDefault) event.preventDefault();
+  if (!reopen) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  dismissedWhileFocused = false;
+  const { selectionStart: start, selectionEnd: end } = target;
+  target.blur();
+  target.focus({ preventScroll: true });
+  if (start !== null && end !== null) target.setSelectionRange(start, end);
+}
+
+const isWithinTapSlop = (
+  x: number,
+  y: number,
+  start: { readonly x: number; readonly y: number } | null,
+): boolean =>
+  !start || Math.hypot(x - start.x, y - start.y) < TOUCH_TAP_SLOP_PX;
+
 function handleTouchEnd(event: TouchEvent): void {
   const start = touchDownPos;
   touchDownPos = null;
   activeTouchInput = false;
   const touch = event.changedTouches[0];
-  if (!touch || !start) return;
-  const dist = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
-  if (dist >= TOUCH_TAP_SLOP_PX) return;
-  const target = findTappedOverlayTextInput(event.composedPath());
-  if (!target || deepActiveElement() === target) return;
-  event.preventDefault();
-  target.focus({ preventScroll: true });
+  if (touch && start && isWithinTapSlop(touch.clientX, touch.clientY, start)) {
+    tryFocusTappedInput(event, true);
+  }
 }
 
 function handlePointerEnd(event: PointerEvent): void {
   if (!activeTouchInput) {
     const start = touchDownPos;
     touchDownPos = null;
-    const dist = start
-      ? Math.hypot(event.clientX - start.x, event.clientY - start.y)
-      : 0;
     if (
       event.type === "pointerup" &&
       event.pointerType === "touch" &&
-      dist < TOUCH_TAP_SLOP_PX
+      isWithinTapSlop(event.clientX, event.clientY, start)
     ) {
-      const target = findTappedOverlayTextInput(event.composedPath());
-      if (target && deepActiveElement() !== target) {
-        target.focus({ preventScroll: true });
-      }
+      tryFocusTappedInput(event, false);
     }
   }
   if (lockedTapGeometry !== null) {
     tapLockTimer.start(releaseTapGeometryLock, TAP_POST_UP_LOCK_MS);
   }
+}
+
+function resetTouchInput(): void {
+  activeTouchInput = false;
+  touchDownPos = null;
+}
+
+function handlePointerDown(e: PointerEvent): void {
+  if (e.pointerType === "touch" && touchDownPos === null) {
+    touchDownPos = { x: e.clientX, y: e.clientY };
+  }
+  if (isEditableElementFocused() && isOverlayControlPointerDown(e)) {
+    lockTapGeometry();
+  }
+}
+
+const handleGlobalClick = (): void => {
+  if (lockedTapGeometry !== null) tapUnlockFrame.schedule();
+};
+
+function handleFocusOut(): void {
+  dismissedWhileFocused = false;
+  syncFrame.schedule();
 }
 
 function attachGlobalListeners(): () => void {
@@ -568,42 +595,15 @@ function attachGlobalListeners(): () => void {
     window.addEventListener(type, syncFrame.schedule, passive);
   }
   window.addEventListener("focusin", syncFrame.schedule, capture);
-  window.addEventListener("focusout", syncFrame.schedule, capture);
+  window.addEventListener("focusout", handleFocusOut, capture);
   window.addEventListener("touchstart", handleTouchStart, capture);
-  window.addEventListener("touchend", handleTouchEnd, {
-    capture: true,
-    passive: false,
-    signal: abort.signal,
-  });
-  window.addEventListener(
-    "touchcancel",
-    () => {
-      activeTouchInput = false;
-      touchDownPos = null;
-    },
-    capture,
-  );
-  window.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.pointerType === "touch" && touchDownPos === null) {
-        touchDownPos = { x: e.clientX, y: e.clientY };
-      }
-      if (isEditableElementFocused() && isOverlayControlPointerDown(e)) {
-        lockTapGeometry();
-      }
-    },
-    capture,
-  );
+  const opts = { capture: true, passive: false, signal: abort.signal };
+  window.addEventListener("touchend", handleTouchEnd, opts);
+  window.addEventListener("touchcancel", resetTouchInput, capture);
+  window.addEventListener("pointerdown", handlePointerDown, capture);
   window.addEventListener("pointerup", handlePointerEnd, capture);
   window.addEventListener("pointercancel", handlePointerEnd, capture);
-  window.addEventListener(
-    "click",
-    () => {
-      if (lockedTapGeometry !== null) tapUnlockFrame.schedule();
-    },
-    capture,
-  );
+  window.addEventListener("click", handleGlobalClick, capture);
   vv?.addEventListener("resize", commitViewportChange, passive);
   vv?.addEventListener("scroll", commitViewportChange, passive);
   window
@@ -617,6 +617,7 @@ function attachGlobalListeners(): () => void {
     syncFrame.cancel();
     currentSnapshot = null;
     keyboardState = INITIAL_KEYBOARD_STATE;
+    dismissedWhileFocused = false;
   };
 }
 

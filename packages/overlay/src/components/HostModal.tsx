@@ -34,7 +34,7 @@ function TextFieldRow(props: {
   const inputId = `ov-hm-${props.modalId}-${props.field.id}`;
   useFocusOnOpen(inputRef, props.focusOnOpen);
   return (
-    <div className="ov-col ov-min0 ov-gap-6">
+    <div className="ov-col ov-min0 ov-gap-6" data-hm-field-row="true">
       <label className="hm-label ov-fg-2" htmlFor={inputId}>
         {props.field.label}
       </label>
@@ -88,7 +88,7 @@ function ComposerFieldRow(props: {
   const atAttachCap =
     attachments.length >= (field.maxAttachments ?? Number.POSITIVE_INFINITY);
   return (
-    <div className="ov-col ov-min0 ov-gap-6">
+    <div className="ov-col ov-min0 ov-gap-6" data-hm-field-row="true">
       <div className="hm-label-row ov-gap-8">
         <label className="hm-label ov-fg-2" htmlFor={inputId}>
           {field.label}

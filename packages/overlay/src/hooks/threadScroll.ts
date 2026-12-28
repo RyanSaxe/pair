@@ -188,11 +188,12 @@ function createThreadScrollController(opts: {
   );
   const track = el.firstElementChild;
   const trackObserver =
-    track && typeof ResizeObserver === "function"
+    typeof ResizeObserver === "function"
       ? new ResizeObserver(() => {
           if (state.pinnedToBottom) writeScroll(el.scrollHeight);
         })
       : null;
+  trackObserver?.observe(el);
   if (track) trackObserver?.observe(track);
   el.addEventListener(
     "scroll",

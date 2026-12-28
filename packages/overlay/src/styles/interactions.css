@@ -10,7 +10,7 @@
   --sel-dock-x-size: 36px;
 }
 .ov-root[data-vv-narrow="true"] {
-  --dock-h-tab-h: 24px;
+  --dock-h-tab-h: 22px;
   --dock-h-tab-pad: 0 12px;
 }
 .dock.rail.min .pill.grip.is-v-tab {

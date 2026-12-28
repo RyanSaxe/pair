@@ -221,9 +221,8 @@ function HiddenAnchorStrip(props: { p: PopoverModel }): ReactElement {
 
 function shouldAutoFocusPopoverComposer(
   autoFocusComposer: boolean | undefined,
-  hasThread: boolean,
 ): boolean {
-  return autoFocusComposer !== false && !(hasThread && isCoarsePointer());
+  return autoFocusComposer !== false && !isCoarsePointer();
 }
 
 function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
@@ -359,10 +358,7 @@ function PopoverComposer(props: {
       attachments={draft.attachments}
       apiBase={p.apiBase}
       disabled={p.submitting}
-      focusOnOpen={shouldAutoFocusPopoverComposer(
-        p.popover.autoFocusComposer,
-        thread !== null,
-      )}
+      focusOnOpen={shouldAutoFocusPopoverComposer(p.popover.autoFocusComposer)}
       fill={props.fill}
       includeInReview={thread?.includeInReview}
       onModeChange={
@@ -654,7 +650,6 @@ export function Popover(props: PopoverProps): ReactElement {
     dialogRef,
     suppressComposerFocus: !shouldAutoFocusPopoverComposer(
       props.surface.autoFocusComposer,
-      hasThread,
     ),
     prevExternalFocus,
     anchorHidden,

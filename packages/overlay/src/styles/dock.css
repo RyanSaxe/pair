@@ -72,7 +72,7 @@
 .dock[data-edge-flush="left"] {
   padding-left: 6px;
 }
-.ov-root[data-theme="dark"] :is(.dock, .dock.min) {
+.ov-root[data-theme="dark"] .dock:not(.min) {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent),
     0 -4px 12px -2px rgba(0, 0, 0, 0.36),
@@ -274,9 +274,9 @@
   flex-direction: column;
 }
 .dock.min {
+  --dock-r: 10px;
   --flush-r: 10px;
   gap: 0;
-  border-radius: 10px;
   box-shadow: var(--shadow-ink);
 }
 .dock.min:is([data-edge-flush="right"], [data-edge-flush="left"]) {
@@ -284,6 +284,7 @@
 }
 .dock.min:is([data-edge-flush="top"], [data-edge-flush="bottom"]) {
   padding: 0;
+  border: 0;
 }
 .dock:not(.rail).min {
   max-width: calc(var(--vv-w, 100vw) - 24px);
@@ -607,13 +608,14 @@
   z-index: var(--z-status-drawer, 2147483022);
 }
 .tec-stage[data-edge="bottom"] {
-  inset: auto auto 0 var(--vv-left, 0px);
-  height: auto;
+  inset: var(--vv-top, 0px) auto auto var(--vv-left, 0px);
+  height: var(--vv-h, 100dvh);
   align-items: flex-end;
   transition: opacity 240ms ease;
 }
 .ov-root:is([data-vv-coarse="true"], [data-vv-narrow="true"])[data-vv-kb="true"]
   .tec-stage[data-edge="bottom"] {
+  height: calc(var(--vv-h, 100dvh) + var(--vv-kb, 0px));
   opacity: 0;
   pointer-events: none;
 }

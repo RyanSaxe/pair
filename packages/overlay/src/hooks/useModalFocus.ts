@@ -420,11 +420,15 @@ function scrollFocusedIntoContainer(
 ): void {
   const cr = container.getBoundingClientRect();
   const ar = active.getBoundingClientRect();
+  const topRect = (
+    active.closest<HTMLElement>("[data-hm-field-row]") ?? active
+  ).getBoundingClientRect();
   const pad = 10;
-  if (ar.bottom > cr.bottom - pad) {
-    container.scrollTop += ar.bottom - (cr.bottom - pad);
-  } else if (ar.top < cr.top + pad) {
-    container.scrollTop -= cr.top + pad - ar.top;
+  if (topRect.top < cr.top + pad) {
+    container.scrollTop -= cr.top + pad - topRect.top;
+  } else if (ar.bottom > cr.bottom - pad) {
+    const maxDown = Math.max(0, topRect.top - (cr.top + pad));
+    container.scrollTop += Math.min(ar.bottom - (cr.bottom - pad), maxDown);
   }
 }
 
@@ -503,12 +507,12 @@ export function useShownConsole(opts: {
   readonly status: StatusPillModel | null;
   readonly pastRevision: PastRevisionConsoleInfo | null;
   readonly hidden: boolean;
+  readonly hydrated: boolean;
   readonly consoleRef: RefObject<HTMLOutputElement | null>;
 }) {
-  const { status, pastRevision, hidden, consoleRef } = opts;
+  const { status, pastRevision, hidden, hydrated, consoleRef } = opts;
   const hasContent = status !== null || pastRevision !== null;
   const visible = hasContent && !hidden;
-  const [openedOnMount] = useState(() => visible);
   const [shown, setShown] = useState<ShownConsoleSnapshot>(() =>
     hasContent
       ? { status, past: pastRevision, exitedWhileHidden: hidden }
@@ -535,7 +539,7 @@ export function useShownConsole(opts: {
     targets: [consoleRef],
     present: synced.status !== null || synced.past !== null,
     closing: !visible,
-    initialOpen: openedOnMount,
+    initialOpen: hydrated,
     onExited,
   });
   return { shownStatus: synced.status, shownPast: synced.past, visible };

@@ -255,7 +255,7 @@ export function usePresencePhase(options: {
 }): void {
   const openedRef = useRef<HTMLElement | null>(null);
   const initialConsumedRef = useRef(false);
-  const { present, closing, retargetKey } = options;
+  const { present, closing, initialOpen, retargetKey } = options;
   const readOptions = useEffectEvent(() => options);
 
   useLayoutEffect(() => {
@@ -264,6 +264,7 @@ export function usePresencePhase(options: {
     const lead = els[0];
     if (!present || !lead) {
       openedRef.current = null;
+      if (initialOpen) initialConsumedRef.current = true;
       if (closing) cur.onExited();
       return undefined;
     }
@@ -273,7 +274,7 @@ export function usePresencePhase(options: {
     const skipInitial = shouldSkipInitialEnter({
       prevLead,
       lead,
-      initialOpen: cur.initialOpen,
+      initialOpen,
       initialConsumed: initialConsumedRef.current,
     });
     initialConsumedRef.current = true;
@@ -289,7 +290,7 @@ export function usePresencePhase(options: {
       defer: cur.deferExitToFirstPaint === true,
       onExited: () => readOptions().onExited(),
     });
-  }, [present, closing, retargetKey]);
+  }, [present, closing, initialOpen, retargetKey]);
 }
 
 type FoldPresencePhase = "hidden" | "entering" | "open" | "exiting";

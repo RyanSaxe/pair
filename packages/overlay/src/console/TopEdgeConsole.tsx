@@ -345,6 +345,7 @@ export function TopEdgeConsole(
     status: resolvedStatus,
     pastRevision,
     hidden,
+    hydrated: overlay.hydrated,
     consoleRef,
   });
   const model = deriveConsoleModel({
@@ -367,6 +368,7 @@ export function TopEdgeConsole(
   useSyncStatusClearanceVars({
     consoleRef,
     active: resolvedStatus !== null || pastRevision !== null,
+    hydrated: overlay.hydrated,
     edge,
     tucked: model.tucked && shownStatus !== null,
     narrow: vp.narrow,

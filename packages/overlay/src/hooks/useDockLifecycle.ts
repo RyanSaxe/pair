@@ -637,13 +637,15 @@ function resolveSteadyStatusHeight(opts: {
 export function useSyncStatusClearanceVars(opts: {
   readonly consoleRef: RefObject<HTMLElement | null>;
   readonly active: boolean;
+  readonly hydrated: boolean;
   readonly edge: "top" | "bottom";
   readonly tucked: boolean;
   readonly narrow: boolean;
   readonly coarse: boolean;
 }): void {
-  const { consoleRef, active, edge, tucked, narrow, coarse } = opts;
+  const { consoleRef, active, hydrated, edge, tucked, narrow, coarse } = opts;
   useLayoutEffect(() => {
+    if (!hydrated && !active) return undefined;
     const sync = (): void => {
       const h = active
         ? resolveSteadyStatusHeight({
@@ -666,7 +668,7 @@ export function useSyncStatusClearanceVars(opts: {
     sync();
     const el = active ? consoleRef.current : null;
     return el ? observeResizeFrame([el], sync) : undefined;
-  }, [consoleRef, active, edge, tucked, narrow, coarse]);
+  }, [consoleRef, active, hydrated, edge, tucked, narrow, coarse]);
 
   useEffect(
     () => (): void => {
