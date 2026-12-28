@@ -30,6 +30,7 @@ import {
   IDLE_SURFACE,
   upsertAttachment,
   type OverlayStore,
+  type OverlaySurface,
   type PopoverDraft,
   type PopoverSurface,
   type StageOrigin,
@@ -236,7 +237,10 @@ function saveEditedDraftNote(
 export function closePopoverDraft(
   popover: PopoverSurface,
   env: Pick<StageEnv, "feedback" | "transport" | "dispatch" | "readOnlyNotes">,
-  store?: OverlayStore,
+  options?: {
+    readonly store?: OverlayStore;
+    readonly nextSurface?: OverlaySurface;
+  },
 ): void {
   const { selection } = popover;
   const { transport } = env;
@@ -253,9 +257,12 @@ export function closePopoverDraft(
   }
   if (draft && selection.kind === "note") {
     const note = env.feedback.notes.find((n) => n.id === selection.noteId);
-    saveEditedDraftNote(note, draft, { transport, store });
+    saveEditedDraftNote(note, draft, { transport, store: options?.store });
   }
-  env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+  env.dispatch({
+    type: "set_surface",
+    next: options?.nextSurface ?? IDLE_SURFACE,
+  });
 }
 
 function makeReviewerMessage(

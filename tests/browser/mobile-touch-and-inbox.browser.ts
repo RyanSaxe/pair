@@ -4,14 +4,17 @@ import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import type { PairServerHandle } from "../../packages/server/src/index.ts";
 import {
+  MOBILE_WEBKIT_OPTS,
+  SHEET,
   dispatchSimulatedVV,
   gone,
   installVVShim,
+  recordHandoffMotion,
   seedPairSession,
   settleFiniteOverlay,
   show,
 } from "./motion-helpers.ts";
-import { waitForFrames } from "./surface-settled.ts";
+import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
 import {
   launchBrowserOrSkip,
   openOverlayPage,
@@ -578,4 +581,127 @@ void test("Desktop Chromium (1280x800): ReplyFrame details scroll hold + Escape 
     "Sources",
     await sampleHostHeights(page, ".pk-fold-panel", () => srcTrigger.click()),
   );
+});
+
+void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal slide, and Inbox keyboard close/reopen", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-mobile-regressions-",
+    withPairPlugin: true,
+    t,
+  });
+  await seedPairSession(hub, {
+    id: "mobile-regressions",
+    title: "Mobile Regressions",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content:
+          '<h1>Mobile QA</h1><p id="anchor-target">Target paragraph for thread anchor.</p>',
+      },
+    ],
+  });
+  const created = hub.store.createThread("mobile-regressions", {
+    anchor: {
+      type: "element",
+      selector: "#anchor-target",
+      pageId: "overview",
+    },
+    text: "Initial thread message",
+    pageId: "overview",
+  });
+  hub.store.addThreadMessage("mobile-regressions", created.id, {
+    author: "agent",
+    text: "Agent reply so thread appears in Inbox.",
+  });
+
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url: `${hub.url}/s/mobile-regressions/work`,
+    contextOptions: MOBILE_WEBKIT_OPTS,
+  });
+  if (!opened) return;
+  const { page, context } = opened;
+  await installVVShim(context);
+
+  const idleCardPad = await page
+    .locator(".pair-card.pair-round-progress")
+    .first()
+    .evaluate((el) => getComputedStyle(el).padding);
+  assert.equal(
+    idleCardPad,
+    "0px",
+    `Work idle card must have 0px outer padding, got ${idleCardPad}`,
+  );
+
+  await page.goto(`${hub.url}/s/mobile-regressions/p/overview`, {
+    waitUntil: "domcontentloaded",
+  });
+  await show(overlay(page, ".dock"));
+  await settleFiniteOverlay(page);
+
+  await overlay(page, 'button[aria-label^="Comments on this page"]').click();
+  await show(overlay(page, ".comments-drawer"));
+  await overlay(page, ".comments-drawer .cd-row").first().click();
+  await show(overlay(page, ".popover"));
+  await waitForSurfaceSettled(overlay(page, ".popover"));
+
+  const handoff = await recordHandoffMotion(page, async () => {
+    await overlay(page, ".popover button.pop-inbox-btn").click();
+    await show(overlay(page, SHEET));
+    await gone(overlay(page, ".popover"));
+  });
+  assert.equal(
+    handoff.sawSlideEdgeAttr,
+    true,
+    "Popover -> Inbox on 390px phone must set horizontal data-slide-edge",
+  );
+  assert.ok(
+    handoff.maxAbsTranslateX >= 40,
+    `Popover -> Inbox must slide horizontally, maxAbsTranslateX=${handoff.maxAbsTranslateX}`,
+  );
+
+  await overlay(page, `${SHEET} .cw-row`).first().click();
+  await show(overlay(page, `${SHEET} .cw-reply textarea`));
+  await overlay(page, `${SHEET} .cw-reply textarea`).focus();
+  await dispatchSimulatedVV(page, { height: 504, offsetTop: 120 });
+  await waitForFrames(page, 2);
+
+  const kbOpen = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const stage = sr?.querySelector<HTMLElement>(".ov-stage");
+    const reply = sr?.querySelector<HTMLElement>(".cw-reply");
+    return {
+      stageTop: stage ? Math.round(stage.getBoundingClientRect().top) : -1,
+      stageTrans: stage ? getComputedStyle(stage).transitionProperty : "",
+      replyPadB: reply ? getComputedStyle(reply).paddingBottom : "",
+    };
+  });
+  assert.equal(
+    kbOpen.stageTop,
+    120,
+    ".ov-stage must track offsetTop immediately",
+  );
+  assert.equal(kbOpen.stageTrans.includes("top"), false);
+  assert.equal(kbOpen.replyPadB, "10px");
+
+  await dispatchSimulatedVV(page, { height: 700, offsetTop: 0 });
+  await waitForFrames(page, 2);
+  const midCloseInset = await overlay(page, ".ov-root").evaluate((el) =>
+    Number.parseInt(getComputedStyle(el).getPropertyValue("--vv-kb-inset"), 10),
+  );
+  assert.ok(
+    midCloseInset <= 160,
+    `closing mid-open must not freeze inset at 340px, got ${midCloseInset}px`,
+  );
+
+  await dispatchSimulatedVV(page, { height: 844, offsetTop: 0 });
+  await page.waitForTimeout(320);
+  await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
+  await page.waitForTimeout(320);
+  const settledInset = await overlay(page, ".ov-root").evaluate((el) =>
+    Number.parseInt(getComputedStyle(el).getPropertyValue("--vv-kb-inset"), 10),
+  );
+  assert.equal(settledInset, 340);
 });

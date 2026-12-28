@@ -106,11 +106,11 @@
     min-width: 0;
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
-    &.pair-card {
-      padding: var(--card-py) var(--card-px);
-      & .pk-btn[data-variant="ghost"] {
-        color: var(--fg-2);
-      }
+  }
+  .pair-card {
+    padding: var(--card-py) var(--card-px);
+    & .pk-btn[data-variant="ghost"] {
+      color: var(--fg-2);
     }
   }
   .pair-card-eyebrow {
@@ -321,9 +321,9 @@
     margin-left: auto;
     flex: none;
     gap: var(--act-gap, 4px);
-    &.pair-declined-actions {
-      --act-gap: 8px;
-    }
+  }
+  .pair-declined-actions {
+    --act-gap: 8px;
   }
   .pair-check {
     position: relative;

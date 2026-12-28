@@ -17,7 +17,6 @@
   display: flex;
   pointer-events: none;
   z-index: var(--stage-z, var(--z-panel, 2147483024));
-  transition: top var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
   padding: max(12px, var(--stage-top-clear, 0px), env(safe-area-inset-top, 0px))
     max(12px, env(safe-area-inset-right, 0px))
     max(12px, var(--stage-bottom-clear, 0px), env(safe-area-inset-bottom, 0px))

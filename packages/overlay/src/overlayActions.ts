@@ -176,9 +176,13 @@ export function createOverlayActions(deps: OverlayActionDeps) {
   };
 
   const switchToSurface = (next: OverlaySurface): void => {
-    if (isImmersive(readSurface().kind)) return;
+    const current = readSurface();
+    if (isImmersive(current.kind)) return;
     store.patch({ ...MODES_OFF, sheetError: null, hoveredMarkId: null });
-    closePopover();
+    if (current.kind === "popover") {
+      commands.closePopover(current, readOnlyNotes, next);
+      return;
+    }
     store.setSurface(next);
   };
 

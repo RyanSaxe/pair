@@ -49,6 +49,7 @@ import {
   selectEscapeAction,
   SHEET_SURFACE,
   type OverlayStore,
+  type OverlaySurface,
   type PopoverSurface,
   type SurfaceAction,
 } from "./overlayStore.ts";
@@ -225,7 +226,12 @@ export function createOverlayCommands(deps: {
   const closePopover = (
     popover: PopoverSurface,
     readOnlyNotes: boolean,
-  ): void => closePopoverDraft(popover, buildStageEnv(readOnlyNotes), store);
+    nextSurface?: OverlaySurface,
+  ): void =>
+    closePopoverDraft(popover, buildStageEnv(readOnlyNotes), {
+      store,
+      nextSurface,
+    });
 
   const openReviewSheet = (): void => {
     store.patch({ sheetError: null });

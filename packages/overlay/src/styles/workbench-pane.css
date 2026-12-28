@@ -559,6 +559,10 @@ section.cw-pane:focus-visible {
 }
 .ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
   padding-bottom: max(10px, env(safe-area-inset-bottom));
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
+}
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .sheet.cw .cw-reply {
+  padding-bottom: 10px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"] .cw-open .icon-btn {
   width: 28px;
