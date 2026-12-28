@@ -322,30 +322,20 @@ export function wrapInPageStrips(context: NavContext, body: string): string {
   return `${strip("pg-strip")}${body}${strip("pg-strip end")}`;
 }
 
-const SESSION_GROUPS = [
-  ["live", "Live"],
-  ["offline", "Offline"],
-  ["archived", "Archived"],
-] as const;
-
 export function renderSessionPopover(
   sessions: readonly PairSessionSummary[],
   currentId: string,
 ): string {
-  return SESSION_GROUPS.map(([liveness, label]) => {
-    const isLive = liveness === "live";
-    const rows = sessions
-      .filter((session) => deriveLiveness(session) === liveness)
-      .map(({ id, title, round }) => {
-        const dot = isLive ? "" : '<span class="pair-dot"></span>';
-        const sub = isLive ? "" : `<div class="pair-s">Round ${round}</div>`;
-        const check = id === currentId ? renderIcon("check", "chk") : "";
-        return `<a class="pair-pop-row" href="/s/${encodeURIComponent(id)}">${dot}<span class="pair-grow"><div class="pair-t">${escapeHtml(title)}</div>${sub}</span>${check}</a>`;
-      });
-    return rows.length > 0
-      ? `<div class="pair-pop-h">${label}</div>${rows.join("")}`
-      : "";
-  }).join("");
+  const rows = sessions
+    .filter((session) => deriveLiveness(session) === "live")
+    .map(({ id, title }) => {
+      const check = id === currentId ? renderIcon("check", "chk") : "";
+      return `<a class="pair-pop-row" href="/s/${encodeURIComponent(id)}"><span class="pair-grow"><div class="pair-t">${escapeHtml(title)}</div></span>${check}</a>`;
+    });
+  if (rows.length === 0) {
+    return '<div class="pair-pop-h">No live sessions</div>';
+  }
+  return `<div class="pair-pop-h">Live</div>${rows.join("")}`;
 }
 
 export function formatRoundMeta(

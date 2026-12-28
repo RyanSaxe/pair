@@ -93,6 +93,10 @@ void test("Quiet Left Rail overlay contract: non-selectable chrome, dock sidebar
   assert.equal(railHtml.includes("pair-badge"), false);
   assert.equal(railHtml.includes("pair-progress"), false);
   assert.equal(railHtml.includes("iterate"), false);
+  assert.equal(railHtml.includes("Offline exploration"), false);
+  assert.equal(railHtml.includes(">Offline<"), false);
+  assert.equal(railHtml.includes(">Archived<"), false);
+  assert.match(railHtml, /id="pairSessionPop"[\s\S]*\/s\/design-v1/);
   assert.match(agreedHtml, /No alignments recorded yet\./);
 
   // Overlay config contract
