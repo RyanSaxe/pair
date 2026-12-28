@@ -16,7 +16,6 @@ import {
   dockEdgeMargin,
   estimateDockSize,
   findNearestFrameSeamEdge,
-  resolveDockAnchorOffsets,
   resolveDockClearancePx,
   resolveDockTargetCoord,
   resolveNearestDockSlot,
@@ -350,16 +349,6 @@ function useDockPlacementAndVars(
   frameSeamAttached: boolean,
 ): void {
   const { dockRef, placement, coord, seamSnapshot } = ctx;
-  const { rightOffset, bottomOffset } = resolveDockAnchorOffsets({
-    coord,
-    orientation: placement.orientation,
-    slot: placement.slot,
-    edgeFlush: ctx.edgeFlush,
-    frameSeamAttached,
-    size: ctx.size,
-    safe: ctx.safe,
-    viewport: ctx.viewport,
-  });
   const dragging = ctx.state.drag.active;
   const frameBg = placement.seamEdge ? seamSnapshot?.surfaceBg : null;
   const frameBorder = placement.seamEdge ? seamSnapshot?.surfaceBorder : null;
@@ -368,21 +357,25 @@ function useDockPlacementAndVars(
     if (!el) return;
     if (dragging) clampDraggingDockIntoViewport(el, ctx);
     else if (el.dataset.morphing !== "true") {
-      writeAnchoredTranslate(el, {
-        x: coord.x,
-        y: coord.y,
-        rightOffset,
-        bottomOffset,
+      applyDockTranslate(el, {
+        coord,
+        orientation: placement.orientation,
+        slot: placement.slot,
+        edgeFlush: ctx.edgeFlush,
+        frameSeamAttached,
+        size: ctx.size,
+        safe: ctx.safe,
+        viewport: ctx.viewport,
       });
     }
     setOrRemoveProperty(el, "--ov-frame-bg", frameBg);
     setOrRemoveProperty(el, "--ov-frame-border", frameBorder);
   }, [
     dockRef,
-    coord.x,
-    coord.y,
-    rightOffset,
-    bottomOffset,
+    coord,
+    placement.orientation,
+    placement.slot,
+    frameSeamAttached,
     dragging,
     frameBg,
     frameBorder,

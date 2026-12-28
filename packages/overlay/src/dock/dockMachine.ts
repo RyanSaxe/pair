@@ -528,6 +528,29 @@ export function useSafeRect(enabled = true): SafeInsets {
 const OVERLAP_POPUP_SELECTOR =
   '[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]';
 
+function resolveTopCss(
+  bottomOffset: number | undefined,
+  centerHalfH: number | undefined,
+): string {
+  if (bottomOffset !== undefined) return "auto";
+  return centerHalfH === undefined ? "0px" : `calc(50svh - ${centerHalfH}px)`;
+}
+
+function resolveVerticalCenterHalfH(
+  opts: DockTranslateOptions,
+): number | undefined {
+  const isMid =
+    opts.orientation === "vertical" &&
+    (opts.slot === "lm" || opts.slot === "rm");
+  const pad = Math.max(
+    opts.safe.top + 14,
+    Math.max(0, opts.safe.domBottom ?? 0) + 20,
+  );
+  return isMid && opts.size.h + pad * 2 <= opts.viewport.h
+    ? Math.round(opts.size.h / 2)
+    : undefined;
+}
+
 export function writeAnchoredTranslate(
   el: HTMLDivElement,
   pos: {
@@ -535,14 +558,17 @@ export function writeAnchoredTranslate(
     readonly y: number;
     readonly rightOffset?: number;
     readonly bottomOffset?: number;
+    readonly centerHalfH?: number;
   },
 ): void {
-  const { rightOffset, bottomOffset } = pos;
+  const { rightOffset, bottomOffset, centerHalfH } = pos;
   el.style.left = rightOffset === undefined ? "0px" : "auto";
   el.style.right = rightOffset === undefined ? "auto" : `${rightOffset}px`;
-  el.style.top = bottomOffset === undefined ? "0px" : "auto";
+  el.style.top = resolveTopCss(bottomOffset, centerHalfH);
   el.style.bottom = bottomOffset === undefined ? "auto" : `${bottomOffset}px`;
-  el.style.translate = `${rightOffset === undefined ? pos.x : 0}px ${bottomOffset === undefined ? pos.y : 0}px`;
+  const ty =
+    bottomOffset === undefined && centerHalfH === undefined ? pos.y : 0;
+  el.style.translate = `${rightOffset === undefined ? pos.x : 0}px ${ty}px`;
 }
 
 export function applyDockTranslate(
@@ -555,6 +581,7 @@ export function applyDockTranslate(
     y: opts.coord.y,
     rightOffset,
     bottomOffset,
+    centerHalfH: resolveVerticalCenterHalfH(opts),
   });
 }
 
@@ -651,13 +678,11 @@ export function hasOverlappingHostPopup(dockEl: HTMLElement | null): boolean {
   const a = dockEl.getBoundingClientRect();
   if (a.width <= 0 || a.height <= 0) return false;
   const root = dockEl.getRootNode();
-  const host =
-    root instanceof ShadowRoot && root.host instanceof HTMLElement
-      ? root.host
-      : undefined;
+  const host = root instanceof ShadowRoot ? root.host : undefined;
+  const hostEl = host instanceof HTMLElement ? host : undefined;
   return Array.from(document.querySelectorAll(OVERLAP_POPUP_SELECTOR)).some(
     (popup) => {
-      if (!isVisibleHostPopup(popup, host)) return false;
+      if (!isVisibleHostPopup(popup, hostEl)) return false;
       const b = popup.getBoundingClientRect();
       return (
         b.width > 0 &&
