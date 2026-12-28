@@ -147,8 +147,13 @@ function isEditableElementFocused(): boolean {
 function readLayoutDimensions(coarse: boolean) {
   const rawW = Math.max(1, Math.round(window.innerWidth));
   const rawH = Math.max(1, Math.round(window.innerHeight));
-  if (coarse) return { layoutWidth: rawW, layoutHeight: rawH };
   const { clientWidth: cw, clientHeight: ch } = document.documentElement;
+  if (coarse) {
+    return {
+      layoutWidth: rawW,
+      layoutHeight: ch > 0 ? Math.max(rawH, Math.round(ch)) : rawH,
+    };
+  }
   return {
     layoutWidth: cw > 0 ? Math.min(rawW, cw) : rawW,
     layoutHeight: ch > 0 ? Math.min(rawH, ch) : rawH,
@@ -234,17 +239,53 @@ export function readVisualViewport(): VisualViewportSnapshot {
   return measureWithLock();
 }
 
-function emitSnapshot(next: VisualViewportSnapshot): void {
+const KEYBOARD_CLOSED_TOLERANCE_PX = 40;
+const KEYBOARD_HIT_TEST_SETTLE_MS = 220;
+
+function blurOverlayTextInputOnKeyboardClose(): void {
+  const hostShadow = document.getElementById(OVERLAY_HOST_ID)?.shadowRoot;
+  const active = deepActiveElement();
   if (
-    currentSnapshot !== null &&
-    snapshotKey(currentSnapshot) === snapshotKey(next)
+    hostShadow &&
+    active &&
+    isFocusableTextInput(active) &&
+    active.getRootNode() === hostShadow
   ) {
+    active.blur();
+  }
+}
+
+function syncKeyboardTransition(
+  prev: VisualViewportSnapshot | null,
+  next: VisualViewportSnapshot,
+): void {
+  if (!prev?.keyboardOpen && next.keyboardOpen) {
+    hitTestSyncFrame.schedule();
+    hitTestSyncTimer.start(
+      syncCoarseComposerHitTest,
+      KEYBOARD_HIT_TEST_SETTLE_MS,
+    );
     return;
   }
-  const justOpenedKb = !currentSnapshot?.keyboardOpen && next.keyboardOpen;
+  if (
+    prev?.keyboardOpen &&
+    !next.keyboardOpen &&
+    next.coarse &&
+    next.layoutHeight - next.height <= KEYBOARD_CLOSED_TOLERANCE_PX
+  ) {
+    hitTestSyncTimer.clear();
+    blurOverlayTextInputOnKeyboardClose();
+  }
+}
+
+function emitSnapshot(next: VisualViewportSnapshot): void {
+  const prev = currentSnapshot;
+  if (prev !== null && snapshotKey(prev) === snapshotKey(next)) {
+    return;
+  }
   currentSnapshot = next;
   for (const listener of listeners) listener(next);
-  if (justOpenedKb) hitTestSyncFrame.schedule();
+  syncKeyboardTransition(prev, next);
 }
 
 /** Nudges WebKit to resync touch hit-test boxes on `.composer-footer` after keyboard resize. */
@@ -265,6 +306,7 @@ function commitViewportChange(): void {
 
 const syncFrame = createFrameTask(commitViewportChange);
 const hitTestSyncFrame = createFrameTask(syncCoarseComposerHitTest);
+const hitTestSyncTimer = createSingleTimer();
 const tapUnlockFrame = createFrameTask(releaseTapGeometryLock);
 const tapLockTimer = createSingleTimer();
 
@@ -433,6 +475,7 @@ function attachGlobalListeners(): () => void {
     abort.abort();
     clearTapGeometryLock();
     hitTestSyncFrame.cancel();
+    hitTestSyncTimer.clear();
     syncFrame.cancel();
     currentSnapshot = null;
   };

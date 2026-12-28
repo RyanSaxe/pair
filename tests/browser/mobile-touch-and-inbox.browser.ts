@@ -687,7 +687,7 @@ void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal sli
   assert.equal(kbOpen.replyPadB, "10px");
 
   await dispatchSimulatedVV(page, { height: 700, offsetTop: 0 });
-  await waitForFrames(page, 2);
+  await waitForSurfaceSettled(overlay(page, SHEET));
   const midClose = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const sheet = sr?.querySelector(".sheet.cw");
@@ -708,15 +708,59 @@ void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal sli
     `closing mid-open must pin composer bottom to visualViewport height, got ${midClose.replyBottom}px`,
   );
 
+  // Software keyboard dismiss must blur the overlay textarea on coarse touch so
+  // the next tap takes the clean preventScroll path instead of iOS Chrome's scroll-up pan.
   await dispatchSimulatedVV(page, { height: 844, offsetTop: 0 });
-  await waitForFrames(page, 2);
+  await waitForSurfaceSettled(overlay(page, SHEET));
+  const afterDismissActive = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return sr?.activeElement?.tagName ?? null;
+  });
+  assert.notEqual(
+    afterDismissActive,
+    "TEXTAREA",
+    "dismissing software keyboard must blur overlay textarea on coarse touch",
+  );
+
+  await overlay(page, `${SHEET} .cw-reply textarea`).focus();
   await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
-  await waitForFrames(page, 2);
+  await waitForSurfaceSettled(overlay(page, SHEET));
   const settledReplyBottom = await overlay(
     page,
     ".sheet.cw .cw-reply",
   ).evaluate((el) => Math.round(el.getBoundingClientRect().bottom));
   assert.equal(settledReplyBottom, 504);
+
+  // If Chrome for iOS collapses window.innerHeight while documentElement.clientHeight stays portrait,
+  // data-vv-short must stay false and .ov-stage must stay full-screen.
+  const collapsedInnerH = await page.evaluate(() => {
+    const orig = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      get: () => 276,
+    });
+    window.dispatchEvent(new Event("resize"));
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const root = sr?.querySelector<HTMLElement>(".ov-root");
+    const stage = sr?.querySelector<HTMLElement>(".ov-stage");
+    const out = {
+      vvShort: root?.dataset.vvShort ?? "",
+      stageH: stage ? Math.round(stage.getBoundingClientRect().height) : 0,
+    };
+    if (orig) Object.defineProperty(window, "innerHeight", orig);
+    window.dispatchEvent(new Event("resize"));
+    return out;
+  });
+  assert.equal(
+    collapsedInnerH.vvShort,
+    "false",
+    "transient window.innerHeight collapse on portrait phone must not trip data-vv-short",
+  );
+  assert.equal(
+    collapsedInnerH.stageH,
+    844,
+    "stage height must stay anchored to portrait clientHeight when innerHeight collapses",
+  );
 });
 
 void test("closeThreadOnSend setting closes anchored thread popover on send while keeping Inbox open", async (t) => {

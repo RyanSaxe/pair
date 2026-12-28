@@ -383,7 +383,7 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
   // Simulate stepped iOS soft keyboard height reductions (844 -> 720 -> 600 -> 504)
   for (const height of [720, 600, 504]) {
     await dispatchSimulatedVV(page, { height, offsetTop: 0 });
-    await waitForFrames(page, 2);
+    await waitForSurfaceSettled(popover);
     const geom = await page.evaluate(() => {
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
       const pop = sr?.querySelector("dialog.popover");
@@ -401,7 +401,7 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
     assert.equal(
       geom.wrapBottom,
       height,
-      `composer bottom must track visualViewport height ${height}px, got ${geom.wrapBottom}px`,
+      `composer bottom must settle at visualViewport height ${height}px, got ${geom.wrapBottom}px`,
     );
   }
 
@@ -410,7 +410,7 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
     "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8",
   );
   await dispatchSimulatedVV(page, { height: 300, offsetTop: 0 });
-  await waitForFrames(page, 2);
+  await waitForSurfaceSettled(popover);
   const tightSend = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const enter = sr?.querySelector("dialog.popover button.enter");
@@ -431,7 +431,7 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
     `Send button clipped in 300px keyboard viewport: ${JSON.stringify(tightSend)}`,
   );
   await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
-  await waitForFrames(page, 2);
+  await waitForSurfaceSettled(popover);
 
   // Close sheet while keyboard collapses -> verify exit lock and monotonic exit without height bounce
   const closeTracePromise = page.evaluate(

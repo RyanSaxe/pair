@@ -130,6 +130,8 @@
     transform var(--ov-motion-in) var(--ov-slide-ease),
     translate var(--ov-motion-out) var(--ov-slide-ease),
     box-shadow var(--ov-motion-out) ease,
+    padding-bottom var(--ov-kb-ms, 200ms) var(--ov-slide-ease),
+    max-height var(--ov-kb-ms, 200ms) var(--ov-slide-ease),
     var(--ov-surface-transitions, visibility 0s);
 }
 :where(.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"] .ov-stage)
@@ -137,8 +139,10 @@
   transform: translateY(calc(-100% - 72px));
   box-shadow: none;
   transition-duration:
-    var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out);
-  transition-timing-function: var(--ov-exit-ease), var(--ov-exit-ease), ease;
+    var(--ov-motion-out), var(--ov-motion-out), var(--ov-motion-out), 0ms, 0ms;
+  transition-timing-function:
+    var(--ov-exit-ease), var(--ov-exit-ease), ease, var(--ov-slide-ease),
+    var(--ov-slide-ease);
   will-change: transform;
 }
 :where(
@@ -149,6 +153,7 @@
     opacity var(--ov-float-in) ease,
     transform var(--ov-float-in) var(--ov-motion-ease),
     box-shadow var(--ov-float-in) ease,
+    max-height var(--ov-kb-ms, 200ms) var(--ov-slide-ease),
     var(--ov-surface-transitions, visibility 0s);
 }
 :where(
@@ -158,8 +163,9 @@
   opacity: 0;
   transform: translateY(10px) scale(0.98);
   transition-duration:
-    var(--ov-float-out), var(--ov-float-out), var(--ov-float-out);
-  transition-timing-function: ease, var(--ov-exit-ease), ease;
+    var(--ov-float-out), var(--ov-float-out), var(--ov-float-out), 0ms;
+  transition-timing-function:
+    ease, var(--ov-exit-ease), ease, var(--ov-slide-ease);
   will-change: transform, opacity;
 }
 .ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
@@ -167,7 +173,9 @@
   > .ov-surface[data-slide-edge] {
   transition:
     transform var(--ov-handoff-ms) var(--ov-slide-ease),
-    box-shadow var(--ov-handoff-ms) ease;
+    box-shadow var(--ov-handoff-ms) ease,
+    padding-bottom var(--ov-kb-ms, 200ms) var(--ov-slide-ease),
+    max-height var(--ov-kb-ms, 200ms) var(--ov-slide-ease);
   will-change: transform;
 }
 .ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
@@ -205,25 +213,34 @@
   .ov-stage[data-slide-edge][data-closing="true"]::before {
   opacity: 0;
 }
-.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage
+  > .ov-surface[data-closing="true"] {
+  --ov-kb-ms: 0ms;
+}
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"][data-vv-kb="true"]
   .ov-stage
   > .ov-surface[data-tray-tall="true"],
-.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"]
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"][data-vv-kb="true"]
   .ov-stage[data-placement="sheet-top"]
   > .ov-surface.popover[data-has-thread="true"] {
   padding-bottom: calc(
     max(var(--vv-h, 100dvh), var(--vv-lh, 100dvh)) - var(--vv-h, 100dvh)
   );
 }
-.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+.ov-root[data-surface-mode="sheet"]:not(
+    [data-vv-narrow="true"]
+  )[data-vv-kb="true"]
   .ov-stage
   > .ov-surface[data-tray-tall="true"],
-.ov-root[data-surface-mode="sheet"]
+.ov-root[data-surface-mode="sheet"][data-vv-kb="true"]
   .ov-stage
   > .ov-surface:not([data-tray-tall="true"]):not(
     .popover[data-has-thread="true"]
   ),
-.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+.ov-root[data-surface-mode="sheet"]:not(
+    [data-vv-narrow="true"]
+  )[data-vv-kb="true"]
   .ov-stage
   > .ov-surface.popover[data-has-thread="true"] {
   max-height: calc(
