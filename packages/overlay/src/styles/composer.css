@@ -403,6 +403,11 @@
   min-width: 38px;
   min-height: 38px;
 }
+.ov-root[data-vv-kb="true"]
+  :is(.cw-reply, .popover[data-has-thread="true"] .composer-wrap)
+  .composer {
+  max-height: max(120px, calc(var(--vv-h, 100dvh) - 88px));
+}
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
   .composer {

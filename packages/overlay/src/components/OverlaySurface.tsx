@@ -483,6 +483,8 @@ const EXIT_LOCK_STAGE_VARS = [
   "--vv-left",
   "--vv-w",
   "--vv-h",
+  "--vv-lh",
+  "--vv-kb",
 ] as const;
 
 function syncStageExitVars(

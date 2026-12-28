@@ -688,23 +688,35 @@ void test("390x844 WebKit: Work idle card padding, Popover->Inbox horizontal sli
 
   await dispatchSimulatedVV(page, { height: 700, offsetTop: 0 });
   await waitForFrames(page, 2);
-  const midCloseHeight = await overlay(page, SHEET).evaluate((el) =>
-    Math.round(el.getBoundingClientRect().height),
+  const midClose = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const sheet = sr?.querySelector(".sheet.cw");
+    const reply = sr?.querySelector(".sheet.cw .cw-reply");
+    return {
+      sheetBottom: sheet ? Math.round(sheet.getBoundingClientRect().bottom) : 0,
+      replyBottom: reply ? Math.round(reply.getBoundingClientRect().bottom) : 0,
+    };
+  });
+  assert.equal(
+    midClose.sheetBottom,
+    844,
+    `full-screen sheet backdrop must cover behind keyboard pills, got bottom=${midClose.sheetBottom}px`,
   );
   assert.equal(
-    midCloseHeight,
+    midClose.replyBottom,
     700,
-    `closing mid-open must resize sheet directly to visualViewport height, got ${midCloseHeight}px`,
+    `closing mid-open must pin composer bottom to visualViewport height, got ${midClose.replyBottom}px`,
   );
 
   await dispatchSimulatedVV(page, { height: 844, offsetTop: 0 });
   await waitForFrames(page, 2);
   await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
   await waitForFrames(page, 2);
-  const settledHeight = await overlay(page, SHEET).evaluate((el) =>
-    Math.round(el.getBoundingClientRect().height),
-  );
-  assert.equal(settledHeight, 504);
+  const settledReplyBottom = await overlay(
+    page,
+    ".sheet.cw .cw-reply",
+  ).evaluate((el) => Math.round(el.getBoundingClientRect().bottom));
+  assert.equal(settledReplyBottom, 504);
 });
 
 void test("closeThreadOnSend setting closes anchored thread popover on send while keeping Inbox open", async (t) => {

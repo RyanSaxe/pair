@@ -384,15 +384,54 @@ void test("390x844 WebKit touch: stepped soft-keyboard tracks visualViewport 1:1
   for (const height of [720, 600, 504]) {
     await dispatchSimulatedVV(page, { height, offsetTop: 0 });
     await waitForFrames(page, 2);
-    const popHeight = await popover.evaluate((el) =>
-      Math.round(el.getBoundingClientRect().height),
+    const geom = await page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const pop = sr?.querySelector("dialog.popover");
+      const wrap = sr?.querySelector("dialog.popover .composer-wrap");
+      return {
+        popBottom: pop ? Math.round(pop.getBoundingClientRect().bottom) : 0,
+        wrapBottom: wrap ? Math.round(wrap.getBoundingClientRect().bottom) : 0,
+      };
+    });
+    assert.equal(
+      geom.popBottom,
+      844,
+      `popover backdrop must extend behind floating keyboard pills at vv=${height}px, got ${geom.popBottom}px`,
     );
     assert.equal(
-      popHeight,
+      geom.wrapBottom,
       height,
-      `popover height must match visualViewport height ${height}px, got ${popHeight}px`,
+      `composer bottom must track visualViewport height ${height}px, got ${geom.wrapBottom}px`,
     );
   }
+
+  // Tight 300px keyboard-open viewport with multi-line text must never clip the Send button
+  await textarea.fill(
+    "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8",
+  );
+  await dispatchSimulatedVV(page, { height: 300, offsetTop: 0 });
+  await waitForFrames(page, 2);
+  const tightSend = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const enter = sr?.querySelector("dialog.popover button.enter");
+    const r = enter?.getBoundingClientRect();
+    return r
+      ? {
+          top: Math.round(r.top),
+          bottom: Math.round(r.bottom),
+          h: Math.round(r.height),
+        }
+      : null;
+  });
+  assert.ok(
+    tightSend &&
+      tightSend.top >= 0 &&
+      tightSend.bottom <= 300 &&
+      tightSend.h >= 36,
+    `Send button clipped in 300px keyboard viewport: ${JSON.stringify(tightSend)}`,
+  );
+  await dispatchSimulatedVV(page, { height: 504, offsetTop: 0 });
+  await waitForFrames(page, 2);
 
   // Close sheet while keyboard collapses -> verify exit lock and monotonic exit without height bounce
   const closeTracePromise = page.evaluate(
