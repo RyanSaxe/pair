@@ -427,12 +427,8 @@ export function countSendItems(
   const q = partitionReviewQueue(feedback, "", {
     attachmentCount: attachedFileCount,
   });
-  const includedThreads = q.threads.filter(
-    ({ thread }) => thread.includeInReview,
-  ).length;
   return (
     q.pending.length +
-    includedThreads +
     listChangedFilledInputs(feedback).length +
     attachedFileCount
   );
