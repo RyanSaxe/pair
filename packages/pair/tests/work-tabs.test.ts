@@ -65,7 +65,7 @@ async function readAgentVisibleProposals(
   return ListedProposalsSchema.parse(col.metadata?.proposals ?? []);
 }
 
-void test("Work SSR renders tabs, default Proposed tab, live Round progress above tabs, and Proposed-only rail badge", async (t) => {
+void test("Work SSR renders tabs, default Proposed tab, live Round progress inside Activity tab, and Proposed-only rail badge", async (t) => {
   const h = await startWorkHarness(t);
   await h.tools.create_collection({
     id: "tabs-ses",
@@ -119,10 +119,26 @@ void test("Work SSR renders tabs, default Proposed tab, live Round progress abov
 
   const progressIdx = html.indexOf("pair-round-progress");
   const tabsIdx = html.indexOf("pair-work-tabs-wrap");
-  assert.ok(progressIdx > 0 && tabsIdx > progressIdx);
+  assert.ok(tabsIdx > 0 && progressIdx > tabsIdx);
+  assert.match(html, /data-work-tab-btn="activity"/);
+  assert.match(html, /data-work-tab-count="activity">\(2\)<\/span>/);
+  assert.match(html, /data-work-activity-panel="1"[^>]*hidden/);
 
   const rail = extractRailMarkup(html);
   assert.match(rail, /data-work-proposed-count="1"[^>]*>1<\/span>/);
+
+  // Agreed preparing banner for an empty next round links directly to Work's Activity tab
+  await h.tools.update_collection({
+    collectionId: "tabs-ses",
+    round: 2,
+    pages: [],
+    metadata: { allowNewRound: true },
+  });
+  const agreedHtml = await fetchText(`${h.url}/s/tabs-ses/agreed`);
+  assert.match(
+    agreedHtml,
+    /data-agreed-preparing="1"[^>]*href="\/s\/tabs-ses\/work#tab=activity"/,
+  );
 });
 
 async function createBasicSession(

@@ -1,5 +1,6 @@
 @import "./cards.css";
 @import "./shell.css";
+@import "./work-tabs.css";
 
 @layer components {
   /* Prev/Next strips & Agreed preparing banner */
@@ -216,7 +217,7 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
     & h1 {
       margin: 0;
     }
@@ -252,107 +253,6 @@
       background: var(--accent-soft);
       color: var(--accent);
     }
-  }
-  .pair-work-progress {
-    margin-bottom: 18px;
-  }
-  .pair-work-tabs {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-    gap: 4px;
-    margin-bottom: 16px;
-    box-shadow: inset 0 -1px 0 var(--line);
-    overflow: auto hidden;
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-      display: none;
-    }
-    &[data-ink-ready="1"] .pair-work-tab-ink {
-      opacity: 1;
-    }
-    &[data-ink-ready="1"] .pair-work-tab[aria-selected="true"] {
-      border-bottom-color: transparent;
-    }
-    &[data-ink-snap] .pair-work-tab-ink {
-      transition: none;
-    }
-  }
-  .pair-work-tab-ink {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    width: 0;
-    border-radius: 2px 2px 0 0;
-    background: var(--accent);
-    pointer-events: none;
-    opacity: 0;
-    transition:
-      transform 200ms var(--ease),
-      width 200ms var(--ease);
-  }
-  .pair-work-tab {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    flex: none;
-    padding: 9px 12px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: none;
-    color: var(--fg-2);
-    font: 500 13.5px/1.2 var(--sans);
-    white-space: nowrap;
-    cursor: pointer;
-    transition: color 180ms var(--ease);
-    & > span:first-child {
-      display: inline-flex;
-      flex-direction: column;
-      align-items: center;
-      &::after {
-        content: attr(data-label);
-        font-weight: 600;
-        height: 0;
-        overflow: hidden;
-        visibility: hidden;
-      }
-    }
-    &[data-work-tab-btn="running"] > span:first-child:not([data-label])::after {
-      content: "Active";
-    }
-    &[data-work-tab-btn="proposed"]
-      > span:first-child:not([data-label])::after {
-      content: "Proposed";
-    }
-    &[data-work-tab-btn="done"] > span:first-child:not([data-label])::after {
-      content: "Done";
-    }
-    &[aria-selected="true"] {
-      border-bottom-color: var(--accent);
-      color: var(--fg);
-      font-weight: 600;
-      & .pair-work-count {
-        color: var(--fg-2);
-      }
-    }
-    &:focus-visible {
-      border-radius: 6px 6px 0 0;
-    }
-  }
-  @media (hover: hover) {
-    .pair-work-tab:hover {
-      color: var(--fg);
-    }
-  }
-  .pair-work-count {
-    color: var(--fg-3);
-    font: 500 12px/1 var(--sans);
-  }
-  .pair-work-empty {
-    margin: 12px 0 0;
-    font-size: 13.5px;
-    color: var(--fg-3);
   }
   .pair-work-live {
     margin-top: 10px;

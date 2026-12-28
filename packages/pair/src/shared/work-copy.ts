@@ -2,7 +2,7 @@
  * Isomorphic Work tab definitions, proposal action copy, and shell bootstrap
  * types shared by Node SSR and the browser shell client.
  */
-export type WorkTabId = "running" | "proposed" | "done";
+export type WorkTabId = "running" | "proposed" | "done" | "activity";
 
 export interface WorkTabDefinition {
   readonly id: WorkTabId;
@@ -26,18 +26,25 @@ export const WORK_TABS: readonly WorkTabDefinition[] = [
     label: "Done",
     empty: "No work is done yet.",
   },
+  {
+    id: "activity",
+    label: "Activity",
+    empty: "No agent activity yet.",
+  },
 ] as const;
 
 export const WORK_TAB_ORDER: readonly WorkTabId[] = [
   "running",
   "proposed",
   "done",
+  "activity",
 ] as const;
 
 export const WORK_EMPTY_MESSAGES: Readonly<Record<WorkTabId, string>> = {
   running: "No active work in this session.",
   proposed: "No proposed work.",
   done: "No work is done yet.",
+  activity: "No agent activity yet.",
 };
 
 export type WorkCardStatusKind =
@@ -92,7 +99,12 @@ export function resolveWorkCardBadgeClass(status: WorkCardStatusKind): string {
 export function isWorkTabId(
   value: string | null | undefined,
 ): value is WorkTabId {
-  return value === "running" || value === "proposed" || value === "done";
+  return (
+    value === "running" ||
+    value === "proposed" ||
+    value === "done" ||
+    value === "activity"
+  );
 }
 
 export type ProposalPrimaryAction = "here" | "sub" | "agent";

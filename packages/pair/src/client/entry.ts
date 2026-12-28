@@ -134,7 +134,7 @@ function bootPairShell(): void {
     });
   }
   seen.syncLocalToHub();
-  work.initView({ fresh: true });
+  work.initView({ fresh: true, hash: window.location.hash });
   primeVideos(document.querySelector(".pair-doc"));
   bindNavPrefetch(navEl, nav.prefetchUrl);
   work.focusProposal(window.location.hash);

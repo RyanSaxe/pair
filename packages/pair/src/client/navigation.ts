@@ -54,7 +54,7 @@ import {
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
-  ".pair-agreed-item, .pair-work-progress > *, .pair-prog-row, [data-proposal], [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity-row, .pair-loading-log-row";
+  ".pair-agreed-item, [data-work-activity-panel] > *, .pair-prog-row, [data-proposal], [data-proposal] > .pair-card-sub, .pair-prop-images, .pair-step-list, .pair-step-row, .pair-prop-foot, .pair-work-live, .pair-work-activity-row, .pair-loading-log-row";
 
 interface NavigationDeps {
   readonly boot: MutableShellBoot;
@@ -335,7 +335,7 @@ export function createNavigationController(deps: NavigationDeps) {
     const hash = viewHistory.update(data.route, options);
     markSeen(docEl, data, options);
     syncChrome(data);
-    work.initView({ fresh: !options.inPlace });
+    work.initView({ fresh: !options.inPlace, hash });
     primeVideos(docEl);
     const isAtProposal = !options.inPlace && work.focusProposal(hash);
     if (!view.isTsx && !isAtProposal) view.restoreScroll();
@@ -541,7 +541,8 @@ export function createNavigationController(deps: NavigationDeps) {
 
   function applySameViewHash(url: URL, pathname: string, search: string): void {
     if (!url.hash) return;
-    if (deps.getWork().focusProposal(url.hash)) {
+    const work = deps.getWork();
+    if (work.selectTabFromHash(url.hash) || work.focusProposal(url.hash)) {
       window.history.replaceState(window.history.state, "", url);
     } else if (window.location.hash === url.hash) {
       dispatchOverlayEvent("pair-overlay:route-changed", { route: pathname });
@@ -639,10 +640,13 @@ export function createNavigationController(deps: NavigationDeps) {
     },
     handleFeedbackSent(): void {
       const workPath = `/s/${encodeURIComponent(boot.sessionId)}/work`;
+      const workHref = `${workPath}#tab=activity`;
+      const isAlreadyOnWork = window.location.pathname === workPath;
+      if (isAlreadyOnWork) deps.getWork().selectTab("activity");
       void navigateInPlace(
-        workPath,
+        workHref,
         { view: "work" },
-        window.location.pathname === workPath ? "refresh" : "push",
+        isAlreadyOnWork ? "refresh" : "push",
       );
     },
   };

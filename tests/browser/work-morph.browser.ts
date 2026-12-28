@@ -120,5 +120,21 @@ void test("live hub updates patch Work and the sidebar in place, keeping focus, 
     undefined,
     WAIT,
   );
+
+  // Submitting feedback switches cleanly to the Activity tab via #tab=activity
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("pair-overlay:feedback-sent"));
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("[data-work-tabs-wrap]")
+        ?.getAttribute("data-work-active-tab") === "activity" &&
+      !document
+        .querySelector<HTMLElement>("[data-work-activity-panel]")
+        ?.hasAttribute("hidden"),
+    undefined,
+    WAIT,
+  );
   assert.deepEqual(errors, []);
 });

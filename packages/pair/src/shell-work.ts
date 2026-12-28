@@ -419,23 +419,102 @@ function resolveCardLive(
   return { statusKind, liveRun: run, ...resolveLiveTextAndStart(run, live) };
 }
 
+type ActivityTabState = "idle" | "live" | "error";
+
+interface WorkActivitySummary {
+  readonly activeCount: number;
+  readonly state: ActivityTabState;
+}
+
+const ACTIVITY_TAB_STYLES: Readonly<
+  Record<
+    ActivityTabState,
+    { readonly suffix: string; readonly indicator: string }
+  >
+> = {
+  idle: { suffix: "", indicator: "" },
+  live: {
+    suffix: " is-live",
+    indicator:
+      '<span class="pk-pulse pair-work-tab-pulse" data-key="pulse" aria-hidden="true"></span>',
+  },
+  error: {
+    suffix: " is-error",
+    indicator:
+      '<span class="pair-work-tab-dot is-error" data-key="dot" aria-hidden="true"></span>',
+  },
+};
+
+function countExtraRuns(
+  live: ShellLiveContext,
+  excludedIds: ReadonlySet<string>,
+  state: "running" | "error",
+): number {
+  return Object.values(live.liveRuns ?? {}).filter(
+    (run) => !excludedIds.has(run.runId) && run.state === state,
+  ).length;
+}
+
+function computeWorkActivitySummary(
+  round: PairRound | undefined,
+  live: ShellLiveContext,
+): WorkActivitySummary {
+  const pages = round ? round.pages : [];
+  const unpublished = pages.filter((page) => page.status !== "published");
+  const excludedIds = new Set(unpublished.map((page) => page.id));
+  const activeWork =
+    unpublished.length + countExtraRuns(live, excludedIds, "running");
+  const pendingCount = live.pendingFeedback ? live.pendingFeedback.length : 0;
+  const statusState = live.liveStatus ? live.liveStatus.state : undefined;
+  if (activeWork > 0 || pendingCount > 0 || statusState === "running") {
+    return {
+      state: "live",
+      activeCount: activeWork || Math.max(1, pendingCount),
+    };
+  }
+  const errorExtra = countExtraRuns(live, excludedIds, "error");
+  if (errorExtra > 0 || statusState === "error") {
+    return { state: "error", activeCount: Math.max(1, errorExtra) };
+  }
+  return { state: "idle", activeCount: 0 };
+}
+
+function renderActivityTabButton(
+  selected: boolean,
+  activity: WorkActivitySummary,
+): string {
+  const { suffix, indicator } = ACTIVITY_TAB_STYLES[activity.state];
+  const countEl =
+    activity.activeCount > 0
+      ? `<span class="pair-work-count${suffix}" data-key="count" data-work-tab-count="activity">(${activity.activeCount})</span>`
+      : "";
+  return `<button type="button" id="pairWorkTab-activity" class="pair-work-tab pair-work-tab-activity${suffix}" role="tab" aria-selected="${selected}" aria-controls="pairWorkCards" tabindex="${selected ? "0" : "-1"}" data-work-tab-btn="activity" data-key="tab-activity">${indicator}<span class="pair-work-tab-label" data-key="label">Activity</span>${countEl}</button>`;
+}
+
 export function renderWorkPageContent(options: {
   readonly session: PairSession;
+  readonly round?: PairRound;
   readonly progressSection: string;
   readonly live?: ShellLiveContext;
 }): string {
-  const { session, progressSection, live = {} } = options;
+  const { session, round, progressSection, live = {} } = options;
   const { proposals } = session;
   const countIn = (tab: WorkTabId): number =>
     proposals.filter((p) => resolveProposalTab(p) === tab).length;
   const activeTab: WorkTabId =
     countIn("proposed") > 0
       ? "proposed"
-      : (WORK_TABS.find((t) => countIn(t.id) > 0)?.id ?? "proposed");
+      : (WORK_TABS.find((t) => t.id !== "activity" && countIn(t.id) > 0)?.id ??
+        "proposed");
+  const activity = computeWorkActivitySummary(
+    round ?? session.rounds.at(-1),
+    live,
+  );
 
   const tabButtons = WORK_TABS.map(({ id, label }) => {
     const selected = id === activeTab;
-    return `<button type="button" id="pairWorkTab-${id}" class="pair-work-tab" role="tab" aria-selected="${selected}" aria-controls="pairWorkCards" tabindex="${selected ? "0" : "-1"}" data-work-tab-btn="${id}"><span>${label}</span><span class="pair-work-count" data-work-tab-count="${id}">(${countIn(id)})</span></button>`;
+    if (id === "activity") return renderActivityTabButton(selected, activity);
+    return `<button type="button" id="pairWorkTab-${id}" class="pair-work-tab" role="tab" aria-selected="${selected}" aria-controls="pairWorkCards" tabindex="${selected ? "0" : "-1"}" data-key="tab-${id}" data-work-tab-btn="${id}"><span>${label}</span><span class="pair-work-count" data-work-tab-count="${id}">(${countIn(id)})</span></button>`;
   });
   const cards = proposals.map((proposal) => {
     const tab = resolveProposalTab(proposal);
@@ -451,12 +530,12 @@ export function renderWorkPageContent(options: {
   <h1>Work</h1>
   <button type="button" class="pair-work-new-btn" data-work-new-toggle="1" aria-expanded="false">${PLUS_ICON_SVG}<span>New item</span></button>
 </div>
-<div class="pk-stack pair-work-progress">${progressSection}</div>
 <div class="pair-work-tabs-wrap" data-work-tabs-wrap="1" data-work-active-tab="${activeTab}">
   <div class="pair-work-tabs" role="tablist" aria-label="Work tabs">${tabButtons.join("")}<span class="pair-work-tab-ink" data-work-tab-ink="1" aria-hidden="true"></span></div>
   <div class="pk-stack pair-work-cards" id="pairWorkCards" role="tabpanel" aria-labelledby="pairWorkTab-${activeTab}" data-work-cards="1">
     ${cards.join("\n")}
-    <p class="pair-work-empty" data-work-empty="1"${countIn(activeTab) > 0 ? " hidden" : ""}>${WORK_EMPTY_MESSAGES[activeTab]}</p>
+    <div class="pk-stack pair-work-activity-panel" data-work-activity-panel="1" data-key="activity-panel"${activeTab === "activity" ? "" : " hidden"}>${progressSection}</div>
+    <p class="pair-work-empty" data-work-empty="1"${activeTab === "activity" || countIn(activeTab) > 0 ? " hidden" : ""}>${WORK_EMPTY_MESSAGES[activeTab]}</p>
   </div>
 </div>`;
 }

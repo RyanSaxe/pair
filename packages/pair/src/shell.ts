@@ -177,7 +177,7 @@ function renderAgreedView({ session, round }: NavContext): string {
     : "";
   const preparing =
     !isSnapshot && round.pages.length === 0 && round.number > 1
-      ? `<a class="pair-card pair-agreed-preparing" data-agreed-preparing="1" href="${buildSessionRoute(session.id, { view: "work" })}">
+      ? `<a class="pair-card pair-agreed-preparing" data-agreed-preparing="1" href="${buildSessionRoute(session.id, { view: "work" })}#tab=activity">
   <span class="pk-pulse" aria-hidden="true"></span>
   <span class="pair-agreed-preparing-label">Preparing Round ${round.number}</span>
   <span class="pair-agreed-preparing-cta">View activity →</span>
@@ -262,6 +262,7 @@ function renderViewBody(
   if (options.view.kind === "work") {
     return renderWorkPageContent({
       session: options.session,
+      round: options.round,
       progressSection: renderWorkProgressSection(
         options.session,
         options.round,

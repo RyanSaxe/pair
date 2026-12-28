@@ -76,6 +76,11 @@ function parseProposalHash(hash: string): string | null {
   }
 }
 
+function parseTabHash(hash: string): WorkTabId | null {
+  const raw = /^#?(?:tab=)?([a-z]+)$/.exec(hash)?.[1];
+  return isWorkTabId(raw) ? raw : null;
+}
+
 export function createWorkController(deps: WorkControllerDeps) {
   const { boot } = deps;
   let selectedTab: WorkTabId = readActiveTab();
@@ -115,18 +120,23 @@ export function createWorkController(deps: WorkControllerDeps) {
 
   function syncCards(cards: HTMLElement): void {
     cards.setAttribute("aria-labelledby", `pairWorkTab-${selectedTab}`);
+    const isActivityTab = selectedTab === "activity";
+    const activityPanel = cards.querySelector<HTMLElement>(
+      "[data-work-activity-panel]",
+    );
+    if (activityPanel) activityPanel.hidden = !isActivityTab;
     let isEmpty = true;
     for (const card of cards.querySelectorAll<HTMLElement>(
       `:scope > [data-proposal]:not([${EXIT_ATTR}])`,
     )) {
-      const isInTab = card.dataset.workTab === selectedTab;
+      const isInTab = !isActivityTab && card.dataset.workTab === selectedTab;
       card.hidden = !isInTab && !staying.has(card.dataset.proposal ?? "");
       if (!card.hidden) isEmpty = false;
     }
     const empty = cards.querySelector<HTMLElement>("[data-work-empty]");
     if (!empty) return;
     empty.textContent = WORK_EMPTY_MESSAGES[selectedTab];
-    empty.hidden = !isEmpty;
+    empty.hidden = isActivityTab || !isEmpty;
   }
 
   function syncTabs(animateInk = false): void {
@@ -139,7 +149,9 @@ export function createWorkController(deps: WorkControllerDeps) {
       const isActive = tab.dataset.workTabBtn === selectedTab;
       tab.setAttribute("aria-selected", String(isActive));
       tab.tabIndex = isActive ? 0 : -1;
-      const label = tab.firstElementChild;
+      const label =
+        tab.querySelector<HTMLElement>(".pair-work-tab-label") ??
+        tab.firstElementChild;
       if (label instanceof HTMLElement && !label.dataset.label) {
         label.dataset.label = label.textContent ?? "";
       }
@@ -308,14 +320,23 @@ export function createWorkController(deps: WorkControllerDeps) {
     return true;
   }
 
+  function selectTabFromHash(hash: string): boolean {
+    const tab = parseTabHash(hash);
+    if (!tab) return false;
+    selectTab(tab);
+    return true;
+  }
+
   window.addEventListener("pair:reveal-anchor", (evt) => {
     const detail: unknown = evt instanceof CustomEvent ? evt.detail : null;
     const tab = isRecord(detail) ? detail.tabId : null;
     if (typeof tab === "string" && isWorkTabId(tab)) selectTab(tab);
   });
-  window.addEventListener("hashchange", () =>
-    focusProposal(window.location.hash),
-  );
+  window.addEventListener("hashchange", () => {
+    if (!selectTabFromHash(window.location.hash)) {
+      focusProposal(window.location.hash);
+    }
+  });
 
   return {
     hasOpenMenu: menu.isOpen,
@@ -323,17 +344,28 @@ export function createWorkController(deps: WorkControllerDeps) {
     handleMenuKeydown: (evt: KeyboardEvent) => menu.handleKeydown(evt),
     handleScroll: () => menu.handleScroll(),
     handleResize: () => syncTabInk(false),
+    selectTab,
+    selectTabFromHash,
     focusProposal,
     isModalOpen: newWorkModal.isOpen,
     closeModal: () => newWorkModal.setOpen(false),
     deferRefresh(): void {
       isRefreshDeferred = true;
     },
-    initView({ fresh }: { readonly fresh: boolean }): void {
+    initView({
+      fresh,
+      hash,
+    }: {
+      readonly fresh: boolean;
+      readonly hash?: string;
+    }): void {
+      const hashTab = hash ? parseTabHash(hash) : null;
       if (fresh) {
-        selectedTab = readActiveTab();
+        selectedTab = hashTab ?? readActiveTab();
         staying.clear();
         if (newWorkModal.isOpen()) newWorkModal.setOpen(false);
+      } else if (hashTab) {
+        selectedTab = hashTab;
       }
       syncTabs();
       newWorkModal.syncToggleExpanded();
