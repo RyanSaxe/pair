@@ -9,6 +9,7 @@ import type {
   OverlayPreferences,
   OverlayStatusVisibility,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { getHubConfigStore } from "../hub/hubConnection.ts";
 import { toRecord } from "../lib/decode.ts";
 import {
   edgeOfSlot,
@@ -201,6 +202,7 @@ export function resolveLayoutBucket(
 let currentPrefs: ResolvedOverlayPrefs = DEFAULT_PREFS;
 let desktopDockExplicit = false;
 let activeHubBase = "";
+let unsubConfigStore: (() => void) | null = null;
 const listeners = createListenerSet();
 
 function commitPrefs(
@@ -210,19 +212,14 @@ function commitPrefs(
   currentPrefs = next;
   listeners.emit();
   if (typeof fetch === "function") {
-    void fetch(`${activeHubBase}/__pair/api/config`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ overlay: patch }),
-    }).catch(() => {});
+    void getHubConfigStore(activeHubBase)
+      .patchConfig({ overlay: patch })
+      .catch(() => undefined);
   }
   return currentPrefs;
 }
 
-export function applyServerOverlayPrefs(
+function applyServerOverlayPrefs(
   overlay: OverlayPreferences | undefined | null,
 ): void {
   desktopDockExplicit = isDockSlot(overlay?.desktop?.dockSlot);
@@ -235,20 +232,24 @@ export function initOverlayPrefs(options: {
   readonly hubBase?: string;
 }): void {
   activeHubBase = options.hubBase ?? "";
+  unsubConfigStore?.();
+  const configStore = getHubConfigStore(activeHubBase);
+  const syncFromConfig = (): void => {
+    const parsed = parseOverlayPrefsFromConfigPayload(
+      configStore.getSnapshot().raw,
+    );
+    if (parsed) applyServerOverlayPrefs(parsed);
+  };
+  unsubConfigStore = configStore.subscribe(syncFromConfig);
   if (options.initial) {
     applyServerOverlayPrefs(options.initial);
     return;
   }
-  if (typeof fetch !== "function") return;
-  void fetch(`${activeHubBase}/__pair/api/config`, {
-    headers: { Accept: "application/json" },
-  })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((raw: unknown) => {
-      const parsed = parseOverlayPrefsFromConfigPayload(raw);
-      if (parsed) applyServerOverlayPrefs(parsed);
-    })
-    .catch(() => {});
+  if (configStore.getSnapshot().loaded) {
+    syncFromConfig();
+    return;
+  }
+  void configStore.ensureLoaded();
 }
 
 export const isDesktopDockExplicit = (): boolean => desktopDockExplicit;

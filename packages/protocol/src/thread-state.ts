@@ -73,15 +73,21 @@ function deriveAppendMessageState(
   message: ThreadMessage,
   explicitState?: ThreadState,
 ): ThreadState {
-  if (message.author === "reviewer") {
-    return explicitState ?? "waiting";
-  }
-  const hasBody = Boolean(message.text || message.html || message.tsx);
-  if (hasBody) {
+  if (message.author === "reviewer") return explicitState ?? "waiting";
+  if (message.text || message.html || message.tsx) {
     return explicitState === "resolved" ? "resolved" : "unread";
   }
-  if (explicitState) return explicitState;
-  return message.ack ? "waiting" : "unread";
+  return explicitState ?? (message.ack ? "waiting" : "unread");
+}
+
+function findMessageEntry(
+  thread: Thread,
+  messageId: string,
+): { readonly index: number; readonly message: ThreadMessage } {
+  const index = thread.messages.findIndex((m) => m.id === messageId);
+  const message = index >= 0 ? thread.messages[index] : undefined;
+  if (!message) throw new Error(`Thread message not found: ${messageId}`);
+  return { index, message };
 }
 
 function replaceMessageAt(
@@ -92,6 +98,21 @@ function replaceMessageAt(
   const next = [...messages];
   next[index] = replacement;
   return next;
+}
+
+function applyStateChange(
+  thread: Thread,
+  nextState: ThreadState,
+  now: string,
+): Thread {
+  const preserveTimestamp =
+    thread.state === nextState ||
+    (thread.state === "unread" && nextState === "waiting");
+  return ThreadSchema.parse({
+    ...thread,
+    state: nextState,
+    updatedAt: preserveTimestamp ? thread.updatedAt : now,
+  });
 }
 
 function applyAppendMessage(
@@ -111,20 +132,16 @@ function applyEditMessage(
   thread: Thread,
   event: Extract<ThreadTransitionEvent, { type: "edit_message" }>,
 ): Thread {
-  const idx = thread.messages.findIndex((m) => m.id === event.messageId);
-  const existing = idx >= 0 ? thread.messages[idx] : undefined;
-  if (!existing) {
-    throw new Error(`Thread message not found: ${event.messageId}`);
-  }
+  const { index, message } = findMessageEntry(thread, event.messageId);
   const updated: ThreadMessage = {
-    ...existing,
+    ...message,
     ...(event.text === undefined ? {} : { text: event.text }),
     ...(event.html === undefined ? {} : { html: event.html }),
     ...(event.tsx === undefined ? {} : { tsx: event.tsx }),
   };
   return ThreadSchema.parse({
     ...thread,
-    messages: replaceMessageAt(thread.messages, idx, updated),
+    messages: replaceMessageAt(thread.messages, index, updated),
     updatedAt: event.now,
   });
 }
@@ -155,66 +172,80 @@ function applyReactionMutation(
   >,
 ): Thread {
   const emoji = ReactionSchema.parse(event.emoji);
-  const idx = thread.messages.findIndex((m) => m.id === event.messageId);
-  const target = idx >= 0 ? thread.messages[idx] : undefined;
-  if (!target) {
-    throw new Error(`Thread message not found: ${event.messageId}`);
-  }
-  const reactions = new Set(target.reactions);
-  if (event.type === "add_reaction") {
-    reactions.add(emoji);
-  } else if (event.type === "remove_reaction") {
-    reactions.delete(emoji);
-  } else if (!reactions.delete(emoji)) {
-    reactions.add(emoji);
-  }
-  const updatedMessage: ThreadMessage = {
-    ...target,
-    reactions: [...reactions],
-  };
+  const { index, message } = findMessageEntry(thread, event.messageId);
+  const reactions = new Set(message.reactions);
+  if (event.type === "add_reaction") reactions.add(emoji);
+  else if (event.type === "remove_reaction") reactions.delete(emoji);
+  else if (!reactions.delete(emoji)) reactions.add(emoji);
   const markRead =
     thread.state === "unread" &&
-    idx === thread.messages.length - 1 &&
-    target.author === "agent";
+    index === thread.messages.length - 1 &&
+    message.author === "agent";
   return ThreadSchema.parse({
     ...thread,
     state: markRead ? "waiting" : thread.state,
-    messages: replaceMessageAt(thread.messages, idx, updatedMessage),
+    messages: replaceMessageAt(thread.messages, index, {
+      ...message,
+      reactions: [...reactions],
+    }),
     updatedAt: event.now,
   });
 }
 
-function applyStateChange(
-  thread: Thread,
-  nextState: ThreadState,
-  now: string,
-): Thread {
-  const preserveTimestamp =
-    thread.state === nextState ||
-    (thread.state === "unread" && nextState === "waiting");
-  return ThreadSchema.parse({
-    ...thread,
-    state: nextState,
-    updatedAt: preserveTimestamp ? thread.updatedAt : now,
-  });
-}
+type LifecycleEvent = Extract<
+  ThreadTransitionEvent,
+  {
+    type:
+      | "resolve"
+      | "reopen"
+      | "mark_read"
+      | "mark_unread"
+      | "set_state"
+      | "pin";
+  }
+>;
 
-function applyPinMutation(
+function applyPin(
   thread: Thread,
   event: Extract<ThreadTransitionEvent, { type: "pin" }>,
 ): Thread {
-  const changed = (thread.pinned ?? false) !== event.pinned;
+  const unchanged = (thread.pinned ?? false) === event.pinned;
   return ThreadSchema.parse({
     ...thread,
     pinned: event.pinned,
-    updatedAt: changed ? event.now : thread.updatedAt,
+    updatedAt: unchanged ? thread.updatedAt : event.now,
   });
 }
 
-function transitionThreadMessage(
+function applyLifecycleEvent(thread: Thread, event: LifecycleEvent): Thread {
+  switch (event.type) {
+    case "resolve":
+      return applyStateChange(thread, "resolved", event.now);
+    case "reopen":
+      return applyStateChange(
+        thread,
+        deriveReopenThreadState(thread.messages),
+        event.now,
+      );
+    case "mark_read":
+      return thread.state === "unread"
+        ? applyStateChange(thread, "waiting", event.now ?? thread.updatedAt)
+        : thread;
+    case "mark_unread":
+      return applyStateChange(thread, "unread", event.now);
+    case "set_state":
+      return applyStateChange(thread, event.state, event.now);
+    case "pin":
+      return applyPin(thread, event);
+    default:
+      return thread;
+  }
+}
+
+export function transitionThread(
   thread: Thread,
   event: ThreadTransitionEvent,
-): Thread | null {
+): Thread {
   switch (event.type) {
     case "append_message":
       return applyAppendMessage(thread, event);
@@ -227,69 +258,7 @@ function transitionThreadMessage(
     case "toggle_reaction":
       return applyReactionMutation(thread, event);
     default:
-      return null;
-  }
-}
-
-function applyMarkRead(thread: Thread, now?: string): Thread {
-  return thread.state === "unread"
-    ? applyStateChange(thread, "waiting", now ?? thread.updatedAt)
-    : thread;
-}
-
-function transitionThreadLifecycle(
-  thread: Thread,
-  event: Exclude<
-    ThreadTransitionEvent,
-    {
-      type:
-        | "append_message"
-        | "edit_message"
-        | "delete_message"
-        | "add_reaction"
-        | "remove_reaction"
-        | "toggle_reaction";
-    }
-  >,
-): Thread {
-  switch (event.type) {
-    case "resolve":
-      return applyStateChange(thread, "resolved", event.now);
-    case "reopen":
-      return applyStateChange(
-        thread,
-        deriveReopenThreadState(thread.messages),
-        event.now,
-      );
-    case "mark_read":
-      return applyMarkRead(thread, event.now);
-    case "mark_unread":
-      return applyStateChange(thread, "unread", event.now);
-    case "set_state":
-      return applyStateChange(thread, event.state, event.now);
-    case "pin":
-      return applyPinMutation(thread, event);
-    default:
-      return thread;
-  }
-}
-
-export function transitionThread(
-  thread: Thread,
-  event: ThreadTransitionEvent,
-): Thread {
-  const messageUpdated = transitionThreadMessage(thread, event);
-  if (messageUpdated) return messageUpdated;
-  switch (event.type) {
-    case "append_message":
-    case "edit_message":
-    case "delete_message":
-    case "add_reaction":
-    case "remove_reaction":
-    case "toggle_reaction":
-      return thread;
-    default:
-      return transitionThreadLifecycle(thread, event);
+      return applyLifecycleEvent(thread, event);
   }
 }
 
@@ -300,15 +269,12 @@ export function resolveAckMessageId(
   if (extra?.acknowledgedMessageId) return extra.acknowledgedMessageId;
   const last = thread.messages.at(-1);
   if (
-    thread.state === "replying" ||
-    (last?.author === "agent" && last.ack === true)
+    thread.state !== "replying" &&
+    !(last?.author === "agent" && last.ack === true)
   ) {
-    for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
-      const msg = thread.messages[i];
-      if (msg?.author === "reviewer") return msg.id;
-    }
+    return undefined;
   }
-  return undefined;
+  return thread.messages.findLast((m) => m.author === "reviewer")?.id;
 }
 
 function isLegacyAlreadySent(
@@ -336,16 +302,18 @@ export function resolveThreadIncludeInReview(
   );
   if (reviewerMessages.length === 0) return false;
   const sentAt = extra?.lastSentAt ?? legacyLastSentAt;
-  if (sentAt === undefined) return true;
-  return reviewerMessages.some((m) => m.createdAt > sentAt);
+  return (
+    sentAt === undefined || reviewerMessages.some((m) => m.createdAt > sentAt)
+  );
 }
 
 export function isNewlyResolvedThread(
   thread: Thread,
   extra: ThreadExtra | undefined,
 ): boolean {
-  if (thread.state !== "resolved" || !extra?.resolvedAt) return false;
-  return !extra.lastSentAt || extra.resolvedAt > extra.lastSentAt;
+  const resolvedAt = extra?.resolvedAt;
+  if (thread.state !== "resolved" || !resolvedAt) return false;
+  return !extra.lastSentAt || resolvedAt > extra.lastSentAt;
 }
 
 export function buildSubmissionThreadExtras(
@@ -372,18 +340,16 @@ export function buildThreadReviewPatch(options: {
   readonly nowIso: string;
   readonly isResolvedNow: boolean;
 }): Partial<ThreadExtra> {
-  const { resolved, toggleReaction, includeInReview, nowIso } = options;
-  if (resolved === true) {
-    return { includeInReview: false, resolvedAt: nowIso };
+  if (options.resolved === true) {
+    return { includeInReview: false, resolvedAt: options.nowIso };
   }
-  if (resolved === false) {
+  if (options.resolved === false) {
     return { includeInReview: true, resolvedAt: undefined };
   }
-  if (includeInReview !== undefined) {
-    return { includeInReview };
+  if (options.includeInReview !== undefined) {
+    return { includeInReview: options.includeInReview };
   }
-  if (toggleReaction && !options.isResolvedNow) {
-    return { includeInReview: true };
-  }
-  return {};
+  return options.toggleReaction && !options.isResolvedNow
+    ? { includeInReview: true }
+    : {};
 }

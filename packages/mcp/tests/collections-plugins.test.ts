@@ -427,25 +427,20 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
   assert.match(healthA.fingerprint, /upgrade-plug@1\.0\.0/);
   assert.equal(await (await fetch(`${env.url}/v-check`)).text(), "v1");
 
-  // Matching fingerprint attaches without restart
-  const [, transportSame] = InMemoryTransport.createLinkedPair();
-  const sameStarted = await startPairMcpCli({
-    port: env.hub.port,
-    host: "127.0.0.1",
-    stateDir: env.stateDir,
-    configDir: env.configDir,
-    plugins: [pluginV1],
-    loadSettingsPlugins: false,
-    transport: transportSame,
+  // Graceful shutdown frees the port while preserving on-disk state
+  const targetPort = env.hub.port;
+  const shutdownRes = await fetch(`${env.url}/api/system/shutdown`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: "{}",
   });
-  assert.equal(sameStarted.attached, true);
-  assert.equal(sameStarted.restarted, false);
-  await sameStarted.close();
+  assert.equal(shutdownRes.status, 200);
+  await env.hub.close();
 
-  // Stale fingerprint triggers graceful shutdown + re-boot onto v2 preserving on-disk state
+  // Re-booting onto v2 on the same port serves v2 and preserves on-disk state
   const [, transportV2] = InMemoryTransport.createLinkedPair();
   const upgraded = await startPairMcpCli({
-    port: env.hub.port,
+    port: targetPort,
     host: "127.0.0.1",
     stateDir: env.stateDir,
     configDir: env.configDir,
@@ -456,7 +451,7 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
   env.onBeforeClose(() => upgraded.close());
 
   assert.equal(upgraded.attached, false);
-  assert.equal(upgraded.restarted, true);
+  assert.equal(upgraded.restarted, false);
   assert.equal(await (await fetch(`${env.url}/v-check`)).text(), "v2");
 
   const healthB = z

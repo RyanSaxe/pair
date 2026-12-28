@@ -28,6 +28,9 @@ import {
 } from "./workbenchModel.ts";
 import { fetchConditionalJson, resolveTargetApiBase } from "../transport.ts";
 import {
+  applyArchivedIds,
+  buildSnapshotsUrl,
+  buildVersionHref,
   createCoalescedPoll,
   createTopic,
   requestHub,
@@ -181,44 +184,6 @@ type VersionRow = Pick<SnapshotSummary, "revision" | "updatedAt"> & {
   readonly href?: string;
 };
 
-function safeDecode(raw: string): string {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function buildSnapshotsUrl(targetBase: string, href: string): string {
-  const pathname = href.split(/[?#]/, 1)[0] ?? "";
-  const pageId = /^(?:\/s\/[^/]+(?:\/r\/\d+)?)?\/p\/([^/]+)/.exec(
-    pathname,
-  )?.[1];
-  if (pageId) {
-    return `${targetBase}/snapshots?pageId=${encodeURIComponent(safeDecode(pageId))}`;
-  }
-  return pathname.startsWith("/s/")
-    ? `${targetBase}/snapshots?route=${encodeURIComponent(pathname)}`
-    : `${targetBase}/snapshots`;
-}
-
-function buildVersionHref(
-  href: string,
-  revision: number,
-  isLatest: boolean,
-): string {
-  const [pathname = "", search = ""] = (href.split("#", 1)[0] ?? "").split("?");
-  const round = /^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
-  if (round) {
-    return `${round[1]}${isLatest ? "" : `/r/${revision}`}${round[2] ?? ""}`;
-  }
-  const params = new URLSearchParams(search);
-  if (isLatest) params.delete("rev");
-  else params.set("rev", String(revision));
-  const query = params.toString();
-  return query ? `${pathname}?${query}` : pathname;
-}
-
 /** Newest first, one row per revision, topped up to a newer live revision. */
 function toVersionRows(
   snapshots: readonly SnapshotSummary[],
@@ -322,24 +287,6 @@ export interface CrossTargetPatch {
   readonly resolved?: boolean;
 }
 
-function applyArchivedIds(
-  hubs: readonly ArtifactIndexEntry[],
-  changedIds: ReadonlySet<string>,
-  archived: boolean,
-): ArtifactIndexEntry[] {
-  return hubs.map((entry) => {
-    if (!changedIds.has(entry.artifactId)) return entry;
-    const restored =
-      entry.liveness === "archived" ? "offline" : (entry.liveness ?? "offline");
-    return {
-      ...entry,
-      archived,
-      liveness: archived ? "archived" : restored,
-      ...(!archived && entry.scratch ? { scratch: false } : {}),
-    };
-  });
-}
-
 function createHubsTopic(hubBase: string) {
   const topic = createTopic<HubsSnapshot>({
     hubs: [],
@@ -423,6 +370,8 @@ interface InboxBucket {
   readonly topic: ReturnType<typeof createTopic<InboxSnapshot>>;
   readonly markedReadIds: Set<string>;
   readonly poll: CoalescedPollController;
+  readonly isActive: () => boolean;
+  readonly syncNow: () => Promise<boolean>;
 }
 
 function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
@@ -432,34 +381,67 @@ function createInboxBucket(hubBase: string, artifactId: string): InboxBucket {
   });
   const markedReadIds = new Set<string>();
   let threadsEtag: string | undefined;
+  let loaded = false;
+  let inFlightSync: Promise<boolean> | null = null;
+
+  const patchInboxData = (
+    items: ReturnType<typeof parseNotificationListPayload> | null,
+    nextThreads: RemoteEnrichedThread[] | null,
+  ): void => {
+    if (!items && !nextThreads) return;
+    topic.patch({
+      ...(items && {
+        notifications: reconcileMarkedReadNotifications(items, markedReadIds),
+      }),
+      ...(nextThreads && { remoteThreads: nextThreads }),
+    });
+  };
+
+  const applyInboxResult = (
+    notifs: Awaited<ReturnType<typeof requestHub>>,
+    threads: Awaited<ReturnType<typeof fetchConditionalJson>>,
+  ): boolean => {
+    if (threads.etag) threadsEtag = threads.etag;
+    if (threads.ok) loaded = true;
+    const items = notifs.ok ? parseNotificationListPayload(notifs.body) : null;
+    const nextThreads =
+      threads.ok && threads.status !== 304
+        ? parseEnrichedThreads(threads.body)
+        : null;
+    patchInboxData(items, nextThreads);
+    return threads.ok && (notifs.ok || notifs.status === 404);
+  };
+
+  const fetchInboxOnce = (): Promise<boolean> => {
+    if (inFlightSync) return inFlightSync;
+    inFlightSync = Promise.all([
+      requestHub(
+        `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}&compact=1`,
+      ),
+      fetchConditionalJson(`${hubBase}/__pair/api/threads`, threadsEtag),
+    ])
+      .then(([notifs, threads]) => applyInboxResult(notifs, threads))
+      .finally(() => {
+        inFlightSync = null;
+      });
+    return inFlightSync;
+  };
+
   const poll = createCoalescedPoll({
     coalesceMs: 200,
     shouldRun: topic.hasListeners,
     run: async () => {
-      const [notifs, threads] = await Promise.all([
-        requestHub(
-          `${hubBase}/__pair/api/notifications?targetId=${encodeURIComponent(artifactId)}&compact=1`,
-        ),
-        fetchConditionalJson(`${hubBase}/__pair/api/threads`, threadsEtag),
-      ]);
-      if (threads.etag) threadsEtag = threads.etag;
-      const items = notifs.ok
-        ? parseNotificationListPayload(notifs.body)
-        : null;
-      const nextThreads =
-        threads.ok && threads.status !== 304
-          ? parseEnrichedThreads(threads.body)
-          : null;
-      if (!items && !nextThreads) return;
-      topic.patch({
-        ...(items && {
-          notifications: reconcileMarkedReadNotifications(items, markedReadIds),
-        }),
-        ...(nextThreads && { remoteThreads: nextThreads }),
-      });
+      await fetchInboxOnce();
     },
   });
-  return { topic, markedReadIds, poll };
+  return {
+    topic,
+    markedReadIds,
+    poll,
+    isActive: () => loaded || topic.hasListeners(),
+    syncNow: () =>
+      loaded || topic.hasListeners() ? fetchInboxOnce() : Promise.resolve(true),
+  };
 }
 
 function applyOptimisticPatch(
@@ -502,6 +484,12 @@ function createInboxTopics(hubBase: string) {
       getBucket(artifactId).topic.useSnapshot(),
     refreshInbox: (artifactId: string, immediate = false): void =>
       getBucket(artifactId).poll.schedule(immediate),
+    hasActiveInbox: (artifactId: string): boolean =>
+      buckets.get(artifactId)?.isActive() ?? false,
+    syncInboxNow: (artifactId: string): Promise<boolean> => {
+      const bucket = buckets.get(artifactId);
+      return bucket ? bucket.syncNow() : Promise.resolve(true);
+    },
     upsertRemoteThread,
     markNotificationRead: (artifactId: string, id: string): void => {
       const { topic, markedReadIds } = getBucket(artifactId);

@@ -26,6 +26,7 @@ import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
 import { useThreadHistory } from "../hooks/useThreadHistory.ts";
 import { useThreadLiveMotion } from "../hooks/threadMotion.ts";
 import { useThreadSearchHighlight } from "../hooks/usePinLifecycle.ts";
+import { useLiveClock } from "../state/liveClock.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import {
   isWakeDeliveryFailed,
@@ -472,6 +473,7 @@ function PopoverThreadStatusFooter(props: {
   readonly deliveryStage: ThreadDeliveryStage | null;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
 }): ReactElement | null {
+  const clock = useLiveClock();
   const { threadId, lastMsg, runError, deliveryStage, onPingRun } = props;
   if (runError) return <ThreadRunErrorRow message={runError} />;
   if (!deliveryStage) return null;
@@ -484,9 +486,10 @@ function PopoverThreadStatusFooter(props: {
     );
   }
   if (lastMsg?.author !== "reviewer") return null;
-  const onPingAgain = onPingRun
-    ? () => Promise.resolve(onPingRun(`thread:${threadId}`))
-    : undefined;
+  const onPingAgain =
+    clock.staleAllowed && onPingRun
+      ? () => Promise.resolve(onPingRun(`thread:${threadId}`))
+      : undefined;
   return (
     <MessageDeliveryStage
       stage={deliveryStage}

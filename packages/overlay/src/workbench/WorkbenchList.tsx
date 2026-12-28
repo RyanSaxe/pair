@@ -25,6 +25,8 @@ import { useOverlayPrefsLive } from "../dock/dockMachine.ts";
 import { useListMotion } from "../hooks/listMotion.ts";
 import { useLatestRef } from "../hooks/useDomPrimitives.ts";
 import { useListSelectionSync } from "../hooks/useWorkbenchLifecycle.ts";
+import { type LiveClockSnapshot, useLiveClock } from "../state/liveClock.ts";
+import { resolveStaleRunMinutes } from "../state/runStatus.ts";
 import {
   activeThreadStatus,
   resolveVisibleStatusText,
@@ -463,6 +465,7 @@ interface WorkbenchRowProps {
   readonly artifactId: string;
   readonly feedback: FeedbackState;
   readonly staleRunMinutes: number;
+  readonly clock: LiveClockSnapshot;
   readonly onRetryWake?: CommandSheetProps["onRetryWake"];
   readonly onPingRun?: CommandSheetProps["onPingRun"];
   readonly handlers: WorkbenchRowHandlers;
@@ -477,6 +480,7 @@ const WorkbenchRow = memo(function WorkbenchRow(
     view: props.view,
     feedback: props.feedback,
     staleRunMinutes: props.staleRunMinutes,
+    clock: props.clock,
     onRetryWake: props.onRetryWake,
     onPingRun: props.onPingRun,
   });
@@ -526,9 +530,8 @@ export function WorkbenchListContent(props: {
 }): ReactElement {
   const { props: sheet, model, handlers } = useWorkbenchContext();
   const { staleRunMinutes } = useOverlayPrefsLive();
-  const effectiveStaleMinutes = sheet.suppressStaleWarnings
-    ? 0
-    : staleRunMinutes;
+  const clock = useLiveClock();
+  const effectiveStaleMinutes = resolveStaleRunMinutes(staleRunMinutes, clock);
   const { state, data, inboxOrder, visibleItems, selected } = model;
   const { parsedQuery, isFiltered } = data;
   const { searchText, activeNamespace, unknownNamespace } = parsedQuery;
@@ -635,6 +638,7 @@ export function WorkbenchListContent(props: {
                 artifactId={sheet.artifactId}
                 feedback={sheet.feedback}
                 staleRunMinutes={effectiveStaleMinutes}
+                clock={clock}
                 onRetryWake={sheet.onRetryWake}
                 onPingRun={sheet.onPingRun}
                 handlers={stableRowHandlers}

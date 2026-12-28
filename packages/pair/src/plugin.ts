@@ -228,6 +228,8 @@ export function createPairPlugin(
     onFeedbackSubmitted: (input) =>
       handlePairFeedbackSubmitted(collectionDeps, input),
     shouldNotifyFeedbackReply: resolvePairFeedbackReplyNotification,
+    allowUnfinishedOnUpdatedReply: ({ batch }) =>
+      Boolean(batch.intent && WORK_ONLY_SUBMISSION_INTENTS.has(batch.intent)),
     afterTool(event) {
       const session = sessions.getSession(event.targetId, {
         includeContent: false,

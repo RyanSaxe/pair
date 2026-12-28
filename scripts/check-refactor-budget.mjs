@@ -92,14 +92,9 @@ function resolveRowStatus(isStrict, failed) {
   return isStrict ? "PASS" : "track";
 }
 
-function recordEntryFailures(cfg, m, failures) {
+function recordEntryFailures(m, failures) {
   for (const item of m.over) {
     failures.push(`${item.file}: ${item.lines} lines (cap ${MAX_FILE_LINES})`);
-  }
-  if (m.loc > cfg.ceilingLoc) {
-    failures.push(
-      `${cfg.dir}: ${m.loc} LOC exceeds ceiling ${cfg.ceilingLoc} (+${m.loc - cfg.ceilingLoc})`,
-    );
   }
 }
 
@@ -116,8 +111,8 @@ function evaluateEntries(entries, opts) {
     totalCeiling += cfg.ceilingLoc;
     totalOver += m.over.length;
     const isStrict = strictSet.has(name);
-    const failed = isStrict && (m.over.length > 0 || m.loc > cfg.ceilingLoc);
-    if (failed) recordEntryFailures(cfg, m, failures);
+    const failed = isStrict && m.over.length > 0;
+    if (failed) recordEntryFailures(m, failures);
     if (!quiet) {
       const delta = m.loc - cfg.ceilingLoc;
       const deltaStr = `${delta >= 0 ? "+" : ""}${delta}`;

@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { createConsoleStore } from "./console/consoleMachine.ts";
+import { nextCalmClockDelayMs } from "./console/statusModel.ts";
 import {
   createDockStore,
   useActiveDockSlot,
@@ -51,6 +52,7 @@ import {
   countActionableActivity,
   hasDeliveryFailureActivity,
 } from "./state/activity.ts";
+import { readLiveClock, useCalmClock } from "./state/liveClock.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
 import { createOverlayCommands } from "./store/commands.ts";
@@ -156,12 +158,18 @@ function useOverlayModel(props: OverlayAppProps, kernel: OverlayKernel) {
     store.dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true }),
   );
   const { readOnlyNotes, loadedRevision } = route;
+  const baseNowMs = readLiveClock().nowMs;
+  const calmDelayMs = nextCalmClockDelayMs(state.feedback, baseNowMs);
+  const calmClock = useCalmClock(
+    calmDelayMs === null ? null : baseNowMs + calmDelayMs,
+  );
   const derived = selectDerivedStatus({
     state,
     config,
     loadedRevision,
     readOnlyNotes,
     hostStatus: dockActions.hostStatus,
+    nowMs: calmClock.nowMs,
   });
   const notifications = useInboxDataSync({
     hubBase,

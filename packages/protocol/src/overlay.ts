@@ -1,11 +1,102 @@
 import { z } from "zod";
-import { ThreadOptionSchema } from "./domain.ts";
-import type { Anchor as ProtocolAnchor } from "./domain.ts";
+import type { Anchor as ProtocolAnchor, ThreadOption } from "./domain.ts";
 
-export const PinOffsetSchema = z.object({
-  dx: z.number(),
-  dy: z.number(),
+export const OverlayDockSlotSchema = z.enum([
+  "tl",
+  "tc",
+  "tr",
+  "lt",
+  "lm",
+  "lb",
+  "rt",
+  "rm",
+  "rb",
+  "bl",
+  "bc",
+  "br",
+]);
+export type OverlayDockSlot = z.infer<typeof OverlayDockSlotSchema>;
+
+export const OverlayStatusSlotSchema = z.enum([
+  "tl",
+  "tc",
+  "tr",
+  "bl",
+  "bc",
+  "br",
+]);
+export type OverlayStatusSlot = z.infer<typeof OverlayStatusSlotSchema>;
+
+export const OverlayCompactSlotSchema = z.enum(["tc", "bc"]);
+export type OverlayCompactSlot = z.infer<typeof OverlayCompactSlotSchema>;
+
+export const OverlayActivityBarModeSchema = z.enum([
+  "sweep",
+  "pulse",
+  "calm",
+  "off",
+]);
+export type OverlayActivityBarMode = z.infer<
+  typeof OverlayActivityBarModeSchema
+>;
+
+export const OverlayStatusVisibilitySchema = z.enum([
+  "visible",
+  "active",
+  "tucked",
+  "hidden",
+]);
+export type OverlayStatusVisibility = z.infer<
+  typeof OverlayStatusVisibilitySchema
+>;
+
+export const OverlayCommentModeSchema = z.enum(["note", "ask"]);
+export type OverlayCommentMode = z.infer<typeof OverlayCommentModeSchema>;
+
+const OverlayDesktopPrefsShape = {
+  statusSlot: OverlayStatusSlotSchema.optional(),
+  statusVisibility: OverlayStatusVisibilitySchema.optional(),
+  attachToFrame: z.boolean().optional(),
+};
+
+export const OverlayPreferencesSchema = z.object({
+  desktop: z
+    .object({
+      dockSlot: OverlayDockSlotSchema.optional(),
+      ...OverlayDesktopPrefsShape,
+    })
+    .optional(),
+  compact: z
+    .object({
+      dockSlot: OverlayCompactSlotSchema.optional(),
+      statusSlot: OverlayCompactSlotSchema.optional(),
+      statusVisibility: OverlayStatusVisibilitySchema.optional(),
+    })
+    .optional(),
+  activityBar: OverlayActivityBarModeSchema.optional(),
+  defaultCommentMode: OverlayCommentModeSchema.optional(),
+  quickReactions: z
+    .array(z.string().trim().min(1).max(16))
+    .max(2)
+    .readonly()
+    .optional(),
+  staleRunMinutes: z.number().int().min(0).max(120).optional(),
 });
+export type OverlayPreferences = z.infer<typeof OverlayPreferencesSchema>;
+
+export const OverlayPreferencesPatchSchema = OverlayPreferencesSchema.extend({
+  desktop: z
+    .object({
+      dockSlot: OverlayDockSlotSchema.nullable().optional(),
+      ...OverlayDesktopPrefsShape,
+    })
+    .optional(),
+});
+export type OverlayPreferencesPatch = z.infer<
+  typeof OverlayPreferencesPatchSchema
+>;
+
+export const PinOffsetSchema = z.object({ dx: z.number(), dy: z.number() });
 export type PinOffset = z.infer<typeof PinOffsetSchema>;
 
 export const RelBoxSchema = z.object({
@@ -18,6 +109,15 @@ export const RelBoxSchema = z.object({
 });
 export type RelBox = z.infer<typeof RelBoxSchema>;
 
+const AnchorRouteShape = {
+  route: z.string().optional(),
+  pageId: z.string().optional(),
+};
+const AnchorScrollShape = {
+  ...AnchorRouteShape,
+  scrollY: z.number().optional(),
+};
+
 export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("text"),
@@ -27,18 +127,14 @@ export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
     occurrence: z.number().int().nonnegative().default(0),
     selector: z.string(),
     line: z.number().int().optional(),
-    route: z.string().optional(),
-    pageId: z.string().optional(),
-    scrollY: z.number().optional(),
+    ...AnchorScrollShape,
   }),
   z.object({
     kind: z.literal("element"),
     selector: z.string(),
     label: z.string(),
     pinOffset: PinOffsetSchema.optional(),
-    route: z.string().optional(),
-    pageId: z.string().optional(),
-    scrollY: z.number().optional(),
+    ...AnchorScrollShape,
   }),
   z.object({
     kind: z.literal("region"),
@@ -46,15 +142,9 @@ export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
     label: z.string().optional(),
     relBox: RelBoxSchema,
     pinOffset: PinOffsetSchema.optional(),
-    route: z.string().optional(),
-    pageId: z.string().optional(),
-    scrollY: z.number().optional(),
+    ...AnchorScrollShape,
   }),
-  z.object({
-    kind: z.literal("page"),
-    route: z.string().optional(),
-    pageId: z.string().optional(),
-  }),
+  z.object({ kind: z.literal("page"), ...AnchorRouteShape }),
 ]);
 export type OverlayAnchor = z.infer<typeof OverlayAnchorSchema>;
 
@@ -71,19 +161,17 @@ export const OverlayAttachmentSchema = z.object({
 });
 export type OverlayAttachment = z.infer<typeof OverlayAttachmentSchema>;
 
-export const SourceRefSchema = z.object({
-  label: z.string(),
-  url: z.string().optional(),
-  path: z.string().optional(),
-});
-export type SourceRef = z.infer<typeof SourceRefSchema>;
+export interface SourceRef {
+  label: string;
+  url?: string;
+  path?: string;
+}
 
-export const StepRefSchema = z.object({
-  title: z.string(),
-  status: z.enum(["pending", "running", "done", "error"]),
-  detail: z.string().optional(),
-});
-export type StepRef = z.infer<typeof StepRefSchema>;
+export interface StepRef {
+  title: string;
+  status: "pending" | "running" | "done" | "error";
+  detail?: string;
+}
 
 export const OverlayNoteSchema = z.object({
   id: z.string().min(1),
@@ -116,95 +204,83 @@ export const DeliveryReceiptSchema = z.object({
 });
 export type DeliveryReceipt = z.infer<typeof DeliveryReceiptSchema>;
 
-export const OverlayThreadMessageSchema = z.object({
-  id: z.string().min(1),
-  author: z.enum(["reviewer", "agent"]),
-  markdown: z.string(),
-  reactions: z.array(z.string()).optional(),
-  html: z.string().optional(),
-  tsx: z.string().optional(),
-  selectedOptionId: z.string().optional(),
-  attachments: z.array(OverlayAttachmentSchema),
-  sources: z.array(SourceRefSchema).optional(),
-  steps: z.array(StepRefSchema).optional(),
-  delivery: DeliveryReceiptSchema.optional(),
-  createdAt: z.string(),
-});
-export type OverlayThreadMessage = z.infer<typeof OverlayThreadMessageSchema>;
+export interface OverlayThreadMessage {
+  id: string;
+  author: "reviewer" | "agent";
+  markdown: string;
+  reactions?: string[];
+  html?: string;
+  tsx?: string;
+  selectedOptionId?: string;
+  attachments: OverlayAttachment[];
+  sources?: SourceRef[];
+  steps?: StepRef[];
+  delivery?: DeliveryReceipt;
+  createdAt: string;
+}
 
-export const OverlayThreadSchema = z.object({
-  id: z.string().min(1),
-  seq: z.number().int().positive().optional(),
-  revision: z.number().int().positive().optional(),
-  anchor: OverlayAnchorSchema,
-  title: z.string().optional(),
-  options: z.array(ThreadOptionSchema).optional(),
-  messages: z.array(OverlayThreadMessageSchema),
-  totalMessageCount: z.number().int().nonnegative().optional(),
-  hasOlderMessages: z.boolean().optional(),
-  includeInReview: z.boolean(),
-  lastSentAt: z.string().optional(),
-  resolvedAt: z.string().optional(),
-  resolved: z.boolean(),
-  unread: z.boolean(),
-  acknowledgedAt: z.string().optional(),
-  acknowledgedMessageId: z.string().optional(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-export type OverlayThread = z.infer<typeof OverlayThreadSchema>;
+export interface OverlayThread {
+  id: string;
+  seq?: number;
+  revision?: number;
+  anchor: OverlayAnchor;
+  title?: string;
+  options?: ThreadOption[];
+  messages: OverlayThreadMessage[];
+  totalMessageCount?: number;
+  hasOlderMessages?: boolean;
+  includeInReview: boolean;
+  lastSentAt?: string;
+  resolvedAt?: string;
+  resolved: boolean;
+  unread: boolean;
+  acknowledgedAt?: string;
+  acknowledgedMessageId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
-export const NoteOutcomeSchema = z.object({
-  noteId: z.string(),
-  result: z.enum(["changed", "answered", "unchanged"]),
-  text: z.string(),
-});
-export type NoteOutcome = z.infer<typeof NoteOutcomeSchema>;
+export interface NoteOutcome {
+  noteId: string;
+  result: "changed" | "answered" | "unchanged";
+  text: string;
+}
 
-export const FileDiffSummarySchema = z.object({
-  path: z.string(),
-  added: z.number(),
-  removed: z.number(),
-});
-export type FileDiffSummary = z.infer<typeof FileDiffSummarySchema>;
+export interface FileDiffSummary {
+  path: string;
+  added: number;
+  removed: number;
+}
 
-export const ReplyOutcomeSchema = z.enum([
-  "updated",
-  "new_artifact",
-  "replied",
-  "done",
-]);
-export type ReplyOutcome = z.infer<typeof ReplyOutcomeSchema>;
+export type ReplyOutcome = "updated" | "new_artifact" | "replied" | "done";
 
-export const ReplyCardSchema = z.object({
-  id: z.string(),
-  submissionId: z.string(),
-  outcome: ReplyOutcomeSchema,
-  summary: z.string(),
-  nextArtifactId: z.string().optional(),
-  nextArtifactUrl: z.string().optional(),
-  notes: z.array(NoteOutcomeSchema).optional(),
-  files: z.array(FileDiffSummarySchema).optional(),
-  sources: z.array(SourceRefSchema).optional(),
-  steps: z.array(StepRefSchema).optional(),
-  createdAt: z.string(),
-});
-export type ReplyCard = z.infer<typeof ReplyCardSchema>;
+export interface ReplyCard {
+  id: string;
+  submissionId: string;
+  outcome: ReplyOutcome;
+  summary: string;
+  nextArtifactId?: string;
+  nextArtifactUrl?: string;
+  notes?: NoteOutcome[];
+  files?: FileDiffSummary[];
+  sources?: SourceRef[];
+  steps?: StepRef[];
+  createdAt: string;
+}
 
-export const OverlaySubmissionSchema = z.object({
-  id: z.string(),
-  eventId: z.string(),
-  summary: z.string(),
-  intent: z.string().optional(),
-  noteIds: z.array(z.string()),
-  threadIds: z.array(z.string()),
-  inputs: z.record(z.unknown()),
-  attachments: z.array(OverlayAttachmentSchema).optional(),
-  delivery: DeliveryReceiptSchema.optional(),
-  createdAt: z.string(),
-  reply: ReplyCardSchema.optional(),
-});
-export type OverlaySubmission = z.infer<typeof OverlaySubmissionSchema>;
+export interface OverlaySubmission {
+  id: string;
+  eventId: string;
+  summary: string;
+  intent?: string;
+  noteIds: string[];
+  threadIds: string[];
+  inputs: Record<string, unknown>;
+  attachments?: OverlayAttachment[];
+  delivery?: DeliveryReceipt;
+  createdAt: string;
+  reply?: ReplyCard;
+}
 
 export const InputDescriptorSchema = z.object({
   label: z.string().default(""),
@@ -267,19 +343,18 @@ export interface TargetStatusUpdateResult {
   readonly warning?: string;
 }
 
-export const FeedbackStateSchema = z.object({
-  artifactId: z.string(),
-  lastEventId: z.number().int().nonnegative(),
-  nextSeq: z.number().int().positive().optional(),
-  notes: z.array(OverlayNoteSchema),
-  threads: z.array(OverlayThreadSchema),
-  submissions: z.array(OverlaySubmissionSchema),
-  inputs: z.record(z.unknown()),
-  inputMeta: z.record(InputDescriptorSchema).optional(),
-  status: StatusLineSchema.optional(),
-  runs: z.record(LiveRunSchema).optional(),
-});
-export type FeedbackState = z.infer<typeof FeedbackStateSchema>;
+export interface FeedbackState {
+  artifactId: string;
+  lastEventId: number;
+  nextSeq?: number;
+  notes: OverlayNote[];
+  threads: OverlayThread[];
+  submissions: OverlaySubmission[];
+  inputs: Record<string, unknown>;
+  inputMeta?: Record<string, InputDescriptor>;
+  status?: StatusLine;
+  runs?: Record<string, LiveRun>;
+}
 
 export const ThreadExtraSchema = z.object({
   seq: z.number().int().positive().optional(),
@@ -347,10 +422,9 @@ export function applyPinOffsetToAnchor(
   anchor: OverlayAnchor,
   pinOffset: PinOffset,
 ): OverlayAnchor {
-  if (anchor.kind === "element" || anchor.kind === "region") {
-    return { ...anchor, pinOffset };
-  }
-  return anchor;
+  return anchor.kind === "element" || anchor.kind === "region"
+    ? { ...anchor, pinOffset }
+    : anchor;
 }
 
 export function overlayAnchorToProtocol(
@@ -376,20 +450,17 @@ export function overlayAnchorToProtocol(
     return { type: "element", selector: anchor.selector, ...shared };
   }
   if (anchor.kind === "region") {
+    const { x, y, w: width, h: height, offsetY, pxHeight } = anchor.relBox;
     return {
       type: "region",
       selector: anchor.hostSelector,
       rect: {
-        x: anchor.relBox.x,
-        y: anchor.relBox.y,
-        width: anchor.relBox.w,
-        height: anchor.relBox.h,
-        ...(typeof anchor.relBox.offsetY === "number"
-          ? { offsetY: anchor.relBox.offsetY }
-          : {}),
-        ...(typeof anchor.relBox.pxHeight === "number"
-          ? { pxHeight: anchor.relBox.pxHeight }
-          : {}),
+        x,
+        y,
+        width,
+        height,
+        ...(typeof offsetY === "number" ? { offsetY } : {}),
+        ...(typeof pxHeight === "number" ? { pxHeight } : {}),
       },
       ...shared,
     };

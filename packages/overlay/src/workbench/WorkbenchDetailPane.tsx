@@ -24,6 +24,8 @@ import {
   useDocumentThemeState,
   useDomSearchMatchStepper,
 } from "../hooks/useWorkbenchLifecycle.ts";
+import { type LiveClockSnapshot, useLiveClock } from "../state/liveClock.ts";
+import { resolveStaleRunMinutes } from "../state/runStatus.ts";
 import {
   activeThreadError,
   activeThreadStatus,
@@ -181,10 +183,10 @@ function resolveThreadStalledSinceMs(opts: {
   readonly live: ThreadLiveState;
   readonly feedback: FeedbackState;
   readonly staleRunMinutes: number;
-  readonly suppressStaleWarnings?: boolean;
+  readonly clock: LiveClockSnapshot;
 }): number | undefined {
   if (
-    opts.suppressStaleWarnings ||
+    !opts.clock.staleAllowed ||
     opts.live.unsent.length > 0 ||
     opts.live.undelivered ||
     opts.live.runError
@@ -193,7 +195,9 @@ function resolveThreadStalledSinceMs(opts: {
   }
   return isStalledWaitingItem(opts.item, {
     feedback: opts.feedback,
-    staleRunMinutes: opts.staleRunMinutes,
+    staleRunMinutes: resolveStaleRunMinutes(opts.staleRunMinutes, opts.clock),
+    nowMs: opts.clock.nowMs,
+    staleAllowed: opts.clock.staleAllowed,
   })
     ? resolveWaitingLastActivityMs(opts.item, opts.feedback)
     : undefined;
@@ -204,9 +208,9 @@ function ThreadFooter(props: {
   readonly live: ThreadLiveState;
 }): ReactElement | null {
   const { item, live } = props;
-  const { feedback, suppressStaleWarnings, onRetryWake, onPingRun } =
-    useWorkbenchContext().props;
+  const { feedback, onRetryWake, onPingRun } = useWorkbenchContext().props;
   const { staleRunMinutes } = useOverlayPrefsLive();
+  const clock = useLiveClock();
   const lastMsg = item.messages.at(-1);
   const lastAuthor = live.unsent.length > 0 ? "reviewer" : lastMsg?.author;
   const stalledSinceMs = resolveThreadStalledSinceMs({
@@ -214,7 +218,7 @@ function ThreadFooter(props: {
     live,
     feedback,
     staleRunMinutes,
-    suppressStaleWarnings,
+    clock,
   });
   return (
     <WorkbenchThreadFooter

@@ -1,4 +1,4 @@
-import { type ReactElement, useRef, useState } from "react";
+import { type ReactElement, useRef } from "react";
 import { X, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
@@ -6,6 +6,8 @@ import {
   MOTION_FOLD_EXIT_MS,
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
+import { useLiveClock } from "../state/liveClock.ts";
+import { canShowWakeRetry, useRunAction } from "../state/runStatus.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import type {
   StatusPillAction,
@@ -133,22 +135,21 @@ function RetryChip(props: {
   readonly target: WakeRetryRequest;
   readonly tone: StatusPillTone;
   readonly onRetryWake: ConsoleItemActions["onRetryWake"];
-}): ReactElement {
-  const [retrying, setRetrying] = useState(false);
+}): ReactElement | null {
+  const clock = useLiveClock();
+  const action = useRunAction({
+    kind: "retry",
+    run: () => props.onRetryWake(props.target),
+  });
+  if (!canShowWakeRetry(clock)) return null;
   return (
     <button
       type="button"
       className={resolveChipClass(props.tone)}
-      disabled={retrying}
-      onClick={() => {
-        if (retrying) return;
-        setRetrying(true);
-        void Promise.resolve(props.onRetryWake(props.target)).finally(() => {
-          setRetrying(false);
-        });
-      }}
+      disabled={action.busy}
+      onClick={action.trigger}
     >
-      {retrying ? "Retrying…" : "Retry"}
+      {action.busy ? "Retrying…" : "Retry"}
     </button>
   );
 }

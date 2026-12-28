@@ -4,6 +4,10 @@ import type {
   ArtifactIndexPageSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { useSyncExternalStore } from "react";
+export {
+  createCoalescedTask as createCoalescedPoll,
+  type CoalescedTaskController as CoalescedPollController,
+} from "../hub/hubConnection.ts";
 import { readPositiveInt, toRecord } from "../lib/decode.ts";
 import {
   readStorageJson,
@@ -273,76 +277,7 @@ export async function requestHub(
   }
 }
 
-// ── Coalesced polling: runs never overlap, and at most one rerun is queued ──
-
-type CoalescedPollPhase = "idle" | "in_flight" | "rerun_queued";
-
-export interface CoalescedPollController {
-  readonly getPhase: () => CoalescedPollPhase;
-  readonly schedule: (immediate?: boolean) => void;
-  readonly dispose: () => void;
-}
-
-const BURST_COALESCE_MS = 40;
-
-export function createCoalescedPoll(options: {
-  readonly coalesceMs: number;
-  readonly run: () => Promise<void>;
-  readonly shouldRun?: () => boolean;
-}): CoalescedPollController {
-  let phase: CoalescedPollPhase = "idle";
-  let lastStartedAt = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let generation = 0;
-
-  const clearTimer = (): void => {
-    clearTimeout(timer);
-    timer = undefined;
-  };
-  const start = (): void => {
-    clearTimer();
-    if (!(options.shouldRun?.() ?? true)) return;
-    phase = "in_flight";
-    lastStartedAt = Date.now();
-    const runGeneration = generation;
-    void options.run().finally(() => {
-      if (runGeneration !== generation) return;
-      const rerun = phase === "rerun_queued";
-      phase = "idle";
-      if (rerun) schedule();
-    });
-  };
-  const schedule = (immediate = false): void => {
-    const now = Date.now();
-    if (phase !== "idle") {
-      if (
-        immediate ||
-        options.coalesceMs <= 0 ||
-        now - lastStartedAt >= BURST_COALESCE_MS
-      ) {
-        phase = "rerun_queued";
-      }
-      return;
-    }
-    const waitMs = lastStartedAt + options.coalesceMs - now;
-    if (immediate || options.coalesceMs <= 0 || lastStartedAt === 0) {
-      start();
-      return;
-    }
-    timer ??= setTimeout(start, Math.max(BURST_COALESCE_MS, waitMs));
-  };
-
-  return {
-    getPhase: () => phase,
-    schedule,
-    dispose: (): void => {
-      generation += 1;
-      clearTimer();
-      phase = "idle";
-      lastStartedAt = 0;
-    },
-  };
-}
+// Coalesced polling lives in `hub/hubConnection.ts` (`createCoalescedTask`).
 
 const HUB_SEEN_STORAGE_KEY = "pair-overlay:hub-seen";
 const HUB_SEEN_CHANGED_EVENT = "pair-overlay:hub-seen-changed";
@@ -697,3 +632,59 @@ export const isDocumentVisibleAndFocused = (): boolean =>
   typeof document !== "undefined" &&
   document.visibilityState === "visible" &&
   document.hasFocus();
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function buildSnapshotsUrl(targetBase: string, href: string): string {
+  const pathname = href.split(/[?#]/, 1)[0] ?? "";
+  const pageId = /^(?:\/s\/[^/]+(?:\/r\/\d+)?)?\/p\/([^/]+)/.exec(
+    pathname,
+  )?.[1];
+  if (pageId) {
+    return `${targetBase}/snapshots?pageId=${encodeURIComponent(safeDecode(pageId))}`;
+  }
+  return pathname.startsWith("/s/")
+    ? `${targetBase}/snapshots?route=${encodeURIComponent(pathname)}`
+    : `${targetBase}/snapshots`;
+}
+
+export function buildVersionHref(
+  href: string,
+  revision: number,
+  isLatest: boolean,
+): string {
+  const [pathname = "", search = ""] = (href.split("#", 1)[0] ?? "").split("?");
+  const round = /^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
+  if (round) {
+    return `${round[1]}${isLatest ? "" : `/r/${revision}`}${round[2] ?? ""}`;
+  }
+  const params = new URLSearchParams(search);
+  if (isLatest) params.delete("rev");
+  else params.set("rev", String(revision));
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+export function applyArchivedIds(
+  hubs: readonly ArtifactIndexEntry[],
+  changedIds: ReadonlySet<string>,
+  archived: boolean,
+): ArtifactIndexEntry[] {
+  return hubs.map((entry) => {
+    if (!changedIds.has(entry.artifactId)) return entry;
+    const restored =
+      entry.liveness === "archived" ? "offline" : (entry.liveness ?? "offline");
+    return {
+      ...entry,
+      archived,
+      liveness: archived ? "archived" : restored,
+      ...(!archived && entry.scratch ? { scratch: false } : {}),
+    };
+  });
+}

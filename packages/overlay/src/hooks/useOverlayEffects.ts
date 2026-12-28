@@ -28,6 +28,7 @@ import {
   parseReplyZoomMessage,
   resolveZoomablePageImage,
 } from "../lib/navigation.ts";
+import { getHubConfigStore } from "../hub/hubConnection.ts";
 import { readEventDetail, useWindowEvents } from "./useDomPrimitives.ts";
 import type { ThemeMode, ThemePresetId } from "@ryansaxe/pair-protocol";
 import {
@@ -225,6 +226,7 @@ export function useThemeConfigSync(options: {
   readonly hostElement: HTMLElement;
 }) {
   const { hubBase, hostElement } = options;
+  const configStore = getHubConfigStore(hubBase);
   const [theme, setTheme] = useState(() =>
     readInitialOverlayTheme(hostElement),
   );
@@ -232,7 +234,6 @@ export function useThemeConfigSync(options: {
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
   const lastConfirmedRef = useRef(theme);
-  const configUrl = `${hubBase}/__pair/api/config`;
 
   const confirm = (raw: unknown): void => {
     const parsed = parseThemeConfigResponse(raw);
@@ -246,16 +247,24 @@ export function useThemeConfigSync(options: {
 
   useEffect(() => {
     let active = true;
-    void fetch(configUrl, { headers: { Accept: "application/json" } })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((raw: unknown) => {
+    const syncIfClean = (): void => {
+      if (active && reqSeqRef.current === 0) {
+        onLoaded(configStore.getSnapshot().raw);
+      }
+    };
+    const unsub = configStore.subscribe(syncIfClean);
+    if (configStore.getSnapshot().loaded) {
+      syncIfClean();
+    } else {
+      void configStore.ensureLoaded().then((raw) => {
         if (active && reqSeqRef.current === 0) onLoaded(raw);
-      })
-      .catch(() => undefined);
+      });
+    }
     return (): void => {
       active = false;
+      unsub();
     };
-  }, [configUrl]);
+  }, [configStore]);
 
   const patchTheme = (patch: ThemePatch): void => {
     const seq = ++reqSeqRef.current;
@@ -263,14 +272,9 @@ export function useThemeConfigSync(options: {
     setError(null);
     setSaving(true);
     setTheme((prev) => ({ ...prev, ...patch }));
-    void fetch(configUrl, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ theme: patch }),
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const raw: unknown = await res.json();
+    void configStore
+      .patchConfig({ theme: patch })
+      .then((raw) => {
         if (isLatest()) confirm(raw);
       })
       .catch(() => {

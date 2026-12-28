@@ -4,6 +4,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HostStatusMessage } from "../hostBridge.ts";
 import { computeItemNumbers } from "../lib/dom.ts";
+import { readLiveClock } from "../state/liveClock.ts";
 import {
   computeUnreadThreadIds,
   threadLatestAgentReplyKey,
@@ -214,7 +215,7 @@ function selectLivePill(
   unread: UnreadReplySummary | null,
 ): StatusPillModel | null {
   if (isOffline(input.liveness)) return null;
-  const { feedback, nowMs = Date.now() } = input;
+  const { feedback, nowMs = readLiveClock().nowMs } = input;
   if (isStatusSuperseded(feedback, failure)) return null;
   const pill = buildLiveRunPill(feedback, nowMs);
   if (!pill) return null;
@@ -452,7 +453,7 @@ function stackPills(
 export function buildIdleStatusPill(
   feedback: FeedbackState,
   liveness?: "live" | "offline" | "archived",
-  nowMs: number = Date.now(),
+  nowMs: number = readLiveClock().nowMs,
 ): StatusPillModel | null {
   if (isOffline(liveness)) return null;
   const recentDone = groupRunsForDrawer(feedback, nowMs)

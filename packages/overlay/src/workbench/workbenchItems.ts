@@ -18,6 +18,11 @@ import {
   hasActionableUpdate,
   type UpdateActivity,
 } from "../state/activity.ts";
+import { readLiveClock } from "../state/liveClock.ts";
+import {
+  DEFAULT_STALE_WAIT_MINUTES,
+  isQuietRunStale,
+} from "../state/runStatus.ts";
 import { findNoteOutcome } from "../store/anchorReveal.ts";
 import { type SearchSnapshot, safeHref } from "./hubDataClient.ts";
 import type { CommandSheetProps } from "./useCommandSheet.ts";
@@ -65,6 +70,7 @@ interface DeriveWorkbenchInput extends SheetInput, StateInput {
   readonly search: SearchSnapshot;
   readonly staleRunMinutes?: number;
   readonly nowMs?: number;
+  readonly staleAllowed?: boolean;
 }
 
 const plainAnchorLabel = (anchor: Note["anchor"]): string =>
@@ -400,8 +406,6 @@ function belongsInView(
   );
 }
 
-const DEFAULT_STALE_WAIT_MINUTES = 5;
-
 function parseTimestampMs(iso: string | undefined): number {
   if (!iso) return 0;
   const ms = Date.parse(iso);
@@ -430,14 +434,21 @@ export function isStalledWaitingItem(
     readonly feedback: DeriveWorkbenchInput["feedback"];
     readonly staleRunMinutes?: number;
     readonly nowMs?: number;
+    readonly staleAllowed?: boolean;
   },
 ): boolean {
   if (!isWaitingOnAgentItem(item) || item.kind !== "thread") return false;
-  const mins = opts.staleRunMinutes ?? DEFAULT_STALE_WAIT_MINUTES;
-  if (mins <= 0) return false;
-  const lastMs = resolveWaitingLastActivityMs(item, opts.feedback);
-  if (lastMs <= 0) return false;
-  return (opts.nowMs ?? Date.now()) - lastMs >= mins * 60_000;
+  const live = readLiveClock();
+  const clock = {
+    ...live,
+    nowMs: opts.nowMs ?? live.nowMs,
+    staleAllowed: opts.staleAllowed ?? live.staleAllowed,
+  };
+  return isQuietRunStale({
+    lastActivityMs: resolveWaitingLastActivityMs(item, opts.feedback),
+    staleRunMinutes: opts.staleRunMinutes ?? DEFAULT_STALE_WAIT_MINUTES,
+    clock,
+  });
 }
 
 // ── Sort ──

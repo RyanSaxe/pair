@@ -1,0 +1,53 @@
+id: overlay.single-live-clock
+language: TypeScript
+severity: error
+message: Do not call `Date.now()` or `setInterval(...)` inside overlay UI directories; read time and staleness from `packages/overlay/src/state/liveClock.ts`.
+files:
+  - "packages/overlay/src/components/**/*.ts"
+  - "packages/overlay/src/workbench/**/*.ts"
+  - "packages/overlay/src/console/**/*.ts"
+rule:
+  any:
+    - pattern: Date.now()
+    - pattern: setInterval($$$ARGS)
+    - pattern: $WIN.setInterval($$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Direct `Date.now()` reads and unpaused `setInterval` timers bypass the
+      wake-sync gate in `liveClock.ts` and flash false Ping or stalled warnings
+      before post-wake fetches settle.
+    agent_prompt: >
+      Read `nowMs` and `staleAllowed` from `useLiveClock()`,
+      `useLiveSecondClock(enabled)`, `useCalmClock(nextBoundaryMs)`, or
+      `readLiveClock()` in `packages/overlay/src/state/liveClock.ts`.
+    tags:
+      - overlay
+      - clock
+---
+id: overlay.single-live-clock-tsx
+language: Tsx
+severity: error
+message: Do not call `Date.now()` or `setInterval(...)` inside overlay UI directories; read time and staleness from `packages/overlay/src/state/liveClock.ts`.
+files:
+  - "packages/overlay/src/components/**/*.tsx"
+  - "packages/overlay/src/workbench/**/*.tsx"
+  - "packages/overlay/src/console/**/*.tsx"
+rule:
+  any:
+    - pattern: Date.now()
+    - pattern: setInterval($$$ARGS)
+    - pattern: $WIN.setInterval($$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Direct `Date.now()` reads and unpaused `setInterval` timers bypass the
+      wake-sync gate in `liveClock.ts` and flash false Ping or stalled warnings
+      before post-wake fetches settle.
+    agent_prompt: >
+      Read `nowMs` and `staleAllowed` from `useLiveClock()`,
+      `useLiveSecondClock(enabled)`, `useCalmClock(nextBoundaryMs)`, or
+      `readLiveClock()` in `packages/overlay/src/state/liveClock.ts`.
+    tags:
+      - overlay
+      - clock

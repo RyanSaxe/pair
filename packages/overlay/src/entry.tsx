@@ -33,6 +33,7 @@ import {
   SHADOW_THEME_STYLE_ID,
   writeStoredOverlayTheme,
 } from "./store/overlayTheme.ts";
+import { getHubConfigStore } from "./hub/hubConnection.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import { consumeCrossDocNavTransition, navigateHostOrAssign } from "./route.ts";
 import { parseOverlayConfig } from "./overlayConfig.ts";
@@ -148,10 +149,8 @@ function bootstrapOverlayTheme(
       userChanged = true;
     };
     window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, mark, { once: true });
-    void fetch(`${resolveHubBase(config)}/__pair/api/config`, {
-      headers: { Accept: "application/json" },
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    void getHubConfigStore(resolveHubBase(config))
+      .ensureLoaded()
       .then((raw: unknown) => {
         window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, mark);
         const parsed = userChanged ? null : parseThemeConfigResponse(raw);

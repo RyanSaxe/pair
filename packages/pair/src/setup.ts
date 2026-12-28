@@ -19,6 +19,7 @@ import {
   setupWakeHooks,
 } from "@ryansaxe/pair-wake";
 import type {
+  InstallCodexRulesOptions,
   McpServerSetupSpec,
   SetupCli,
   WakeSetupResult,
@@ -26,6 +27,14 @@ import type {
 } from "@ryansaxe/pair-wake";
 
 const PAIR_WAKE_HOOK_COMMAND = "pair register --hook";
+const PAIR_CODEX_RULE =
+  'prefix_rule(pattern=["pair"], decision="allow", justification="pair: registers agents, lists running agents, sends multi-agent messages, and spawns agent CLIs")';
+
+export const PAIR_CODEX_RULES_OPTIONS: InstallCodexRulesOptions = {
+  rulesFileName: "pair.rules",
+  rules: [PAIR_CODEX_RULE],
+  sandboxHint: "Run pair setup-codex once outside the sandbox.",
+};
 const READONLY_ERR_CODES = new Set(["EACCES", "EROFS", "EPERM"]);
 
 interface PairSetupCliIo {
@@ -490,6 +499,7 @@ async function executePairSetup(
     command: parsed.command ?? PAIR_WAKE_HOOK_COMMAND,
     clis: explicit ? list : undefined,
     checkOnly: parsed.checkOnly,
+    codexRules: PAIR_CODEX_RULES_OPTIONS,
   });
   const pluginResult = await ensureHubPluginConfigured({
     specifier: io.pluginSpecifier ?? resolveDefaultPluginSpecifier(),

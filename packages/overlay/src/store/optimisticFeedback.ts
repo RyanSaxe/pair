@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -408,45 +407,6 @@ export function resolveThreadDeliveryStage(
     return { phase: "sent", label: "Waiting for agent", sinceMs, steps };
   }
   return null;
-}
-
-const clockListeners = new Set<() => void>();
-let clockNowMs = Date.now();
-let clockTimer: ReturnType<typeof setInterval> | null = null;
-
-function subscribeSecondClock(listener: () => void): () => void {
-  clockListeners.add(listener);
-  if (clockTimer === null) {
-    clockNowMs = Date.now();
-    clockTimer = setInterval(() => {
-      clockNowMs = Date.now();
-      for (const fn of clockListeners) fn();
-    }, 1000);
-  }
-  return () => {
-    clockListeners.delete(listener);
-    if (clockListeners.size === 0 && clockTimer !== null) {
-      clearInterval(clockTimer);
-      clockTimer = null;
-    }
-  };
-}
-
-const noopClockSubscribe = (): (() => void) => () => undefined;
-
-function readSecondClockNow(sinceMs: number | null): number {
-  if (sinceMs === null) return 0;
-  return clockListeners.size > 0 ? clockNowMs : Date.now();
-}
-
-export function useLiveElapsedSeconds(sinceMs: number | null): number {
-  const now = useSyncExternalStore(
-    sinceMs === null ? noopClockSubscribe : subscribeSecondClock,
-    () => readSecondClockNow(sinceMs),
-    () => 0,
-  );
-  if (sinceMs === null) return 0;
-  return Math.max(0, Math.floor((now - sinceMs) / 1000));
 }
 
 type StatusSource = Pick<

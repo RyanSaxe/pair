@@ -358,8 +358,11 @@ void test("installCodexRules creates, keeps idempotent, and updates rules in tem
 
   const created = await installCodexRules({ codexHome });
   assert.equal(created.status, "created");
-  assert.equal(created.rulesPath, path.join(codexHome, "rules", "pair.rules"));
-  assert.match(created.content, /prefix_rule\(pattern=\["pair"\]/);
+  assert.equal(
+    created.rulesPath,
+    path.join(codexHome, "rules", "pair-mcp.rules"),
+  );
+  assert.match(created.content, /prefix_rule\(pattern=\["pair-mcp"\]/);
   assert.equal((await installCodexRules({ codexHome })).status, "unchanged");
 
   await fs.writeFile(created.rulesPath, "# outdated rule\n", "utf8");
@@ -442,69 +445,9 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
     },
   });
   assert.equal(fromSocketPid.pid, 424242);
-
-  const agentsDir = path.join(stateDir, "agents");
-  await fs.writeFile(
-    path.join(agentsDir, "claude-code-legacy-1.json"),
-    JSON.stringify({
-      id: "claude-code:legacy-1",
-      name: "legacy-claude",
-      cli: "claude-code",
-      directory: repoDir,
-      branch: null,
-      pid: process.pid,
-      target: {
-        harness: "claude-code",
-        socket: "/tmp/cc-socks/999.sock",
-        token: "legacy-tok",
-        session: "legacy-1",
-      },
-      registeredAt: new Date().toISOString(),
-    }),
-    "utf8",
-  );
-  const legacyFound = await findAgent("claude-code:legacy-1", {
-    stateDir,
-    isPidAlive: (pid) => pid === process.pid || pid === 424242,
-  });
-  assert.equal(legacyFound?.name, "legacy-claude");
-  assert.equal(legacyFound?.identity.socket, "/tmp/cc-socks/999.sock");
-  assert.equal(legacyFound?.identity.token, "legacy-tok");
-  assert.equal(legacyFound?.identity.sessionId, "legacy-1");
 });
 
-void test("parseAgentFile normalizes legacy Antigravity conversation and wakes without explicit conversationId", async (t) => {
-  const stateDir = createTempDir(t, "pair-wake-legacy-agy-");
-  const agentsDir = path.join(stateDir, "agents");
-  await fs.mkdir(agentsDir, { recursive: true });
-  await fs.writeFile(
-    path.join(agentsDir, "antigravity-legacy-1.json"),
-    JSON.stringify({
-      id: "antigravity:conv-legacy-1",
-      name: "legacy-agy",
-      cli: "antigravity",
-      directory: stateDir,
-      branch: null,
-      pid: process.pid,
-      target: {
-        harness: "antigravity",
-        conversation: "conv-legacy-1",
-        address: "localhost:53389",
-        token: "agy-tok",
-        agentapi: "/usr/local/bin/agy",
-      },
-      registeredAt: new Date().toISOString(),
-    }),
-    "utf8",
-  );
-  const legacyAgy = await findAgent("antigravity:conv-legacy-1", {
-    stateDir,
-    isPidAlive: (pid) => pid === process.pid,
-  });
-  assert.equal(legacyAgy?.identity.conversationId, "conv-legacy-1");
-  assert.equal(legacyAgy?.identity.address, "localhost:53389");
-  assert.equal(legacyAgy?.identity.agentapi, "/usr/local/bin/agy");
-
+void test("antigravity adapter wakes using id fallback when conversationId is omitted", async () => {
   const calls: string[][] = [];
   const res = await wakeAgent(
     {

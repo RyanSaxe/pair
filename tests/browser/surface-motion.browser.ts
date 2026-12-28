@@ -645,19 +645,78 @@ void test("phone delivery stage stays on the same row from Sending to Waiting fo
     `delivery stage hopped vertically: ${sendingBox.y} -> ${waitingBox.y}`,
   );
 
-  // Simulate waking after 12m asleep while /feedback resync is in flight:
-  // the amber StalledWaitingBar must stay hidden while resyncing.
+  // Keep an active running run on the thread so Popover/Workbench/Console all
+  // observe the waiting thread before simulating a hostile 10-minute wake.
+  updateTargetStatus(hub, SESSION_ID, {
+    runId: `thread:${thread.id}`,
+    label: "Agent",
+    state: "running",
+    text: "Waiting for agent…",
+  });
+
+  // Hostile wake: abort attempt 1 and fail attempt 2 for BOTH /feedback and
+  // /__pair/api/threads, then deliver the completed agent-replied state on
+  // attempt 3. Across every animation frame and DOM mutation during wake, zero
+  // Ping, Wake-Retry, or stalled-warning elements may appear anywhere in the
+  // entire Shadow DOM root.
+  let feedbackWakeAttempts = 0;
+  let threadsWakeAttempts = 0;
+  let repliedOnServer = false;
+  const completeAgentReply = (): void => {
+    if (repliedOnServer) return;
+    repliedOnServer = true;
+    hub.store.addThreadMessage(SESSION_ID, thread.id, {
+      author: "agent",
+      text: "Completed while asleep.",
+    });
+    updateTargetStatus(hub, SESSION_ID, {
+      runId: `thread:${thread.id}`,
+      label: "Agent",
+      state: "done",
+      text: "Done",
+    });
+  };
+
   await page.route(
     (url) => url.pathname.endsWith("/feedback"),
     async (r) => {
-      await new Promise((res) => setTimeout(res, 260));
+      feedbackWakeAttempts += 1;
+      if (feedbackWakeAttempts === 1) {
+        await r.abort("failed");
+        return;
+      }
+      if (feedbackWakeAttempts === 2) {
+        await r.fulfill({ status: 503, body: "Temporarily unavailable" });
+        return;
+      }
+      completeAgentReply();
+      await r.continue();
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/__pair/api/threads"),
+    async (r) => {
+      threadsWakeAttempts += 1;
+      if (threadsWakeAttempts === 1) {
+        await r.abort("failed");
+        return;
+      }
+      if (threadsWakeAttempts === 2) {
+        await r.fulfill({ status: 503, body: "Temporarily unavailable" });
+        return;
+      }
+      completeAgentReply();
       await r.continue();
     },
   );
 
-  const sawStaleFlash = await page.evaluate(
+  const wakeAudit = await page.evaluate(
     () =>
-      new Promise<boolean>((resolve) => {
+      new Promise<{
+        readonly violations: readonly string[];
+        readonly sawReply: boolean;
+        readonly framesChecked: number;
+      }>((resolve) => {
         const realNow = Date.now.bind(Date);
         let offsetMs = 0;
         Date.now = () => realNow() + offsetMs;
@@ -670,29 +729,113 @@ void test("phone delivery stage stays on the same row from Sending to Waiting fo
           configurable: true,
           get: () => hidden,
         });
+
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        const violations: string[] = [];
+        let framesChecked = 0;
+        let sawReply = false;
+        let postReplyFrames = 0;
+        let finished = false;
+
+        const FORBIDDEN_SELECTORS = [
+          ".msg-stage-ping",
+          ".tec-ping-bar",
+          ".tec-ping-btn",
+          ".msg-stalled-bar",
+          ".cw-row-warn",
+          ".msg-delivery-warn",
+        ];
+
+        const checkButton = (btn: HTMLButtonElement): void => {
+          const label =
+            `${btn.textContent ?? ""} ${btn.getAttribute("aria-label") ?? ""}`.trim();
+          if (/\bping(?:ing|ed)?\b/i.test(label)) {
+            violations.push(`button-ping:${label}`);
+          }
+          if (/\bretry(?:ing)?\b/i.test(label)) {
+            violations.push(`button-retry:${label}`);
+          }
+        };
+
+        const scanShadow = (): void => {
+          if (!sr) return;
+          for (const sel of FORBIDDEN_SELECTORS) {
+            if (sr.querySelector(sel)) violations.push(`selector:${sel}`);
+          }
+          for (const btn of sr.querySelectorAll("button")) checkButton(btn);
+          if (sr.textContent?.includes("Completed while asleep.")) {
+            sawReply = true;
+          }
+        };
+
+        const observer = new MutationObserver(scanShadow);
+        if (sr) {
+          observer.observe(sr, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            characterData: true,
+          });
+        }
+
+        const finish = (): void => {
+          if (finished) return;
+          finished = true;
+          observer.disconnect();
+          Date.now = realNow;
+          resolve({
+            violations: Array.from(new Set(violations)),
+            sawReply,
+            framesChecked,
+          });
+        };
+
+        const timeout = window.setTimeout(finish, 6000);
+        const tick = (): void => {
+          if (finished) return;
+          framesChecked += 1;
+          scanShadow();
+          if (sawReply) {
+            postReplyFrames += 1;
+            if (postReplyFrames >= 4) {
+              window.clearTimeout(timeout);
+              finish();
+              return;
+            }
+          }
+          window.requestAnimationFrame(tick);
+        };
+
         hidden = true;
         document.dispatchEvent(new Event("visibilitychange"));
-        offsetMs = 12 * 60_000;
-        let flashed = false;
+        offsetMs = 10 * 60_000;
         hidden = false;
         document.dispatchEvent(new Event("visibilitychange"));
-        const check = (): void => {
-          const sr = document.getElementById(
-            "__pair_overlay_host__",
-          )?.shadowRoot;
-          if (sr?.querySelector(".msg-stalled-bar")) flashed = true;
-        };
-        const id = window.setInterval(check, 25);
-        window.setTimeout(() => {
-          window.clearInterval(id);
-          Date.now = realNow;
-          resolve(flashed);
-        }, 180);
+        scanShadow();
+        window.requestAnimationFrame(tick);
       }),
   );
+
+  assert.ok(
+    feedbackWakeAttempts >= 3,
+    `expected at least 3 /feedback wake attempts, saw ${feedbackWakeAttempts}`,
+  );
+  assert.ok(
+    threadsWakeAttempts >= 3,
+    `expected at least 3 /__pair/api/threads wake attempts, saw ${threadsWakeAttempts}`,
+  );
   assert.equal(
-    sawStaleFlash,
-    false,
-    "stalled amber bar must not flash during post-wake resync",
+    wakeAudit.sawReply,
+    true,
+    "expected completed agent reply to render after 3rd wake sync attempt",
+  );
+  assert.ok(
+    wakeAudit.framesChecked >= 4,
+    `expected animation-frame audit during wake, saw ${wakeAudit.framesChecked} frames`,
+  );
+  assert.deepEqual(
+    wakeAudit.violations,
+    [],
+    `forbidden Ping/Retry/stalled elements appeared during hostile wake: ${wakeAudit.violations.join(", ")}`,
   );
 });

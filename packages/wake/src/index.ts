@@ -7,7 +7,6 @@ export {
   AgentCliSchema,
   AgentIdentitySchema,
   RegisteredAgentSchema,
-  toAgentLease,
 } from "./types.ts";
 export type {
   AgentCli,
@@ -28,7 +27,8 @@ export type {
 } from "./types.ts";
 
 export {
-  extractLiveSocketPid,
+  agentFileName,
+  canonicalAgentId,
   findAgent,
   findAgentByAncestorPids,
   findAgentInDefaultDirReadOnly,
@@ -48,21 +48,30 @@ export type {
 } from "./registry.ts";
 
 export {
+  checkReadonlySymlink,
+  extractLiveSocketPid,
   getAncestorPids,
   getErrorCode,
+  getErrorMessage,
   isProcessAlive,
   isSameProcessSince,
+  listenSocket,
+  normalizeBooleanFlags,
+  parsePositivePid,
+  pathExists,
   readProcessStartMs,
+  resolveHomeDir,
+  resolveRealPath,
+  sendSocketLines,
+  sendSocketRequest,
 } from "./process.ts";
-
-export { listenSocket, sendSocketLines, sendSocketRequest } from "./socket.ts";
 export type {
   SocketDeliverHandler,
   SocketListener,
   SocketListenerOptions,
   SocketSendOptions,
   SocketSendResult,
-} from "./socket.ts";
+} from "./process.ts";
 
 export {
   BUILTIN_ADAPTERS,
@@ -77,7 +86,14 @@ export {
   piAdapter,
 } from "./adapters.ts";
 
-export { detectCurrentAgent, isWakeOff, wakeAgent } from "./wake.ts";
+export {
+  buildSpawnPrompt,
+  detectCurrentAgent,
+  isWakeOff,
+  sendMessageToAgent,
+  spawnAgent,
+  wakeAgent,
+} from "./wake.ts";
 export type { DetectAgentOptions } from "./wake.ts";
 
 export {
@@ -90,7 +106,6 @@ export {
   ProviderWakeResponseSchema,
   WAKE_PROVIDER_PROTOCOL_VERSION,
   WAKE_PROVIDER_UNSUPPORTED_EXIT_CODE,
-  WakeProviderCommandSchema,
   WakeProviderVerbSchema,
   invokeWakeProvider,
   resolveConfigDir,
@@ -109,46 +124,42 @@ export type {
 } from "./provider.ts";
 
 export {
-  buildSpawnPrompt,
-  sendMessageToAgent,
-  spawnAgent,
-} from "./messaging.ts";
-
-export {
-  DEFAULT_PAIR_CODEX_RULE,
+  DEFAULT_CODEX_RULES_FILE,
+  DEFAULT_CODEX_WAKE_RULE,
   checkCodexRules,
-  checkReadonlySymlink,
   installCodexRules,
   resolveCodexHome,
   resolveCodexRulesPath,
-} from "./setup-specs.ts";
+} from "./setup-codex.ts";
 export type {
   CodexRulesStatus,
   InstallCodexRulesOptions,
   InstallCodexRulesResult,
-} from "./setup-specs.ts";
+} from "./setup-codex.ts";
 
-export {
-  formatRegisterHelp,
-  registerFromCliOptions,
-  runRegisterCli,
-} from "./register-cli.ts";
-export type { RegisterCliIo, RegisterCliOptions } from "./register-cli.ts";
+export { CLI_DETECT_DIRS } from "./setup-targets.ts";
 
 export {
   DEFAULT_WAKE_HOOK_COMMAND,
   SUPPORTED_SETUP_CLIS,
+  formatRegisterHelp,
   formatSetupHelp,
   formatWakeSetupReport,
   normalizeSetupClis,
+  registerFromCliOptions,
+  runRegisterCli,
   runSetupCli,
   setupMcpConfigs,
   setupWakeHooks,
 } from "./setup.ts";
 export type {
   McpServerSetupSpec,
+  RegisterCliIo,
+  RegisterCliOptions,
   SetupCli,
   SetupCliIo,
+  SetupExtraStepContext,
+  SetupExtraStepReport,
   SetupMcpConfigsOptions,
   SetupWakeHooksOptions,
   WakeSetupResult,

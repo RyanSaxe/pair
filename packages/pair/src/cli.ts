@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runPairMcpCli } from "@ryansaxe/pair-mcp";
@@ -14,7 +15,7 @@ import {
 } from "@ryansaxe/pair-wake";
 import type { McpServerSetupSpec, RegisteredAgent } from "@ryansaxe/pair-wake";
 import { createPairAppPlugin } from "./plugin.ts";
-import { runPairSetupCli } from "./setup.ts";
+import { PAIR_CODEX_RULES_OPTIONS, runPairSetupCli } from "./setup.ts";
 
 const BOOLEAN_FLAGS = new Set(["json", "check", "ack", "help", "hook"]);
 
@@ -348,6 +349,16 @@ async function runMessageCommand(
   return 0;
 }
 
+function resolvePairLaunchScript(env: NodeJS.ProcessEnv): string {
+  const configHome =
+    env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
+  return path.join(
+    configHome,
+    "pair",
+    process.platform === "win32" ? "spawn.ps1" : "spawn",
+  );
+}
+
 async function runSpawnCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
@@ -366,6 +377,8 @@ async function runSpawnCommand(
     prompt: args.flags.get("prompt"),
     dir: dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd,
     args: args.passthrough,
+    launchScript: resolvePairLaunchScript(io.env),
+    registerCommand: "pair register",
     env: io.env,
     isPidAlive: io.isPidAlive,
   });
@@ -378,8 +391,9 @@ async function runSetupCodexCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
+  const codexOpts = { ...PAIR_CODEX_RULES_OPTIONS, env: io.env };
   if (args.booleans.has("check")) {
-    const status = await checkCodexRules({ env: io.env });
+    const status = await checkCodexRules(codexOpts);
     io.out(
       status.upToDate
         ? `installed: ${status.rulesPath}`
@@ -387,7 +401,7 @@ async function runSetupCodexCommand(
     );
     return status.upToDate ? 0 : 1;
   }
-  const result = await installCodexRules({ env: io.env });
+  const result = await installCodexRules(codexOpts);
   io.out(
     result.status === "unchanged"
       ? `Codex rules already installed: ${result.rulesPath}`

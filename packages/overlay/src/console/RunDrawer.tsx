@@ -5,8 +5,16 @@ import { type ReactElement, useRef } from "react";
 import { AlertCircle, ArrowUpRight, Check, ChevronDown } from "lucide-react";
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { CopyActionButton } from "../components/OverlayControls.tsx";
-import { usePingRun, useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
+import { useTrackedSlots } from "../hooks/useConsoleLifecycle.ts";
 import { useScrollIntoViewOnTruth } from "../hooks/useSurfaceLifecycle.ts";
+import { useLiveClock } from "../state/liveClock.ts";
+import {
+  PING_CONFIRM_MS,
+  PING_ERROR_MS,
+  useRunAction,
+  type RunActionController,
+  type RunActionPhase,
+} from "../state/runStatus.ts";
 import { formatQuietDuration, formatUpdatedAgo } from "../state/storeUtils.ts";
 import {
   isRunCurrentlyOpen,
@@ -16,8 +24,6 @@ import {
 } from "./consoleMachine.ts";
 import { FoldShelf, resolveChipClass } from "./ConsoleShelves.tsx";
 import type { CalmRunSummary, StatusPillModel } from "./statusTypes.ts";
-
-type PingRun = ReturnType<typeof usePingRun>;
 
 function formatStepClock(iso: string): string {
   const ms = Date.parse(iso);
@@ -37,11 +43,11 @@ function resolveStepState(
   return isLast ? "running" : "done";
 }
 
-function describePing(ping: PingRun, label: string) {
-  if (ping.phase === "pinged") {
+function describePing(ping: RunActionController, label: string) {
+  if (ping.done) {
     return { ariaLabel: `Pinged ${label}`, title: "Pinged agent" };
   }
-  if (ping.phase !== "error") {
+  if (!ping.failed) {
     return { ariaLabel: `Quietly ping ${label}`, title: "Quietly ping agent" };
   }
   const detail = ping.errorMessage ? `: ${ping.errorMessage}` : "";
@@ -51,21 +57,21 @@ function describePing(ping: PingRun, label: string) {
   };
 }
 
-const PING_BUTTON_LABELS: Readonly<Record<PingRun["phase"], string>> = {
+const PING_BUTTON_LABELS: Readonly<Record<RunActionPhase, string>> = {
   idle: "Ping agent",
   sending: "Pinging…",
-  pinged: "Pinged",
+  done: "Pinged",
   error: "Retry ping",
 };
 
 function RunPingBar(props: {
   readonly run: CalmRunSummary;
   readonly quietLabel: string;
-  readonly ping: PingRun;
+  readonly ping: RunActionController;
 }): ReactElement {
   const { run, quietLabel, ping } = props;
-  const pinged = ping.phase === "pinged";
-  const failed = ping.phase === "error";
+  const pinged = ping.done;
+  const failed = ping.failed;
   const copy = describePing(ping, run.label);
   const note = failed && ping.errorMessage ? ping.errorMessage : quietLabel;
   return (
@@ -86,7 +92,7 @@ function RunPingBar(props: {
         data-ping-run={run.runId}
         data-pinged={pinged ? "true" : undefined}
         data-ping-error={failed ? "true" : undefined}
-        disabled={ping.phase === "sending"}
+        disabled={ping.busy}
         aria-label={copy.ariaLabel}
         title={copy.title}
         onClick={ping.trigger}
@@ -351,7 +357,7 @@ function RunDetailFold(props: {
   readonly hasTimeline: boolean;
   readonly canPing: boolean;
   readonly quietLabel: string;
-  readonly ping: PingRun;
+  readonly ping: RunActionController;
 }): ReactElement {
   return (
     <div
@@ -393,6 +399,49 @@ function RunRowToggleSlot(props: {
   return <span className="tec-row-toggle-spacer ov-fixed" aria-hidden="true" />;
 }
 
+function deriveRunRowState(opts: {
+  readonly run: CalmRunSummary;
+  readonly expanded: boolean;
+  readonly canToggle: boolean;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly nowMs: number;
+  readonly staleAllowed: boolean;
+  readonly hasPingHandler: boolean;
+}) {
+  const { run, expanded, openThreadId } = opts;
+  const jumpable = isRunJumpable(run, openThreadId);
+  const freshness = resolveRunFreshness(
+    run,
+    opts.staleAllowed ? opts.staleRunMinutes : 0,
+    opts.nowMs,
+  );
+  const canPing =
+    opts.staleAllowed && freshness === "stale" && opts.hasPingHandler;
+  const hasTimeline = run.recentSteps.length > 0;
+  const hasDetail = hasTimeline || canPing;
+  const canExpand = hasDetail && opts.canToggle;
+  return {
+    jumpable,
+    freshness,
+    canPing,
+    hasTimeline,
+    hasDetail,
+    canExpand,
+    showDetail: hasDetail && expanded,
+    view: {
+      jumpable,
+      currentlyOpen: isRunCurrentlyOpen(run, openThreadId),
+      canToggle: canExpand,
+    },
+    updatedLabel:
+      run.state === "running"
+        ? formatUpdatedAgo(run.updatedAt, opts.nowMs)
+        : "",
+    quietLabel: canPing ? formatQuietDuration(run.updatedAt, opts.nowMs) : "",
+  };
+}
+
 function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
@@ -404,63 +453,55 @@ function RunRow(props: {
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
 }): ReactElement {
-  const { run, expanded, openThreadId } = props;
-  const jumpable = isRunJumpable(run, openThreadId);
-  const freshness = resolveRunFreshness(
-    run,
-    props.staleRunMinutes,
-    props.nowMs,
-  );
-  const canPing = freshness === "stale" && Boolean(props.onPingRun);
-  const hasTimeline = run.recentSteps.length > 0;
-  const hasDetail = hasTimeline || canPing;
-  const canExpand = hasDetail && props.canToggle;
-  const showDetail = hasDetail && expanded;
-  const view = {
-    jumpable,
-    currentlyOpen: isRunCurrentlyOpen(run, openThreadId),
-    canToggle: canExpand,
-  };
-  const updatedLabel =
-    run.state === "running" ? formatUpdatedAgo(run.updatedAt, props.nowMs) : "";
-  const quietLabel = canPing
-    ? formatQuietDuration(run.updatedAt, props.nowMs)
-    : "";
-  const ping = usePingRun(run.runId, props.onPingRun);
+  const { run, onPingRun } = props;
+  const clock = useLiveClock();
+  const derived = deriveRunRowState({
+    ...props,
+    staleAllowed: clock.staleAllowed,
+    hasPingHandler: Boolean(onPingRun),
+  });
+  const ping = useRunAction({
+    kind: "ping",
+    run: onPingRun ? () => onPingRun(run.runId) : undefined,
+    resetAfterDoneMs: PING_CONFIRM_MS,
+    resetAfterErrorMs: PING_ERROR_MS,
+  });
   return (
-    <div className={`tec-run-group ov-min0${showDetail ? " is-expanded" : ""}`}>
+    <div
+      className={`tec-run-group ov-min0${derived.showDetail ? " is-expanded" : ""}`}
+    >
       <div className="tec-run-row-shell ov-row ov-min0">
         <RunRowShell
           run={run}
-          view={view}
-          expanded={showDetail}
+          view={derived.view}
+          expanded={derived.showDetail}
           onActivate={() =>
-            jumpable ? props.onOpenRun(run) : props.onToggle()
+            derived.jumpable ? props.onOpenRun(run) : props.onToggle()
           }
         >
           <RunRowBody
             run={run}
-            view={view}
-            freshness={freshness}
-            updatedLabel={updatedLabel}
-            showDetail={showDetail}
+            view={derived.view}
+            freshness={derived.freshness}
+            updatedLabel={derived.updatedLabel}
+            showDetail={derived.showDetail}
           />
         </RunRowShell>
         <RunRowToggleSlot
-          canExpand={canExpand}
+          canExpand={derived.canExpand}
           canToggle={props.canToggle}
           label={run.label}
-          open={showDetail}
+          open={derived.showDetail}
           onToggle={props.onToggle}
         />
       </div>
-      {hasDetail && (
+      {derived.hasDetail && (
         <RunDetailFold
           run={run}
-          open={showDetail}
-          hasTimeline={hasTimeline}
-          canPing={canPing}
-          quietLabel={quietLabel}
+          open={derived.showDetail}
+          hasTimeline={derived.hasTimeline}
+          canPing={derived.canPing}
+          quietLabel={derived.quietLabel}
           ping={ping}
         />
       )}

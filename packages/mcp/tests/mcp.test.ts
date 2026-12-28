@@ -617,13 +617,17 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   assert.match(helpRun.stdout, /Usage: pair-mcp/);
   assert.match(helpRun.stdout, /PAIR_HUB_URL/);
 
+  const targetPort = env.hub.port;
+  const targetUrl = env.url;
+  await env.hub.close();
+
   const baseCliEnv = {
     PAIR_STATE_DIR: env.stateDir,
     PAIR_CONFIG_DIR: env.configDir,
   };
   for (const overrides of [
-    { PAIR_HUB_URL: env.url },
-    { PAIR_HUB_URL: "http://127.0.0.1:1", PAIR_HUB_PORT: String(env.hub.port) },
+    { PAIR_HUB_URL: targetUrl },
+    { PAIR_HUB_URL: "http://127.0.0.1:1", PAIR_HUB_PORT: String(targetPort) },
   ]) {
     const [, cliTransport] = InMemoryTransport.createLinkedPair();
     const started = await startPairMcpCli({
@@ -631,8 +635,8 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
       transport: cliTransport,
     });
     try {
-      assert.equal(started.attached, true);
-      assert.equal(started.baseUrl, env.url);
+      assert.equal(started.attached, false);
+      assert.equal(started.baseUrl, targetUrl);
     } finally {
       await started.close();
     }

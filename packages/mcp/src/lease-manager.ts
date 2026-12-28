@@ -10,6 +10,8 @@ import {
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
+  agentFileName,
+  canonicalAgentId,
   detectCurrentAgent,
   extractLiveSocketPid,
   findAgentByAncestorPids,
@@ -25,6 +27,8 @@ const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
 const FRESH_LEASE_REMAINING_MS = 15 * 60_000;
 const REGISTER_REVERIFY_MS = 30_000;
 export const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+const DEFAULT_UNCONFIGURED_WAKE_HINT =
+  'CLI wake is not configured for this process. Run "pair-mcp setup" or configure a wake provider so the hub can wake this agent on browser feedback and thread replies.';
 
 export function isTestProcess(env: NodeJS.ProcessEnv): boolean {
   return (
@@ -32,10 +36,6 @@ export function isTestProcess(env: NodeJS.ProcessEnv): boolean {
     process.env.NODE_ENV === "test" ||
     process.env.NODE_TEST_CONTEXT !== undefined
   );
-}
-
-interface ClaimTargetOptions {
-  readonly onlyIfDeadOrUnowned?: boolean;
 }
 
 interface ClaimTargetResult {
@@ -53,20 +53,17 @@ interface ClaimSingleContext {
   readonly ownedTargetIds: Set<string>;
 }
 
-function canonicalHolderId(detected: AgentIdentity | null): string {
-  if (!detected) return `mcp-${randomUUID().slice(0, 12)}`;
-  const prefix = `${detected.cli}:`;
-  return detected.id.startsWith(prefix)
-    ? detected.id
-    : `${prefix}${detected.id}`;
-}
+const hasWakeableTransport = (identity: AgentIdentity | null): boolean =>
+  Boolean(
+    identity &&
+    (identity.cli !== "copilot" ||
+      identity.socket ||
+      (identity.port && identity.sdk)),
+  );
 
-function hasWakeableTransport(identity: AgentIdentity | null): boolean {
-  if (!identity) return false;
-  if (identity.cli === "copilot") {
-    return Boolean(identity.socket || (identity.port && identity.sdk));
-  }
-  return true;
+function isLeaseLive(lease: AgentLease | null | undefined): boolean {
+  if (!lease || deriveLiveness({ lease }) !== "live") return false;
+  return lease.pid === undefined || isProcessAlive(lease.pid);
 }
 
 function isLeaseOwnedByLiveOtherProcess(
@@ -79,69 +76,34 @@ function isLeaseOwnedByLiveOtherProcess(
   return isLeaseLive(lease);
 }
 
-function canRefreshTargetLease(
+const canRefreshTargetLease = (
   lease: AgentLease | null | undefined,
   holderId: string,
   ownedPids: { readonly selfPid: number; readonly agentPid: number },
-): boolean {
-  return (
-    lease?.holderId === holderId &&
-    !isLeaseOwnedByLiveOtherProcess(
-      lease,
-      ownedPids.selfPid,
-      ownedPids.agentPid,
-    )
-  );
-}
+): boolean =>
+  lease?.holderId === holderId &&
+  !isLeaseOwnedByLiveOtherProcess(lease, ownedPids.selfPid, ownedPids.agentPid);
 
-function canReleaseTargetLease(
-  lease: AgentLease | null | undefined,
-  holderId: string,
-  selfPid: number,
-): boolean {
-  if (!lease || lease.holderId !== holderId) return false;
-  if (lease.pid === undefined || lease.pid === selfPid) return true;
-  return !isProcessAlive(lease.pid);
-}
-
-function applyTargetLeaseIfMatching(options: {
+function applyLeaseBroadcast(options: {
   readonly hub: PairServerHandle;
+  readonly kind: "artifact" | "collection";
   readonly targetId: string;
   readonly lease: AgentLease | null;
-  readonly matches: (lease: AgentLease | null | undefined) => boolean;
 }): void {
-  const { hub, targetId, lease, matches } = options;
-  const artifact = hub.store.getArtifact(targetId);
-  if (matches(artifact?.lease)) {
-    applyArtifactLeaseBroadcast(hub, targetId, lease);
+  const { hub, kind, targetId, lease } = options;
+  if (kind === "artifact") {
+    const updated = hub.store.updateArtifact(targetId, { lease });
+    if (!updated) return;
+    if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
+      hub.indexDb.upsertDocument(
+        hub.store.buildArtifactSearchDocument(updated),
+      );
+    }
+    const liveness = deriveTargetLiveness(hub.store, updated);
+    hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
+    hub.sse.broadcast("liveness:updated", { targetId: updated.id, liveness });
     return;
   }
-  const collection = hub.store.getCollection(targetId);
-  if (matches(collection?.lease)) {
-    applyCollectionLeaseBroadcast(hub, targetId, lease);
-  }
-}
-
-function applyArtifactLeaseBroadcast(
-  hub: PairServerHandle,
-  targetId: string,
-  lease: AgentLease | null,
-): void {
-  const updated = hub.store.updateArtifact(targetId, { lease });
-  if (!updated) return;
-  if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
-    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
-  }
-  const liveness = deriveTargetLiveness(hub.store, updated);
-  hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
-  hub.sse.broadcast("liveness:updated", { targetId: updated.id, liveness });
-}
-
-function applyCollectionLeaseBroadcast(
-  hub: PairServerHandle,
-  targetId: string,
-  lease: AgentLease | null,
-): void {
   const updated = hub.store.updateCollection(targetId, { lease });
   if (!updated) return;
   hub.indexDb.upsertDocument(hub.store.buildCollectionSearchDocument(updated));
@@ -154,11 +116,22 @@ function applyCollectionLeaseBroadcast(
   hub.sse.broadcast("liveness:updated", { targetId: updated.id, liveness });
 }
 
-function isLeaseLive(lease: AgentLease | null | undefined): boolean {
-  if (!lease) return false;
-  const expiresAtMs = Date.parse(lease.expiresAt);
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return false;
-  return lease.pid === undefined || isProcessAlive(lease.pid);
+function applyTargetLeaseIfMatching(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly lease: AgentLease | null;
+  readonly matches: (lease: AgentLease | null | undefined) => boolean;
+}): void {
+  const { hub, targetId, lease, matches } = options;
+  const artifact = hub.store.getArtifact(targetId);
+  if (matches(artifact?.lease)) {
+    applyLeaseBroadcast({ hub, kind: "artifact", targetId, lease });
+    return;
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (matches(collection?.lease)) {
+    applyLeaseBroadcast({ hub, kind: "collection", targetId, lease });
+  }
 }
 
 function shouldTransferLease(
@@ -172,8 +145,8 @@ function shouldTransferLease(
 
 function claimRecordLease(
   ctx: ClaimSingleContext,
+  kind: "artifact" | "collection",
   record: { readonly id: string; readonly lease: AgentLease | null },
-  apply: (hub: PairServerHandle, id: string, lease: AgentLease) => void,
 ): ClaimTargetResult {
   const existing = record.lease;
   if (!shouldTransferLease(ctx, existing)) {
@@ -187,7 +160,12 @@ function claimRecordLease(
     }
     return { lease: existing };
   }
-  apply(ctx.hub, record.id, ctx.nextLease);
+  applyLeaseBroadcast({
+    hub: ctx.hub,
+    kind,
+    targetId: record.id,
+    lease: ctx.nextLease,
+  });
   ctx.ownedTargetIds.add(record.id);
   const prev = existing?.holderId;
   return prev && prev !== ctx.holderId
@@ -199,14 +177,10 @@ function claimCollectionAndPages(
   ctx: ClaimSingleContext,
   collection: Collection,
 ): ClaimTargetResult {
-  const result = claimRecordLease(
-    ctx,
-    collection,
-    applyCollectionLeaseBroadcast,
-  );
+  const result = claimRecordLease(ctx, "collection", collection);
   for (const page of collection.pages) {
     const pageArt = ctx.hub.store.getArtifact(page.artifactId);
-    if (pageArt) claimRecordLease(ctx, pageArt, applyArtifactLeaseBroadcast);
+    if (pageArt) claimRecordLease(ctx, "artifact", pageArt);
   }
   return result;
 }
@@ -219,7 +193,7 @@ function claimTargetRecord(
   if (collection) return claimCollectionAndPages(ctx, collection);
   const artifact = ctx.hub.store.getArtifact(targetId);
   if (!artifact) return { lease: null };
-  const result = claimRecordLease(ctx, artifact, applyArtifactLeaseBroadcast);
+  const result = claimRecordLease(ctx, "artifact", artifact);
   let takenOverFrom = result.takenOverFrom;
   for (const parent of ctx.hub.store.listCollections()) {
     if (parent.pages.some((page) => page.artifactId === artifact.id)) {
@@ -229,6 +203,37 @@ function claimTargetRecord(
   return takenOverFrom
     ? { lease: result.lease, takenOverFrom }
     : { lease: result.lease };
+}
+
+function renewTargetLeaseIfRunning(options: {
+  readonly hub: PairServerHandle;
+  readonly kind: "artifact" | "collection";
+  readonly target: Artifact | Collection;
+  readonly nowMs: number;
+  readonly isRunning: (pid: number, startedAt: string) => boolean;
+}): void {
+  const { hub, kind, target, nowMs, isRunning } = options;
+  const { archived, id, lease } = target;
+  if (archived || lease?.pid === undefined) return;
+  const expiresAtMs = Date.parse(lease.expiresAt);
+  if (
+    Number.isFinite(expiresAtMs) &&
+    expiresAtMs - nowMs > FRESH_LEASE_REMAINING_MS
+  ) {
+    return;
+  }
+  if (!isRunning(lease.pid, lease.startedAt)) return;
+  const next: AgentLease = {
+    ...lease,
+    expiresAt: new Date(nowMs + DEFAULT_LEASE_TTL_MS).toISOString(),
+  };
+  if (deriveLiveness({ archived, lease, nowMs }) !== "live") {
+    applyLeaseBroadcast({ hub, kind, targetId: id, lease: next });
+  } else if (kind === "artifact") {
+    hub.store.updateArtifact(id, { lease: next });
+  } else {
+    hub.store.updateCollection(id, { lease: next });
+  }
 }
 
 /**
@@ -247,62 +252,28 @@ export function renewRunningAgentLeases(hub: PairServerHandle): void {
     }
     return startMs !== null && startMs <= Date.parse(startedAt);
   };
-  const renew = (
-    target: Artifact | Collection,
-    update: (id: string, patch: { readonly lease: AgentLease }) => unknown,
-    broadcast: (
-      hub: PairServerHandle,
-      id: string,
-      lease: AgentLease | null,
-    ) => void,
-  ): void => {
-    const { archived, id, lease } = target;
-    if (archived || lease?.pid === undefined) return;
-    const expiresAtMs = Date.parse(lease.expiresAt);
-    if (
-      Number.isFinite(expiresAtMs) &&
-      expiresAtMs - nowMs > FRESH_LEASE_REMAINING_MS
-    ) {
-      return;
-    }
-    if (!isRunning(lease.pid, lease.startedAt)) return;
-    const next = {
-      ...lease,
-      expiresAt: new Date(nowMs + DEFAULT_LEASE_TTL_MS).toISOString(),
-    };
-    if (deriveLiveness({ archived, lease, nowMs }) === "live") {
-      update(id, { lease: next });
-    } else {
-      broadcast(hub, id, next);
-    }
-  };
   const collections = hub.store.listCollections();
   const backingIndex = buildCollectionBackingIndex(collections);
   for (const artifact of hub.store.listArtifacts()) {
-    if (isInactiveCollectionBackingArtifact(artifact, backingIndex)) continue;
-    renew(
-      artifact,
-      (id, patch) => hub.store.updateArtifact(id, patch),
-      applyArtifactLeaseBroadcast,
-    );
+    if (!isInactiveCollectionBackingArtifact(artifact, backingIndex)) {
+      renewTargetLeaseIfRunning({
+        hub,
+        kind: "artifact",
+        target: artifact,
+        nowMs,
+        isRunning,
+      });
+    }
   }
   for (const collection of collections) {
-    renew(
-      collection,
-      (id, patch) => hub.store.updateCollection(id, patch),
-      applyCollectionLeaseBroadcast,
-    );
+    renewTargetLeaseIfRunning({
+      hub,
+      kind: "collection",
+      target: collection,
+      nowMs,
+      isRunning,
+    });
   }
-}
-
-const DEFAULT_UNCONFIGURED_WAKE_HINT =
-  'CLI wake is not configured for this process. Run "pair-mcp setup" or configure a wake provider so the hub can wake this agent on browser feedback and thread replies.';
-
-interface WakeDiagnostics {
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly holderId: string;
-  readonly cli: string;
-  readonly wakeHint?: string;
 }
 
 export interface LeaseSessionManager {
@@ -310,8 +281,16 @@ export interface LeaseSessionManager {
   resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
   ensureRegistered(branch?: string): Promise<void>;
   trackOwned(targetId: string, lease: AgentLease | null): void;
-  claimTarget(targetId: string, opts?: ClaimTargetOptions): ClaimTargetResult;
-  getWakeDiagnostics(): WakeDiagnostics;
+  claimTarget(
+    targetId: string,
+    opts?: { readonly onlyIfDeadOrUnowned?: boolean },
+  ): ClaimTargetResult;
+  getWakeDiagnostics(): {
+    readonly wakeStatus: "ready" | "unconfigured";
+    readonly holderId: string;
+    readonly cli: string;
+    readonly wakeHint?: string;
+  };
   refreshAll(): void;
   releaseAll(): void;
 }
@@ -341,9 +320,7 @@ function shouldUseDefaultAgentsFallback(
   }
   const disabled =
     env.PAIR_DISABLE_DEFAULT_AGENTS_FALLBACK?.trim().toLowerCase();
-  if (disabled === "1" || disabled === "true") {
-    return false;
-  }
+  if (disabled === "1" || disabled === "true") return false;
   if (options.env !== undefined && options.env !== process.env) {
     return Boolean(options.env.XDG_STATE_HOME?.trim());
   }
@@ -371,25 +348,6 @@ async function mirrorDiscoveredAgent(options: {
   }
 }
 
-function isAgentFilePresent(stateDir: string, id: string): boolean {
-  const safe = id.replace(/[^a-zA-Z0-9._-]/g, "-");
-  return existsSync(path.join(stateDir, "agents", `${safe}.json`));
-}
-
-function resolveLiveAgentPid(options: {
-  readonly discovered: RegisteredAgent | null;
-  readonly detected: AgentIdentity | null;
-  readonly selfPid: number;
-}): number {
-  const { discovered, detected, selfPid } = options;
-  const direct = [
-    discovered?.pid,
-    detected?.pid,
-    extractLiveSocketPid(detected?.socket),
-  ].find((pid): pid is number => pid !== undefined && isProcessAlive(pid));
-  return direct ?? selfPid;
-}
-
 export function createLeaseSessionManager(
   options: CreateToolHandlersOptions,
 ): LeaseSessionManager {
@@ -402,7 +360,9 @@ export function createLeaseSessionManager(
   let detected: AgentIdentity | null = envDetected;
   let discoveredAgent: RegisteredAgent | null = null;
   let alreadyInPrimaryDir = false;
-  let holderId = canonicalHolderId(detected);
+  let holderId = detected
+    ? canonicalAgentId(detected)
+    : `mcp-${randomUUID().slice(0, 12)}`;
   let cli = detected?.cli ?? "mcp";
   const startedAt = new Date().toISOString();
   const ownedTargetIds = new Set<string>();
@@ -414,11 +374,12 @@ export function createLeaseSessionManager(
   let released = false;
 
   const currentAgentPid = (): number =>
-    resolveLiveAgentPid({
-      discovered: discoveredAgent,
-      detected,
-      selfPid,
-    });
+    [
+      discoveredAgent?.pid,
+      detected?.pid,
+      extractLiveSocketPid(detected?.socket),
+    ].find((pid): pid is number => pid !== undefined && isProcessAlive(pid)) ??
+    selfPid;
 
   const buildLease = (): AgentLease => ({
     holderId,
@@ -451,29 +412,12 @@ export function createLeaseSessionManager(
     heartbeatTimer.unref();
   };
 
-  const upgradeOwnedTargetLeases = (previousHolderId: string): void => {
-    if (previousHolderId === holderId || ownedTargetIds.size === 0) return;
-    const nextLease = buildLease();
-    const ownedPids = { selfPid, agentPid: currentAgentPid() };
-    for (const targetId of ownedTargetIds) {
-      applyTargetLeaseIfMatching({
-        hub,
-        targetId,
-        lease: nextLease,
-        matches: (lease) =>
-          canRefreshTargetLease(lease, previousHolderId, ownedPids),
-      });
-    }
-    ensureHeartbeat();
-  };
-
   const reclaimExistingOwned = (): void => {
     if (!detected) return;
-    const candidates = [
+    for (const target of [
       ...hub.store.listArtifacts(),
       ...hub.store.listCollections(),
-    ];
-    for (const target of candidates) {
+    ]) {
       if (
         !target.archived &&
         target.lease?.holderId === holderId &&
@@ -503,7 +447,19 @@ export function createLeaseSessionManager(
     holderId = found.id;
     cli = found.cli;
     lastRegisteredAt = 0;
-    upgradeOwnedTargetLeases(previousHolderId);
+    if (previousHolderId !== holderId && ownedTargetIds.size > 0) {
+      const nextLease = buildLease();
+      const ownedPids = { selfPid, agentPid: currentAgentPid() };
+      for (const targetId of ownedTargetIds) {
+        applyTargetLeaseIfMatching({
+          hub,
+          targetId,
+          lease: nextLease,
+          matches: (l) => canRefreshTargetLease(l, previousHolderId, ownedPids),
+        });
+      }
+      ensureHeartbeat();
+    }
     reclaimExistingOwned();
   };
 
@@ -518,7 +474,7 @@ export function createLeaseSessionManager(
       fallbackDefaultDir,
     }).catch(() => null);
 
-  const resolveBestAncestorAgent = async (
+  const resolveBestAncestor = async (
     pids: readonly number[],
   ): Promise<{ agent: RegisteredAgent; fromPrimary: boolean } | null> => {
     const fromPrimary = await lookupAncestorIn(pids, false);
@@ -539,25 +495,24 @@ export function createLeaseSessionManager(
     const pids = (cachedAncestorPids ??=
       options.ancestorPids ?? getAncestorPids(process.pid));
     if (pids.length === 0) return;
-    const found = await resolveBestAncestorAgent(pids);
-    if (found) {
-      adoptDiscoveredAgent(found.agent, found.fromPrimary);
-    }
-  };
-
-  const shouldSkipRegister = (): boolean => {
-    if (!isAgentFilePresent(hub.store.stateDir, holderId)) return false;
-    return (
-      alreadyInPrimaryDir ||
-      (lastRegisteredAt > 0 &&
-        Date.now() - lastRegisteredAt < REGISTER_REVERIFY_MS)
-    );
+    const found = await resolveBestAncestor(pids);
+    if (found) adoptDiscoveredAgent(found.agent, found.fromPrimary);
   };
 
   const persistRegistration = (branch?: string): Promise<void> => {
     if (!detected) return Promise.resolve();
     if (inFlightRegister !== null) return inFlightRegister;
-    if (shouldSkipRegister()) return Promise.resolve();
+    const filePresent = existsSync(
+      path.join(hub.store.stateDir, "agents", agentFileName(holderId)),
+    );
+    if (
+      filePresent &&
+      (alreadyInPrimaryDir ||
+        (lastRegisteredAt > 0 &&
+          Date.now() - lastRegisteredAt < REGISTER_REVERIFY_MS))
+    ) {
+      return Promise.resolve();
+    }
     alreadyInPrimaryDir = false;
     const write = discoveredAgent
       ? mirrorDiscoveredAgent({
@@ -588,95 +543,74 @@ export function createLeaseSessionManager(
     return inFlightRegister;
   };
 
-  const runAncestorDiscovery = async (): Promise<void> => {
-    if (lookupPromise !== null) {
-      await lookupPromise;
-    }
-    if (released || hasCompleteEnvIdentity) return;
-    lookupPromise = discoverAncestorAgent().finally(() => {
-      lookupPromise = null;
-    });
-    await lookupPromise;
-  };
-
-  const ensureRegistered = async (branch?: string): Promise<void> => {
-    if (released) return;
-    if (!hasCompleteEnvIdentity) {
-      await runAncestorDiscovery();
-    }
-    if (released || !detected) return;
-    await persistRegistration(branch);
-  };
-
   if (hasCompleteEnvIdentity) {
     reclaimExistingOwned();
-    if (ownedTargetIds.size > 0) {
-      void persistRegistration();
-    }
+    if (ownedTargetIds.size > 0) void persistRegistration();
   } else {
     lookupPromise = discoverAncestorAgent()
-      .then(() => {
-        if (!released && detected && !alreadyInPrimaryDir) {
-          return persistRegistration();
-        }
-        return undefined;
-      })
+      .then(() =>
+        !released && detected && !alreadyInPrimaryDir
+          ? persistRegistration()
+          : undefined,
+      )
       .catch(() => undefined)
       .finally(() => {
         lookupPromise = null;
       });
   }
 
-  const claimTarget = (
-    targetId: string,
-    opts?: ClaimTargetOptions,
-  ): ClaimTargetResult => {
-    if (released) return { lease: null };
-    const result = claimTargetRecord(
-      {
-        hub,
-        holderId,
-        selfPid,
-        agentPid: currentAgentPid(),
-        nextLease: buildLease(),
-        onlyIfDeadOrUnowned: opts?.onlyIfDeadOrUnowned ?? false,
-        ownedTargetIds,
-      },
-      targetId,
-    );
-    if (ownedTargetIds.size > 0) ensureHeartbeat();
-    return result;
-  };
-
-  const getWakeDiagnostics = (): WakeDiagnostics => {
-    if (hasWakeableTransport(detected)) {
-      return { wakeStatus: "ready", holderId, cli };
-    }
-    return {
-      wakeStatus: "unconfigured",
-      holderId,
-      cli,
-      wakeHint: options.unconfiguredWakeHint ?? DEFAULT_UNCONFIGURED_WAKE_HINT,
-    };
-  };
-
   return {
     get detectedIdentity(): AgentIdentity | null {
       return detected;
     },
-    resolveForCreate(explicit): AgentLease | null {
-      if (explicit !== undefined) return explicit;
-      return buildLease();
+    resolveForCreate: (explicit) =>
+      explicit === undefined ? buildLease() : explicit,
+    ensureRegistered: async (branch) => {
+      if (released) return;
+      if (!hasCompleteEnvIdentity) {
+        if (lookupPromise !== null) await lookupPromise;
+        if (!released && !hasCompleteEnvIdentity) {
+          lookupPromise = discoverAncestorAgent().finally(() => {
+            lookupPromise = null;
+          });
+          await lookupPromise;
+        }
+      }
+      if (!released && detected) await persistRegistration(branch);
     },
-    ensureRegistered,
     trackOwned(targetId, lease): void {
       if (lease?.holderId === holderId) {
         ownedTargetIds.add(targetId);
         ensureHeartbeat();
       }
     },
-    claimTarget,
-    getWakeDiagnostics,
+    claimTarget(targetId, opts): ClaimTargetResult {
+      if (released) return { lease: null };
+      const result = claimTargetRecord(
+        {
+          hub,
+          holderId,
+          selfPid,
+          agentPid: currentAgentPid(),
+          nextLease: buildLease(),
+          onlyIfDeadOrUnowned: opts?.onlyIfDeadOrUnowned ?? false,
+          ownedTargetIds,
+        },
+        targetId,
+      );
+      if (ownedTargetIds.size > 0) ensureHeartbeat();
+      return result;
+    },
+    getWakeDiagnostics: () =>
+      hasWakeableTransport(detected)
+        ? { wakeStatus: "ready", holderId, cli }
+        : {
+            wakeStatus: "unconfigured",
+            holderId,
+            cli,
+            wakeHint:
+              options.unconfiguredWakeHint ?? DEFAULT_UNCONFIGURED_WAKE_HINT,
+          },
     refreshAll,
     releaseAll(): void {
       released = true;
@@ -689,7 +623,14 @@ export function createLeaseSessionManager(
           hub,
           targetId,
           lease: null,
-          matches: (lease) => canReleaseTargetLease(lease, holderId, selfPid),
+          matches: (lease) =>
+            Boolean(
+              lease &&
+              lease.holderId === holderId &&
+              (lease.pid === undefined ||
+                lease.pid === selfPid ||
+                !isProcessAlive(lease.pid)),
+            ),
         });
       }
       ownedTargetIds.clear();

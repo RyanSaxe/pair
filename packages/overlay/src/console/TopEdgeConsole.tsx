@@ -12,11 +12,13 @@ import {
   useSyncStatusClearanceVars,
 } from "../hooks/useConsoleLifecycle.ts";
 import { flagAttr } from "../lib/dom.ts";
+import { useLiveClock } from "../state/liveClock.ts";
 import {
   readActiveStatusSlot,
   readActiveStatusVisibility,
   type ActivityBarMode,
 } from "../state/overlayPrefs.ts";
+import { resolveStaleRunMinutes } from "../state/runStatus.ts";
 import { useReducerStore } from "../state/storeUtils.ts";
 import { useOverlayStore } from "../store/overlayStore.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
@@ -313,15 +315,6 @@ function shouldAutoTuckEmptyIdle(
   );
 }
 
-function resolveConsoleStaleMinutes(
-  configured: number,
-  overlay: { readonly resyncing: boolean; readonly connectionState: string },
-): number {
-  return overlay.resyncing || overlay.connectionState !== "connected"
-    ? 0
-    : configured;
-}
-
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -330,6 +323,7 @@ export function TopEdgeConsole(
   const hidden = Boolean(props.hidden);
 
   const overlay = useOverlayStore();
+  const clock = useLiveClock();
   const state = useReducerStore(consoleStore);
   const prefs = useOverlayPrefsLive();
   const vp = useVisualViewport();
@@ -437,11 +431,11 @@ export function TopEdgeConsole(
               state={state}
               consoleStore={consoleStore}
               openThreadId={overlay.effectiveOpenThreadId}
-              staleRunMinutes={resolveConsoleStaleMinutes(
+              staleRunMinutes={resolveStaleRunMinutes(
                 prefs.staleRunMinutes,
-                overlay,
+                clock,
               )}
-              nowMs={overlay.calmNowMs}
+              nowMs={clock.nowMs}
               actions={actions}
               onPingRun={props.onPingRun}
               captureRect={captureRect}

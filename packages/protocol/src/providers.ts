@@ -13,7 +13,10 @@ import type {
 } from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
-export const NotificationCategorySchema = z.string().min(1);
+type MaybePromise<T> = Promise<T> | T;
+const nonEmpty = z.string().min(1);
+
+export const NotificationCategorySchema = nonEmpty;
 export type NotificationCategory = z.infer<typeof NotificationCategorySchema>;
 
 /**
@@ -26,19 +29,19 @@ export type NotificationAttention = z.infer<typeof NotificationAttentionSchema>;
 /** Optional generic attention and explicit-link coalescing fields. */
 export const NotificationMetaShape = {
   attention: NotificationAttentionSchema.optional(),
-  groupKey: z.string().min(1).optional(),
-  threadId: z.string().min(1).optional(),
-  statusLabel: z.string().min(1).optional(),
+  groupKey: nonEmpty.optional(),
+  threadId: nonEmpty.optional(),
+  statusLabel: nonEmpty.optional(),
 };
 
 export const NotificationItemSchema = z.object({
   ...NotificationMetaShape,
-  id: z.string().min(1),
-  providerId: z.string().min(1),
+  id: nonEmpty,
+  providerId: nonEmpty,
   namespace: NamespaceSchema,
-  targetId: z.string().min(1),
-  title: z.string().min(1),
-  summary: z.string().min(1),
+  targetId: nonEmpty,
+  title: nonEmpty,
+  summary: nonEmpty,
   category: NotificationCategorySchema,
   href: OriginRelativeHrefSchema,
   fallbackHref: OriginRelativeHrefSchema,
@@ -57,11 +60,11 @@ export const SearchTierSchema = z.enum([
 export type SearchTier = z.infer<typeof SearchTierSchema>;
 
 export const SearchDocumentSchema = z.object({
-  id: z.string().min(1),
-  providerId: z.string().min(1),
+  id: nonEmpty,
+  providerId: nonEmpty,
   namespace: NamespaceSchema,
-  targetId: z.string().min(1),
-  title: z.string().min(1),
+  targetId: nonEmpty,
+  title: nonEmpty,
   subtitle: z.string().optional(),
   body: z.string(),
   href: OriginRelativeHrefSchema,
@@ -86,17 +89,13 @@ export interface SearchHit {
 
 export interface NotificationProvider {
   readonly id: string;
-  listNotifications():
-    | Promise<readonly NotificationItem[]>
-    | readonly NotificationItem[];
-  markRead?(notificationId: string): Promise<void> | void;
+  listNotifications(): MaybePromise<readonly NotificationItem[]>;
+  markRead?(notificationId: string): MaybePromise<void>;
 }
 
 export interface SearchAdapter {
   readonly id: string;
-  listDocuments():
-    | Promise<readonly SearchDocument[]>
-    | readonly SearchDocument[];
+  listDocuments(): MaybePromise<readonly SearchDocument[]>;
 }
 
 export interface PluginCollectionPageInput {
@@ -112,11 +111,7 @@ export interface PluginCollectionPageInput {
   readonly updated?: boolean;
 }
 
-export interface PluginCreateCollectionInput {
-  readonly id?: string;
-  readonly title: string;
-  readonly providerId: string;
-  readonly namespace?: string;
+interface PluginCollectionTargetFields {
   readonly round?: number;
   readonly pages?: readonly PluginCollectionPageInput[];
   readonly metadata?: Record<string, unknown>;
@@ -125,17 +120,18 @@ export interface PluginCreateCollectionInput {
   readonly lease?: AgentLease | null;
 }
 
-export interface PluginUpdateCollectionInput {
+export interface PluginCreateCollectionInput extends PluginCollectionTargetFields {
+  readonly id?: string;
+  readonly title: string;
+  readonly providerId: string;
+  readonly namespace?: string;
+}
+
+export interface PluginUpdateCollectionInput extends PluginCollectionTargetFields {
   readonly collectionId: string;
   readonly title?: string;
-  readonly round?: number;
-  readonly pages?: readonly PluginCollectionPageInput[];
   readonly replacePages?: boolean;
-  readonly metadata?: Record<string, unknown>;
   readonly archived?: boolean;
-  readonly scratch?: boolean;
-  readonly parentTargetId?: string;
-  readonly lease?: AgentLease | null;
 }
 
 export interface PluginUpsertCollectionPageInput {
@@ -222,27 +218,20 @@ export interface PluginFeedbackSubmittedInput {
   readonly batch: FeedbackBatch;
 }
 
-export interface PluginThreadCreatedInput {
+interface PluginThreadEventBase {
   readonly targetId: string;
   readonly collection?: Collection;
   readonly artifact?: Artifact;
   readonly thread: Thread;
+}
+
+export interface PluginThreadCreatedInput extends PluginThreadEventBase {
   readonly message: ThreadMessage;
 }
 
-export interface PluginThreadRepliedInput {
-  readonly targetId: string;
-  readonly collection?: Collection;
-  readonly artifact?: Artifact;
-  readonly thread: Thread;
-  readonly message: ThreadMessage;
-}
+export type PluginThreadRepliedInput = PluginThreadCreatedInput;
 
-export interface PluginThreadResolvedInput {
-  readonly targetId: string;
-  readonly collection?: Collection;
-  readonly artifact?: Artifact;
-  readonly thread: Thread;
+export interface PluginThreadResolvedInput extends PluginThreadEventBase {
   readonly resolved: boolean;
 }
 
@@ -276,54 +265,37 @@ export interface PairPlugin {
   readonly minHubVersion?: string;
   readonly namespace?: string;
   readonly kindLabel?: string;
-  register(context: PairPluginContext): Promise<void> | void;
+  register(context: PairPluginContext): MaybePromise<void>;
   onCreateCollection?(
     input: PluginCreateCollectionInput,
-  ):
-    | Promise<PluginCollectionMutationResult | void>
-    | PluginCollectionMutationResult
-    | void;
+  ): MaybePromise<PluginCollectionMutationResult | void>;
   onUpdateCollection?(
     input: PluginUpdateCollectionInput,
-  ):
-    | Promise<PluginCollectionMutationResult | void>
-    | PluginCollectionMutationResult
-    | void;
+  ): MaybePromise<PluginCollectionMutationResult | void>;
   onUpsertCollectionPage?(
     input: PluginUpsertCollectionPageInput,
-  ):
-    | Promise<PluginCollectionPageResult | void>
-    | PluginCollectionPageResult
-    | void;
+  ): MaybePromise<PluginCollectionPageResult | void>;
   getOverlayConfig?(
     input: PluginOverlayConfigInput,
-  ):
-    | Promise<Partial<OverlayConfig> | undefined>
-    | Partial<OverlayConfig>
-    | undefined;
+  ): MaybePromise<Partial<OverlayConfig> | undefined>;
   getCollectionSnapshots?(
     input: PluginSnapshotQueryInput,
   ): readonly SnapshotSummary[] | undefined;
   validateSubmission?(
     input: PluginValidateSubmissionInput,
-  ):
-    | Promise<PluginValidateSubmissionResult | void>
-    | PluginValidateSubmissionResult
-    | void;
-  onFeedbackSubmitted?(
-    input: PluginFeedbackSubmittedInput,
-  ): Promise<void> | void;
+  ): MaybePromise<PluginValidateSubmissionResult | void>;
+  onFeedbackSubmitted?(input: PluginFeedbackSubmittedInput): MaybePromise<void>;
   shouldNotifyFeedbackReply?(
     input: PluginFeedbackReplyNotificationInput,
-  ):
-    | Promise<boolean | PluginFeedbackReplyNotificationDecision | undefined>
-    | boolean
-    | PluginFeedbackReplyNotificationDecision
-    | undefined;
-  onThreadCreated?(input: PluginThreadCreatedInput): Promise<void> | void;
-  onThreadReplied?(input: PluginThreadRepliedInput): Promise<void> | void;
-  onThreadResolved?(input: PluginThreadResolvedInput): Promise<void> | void;
-  afterTool?(
-    event: PluginAfterToolEvent,
-  ): Promise<string | undefined> | string | undefined;
+  ): MaybePromise<
+    boolean | PluginFeedbackReplyNotificationDecision | undefined
+  >;
+  allowUnfinishedOnUpdatedReply?(input: {
+    readonly collection: Collection;
+    readonly batch: FeedbackBatch;
+  }): boolean;
+  onThreadCreated?(input: PluginThreadCreatedInput): MaybePromise<void>;
+  onThreadReplied?(input: PluginThreadRepliedInput): MaybePromise<void>;
+  onThreadResolved?(input: PluginThreadResolvedInput): MaybePromise<void>;
+  afterTool?(event: PluginAfterToolEvent): MaybePromise<string | undefined>;
 }

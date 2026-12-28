@@ -18,28 +18,24 @@ import {
   updateTargetStatus,
   validateHtmlContent,
 } from "@ryansaxe/pair-server";
-import type {
-  PairServerHandle,
-  TargetStatusUpdateResult,
-} from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
   completePublishedPageRuns,
   findCollectionForArtifact,
-} from "./collection-tools.ts";
+} from "./collection-pages.ts";
 import {
   announceFeedbackReply,
   assertUpdatedRevisionAfterBatch,
   buildImageContentBlocks,
-  buildReadFeedbackNextHint,
   buildTargetUrls,
   collectBatchAttachments,
   maybeOpenBrowser,
   runPluginAfterTool,
   saveAgentReplyNotification,
+  withToolLifecycle,
 } from "./tool-helpers.ts";
-import type { LeaseSessionManager } from "./tool-helpers.ts";
-import { withToolLifecycle } from "./tool-registry.ts";
+import type { ToolCtx } from "./tool-helpers.ts";
 import {
   AskUserToolInputSchema,
   ReadFeedbackToolInputSchema,
@@ -49,40 +45,50 @@ import {
   SetStatusToolInputSchema,
 } from "./tool-schemas.ts";
 import type {
-  CreateToolHandlersOptions,
   McpContentBlock,
-  PairToolHandlers,
   ResolvedAttachmentInfo,
   SetStatusResult,
 } from "./tool-schemas.ts";
 
-function isBatchPending(batch: FeedbackBatch): boolean {
-  return batch.repliedAt === undefined && batch.outcome === undefined;
+const isBatchPending = (batch: FeedbackBatch): boolean =>
+  batch.repliedAt === undefined && batch.outcome === undefined;
+
+function resolveReadFeedbackNextHint(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly allCount: number;
+  readonly pendingCount: number;
+  readonly guidance?: string;
+}): string | undefined {
+  if (options.pendingCount > 0) {
+    return options.guidance
+      ? undefined
+      : "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback.";
+  }
+  if (options.allCount > 0) return undefined;
+  const ownerId = findCollectionForArtifact({
+    hub: options.hub,
+    artifactId: options.targetId,
+  })?.collection.id;
+  return ownerId
+    ? `Note: "${options.targetId}" is a page inside collection "${ownerId}". Feedback for collection pages is stored on the collection; call read_feedback({ targetId: "${ownerId}" }).`
+    : undefined;
 }
 
-export function buildReadFeedbackHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["read_feedback"] {
-  const { hub } = options;
+export function buildReadFeedbackHandler(ctx: ToolCtx) {
+  const { hub } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: ReadFeedbackToolInputSchema,
     run: async (input) => {
       const allBatches = hub.store.listFeedback(input.targetId);
       const pendingCount = allBatches.filter(isBatchPending).length;
-      const owningCollectionId =
-        allBatches.length === 0
-          ? (findCollectionForArtifact({ hub, artifactId: input.targetId })
-              ?.collection.id ?? null)
-          : null;
       const selected = input.includeReplied
         ? allBatches
         : allBatches.filter(isBatchPending);
       const deduped = new Map<string, ResolvedAttachmentInfo>();
-      const resolvedBatches = selected.map((batch) =>
-        collectBatchAttachments(hub.store.stateDir, batch, deduped),
+      const resolvedBatches = selected.map((b) =>
+        collectBatchAttachments(hub.store.stateDir, b, deduped),
       );
       const attachments = [...deduped.values()];
       const imageBlocks = buildImageContentBlocks(attachments);
@@ -104,11 +110,12 @@ export function buildReadFeedbackHandler(
           batches: resolvedBatches,
         },
       });
-      const next = buildReadFeedbackNextHint({
+      const next = resolveReadFeedbackNextHint({
+        hub,
+        targetId: input.targetId,
+        allCount: allBatches.length,
         pendingCount,
         guidance,
-        targetId: input.targetId,
-        owningCollectionId,
       });
       const textPayload = {
         targetId: input.targetId,
@@ -135,19 +142,12 @@ export function buildReadFeedbackHandler(
   });
 }
 
-export function buildReplyFeedbackHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["reply_feedback"] {
-  const { hub } = options;
+export function buildReplyFeedbackHandler(ctx: ToolCtx) {
+  const { hub, leases } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: ReplyFeedbackToolInputSchema,
-    afterTool: {
-      tool: "reply_feedback",
-      targetId: (input) => input.targetId,
-    },
+    afterTool: { tool: "reply_feedback", targetId: (input) => input.targetId },
     run: async (input) => {
       const existing = hub.store.getFeedback(input.targetId, input.batchId);
       if (!existing) {
@@ -224,19 +224,12 @@ function advanceRunningThreadReadMilestone(
   });
 }
 
-export function buildReadThreadHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["read_thread"] {
-  const { hub } = options;
+export function buildReadThreadHandler(ctx: ToolCtx) {
+  const { hub } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: ReadThreadToolInputSchema,
-    afterTool: {
-      tool: "read_thread",
-      targetId: (input) => input.targetId,
-    },
+    afterTool: { tool: "read_thread", targetId: (input) => input.targetId },
     run: async (input) => {
       if (input.threadId) {
         const rawThread = hub.store.getThread(input.targetId, input.threadId);
@@ -246,12 +239,14 @@ export function buildReadThreadHandler(
           );
         }
         advanceRunningThreadReadMilestone(hub, input.targetId, rawThread);
-        const thread = compactThreadMediaForMcp(
-          hub.store,
-          input.targetId,
-          rawThread,
-        );
-        return { targetId: input.targetId, thread };
+        return {
+          targetId: input.targetId,
+          thread: compactThreadMediaForMcp(
+            hub.store,
+            input.targetId,
+            rawThread,
+          ),
+        };
       }
       return {
         targetId: input.targetId,
@@ -263,31 +258,22 @@ export function buildReadThreadHandler(
   });
 }
 
-function persistThreadReplyRunStatus(options: {
-  readonly hub: PairServerHandle;
-  readonly input: z.output<typeof ReplyThreadToolInputSchema>;
-}): TargetStatusUpdateResult | null {
-  const { hub, input } = options;
-  const isSubstantive = Boolean(input.text || input.html || input.tsx);
-  if (!isSubstantive && !input.ack) return null;
-  return persistTargetStatus(hub.store, input.targetId, {
-    text: isSubstantive ? "Replied to thread" : "Acknowledged",
-    state: "done",
-    runId: formatThreadRunId(input.threadId),
-    threadId: input.threadId,
-  });
-}
-
-function broadcastThreadReplyTurn(options: {
-  readonly hub: PairServerHandle;
-  readonly input: z.output<typeof ReplyThreadToolInputSchema>;
-  readonly updated: Thread;
-}): void {
-  const { hub, input, updated } = options;
+function broadcastThreadReplyTurn(
+  hub: PairServerHandle,
+  input: z.output<typeof ReplyThreadToolInputSchema>,
+  updated: Thread,
+): void {
   const beforeRuns = readTargetLiveStatus(hub.store, input.targetId).runs;
-  const statusResult = persistThreadReplyRunStatus({ hub, input });
-  // Broadcast thread:updated before progress:updated so the overlay receives
-  // the new reply and finished run state in one atomic snapshot.
+  const isSubstantive = Boolean(input.text || input.html || input.tsx);
+  const statusResult =
+    isSubstantive || input.ack
+      ? persistTargetStatus(hub.store, input.targetId, {
+          text: isSubstantive ? "Replied to thread" : "Acknowledged",
+          state: "done",
+          runId: formatThreadRunId(input.threadId),
+          threadId: input.threadId,
+        })
+      : null;
   hub.sse.broadcast("thread:updated", {
     targetId: input.targetId,
     thread: updated,
@@ -299,7 +285,7 @@ function broadcastThreadReplyTurn(options: {
       after: statusResult.runs,
     });
   }
-  if (input.text || input.html || input.tsx) {
+  if (isSubstantive) {
     saveAgentReplyNotification({
       hub,
       targetId: input.targetId,
@@ -311,7 +297,7 @@ function broadcastThreadReplyTurn(options: {
   }
 }
 
-async function validateThreadReplyBody(
+async function validateReplyThreadInput(
   hub: PairServerHandle,
   input: z.output<typeof ReplyThreadToolInputSchema>,
 ): Promise<void> {
@@ -326,29 +312,17 @@ async function validateThreadReplyBody(
   if (input.html !== undefined) validateHtmlContent(input.html);
 }
 
-export function buildReplyThreadHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["reply_thread"] {
-  const { hub } = options;
+export function buildReplyThreadHandler(ctx: ToolCtx) {
+  const { hub, leases } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: ReplyThreadToolInputSchema,
-    afterTool: {
-      tool: "reply_thread",
-      targetId: (input) => input.targetId,
-    },
+    afterTool: { tool: "reply_thread", targetId: (input) => input.targetId },
     run: async (input) => {
-      await validateThreadReplyBody(hub, input);
+      await validateReplyThreadInput(hub, input);
       const wasResolved =
         hub.store.getThread(input.targetId, input.threadId)?.state ===
         "resolved";
-      const externalizedHtml = externalizeInlineReplyMedia(
-        hub.store,
-        input.targetId,
-        input.html,
-      );
       const updated = hub.store.addThreadMessage(
         input.targetId,
         input.threadId,
@@ -356,7 +330,11 @@ export function buildReplyThreadHandler(
           author: "agent",
           ack: input.ack,
           text: input.text,
-          html: externalizedHtml,
+          html: externalizeInlineReplyMedia(
+            hub.store,
+            input.targetId,
+            input.html,
+          ),
           tsx: input.tsx,
           state: input.state,
         },
@@ -367,7 +345,7 @@ export function buildReplyThreadHandler(
         );
       }
       const claim = leases.claimTarget(input.targetId);
-      const message = updated.messages[updated.messages.length - 1];
+      const message = updated.messages.at(-1);
       if (!message) {
         throw new Error(`Thread "${input.threadId}" has no messages.`);
       }
@@ -376,7 +354,7 @@ export function buildReplyThreadHandler(
           buildThreadSearchDocument(hub.store, updated),
         );
       }
-      broadcastThreadReplyTurn({ hub, input, updated });
+      broadcastThreadReplyTurn(hub, input, updated);
       await notifyThreadReplied(hub, {
         targetId: input.targetId,
         thread: updated,
@@ -400,14 +378,10 @@ export function buildReplyThreadHandler(
   });
 }
 
-export function buildSetStatusHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["set_status"] {
-  const { hub } = options;
+export function buildSetStatusHandler(ctx: ToolCtx) {
+  const { hub, leases } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: SetStatusToolInputSchema,
     run: async (input): Promise<SetStatusResult> => {
       leases.claimTarget(input.targetId, { onlyIfDeadOrUnowned: true });
@@ -430,18 +404,6 @@ export function buildSetStatusHandler(
   });
 }
 
-function deriveQuestionTitle(question: string, explicit?: string): string {
-  const trimmed = explicit?.trim();
-  if (trimmed) return trimmed;
-  const firstLine =
-    question
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? question.trim();
-  if (firstLine.length <= 60) return firstLine;
-  return `${firstLine.slice(0, 57).trimEnd()}...`;
-}
-
 interface ResolvedAskTarget {
   readonly targetId: string;
   readonly revision: number;
@@ -454,61 +416,7 @@ interface ResolvedAskTarget {
   };
 }
 
-function resolveAttachedTarget(
-  hub: PairServerHandle,
-  targetId: string,
-  explicitNamespace?: string,
-): ResolvedAskTarget {
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) {
-    const baseHref = `/a/${encodeURIComponent(artifact.id)}`;
-    return {
-      targetId,
-      revision: artifact.currentRevision,
-      anchor: { type: "page" },
-      namespace:
-        explicitNamespace ??
-        resolveNamespace(artifact.namespace, artifact.providerId),
-      providerId: artifact.providerId,
-      buildHrefs: (threadId) => ({
-        href: `${baseHref}#thread=${encodeURIComponent(threadId)}`,
-        fallbackHref: baseHref,
-      }),
-    };
-  }
-  const collection = hub.store.getCollection(targetId);
-  if (collection) {
-    const baseHref =
-      collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`;
-    return {
-      targetId,
-      revision: collection.round,
-      anchor: { type: "page" },
-      namespace:
-        explicitNamespace ??
-        resolveNamespace(collection.namespace, collection.providerId),
-      providerId: collection.providerId,
-      buildHrefs: (threadId) => ({
-        href: `${baseHref}#thread=${encodeURIComponent(threadId)}`,
-        fallbackHref: baseHref,
-      }),
-    };
-  }
-  const baseHref = `/a/${encodeURIComponent(targetId)}`;
-  return {
-    targetId,
-    revision: 1,
-    anchor: { type: "page" },
-    namespace: explicitNamespace ?? "ask",
-    providerId: "artifact",
-    buildHrefs: (threadId) => ({
-      href: `${baseHref}#thread=${encodeURIComponent(threadId)}`,
-      fallbackHref: baseHref,
-    }),
-  };
-}
-
-function resolveStandaloneTarget(
+function resolveStandaloneAskTarget(
   input: z.output<typeof AskUserToolInputSchema>,
 ): ResolvedAskTarget {
   const context = input.context ?? { source: "agent", label: "Question" };
@@ -532,34 +440,87 @@ function resolveStandaloneTarget(
   };
 }
 
+const buildAttachedTargetHrefs = (baseHref: string) => (threadId: string) => ({
+  href: `${baseHref}#thread=${encodeURIComponent(threadId)}`,
+  fallbackHref: baseHref,
+});
+
+function resolveAttachedAskTarget(
+  hub: PairServerHandle,
+  targetId: string,
+  namespace?: string,
+): ResolvedAskTarget {
+  const artifact = hub.store.getArtifact(targetId);
+  if (artifact) {
+    return {
+      targetId,
+      revision: artifact.currentRevision,
+      anchor: { type: "page" },
+      namespace:
+        namespace ?? resolveNamespace(artifact.namespace, artifact.providerId),
+      providerId: artifact.providerId,
+      buildHrefs: buildAttachedTargetHrefs(
+        `/a/${encodeURIComponent(artifact.id)}`,
+      ),
+    };
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (collection) {
+    const baseHref =
+      collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`;
+    return {
+      targetId,
+      revision: collection.round,
+      anchor: { type: "page" },
+      namespace:
+        namespace ??
+        resolveNamespace(collection.namespace, collection.providerId),
+      providerId: collection.providerId,
+      buildHrefs: buildAttachedTargetHrefs(baseHref),
+    };
+  }
+  return {
+    targetId,
+    revision: 1,
+    anchor: { type: "page" },
+    namespace: namespace ?? "ask",
+    providerId: "artifact",
+    buildHrefs: buildAttachedTargetHrefs(`/a/${encodeURIComponent(targetId)}`),
+  };
+}
+
 function resolveAskTarget(
   hub: PairServerHandle,
   input: z.output<typeof AskUserToolInputSchema>,
 ): ResolvedAskTarget {
-  if (input.targetId) {
-    return resolveAttachedTarget(hub, input.targetId, input.namespace);
-  }
-  return resolveStandaloneTarget(input);
+  return input.targetId
+    ? resolveAttachedAskTarget(hub, input.targetId, input.namespace)
+    : resolveStandaloneAskTarget(input);
 }
 
-export function buildAskUserHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["ask_user"] {
-  const { hub } = options;
-  return async (rawInput) => {
+function deriveQuestionTitle(question: string, explicit?: string): string {
+  const trimmed = explicit?.trim();
+  if (trimmed) return trimmed;
+  const firstLine =
+    question
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) ?? question.trim();
+  return firstLine.length <= 60
+    ? firstLine
+    : `${firstLine.slice(0, 57).trimEnd()}...`;
+}
+
+export function buildAskUserHandler(ctx: ToolCtx) {
+  const { hub, leases } = ctx;
+  return async (rawInput: unknown) => {
     const input = AskUserToolInputSchema.parse(rawInput);
     if (input.tsx !== undefined) {
       await hub.tsxCompiler.compile(input.tsx, undefined, { kind: "reply" });
     }
-    if (input.html !== undefined) {
-      validateHtmlContent(input.html);
-    }
+    if (input.html !== undefined) validateHtmlContent(input.html);
     await leases.ensureRegistered(input.context?.branch);
     leases.refreshAll();
-    const env = options.env ?? process.env;
-    const lease = leases.resolveForCreate(undefined) ?? undefined;
-
     const title = deriveQuestionTitle(input.question, input.title);
     const target = resolveAskTarget(hub, input);
     const thread = hub.store.createThread(target.targetId, {
@@ -568,23 +529,19 @@ export function buildAskUserHandler(
       namespace: target.namespace,
       title,
       options: input.options,
-      lease,
+      lease: leases.resolveForCreate(undefined) ?? undefined,
       author: "agent",
       text: input.question,
       html: input.html,
       tsx: input.tsx,
     });
-
     const { href, fallbackHref } = target.buildHrefs(thread.id);
     hub.indexDb.upsertDocument(
       buildThreadSearchDocument(hub.store, thread, {
         namespace: target.namespace,
       }),
     );
-    hub.sse.broadcast("thread:updated", {
-      targetId: target.targetId,
-      thread,
-    });
+    hub.sse.broadcast("thread:updated", { targetId: target.targetId, thread });
     await notifyThreadCreated(hub, {
       targetId: target.targetId,
       thread,
@@ -601,14 +558,14 @@ export function buildAskUserHandler(
       namespace: target.namespace,
       providerId: target.providerId,
     });
-
-    const urls = buildTargetUrls(options, href);
+    const urls = buildTargetUrls(ctx.options, href);
     const openedBrowser = maybeOpenBrowser({
-      handlerOptions: options,
-      env,
+      handlerOptions: ctx.options,
+      env: ctx.options.env ?? process.env,
       openBrowser: input.openBrowser,
       url: urls.url,
     });
+    if (input.targetId) leases.claimTarget(input.targetId);
     return {
       threadId: thread.id,
       targetId: target.targetId,

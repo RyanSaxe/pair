@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createTempDir } from "../../../tests/helpers/hub.ts";
 import {
-  DEFAULT_PAIR_CODEX_RULE,
+  DEFAULT_CODEX_RULES_FILE,
+  DEFAULT_CODEX_WAKE_RULE,
   DEFAULT_WAKE_HOOK_COMMAND,
   findAgent,
   opencodeAdapter,
@@ -96,10 +97,10 @@ async function assertAllSixConfigsPreservedAndInstalled(
     2,
   );
   const codexRules = await fs.readFile(
-    path.join(homeDir, ".codex", "rules", "pair.rules"),
+    path.join(homeDir, ".codex", "rules", DEFAULT_CODEX_RULES_FILE),
     "utf8",
   );
-  assert.ok(codexRules.includes(DEFAULT_PAIR_CODEX_RULE));
+  assert.ok(codexRules.includes(DEFAULT_CODEX_WAKE_RULE));
 
   assert.deepEqual(
     await readJson(path.join(homeDir, ".copilot", "hooks", "pair.json")),

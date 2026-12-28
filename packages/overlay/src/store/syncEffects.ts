@@ -1,4 +1,5 @@
 import type {
+  FeedbackState,
   OverlayConfig,
   OverlayOutlineConfig,
   OverlayOutlinePage,
@@ -8,6 +9,8 @@ import type {
   DeliveryReceipt,
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { onBeforeUnload, onVisibilityChange } from "../hub/hubConnection.ts";
+import { createSingleTimer } from "../hooks/useDomPrimitives.ts";
 import { readPositiveInt, readString, toRecord } from "../lib/decode.ts";
 import {
   anchorMatchesRoute,
@@ -16,20 +19,25 @@ import {
   isExplicitPreviewUrl,
 } from "../route.ts";
 import {
+  beginWakeSync,
+  completeWakeSync,
+  recordWakeSyncAttempt,
+  setLiveClockConnected,
+} from "../state/liveClock.ts";
+import { resolveHubBase } from "../state/notifications.ts";
+import {
   readStorageJson,
   writeStorageJson,
   writeStorageString,
 } from "../state/storeUtils.ts";
 import { subscribeDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
-import {
-  nextCalmClockDelayMs,
-  SENT_TOAST_DURATION_MS,
-} from "../console/statusModel.ts";
+import { SENT_TOAST_DURATION_MS } from "../console/statusModel.ts";
 import {
   installArtifactBridge,
   type OverlayTransport,
   type WakeRetryRequest,
 } from "../transport.ts";
+import { getHubDataClient } from "../workbench/hubDataClient.ts";
 import {
   createIncomingFeedback,
   createNamedTimers,
@@ -223,6 +231,108 @@ function sameInputDescriptor(
   );
 }
 
+const WAKE_RETRY_BACKOFF_MS = [250, 500, 1000, 2000] as const;
+
+function createWakeResync(opts: {
+  readonly artifactId: string;
+  readonly hubBase: string;
+  readonly transport: OverlayTransport;
+  readonly applyFeedback: (raw: FeedbackState) => void;
+}) {
+  const { artifactId, hubBase, transport, applyFeedback } = opts;
+  const retryTimer = createSingleTimer();
+  let disposed = false;
+  let hidden = !isDocumentVisible();
+  let cycleId = 0;
+  let inFlightCycleId = 0;
+  let feedbackSynced = true;
+  let inboxSynced = true;
+  let attempt = 0;
+
+  const scheduleRetry = (id: number): void => {
+    const idx = Math.min(attempt, WAKE_RETRY_BACKOFF_MS.length - 1);
+    const delayMs = WAKE_RETRY_BACKOFF_MS[idx] ?? 2000;
+    attempt += 1;
+    recordWakeSyncAttempt(attempt);
+    retryTimer.start(() => {
+      if (!disposed && !hidden && cycleId === id) void runAttempt(id);
+    }, delayMs);
+  };
+
+  const syncFeedback = async (): Promise<boolean> => {
+    if (feedbackSynced) return true;
+    try {
+      const raw = await transport.fetchFeedback();
+      if (!disposed) applyFeedback(raw);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const syncInbox = async (): Promise<boolean> => {
+    if (inboxSynced) return true;
+    const client = getHubDataClient(hubBase);
+    return client.hasActiveInbox(artifactId)
+      ? client.syncInboxNow(artifactId)
+      : true;
+  };
+
+  const finishAttempt = (id: number, fbOk: boolean, inboxOk: boolean): void => {
+    if (disposed || cycleId !== id) return;
+    feedbackSynced = fbOk;
+    inboxSynced = inboxOk;
+    if (feedbackSynced && inboxSynced) completeWakeSync();
+    else if (!hidden) scheduleRetry(id);
+  };
+
+  const runAttempt = async (id: number): Promise<void> => {
+    if (disposed || hidden || cycleId !== id || inFlightCycleId === id) return;
+    inFlightCycleId = id;
+    try {
+      const [fbOk, inboxOk] = await Promise.all([syncFeedback(), syncInbox()]);
+      finishAttempt(id, fbOk, inboxOk);
+    } finally {
+      if (inFlightCycleId === id) inFlightCycleId = 0;
+    }
+  };
+
+  return {
+    trigger: (): void => {
+      if (disposed) return;
+      beginWakeSync();
+      if (inFlightCycleId === cycleId && (!feedbackSynced || !inboxSynced)) {
+        return;
+      }
+      retryTimer.clear();
+      cycleId += 1;
+      feedbackSynced = false;
+      inboxSynced = false;
+      attempt = 0;
+      if (!hidden) void runAttempt(cycleId);
+    },
+    setHidden: (nextHidden: boolean, waking: boolean): void => {
+      hidden = nextHidden;
+      if (hidden) {
+        retryTimer.clear();
+        return;
+      }
+      if (
+        !waking &&
+        (!feedbackSynced || !inboxSynced) &&
+        inFlightCycleId !== cycleId
+      ) {
+        retryTimer.clear();
+        void runAttempt(cycleId);
+      }
+    },
+    dispose: (): void => {
+      disposed = true;
+      retryTimer.clear();
+    },
+  };
+}
+
 export function createOverlaySyncRuntime(opts: {
   readonly store: OverlayStore;
   readonly config: OverlayConfig;
@@ -357,21 +467,6 @@ export function createOverlaySyncRuntime(opts: {
     }
   };
 
-  /** Ticks when a status line changes with age, such as "stale" runs. */
-  const scheduleCalmClock = (): void => {
-    const { feedback, calmNowMs, resyncing, connectionState } =
-      store.getState();
-    timers.clear("calm");
-    if (resyncing || connectionState !== "connected") return;
-    const now = Date.now();
-    const delayMs = nextCalmClockDelayMs(feedback, now);
-    const isBehind = now - calmNowMs > 500;
-    if (delayMs === null && !isBehind) return;
-    timers.set("calm", isBehind ? 0 : Math.max(50, (delayMs ?? 0) + 50), () =>
-      store.patch({ calmNowMs: Date.now() }),
-    );
-  };
-
   const publishInputs = (): void => {
     window.dispatchEvent(
       new CustomEvent("__pair_inputs__", {
@@ -381,72 +476,22 @@ export function createOverlaySyncRuntime(opts: {
   };
 
   const onStoreChange = (): (() => void) => {
-    let prev = store.getState();
+    let prevInputs = store.getState().rawFeedback.inputs;
     return (): void => {
-      const next = store.getState();
-      const { feedback, calmNowMs, rawFeedback, resyncing, connectionState } =
-        prev;
-      prev = next;
-      if (next.rawFeedback.inputs !== rawFeedback.inputs) publishInputs();
-      if (
-        next.feedback !== feedback ||
-        next.calmNowMs !== calmNowMs ||
-        next.resyncing !== resyncing ||
-        next.connectionState !== connectionState
-      ) {
-        scheduleCalmClock();
-      }
+      const nextInputs = store.getState().rawFeedback.inputs;
+      if (nextInputs === prevInputs) return;
+      prevInputs = nextInputs;
+      publishInputs();
     };
   };
 
-  let hiddenAtMs: number | null = isDocumentVisible() ? null : Date.now();
-  let resyncSeq = 0;
-  let resyncInFlight = false;
-
-  const resyncFeedback = (signal: AbortSignal): void => {
-    if (signal.aborted || resyncInFlight) return;
-    resyncInFlight = true;
-    const seq = (resyncSeq += 1);
-    store.patch({ resyncing: true });
-    store.dispatch({ type: "bump_signal", target: "inbox" });
-    void transport
-      .fetchFeedback()
-      .then((raw) => {
-        if (!signal.aborted) incoming.apply(raw);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (resyncSeq === seq) resyncInFlight = false;
-        if (!signal.aborted && resyncSeq === seq) {
-          store.patch({ resyncing: false, calmNowMs: Date.now() });
-        }
-      });
-  };
-
-  const onVisibility = (signal: AbortSignal): void => {
-    const docVisible = isDocumentVisible();
-    if (!docVisible) {
-      hiddenAtMs ??= Date.now();
-      store.patch({ docVisible });
-      return;
-    }
-    const sleptMs = hiddenAtMs === null ? 0 : Date.now() - hiddenAtMs;
-    hiddenAtMs = null;
-    if (sleptMs >= 2000) {
-      store.patch({ docVisible, resyncing: true });
-      resyncFeedback(signal);
-    } else {
-      store.patch({ docVisible });
-    }
-    const openId = store.getState().effectiveOpenThreadId;
-    if (openId && incoming.isThreadUnread(openId)) {
-      markThreadSeen(openId);
-    }
-  };
-
   const start = (): (() => void) => {
-    const listeners = new AbortController();
-    const { signal } = listeners;
+    const wakeResync = createWakeResync({
+      artifactId: config.artifactId,
+      hubBase: resolveHubBase(config),
+      transport,
+      applyFeedback: (raw) => incoming.apply(raw),
+    });
     installArtifactBridge({
       transport,
       getInputs: () => store.getState().rawFeedback.inputs,
@@ -462,21 +507,29 @@ export function createOverlaySyncRuntime(opts: {
     });
     publishInputs();
     const unsubStore = store.subscribe(onStoreChange());
-    scheduleCalmClock();
-    onVisibility(signal);
-    document.addEventListener("visibilitychange", () => onVisibility(signal), {
-      signal,
+    store.patch({ docVisible: isDocumentVisible() });
+    const unsubVisibility = onVisibilityChange(({ visible, waking }) => {
+      store.patch({ docVisible: visible });
+      wakeResync.setHidden(!visible, waking);
+      if (!visible) return;
+      const openId = store.getState().effectiveOpenThreadId;
+      if (openId && incoming.isThreadUnread(openId)) markThreadSeen(openId);
     });
-    window.addEventListener("beforeunload", deletes.flushOnUnload, { signal });
+    const unsubBeforeUnload = onBeforeUnload(deletes.flushOnUnload);
     const unsubTheme = subscribeDocumentTheme((theme) =>
       store.patch({ theme }),
     );
     const unsubTransport = transport.subscribe(incoming.handleEvent, {
-      onConnectionChange: (connectionState) => store.patch({ connectionState }),
-      onReconnect: () => resyncFeedback(signal),
+      onConnectionChange: (connectionState) => {
+        store.patch({ connectionState });
+        setLiveClockConnected(connectionState === "connected");
+      },
+      onWake: () => wakeResync.trigger(),
     });
     return (): void => {
-      listeners.abort();
+      wakeResync.dispose();
+      unsubVisibility();
+      unsubBeforeUnload();
       unsubStore();
       unsubTheme();
       unsubTransport();

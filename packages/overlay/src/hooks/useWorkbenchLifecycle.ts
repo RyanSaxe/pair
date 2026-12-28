@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
+import { onUserEngaged, onVisibilityChange } from "../hub/hubConnection.ts";
 import {
   isReadOnlyPreviewEnvironment,
   isExplicitPreviewUrl,
@@ -70,13 +71,6 @@ export function useInboxDataSync(options: {
   );
 }
 
-const HUB_ENGAGEMENT_EVENTS = [
-  "pointerdown",
-  "keydown",
-  "wheel",
-  "touchstart",
-] as const;
-
 export function useRecordCurrentHubSeen(
   current: ArtifactIndexEntry | undefined,
   hubBase = "",
@@ -91,30 +85,22 @@ export function useRecordCurrentHubSeen(
 
   useEffect(() => {
     if (isReadOnlyPreviewEnvironment()) return undefined;
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    const onTrusted = (event: Event): void => {
-      if (!event.isTrusted || !isDocumentVisibleAndFocused()) return;
+    const unsubEngaged = onUserEngaged(() => {
+      if (!isDocumentVisibleAndFocused()) return;
       engagedRef.current = true;
       maybeRecord();
+    });
+    const unsubVisibility = onVisibilityChange(({ visible }) => {
+      if (!visible) engagedRef.current = false;
+      maybeRecord();
+    });
+    const onFocus = (): void => maybeRecord();
+    window.addEventListener("focus", onFocus);
+    return (): void => {
+      unsubEngaged();
+      unsubVisibility();
+      window.removeEventListener("focus", onFocus);
     };
-    for (const type of HUB_ENGAGEMENT_EVENTS) {
-      window.addEventListener(type, onTrusted, {
-        capture: true,
-        passive: true,
-        signal,
-      });
-    }
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.visibilityState !== "visible") engagedRef.current = false;
-        maybeRecord();
-      },
-      { signal },
-    );
-    window.addEventListener("focus", () => maybeRecord(), { signal });
-    return (): void => listeners.abort();
   }, []);
 
   useEffect(() => {
@@ -310,10 +296,10 @@ export function useWorkbenchLifecycle(opts: {
       }, PASSIVE_READ_DWELL_MS);
     };
     scheduleIfVisible();
-    document.addEventListener("visibilitychange", scheduleIfVisible);
+    const unsubVisibility = onVisibilityChange(scheduleIfVisible);
     return (): void => {
       clearTimer();
-      document.removeEventListener("visibilitychange", scheduleIfVisible);
+      unsubVisibility();
     };
   }, [shouldAutoRead, selectedItemKey]);
 

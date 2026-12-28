@@ -274,8 +274,10 @@ export function selectDerivedStatus(opts: {
   readonly loadedRevision: number;
   readonly readOnlyNotes: boolean;
   readonly hostStatus: HostStatusMessage | null;
+  readonly nowMs: number;
 }) {
-  const { state, config, loadedRevision, readOnlyNotes, hostStatus } = opts;
+  const { state, config, loadedRevision, readOnlyNotes, hostStatus, nowMs } =
+    opts;
   const handoffText = buildOfflineHandoffText({
     title: config.title,
     handoffPrompt: config.handoffPrompt,
@@ -311,13 +313,9 @@ export function selectDerivedStatus(opts: {
       readOnlyNotes,
       handoffText: offlineHandoff,
       hostStatus,
-      nowMs: state.calmNowMs,
+      nowMs,
     }),
-    idleStatus: buildIdleStatusPill(
-      state.feedback,
-      state.liveness,
-      state.calmNowMs,
-    ),
+    idleStatus: buildIdleStatusPill(state.feedback, state.liveness, nowMs),
     handoffText,
     inboxSignal: state.inboxSeq,
     hubsSignal: state.inboxSeq + state.hubsSeq,

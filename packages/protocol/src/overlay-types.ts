@@ -3,7 +3,7 @@
  * feedback, wake handles, delivery receipts, SSE connection states, and
  * overlay events exchanged between the MCP server, HTTP layer, and browser.
  */
-import type { ThreadOption } from "./domain.ts";
+import type { LivenessState, ThreadOption, ThreadState } from "./domain.ts";
 import type {
   DeliveryReceipt,
   DeliveryState,
@@ -13,9 +13,16 @@ import type {
   LiveRun,
   LiveRunStep,
   NoteOutcome,
+  OverlayActivityBarMode,
   OverlayAnchor,
   OverlayAttachment,
+  OverlayCommentMode,
+  OverlayCompactSlot,
+  OverlayDockSlot,
   OverlayNote,
+  OverlayPreferences,
+  OverlayStatusSlot,
+  OverlayStatusVisibility,
   OverlaySubmission,
   OverlayThread,
   OverlayThreadMessage,
@@ -38,9 +45,16 @@ export type {
   LiveRun,
   LiveRunStep,
   NoteOutcome,
+  OverlayActivityBarMode,
   OverlayAnchor as Anchor,
   OverlayAttachment as Attachment,
+  OverlayCommentMode,
+  OverlayCompactSlot,
+  OverlayDockSlot,
   OverlayNote as Note,
+  OverlayPreferences,
+  OverlayStatusSlot,
+  OverlayStatusVisibility,
   OverlaySubmission as Submission,
   OverlayThread as Thread,
   OverlayThreadMessage as ThreadMessage,
@@ -107,7 +121,7 @@ export interface ArtifactIndexPageSummary {
 export interface ArtifactIndexThreadSummary {
   id: string;
   title: string;
-  state: "unread" | "replying" | "waiting" | "resolved";
+  state: ThreadState;
   updatedAt: string;
   author?: "reviewer" | "agent";
   excerpt?: string;
@@ -134,7 +148,7 @@ export interface ArtifactIndexEntry {
   parentTargetId?: string;
   kindLabel?: string;
   targetKind?: "artifact" | "collection";
-  liveness?: "live" | "offline" | "archived";
+  liveness?: LivenessState;
   proxyTarget?: string;
   revisionSummary?: string;
   round?: number;
@@ -152,7 +166,7 @@ export interface ArtifactSnapshot {
   feedback: FeedbackState;
   url: string;
   phoneUrl?: string;
-  liveness?: "live" | "offline" | "archived";
+  liveness?: LivenessState;
 }
 
 export type ServerEvent =
@@ -165,7 +179,7 @@ export type ServerEvent =
       hasPrevious: boolean;
       pageId?: string;
       outline?: OverlayOutlineConfig;
-      liveness?: "live" | "offline" | "archived";
+      liveness?: LivenessState;
     }
   | {
       type: "artifact_data_updated";
@@ -175,7 +189,7 @@ export type ServerEvent =
       revision: number;
       updatedAt: string;
     }
-  | { type: "liveness"; liveness: "live" | "offline" | "archived" }
+  | { type: "liveness"; liveness: LivenessState }
   | { type: "thread_reply"; threadId: string; message: OverlayThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }
   | {
@@ -207,40 +221,26 @@ export interface SettingsSelectOption {
   label: string;
 }
 
+interface SettingsFieldBase {
+  id: string;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}
+
 export type SettingsFieldConfig =
-  | {
-      id: string;
-      kind: "toggle";
-      label: string;
-      description?: string;
-      value: boolean;
-      disabled?: boolean;
-    }
-  | {
-      id: string;
+  | (SettingsFieldBase & { kind: "toggle"; value: boolean })
+  | (SettingsFieldBase & {
       kind: "select";
-      label: string;
-      description?: string;
       value: string;
       options: readonly SettingsSelectOption[];
-      disabled?: boolean;
-    }
-  | {
-      id: string;
+    })
+  | (SettingsFieldBase & {
       kind: "action";
-      label: string;
-      description?: string;
       actionLabel: string;
       tone?: "neutral" | "accent" | "danger";
-      disabled?: boolean;
-    }
-  | {
-      id: string;
-      kind: "info";
-      label: string;
-      description?: string;
-      value: string;
-    };
+    })
+  | (Omit<SettingsFieldBase, "disabled"> & { kind: "info"; value: string });
 
 export interface SettingsSectionConfig {
   id: string;
@@ -287,48 +287,7 @@ export interface OverlayOutlineConfig {
   pages: readonly OverlayOutlinePage[];
 }
 
-export type OverlayDockSlot =
-  | "tl"
-  | "tc"
-  | "tr"
-  | "lt"
-  | "lm"
-  | "lb"
-  | "rt"
-  | "rm"
-  | "rb"
-  | "bl"
-  | "bc"
-  | "br";
-
-export type OverlayStatusSlot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
-export type OverlayCompactSlot = "tc" | "bc";
-export type OverlayStatusVisibility =
-  | "visible"
-  | "active"
-  | "tucked"
-  | "hidden";
-export type OverlayActivityBarMode = "sweep" | "pulse" | "calm" | "off";
-export type OverlayCommentMode = "note" | "ask";
 export type OverlayFrameEdge = "left" | "right" | "top" | "bottom";
-
-export interface OverlayPreferences {
-  desktop?: {
-    dockSlot?: OverlayDockSlot;
-    statusSlot?: OverlayStatusSlot;
-    statusVisibility?: OverlayStatusVisibility;
-    attachToFrame?: boolean;
-  };
-  compact?: {
-    dockSlot?: OverlayCompactSlot;
-    statusSlot?: OverlayCompactSlot;
-    statusVisibility?: OverlayStatusVisibility;
-  };
-  activityBar?: OverlayActivityBarMode;
-  defaultCommentMode?: OverlayCommentMode;
-  quickReactions?: readonly string[];
-  staleRunMinutes?: number;
-}
 
 export interface OverlayConfig {
   artifactId: string;
@@ -343,7 +302,7 @@ export interface OverlayConfig {
   dockActions?: DockActionConfig[];
   settingsSections?: readonly SettingsSectionConfig[];
   sendIntents?: SendIntentOption[];
-  liveness?: "live" | "offline" | "archived";
+  liveness?: LivenessState;
   handoffPrompt?: string;
   namespace?: string;
   scopeLabel?: string;

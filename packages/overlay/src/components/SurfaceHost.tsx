@@ -190,9 +190,6 @@ function SheetHost(props: {
       hasPrevious={state.hasPrevious}
       revision={state.revision}
       feedback={state.feedback}
-      suppressStaleWarnings={
-        state.resyncing || state.connectionState !== "connected"
-      }
       unreadThreadIds={state.unreadThreadIds}
       notifications={notifications.notifications}
       remoteThreads={notifications.remoteThreads}

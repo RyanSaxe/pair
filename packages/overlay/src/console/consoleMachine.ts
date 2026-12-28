@@ -4,6 +4,7 @@
  * and pure view-model derivation (`deriveConsoleModel`).
  */
 import type { StatusSlot } from "../dock/dockGeometry.ts";
+import { readLiveClock } from "../state/liveClock.ts";
 import type { StatusVisibility } from "../state/overlayPrefs.ts";
 import {
   createReducerStore,
@@ -204,7 +205,7 @@ export function resolveStatusSlotAttrs(slot: StatusSlot): {
 export function resolveRunFreshness(
   run: CalmRunSummary,
   staleRunMinutes: number,
-  nowMs: number = Date.now(),
+  nowMs: number = readLiveClock().nowMs,
 ): RunFreshness {
   if (run.state !== "running" || staleRunMinutes <= 0) return "fresh";
   const updatedMs = parseTs(run.updatedAt);

@@ -13,9 +13,18 @@ import {
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
 import {
+  computeElapsedSeconds,
+  type LiveClockSnapshot,
+  useLiveSecondClock,
+} from "../state/liveClock.ts";
+import {
+  canOfferSentPing,
+  type RunActionPhase,
+  useRunAction,
+} from "../state/runStatus.ts";
+import {
   formatStageElapsed,
   type ThreadDeliveryStage,
-  useLiveElapsedSeconds,
 } from "../store/optimisticFeedback.ts";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import {
@@ -24,16 +33,14 @@ import {
 } from "../workbench/workbenchModel.ts";
 import { type RetryWake, WakeDeliveryBanner } from "./OverlayControls.tsx";
 
-/** Empirical pickup threshold: normal mid-turn waits are 40-55s; offer Ping at 60s. */
-const SENT_PING_THRESHOLD_SEC = 60;
 const SENT_DELAYED_REVEAL_MS = 450;
 
-const STAGE_PING_LABELS: Readonly<Record<"idle" | "sending" | "sent", string>> =
-  {
-    idle: "Ping",
-    sending: "Pinging…",
-    sent: "Pinged",
-  };
+const STAGE_PING_LABELS: Readonly<Record<RunActionPhase, string>> = {
+  idle: "Ping",
+  sending: "Pinging…",
+  done: "Pinged",
+  error: "Ping",
+};
 
 export function MessageAckBadge(props: {
   readonly label?: string;
@@ -60,22 +67,19 @@ function StageGlyph(props: {
 function StagePingButton(props: {
   readonly onPing: () => Promise<unknown>;
 }): ReactElement {
-  const [phase, setPhase] = useState<"idle" | "sending" | "sent">("idle");
+  const action = useRunAction({
+    kind: "ping",
+    run: props.onPing,
+    holdDone: true,
+  });
   return (
     <button
       type="button"
       className="msg-stage-ping ov-fixed"
-      disabled={phase !== "idle"}
-      onClick={() => {
-        if (phase !== "idle") return;
-        setPhase("sending");
-        void props.onPing().then(
-          () => setPhase("sent"),
-          () => setPhase("idle"),
-        );
-      }}
+      disabled={action.busy || action.done}
+      onClick={action.trigger}
     >
-      {STAGE_PING_LABELS[phase]}
+      {STAGE_PING_LABELS[action.phase]}
     </button>
   );
 }
@@ -203,18 +207,20 @@ function SentStageContent(props: {
 }
 
 function SentDeliveryStage(props: {
+  readonly clock: LiveClockSnapshot;
   readonly sinceMs: number | null;
-  readonly elapsedSec: number;
   readonly elapsedLabel: string | null;
   readonly hasSteps: boolean;
   readonly expanded: boolean;
   readonly onToggle?: () => void;
   readonly onPingAgain?: () => Promise<unknown>;
 }): ReactElement {
-  const { sinceMs, elapsedSec, elapsedLabel, hasSteps, expanded, onToggle } =
-    props;
-  const settled = useRevealAfterDelay(sinceMs, SENT_DELAYED_REVEAL_MS);
-  const delayed = settled && elapsedSec >= SENT_PING_THRESHOLD_SEC;
+  const { clock, sinceMs, elapsedLabel, hasSteps, expanded, onToggle } = props;
+  const settled = useRevealAfterDelay(
+    clock.staleAllowed ? sinceMs : null,
+    SENT_DELAYED_REVEAL_MS,
+  );
+  const delayed = canOfferSentPing({ clock, sinceMs, settled });
   const content = (
     <SentStageContent
       delayed={delayed}
@@ -317,14 +323,15 @@ export function MessageDeliveryStage(props: {
   const expanded = openKey === resetKey;
   const toggle = () =>
     setOpenKey((prev) => (prev === resetKey ? null : resetKey));
-  const elapsedSec = useLiveElapsedSeconds(stage.sinceMs);
+  const clock = useLiveSecondClock(stage.sinceMs !== null);
+  const elapsedSec = computeElapsedSeconds(stage.sinceMs, clock.nowMs);
   const elapsedLabel = formatVisibleStageElapsed(stage.phase, elapsedSec);
 
   const line =
     stage.phase === "sent" ? (
       <SentDeliveryStage
+        clock={clock}
         sinceMs={stage.sinceMs}
-        elapsedSec={elapsedSec}
         elapsedLabel={elapsedLabel}
         hasSteps={hasSteps}
         expanded={expanded}
@@ -366,7 +373,9 @@ export function ThreadWorkingRow(props: {
   readonly whoClassName?: string;
   readonly iconClassName?: string;
 }): ReactElement {
-  const elapsedSec = useLiveElapsedSeconds(props.sinceMs ?? null);
+  const sinceMs = props.sinceMs ?? null;
+  const clock = useLiveSecondClock(sinceMs !== null);
+  const elapsedSec = computeElapsedSeconds(sinceMs, clock.nowMs);
   const elapsedLabel = formatStageElapsed(elapsedSec);
   return (
     <div
@@ -420,11 +429,12 @@ function StalledWaitingBar(props: {
   readonly sinceMs: number;
   readonly resetKey: string;
   readonly onPing?: () => Promise<unknown>;
-}): ReactElement {
-  const elapsedSec = useLiveElapsedSeconds(props.sinceMs);
+}): ReactElement | null {
+  const clock = useLiveSecondClock(true);
+  if (!clock.staleAllowed) return null;
   const quiet = formatQuietDuration(
     new Date(props.sinceMs).toISOString(),
-    props.sinceMs + elapsedSec * 1000,
+    clock.nowMs,
   );
   const label = quiet ? `${quiet} · No update yet` : "No update yet";
   return (

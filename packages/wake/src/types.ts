@@ -1,5 +1,3 @@
-import { AgentLeaseSchema } from "@ryansaxe/pair-protocol";
-import type { AgentLease } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
 export const AgentCliSchema = z.enum([
@@ -112,6 +110,7 @@ export interface SpawnAgentOptions {
   readonly dir?: string;
   readonly args?: readonly string[];
   readonly launchScript?: string;
+  readonly registerCommand?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly stateDir?: string;
   readonly configDir?: string;
@@ -152,24 +151,4 @@ export interface SendMessageResult {
   readonly subagent: string | null;
   readonly line: string;
   readonly wake: WakeResult;
-}
-
-export function toAgentLease(
-  agent: RegisteredAgent,
-  options?: {
-    readonly ttlMs?: number;
-    readonly nowMs?: number;
-    readonly host?: string;
-  },
-): AgentLease {
-  const nowMs = options?.nowMs ?? Date.now();
-  const ttlMs = options?.ttlMs ?? 5 * 60_000;
-  return AgentLeaseSchema.parse({
-    holderId: agent.id,
-    cli: agent.cli,
-    pid: agent.pid,
-    host: options?.host,
-    startedAt: agent.registeredAt,
-    expiresAt: new Date(nowMs + ttlMs).toISOString(),
-  });
 }

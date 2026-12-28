@@ -4,12 +4,14 @@ import path from "node:path";
 import { wakeCodexDaemon } from "./codex-daemon.ts";
 import {
   defaultRunProcess,
+  extractLiveSocketPid,
   getErrorMessage,
   isExecTimeoutError,
-  isProcessAlive,
+  parsePositivePid,
+  sendSocketLines,
+  sendSocketRequest,
 } from "./process.ts";
-import { sendSocketLines, sendSocketRequest } from "./socket.ts";
-import type { SocketSendResult } from "./socket.ts";
+import type { SocketSendResult } from "./process.ts";
 import type {
   AgentCli,
   AgentIdentity,
@@ -59,58 +61,42 @@ interface AdapterSpec {
   ) => Promise<WakeResult>;
 }
 
-function firstEnv(
-  env: NodeJS.ProcessEnv,
-  keys: readonly string[],
-): string | undefined {
-  for (const key of keys) {
-    const value = env[key]?.trim();
-    if (value) return value;
-  }
-  return undefined;
-}
+const endOptions = (args?: readonly string[]): readonly string[] =>
+  args && args.length > 0 ? [...args, "--"] : [];
 
-function parsePositivePid(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function extractSocketPid(socketPath: string | undefined): number | undefined {
-  if (!socketPath) return undefined;
-  const match = /(?:^|[\\/])(\d+)\.sock$/i.exec(socketPath.trim());
-  return parsePositivePid(match?.[1]);
-}
-
-function endOptions(args?: readonly string[]): readonly string[] {
-  return args && args.length > 0 ? [...args, "--"] : [];
-}
-
-function wakeDelivered(
+const wakeDelivered = (
   cli: AgentCli,
   via: string,
   steerable = true,
-): WakeResult {
-  return { ok: true, mode: "delivered", cli, via, steerable };
-}
+): WakeResult => ({ ok: true, mode: "delivered", cli, via, steerable });
 
-function wakeFailed(cli: AgentCli, reason: string): WakeResult {
-  return { ok: false, mode: "failed", cli, reason };
-}
+const wakeFailed = (cli: AgentCli, reason: string): WakeResult => ({
+  ok: false,
+  mode: "failed",
+  cli,
+  reason,
+});
 
-function wakeUnavailable(cli: AgentCli, reason: string): WakeResult {
-  return { ok: false, mode: "unavailable", cli, reason };
-}
+const wakeUnavailable = (cli: AgentCli, reason: string): WakeResult => ({
+  ok: false,
+  mode: "unavailable",
+  cli,
+  reason,
+});
 
-function socketToWake(
+const socketToWake = (
   cli: AgentCli,
   via: string,
   result: SocketSendResult,
-): WakeResult {
-  return result.ok
-    ? wakeDelivered(cli, via, true)
-    : wakeFailed(cli, result.reason);
-}
+): WakeResult =>
+  result.ok ? wakeDelivered(cli, via, true) : wakeFailed(cli, result.reason);
+
+const socketPidExtra = (
+  found: Partial<Record<StringIdentityField, string>>,
+): Partial<AgentIdentity> => {
+  const pid = extractLiveSocketPid(found.socket);
+  return pid === undefined ? {} : { pid };
+};
 
 async function wakeSocket(
   cli: AgentCli,
@@ -121,10 +107,13 @@ async function wakeSocket(
     readonly timeoutMs?: number;
   },
 ): Promise<WakeResult> {
-  const result = await sendSocketRequest(opts.socketPath, opts.payload, {
-    timeoutMs: opts.timeoutMs,
-  });
-  return socketToWake(cli, via, result);
+  return socketToWake(
+    cli,
+    via,
+    await sendSocketRequest(opts.socketPath, opts.payload, {
+      timeoutMs: opts.timeoutMs,
+    }),
+  );
 }
 
 function collectEnvFields(
@@ -133,8 +122,8 @@ function collectEnvFields(
 ): Partial<Record<StringIdentityField, string>> {
   const found: Partial<Record<StringIdentityField, string>> = {};
   for (const [field, keys] of Object.entries(fields)) {
-    const value = keys ? firstEnv(env, keys) : undefined;
-    if (value !== undefined) Reflect.set(found, field, value);
+    const val = keys?.map((k) => env[k]?.trim()).find(Boolean);
+    if (val) Reflect.set(found, field, val);
   }
   return found;
 }
@@ -151,9 +140,7 @@ function detectFromEnvSpec(
   }
   const id = spec.idFrom.map((f) => found[f]).find(Boolean);
   if (!id) return null;
-  const pid = spec.pidVar
-    ? parsePositivePid(ctx.env[spec.pidVar]?.trim())
-    : undefined;
+  const pid = spec.pidVar ? parsePositivePid(ctx.env[spec.pidVar]) : undefined;
   return {
     ...found,
     ...spec.extra?.(found, ctx.env),
@@ -185,11 +172,8 @@ async function postLoopbackJson(input: {
   let targetUrl: string;
   try {
     const parsed = new URL(input.url);
-    if (parsed.protocol !== "http:") {
+    if (parsed.protocol !== "http:" || !LOOPBACK_HOSTS.has(parsed.hostname)) {
       throw new Error(`Wake URL must use http:// loopback: ${input.url}`);
-    }
-    if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
-      throw new Error(`Wake URL must target loopback host: ${input.url}`);
     }
     targetUrl = parsed.toString();
   } catch (err) {
@@ -230,19 +214,12 @@ const COPILOT_SDK_WAKE_SCRIPT = [
   'import { pathToFileURL } from "node:url";',
   "const [sdk, port, sessionId, mode, prompt] = process.argv.slice(1);",
   "const { CopilotClient, approveAll } = await import(pathToFileURL(sdk).href);",
-  "const client = new CopilotClient({",
-  '  connection: { kind: "uri", url: `http://127.0.0.1:${port}` },',
-  '  logLevel: "error",',
-  "});",
+  'const client = new CopilotClient({ connection: { kind: "uri", url: `http://127.0.0.1:${port}` }, logLevel: "error" });',
   "await client.start();",
   "try {",
-  "  const session = await client.resumeSession(sessionId, {",
-  "    onPermissionRequest: approveAll,",
-  "  });",
+  "  const session = await client.resumeSession(sessionId, { onPermissionRequest: approveAll });",
   "  await session.send({ prompt, mode });",
-  "} finally {",
-  "  await client.stop();",
-  "}",
+  "} finally { await client.stop(); }",
 ].join("\n");
 
 async function wakeCopilotSdk(
@@ -289,8 +266,7 @@ async function wakeCopilotSdk(
 }
 
 function defaultCodexSocket(env: NodeJS.ProcessEnv): string {
-  const codexHome =
-    firstEnv(env, ["CODEX_HOME"]) ?? path.join(os.homedir(), ".codex");
+  const codexHome = env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
   return path.join(codexHome, "app-server-control", "app-server-control.sock");
 }
 
@@ -348,10 +324,7 @@ export const claudeCodeAdapter = defineWakeAdapter({
     },
     requireAll: ["socket"],
     idFrom: ["sessionId", "socket"],
-    extra: (found) => {
-      const pid = extractSocketPid(found.socket);
-      return pid !== undefined && isProcessAlive(pid) ? { pid } : {};
-    },
+    extra: socketPidExtra,
   },
   launchArgs: ({ name, prompt, args }) => [
     "claude",
@@ -437,16 +410,12 @@ export const codexAdapter = defineWakeAdapter({
   },
 });
 
-function resolveAntigravityWakeFields(target: AgentIdentity): {
-  readonly conversationId: string;
-  readonly address: string;
-  readonly token: string;
-  readonly agentapi: string;
-} | null {
+function resolveAntigravityFields(target: AgentIdentity) {
   const conversationId = target.conversationId ?? target.id;
   const { address, token, agentapi } = target;
-  if (!(conversationId && address && token && agentapi)) return null;
-  return { conversationId, address, token, agentapi };
+  return conversationId && address && token && agentapi
+    ? { conversationId, address, token, agentapi }
+    : null;
 }
 
 export const antigravityAdapter = defineWakeAdapter({
@@ -465,25 +434,28 @@ export const antigravityAdapter = defineWakeAdapter({
   },
   launchArgs: ({ prompt, args }) => ["agy", ...(args ?? []), "-i", prompt],
   async wake(target, message, options) {
-    const fields = resolveAntigravityWakeFields(target);
+    const fields = resolveAntigravityFields(target);
     if (!fields) {
       return wakeUnavailable(
         "antigravity",
         "Incomplete Antigravity wake identity",
       );
     }
-    const { conversationId, address, token, agentapi } = fields;
     const opts = options ?? {};
     const run = opts.runProcess ?? defaultRunProcess;
-    const runSend = (): Promise<unknown> =>
-      run(agentapi, ["agentapi", "send-message", conversationId, message], {
-        env: {
-          ...(opts.env ?? process.env),
-          ANTIGRAVITY_LS_ADDRESS: address,
-          ANTIGRAVITY_CSRF_TOKEN: token,
+    const runSend = () =>
+      run(
+        fields.agentapi,
+        ["agentapi", "send-message", fields.conversationId, message],
+        {
+          env: {
+            ...(opts.env ?? process.env),
+            ANTIGRAVITY_LS_ADDRESS: fields.address,
+            ANTIGRAVITY_CSRF_TOKEN: fields.token,
+          },
+          timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
         },
-        timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
-      });
+      );
     try {
       try {
         await runSend();
@@ -523,16 +495,13 @@ export const opencodeAdapter = defineWakeAdapter({
   ],
   wake(target, message, options) {
     if (target.socket) {
-      const payload = target.subagent
-        ? {
-            session: target.sessionId,
-            text: message,
-            subagent: target.subagent,
-          }
-        : { session: target.sessionId, text: message };
       return wakeSocket("opencode", "prompt", {
         socketPath: target.socket,
-        payload,
+        payload: {
+          session: target.sessionId,
+          text: message,
+          ...(target.subagent ? { subagent: target.subagent } : {}),
+        },
         timeoutMs: options?.timeoutMs,
       });
     }
@@ -568,10 +537,7 @@ export const piAdapter = defineWakeAdapter({
     pidVar: "PAIR_PI_PID",
     requireAll: ["socket"],
     idFrom: ["sessionId", "socket"],
-    extra: (found) => {
-      const pid = extractSocketPid(found.socket);
-      return pid !== undefined && isProcessAlive(pid) ? { pid } : {};
-    },
+    extra: socketPidExtra,
   },
   launchArgs: ({ name, prompt, args }) => [
     "pi",

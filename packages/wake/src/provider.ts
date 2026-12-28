@@ -21,14 +21,9 @@ export const WakeProviderVerbSchema = z.enum([
 ]);
 export type WakeProviderVerb = z.infer<typeof WakeProviderVerbSchema>;
 
-export const WakeProviderCommandSchema = z.array(z.string().min(1)).min(1);
-
+const ProviderCommandSchema = z.array(z.string().min(1)).min(1);
 const ConfigWakeFieldSchema = z.object({
-  wake: z
-    .object({
-      provider: z.unknown().optional(),
-    })
-    .optional(),
+  wake: z.object({ provider: z.unknown().optional() }).optional(),
 });
 
 export interface ResolveWakeProviderOptions {
@@ -53,11 +48,9 @@ export type WakeProviderCallResult =
 export const ProviderListResponseSchema = z.object({
   agents: z.array(RegisteredAgentSchema),
 });
-
 export const ProviderRegisterResponseSchema = z.object({
   agent: RegisteredAgentSchema,
 });
-
 export const ProviderWakeResponseSchema = z.object({
   ok: z.boolean(),
   mode: z.enum(["delivered", "logged", "unavailable", "failed"]),
@@ -68,14 +61,12 @@ export const ProviderWakeResponseSchema = z.object({
   logPath: z.string().optional(),
   reason: z.string().optional(),
 });
-
 export const ProviderMessageResponseSchema = z.object({
   agent: RegisteredAgentSchema,
   subagent: z.string().nullable().optional(),
   line: z.string().optional(),
   wake: ProviderWakeResponseSchema,
 });
-
 export const ProviderSpawnResponseSchema = z.object({
   cli: AgentCliSchema,
   command: z.array(z.string()).default([]),
@@ -103,12 +94,13 @@ export function resolveConfigDir(options?: {
   const explicitEnv = env.PAIR_CONFIG_DIR?.trim();
   if (explicitEnv) return path.resolve(explicitEnv);
   const xdgConfig = env.XDG_CONFIG_HOME?.trim();
-  if (xdgConfig) return path.join(path.resolve(xdgConfig), "pair");
-  return path.join(os.homedir(), ".config", "pair");
+  return xdgConfig
+    ? path.join(path.resolve(xdgConfig), "pair")
+    : path.join(os.homedir(), ".config", "pair");
 }
 
 function parseProviderCommand(raw: unknown, source: string): readonly string[] {
-  const parsed = WakeProviderCommandSchema.safeParse(raw);
+  const parsed = ProviderCommandSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(
       `Invalid wake.provider in ${source}: expected a non-empty array of non-empty strings.`,
@@ -117,20 +109,17 @@ function parseProviderCommand(raw: unknown, source: string): readonly string[] {
   return parsed.data;
 }
 
-async function readConfigJson(configPath: string): Promise<unknown> {
-  let rawText: string;
+async function readJsonFileIfExists(filePath: string): Promise<unknown> {
   try {
-    rawText = await fs.readFile(configPath, "utf8");
+    return JSON.parse(await fs.readFile(filePath, "utf8"));
   } catch (err) {
     if (getErrorCode(err) === "ENOENT") return null;
+    if (err instanceof SyntaxError) {
+      throw new Error(`Invalid JSON in ${filePath}: ${err.message}`, {
+        cause: err,
+      });
+    }
     throw err;
-  }
-  try {
-    return JSON.parse(rawText);
-  } catch (err) {
-    throw new Error(`Invalid JSON in ${configPath}: ${getErrorMessage(err)}`, {
-      cause: err,
-    });
   }
 }
 
@@ -142,19 +131,11 @@ export async function resolveWakeProvider(
     return parseProviderCommand(options.provider, "provider option");
   }
   const configPath = path.join(resolveConfigDir(options), "config.json");
-  const rawJson = await readConfigJson(configPath);
+  const rawJson = await readJsonFileIfExists(configPath);
   if (rawJson === null) return null;
   const top = ConfigWakeFieldSchema.safeParse(rawJson);
-  if (!top.success || top.data.wake?.provider === undefined) {
-    return null;
-  }
+  if (!top.success || top.data.wake?.provider === undefined) return null;
   return parseProviderCommand(top.data.wake.provider, configPath);
-}
-
-function defaultTimeoutForVerb(verb: WakeProviderVerb): number {
-  return verb === "spawn"
-    ? DEFAULT_SPAWN_PROVIDER_TIMEOUT_MS
-    : DEFAULT_PROVIDER_TIMEOUT_MS;
 }
 
 function parseProviderStdout(
@@ -203,10 +184,9 @@ function interpretProviderClose(input: {
       input.code === null
         ? `signal ${input.signal ?? "unknown"}`
         : `exit code ${input.code}`;
-    const suffix = detail ? `: ${detail}` : "";
     return {
       kind: "error",
-      message: `Wake provider "${input.verb}" failed (${exitDesc})${suffix}`,
+      message: `Wake provider "${input.verb}" failed (${exitDesc})${detail ? `: ${detail}` : ""}`,
     };
   }
   return parseProviderStdout(input.stdout, input.verb);
@@ -222,12 +202,11 @@ export function invokeWakeProvider(
       message: "Wake provider command is empty.",
     });
   }
-  const args = [...options.provider.slice(1), options.verb];
-  const timeoutMs = options.timeoutMs ?? defaultTimeoutForVerb(options.verb);
-  const env: NodeJS.ProcessEnv = {
-    ...(options.env ?? process.env),
-    PAIR_PROTOCOL_VERSION: String(WAKE_PROVIDER_PROTOCOL_VERSION),
-  };
+  const timeoutMs =
+    options.timeoutMs ??
+    (options.verb === "spawn"
+      ? DEFAULT_SPAWN_PROVIDER_TIMEOUT_MS
+      : DEFAULT_PROVIDER_TIMEOUT_MS);
   const requestBody = `${JSON.stringify({
     protocolVersion: WAKE_PROVIDER_PROTOCOL_VERSION,
     verb: options.verb,
@@ -238,20 +217,20 @@ export function invokeWakeProvider(
     let settled = false;
     let stdout = "";
     let stderr = "";
-
-    const child = spawn(command, args, {
-      env,
+    const child = spawn(command, [...options.provider.slice(1), options.verb], {
+      env: {
+        ...(options.env ?? process.env),
+        PAIR_PROTOCOL_VERSION: String(WAKE_PROVIDER_PROTOCOL_VERSION),
+      },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
-
     const finish = (result: WakeProviderCallResult): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(result);
     };
-
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
       finish({
@@ -260,7 +239,6 @@ export function invokeWakeProvider(
       });
     }, timeoutMs);
     timer.unref();
-
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {

@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from "react";
+import type { ReactElement } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -11,6 +11,8 @@ import {
   HoverActionButton,
   type SwipeActionItem,
 } from "../components/SwipeRow.tsx";
+import type { LiveClockSnapshot } from "../state/liveClock.ts";
+import { canShowWakeRetry, useRunAction } from "../state/runStatus.ts";
 import { formatQuietDuration } from "../state/storeUtils.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import type { SheetHandlers } from "./useSheetHandlers.ts";
@@ -77,13 +79,16 @@ export function resolveRowWarningAction(opts: {
   readonly view: string;
   readonly feedback: Parameters<typeof resolveWaitingLastActivityMs>[1];
   readonly staleRunMinutes: number;
+  readonly clock: LiveClockSnapshot;
   readonly onRetryWake?: (req: WakeRetryRequest) => Promise<unknown> | void;
   readonly onPingRun?: (
     runId: string,
     targetId?: string,
   ) => Promise<void> | void;
 }): RowWarningAction | null {
-  const delivery = resolveDeliveryWarning(opts.item);
+  const delivery = canShowWakeRetry(opts.clock)
+    ? resolveDeliveryWarning(opts.item)
+    : null;
   if (delivery) {
     return {
       kind: "retry",
@@ -97,12 +102,20 @@ export function resolveRowWarningAction(opts: {
   if (
     opts.view !== "waiting" ||
     opts.item.kind !== "thread" ||
-    !isStalledWaitingItem(opts.item, opts)
+    !isStalledWaitingItem(opts.item, {
+      feedback: opts.feedback,
+      staleRunMinutes: opts.staleRunMinutes,
+      nowMs: opts.clock.nowMs,
+      staleAllowed: opts.clock.staleAllowed,
+    })
   ) {
     return null;
   }
   const lastMs = resolveWaitingLastActivityMs(opts.item, opts.feedback);
-  const quiet = formatQuietDuration(new Date(lastMs).toISOString(), Date.now());
+  const quiet = formatQuietDuration(
+    new Date(lastMs).toISOString(),
+    opts.clock.nowMs,
+  );
   const { threadId, targetId } = opts.item;
   return {
     kind: "ping",
@@ -116,8 +129,6 @@ export function resolveRowWarningAction(opts: {
   };
 }
 
-type ActionButtonPhase = "idle" | "busy" | "done";
-
 interface RowWarningTrigger {
   readonly kind: "ping" | "retry";
   readonly label: string;
@@ -126,34 +137,39 @@ interface RowWarningTrigger {
   readonly trigger: () => void;
 }
 
+function resolveWarningIcon(
+  kind: "ping" | "retry",
+  done: boolean,
+  size: number,
+): ReactElement {
+  if (done) return <Check size={size} />;
+  return kind === "ping" ? <Radio size={size} /> : <RotateCw size={size} />;
+}
+
+function resolveWarningLabel(
+  warning: RowWarningAction,
+  action: { readonly busy: boolean; readonly done: boolean },
+): string {
+  if (action.busy) return warning.buttonBusy;
+  if (action.done && warning.buttonDone) return warning.buttonDone;
+  return warning.buttonIdle;
+}
+
 export function useRowWarningTrigger(
   warning: RowWarningAction | null,
 ): RowWarningTrigger | null {
-  const [phase, setPhase] = useState<ActionButtonPhase>("idle");
+  const action = useRunAction({
+    kind: warning?.kind ?? "ping",
+    run: warning?.available ? warning.run : undefined,
+    holdDone: Boolean(warning?.buttonDone),
+  });
   if (!warning || !warning.available) return null;
-  let label = warning.buttonIdle;
-  if (phase === "busy") label = warning.buttonBusy;
-  else if (phase === "done" && warning.buttonDone) label = warning.buttonDone;
   return {
     kind: warning.kind,
-    label,
-    disabled: phase !== "idle",
-    icon: (size: number) => {
-      if (phase === "done") return <Check size={size} />;
-      return warning.kind === "ping" ? (
-        <Radio size={size} />
-      ) : (
-        <RotateCw size={size} />
-      );
-    },
-    trigger: () => {
-      if (phase !== "idle") return;
-      setPhase("busy");
-      void warning.run().then(
-        () => setPhase(warning.buttonDone ? "done" : "idle"),
-        () => setPhase("idle"),
-      );
-    },
+    label: resolveWarningLabel(warning, action),
+    disabled: action.busy || action.done,
+    icon: (size: number) => resolveWarningIcon(warning.kind, action.done, size),
+    trigger: () => action.trigger(),
   };
 }
 

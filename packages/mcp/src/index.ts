@@ -3,40 +3,25 @@
  */
 export const PACKAGE_NAME = "@ryansaxe/pair-mcp";
 
-export { createToolHandlers } from "./tools.ts";
+export { createToolHandlers } from "./artifact-tools.ts";
 export {
   AskUserContextSchema,
   AskUserToolInputSchema,
-  AskUserToolShape,
   AttachUrlToolInputSchema,
-  AttachUrlToolShape,
   CollectionPageInputSchema,
   CreateArtifactToolInputSchema,
-  CreateArtifactToolShape,
   CreateCollectionToolInputSchema,
-  CreateCollectionToolShape,
   ListArtifactsToolInputSchema,
-  ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
-  ListCollectionsToolShape,
   ReadArtifactToolInputSchema,
-  ReadArtifactToolShape,
   ReadFeedbackToolInputSchema,
-  ReadFeedbackToolShape,
   ReadThreadToolInputSchema,
-  ReadThreadToolShape,
   ReplyFeedbackToolInputSchema,
-  ReplyFeedbackToolShape,
   ReplyThreadToolInputSchema,
-  ReplyThreadToolShape,
   SearchAllToolInputSchema,
-  SearchAllToolShape,
   SetStatusToolInputSchema,
-  SetStatusToolShape,
   UpdateArtifactToolInputSchema,
-  UpdateArtifactToolShape,
   UpdateCollectionToolInputSchema,
-  UpdateCollectionToolShape,
 } from "./tool-schemas.ts";
 export type {
   AskUserResult,

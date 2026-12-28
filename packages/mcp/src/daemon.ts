@@ -1,6 +1,16 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,38 +30,209 @@ import type {
   PairServerHandle,
 } from "@ryansaxe/pair-server";
 import {
+  getErrorCode,
+  isProcessAlive,
+  resolveRealPath,
+} from "@ryansaxe/pair-wake";
+import { z } from "zod";
+import {
   DEFAULT_SHUTDOWN_TIMEOUT_MS,
   POLL_INTERVAL_MS,
-  acquireHubLock,
+  createDaemonMcpRpcHandler,
   instantiatePlugins,
   parseUrlPort,
-  preflightDaemonEntrypoint,
   probePairHealth,
-  readLogOffset,
-  readLogSinceOffset,
   removeOwnHubStateFile,
   requestHubShutdown,
   resolveEnvWithHubUrl,
-  resolveRealPath,
   stopDaemonHub,
   waitForHubDown,
-} from "./daemon-health.ts";
-import type { HubHealthInfo, HubStateFile } from "./daemon-health.ts";
-import { createDaemonMcpRpcHandler } from "./daemon-rpc.ts";
+} from "./daemon-rpc.ts";
+import type { HubStateFile } from "./daemon-rpc.ts";
 
 export {
   computeDaemonFingerprintContext,
   getDaemonStatus,
   instantiatePlugins,
-  preflightDaemonEntrypoint,
   probePairHealth,
   readHubStateFile,
   requestHubShutdown,
   resolveEnvWithHubUrl,
-  resolveRealPath,
   stopDaemonHub,
-} from "./daemon-health.ts";
-export type { DaemonStatus } from "./daemon-health.ts";
+} from "./daemon-rpc.ts";
+export type { DaemonStatus } from "./daemon-rpc.ts";
+
+const LOCK_STALE_MS = 35_000;
+const LOCK_WAIT_MS = 36_000;
+const DEFAULT_START_TIMEOUT_MS = 15_000;
+const DEFAULT_FRESH_CHECK_INTERVAL_MS = 2_000;
+const MAX_EXCERPT_BYTES = 4096;
+const DEFAULT_PREFLIGHT_TIMEOUT_MS = 10_000;
+
+const HubLockSchema = z.object({
+  pid: z.number().int().positive(),
+  createdAt: z.number().finite(),
+});
+
+function readHubLock(lockPath: string) {
+  try {
+    const parsed = HubLockSchema.safeParse(
+      JSON.parse(readFileSync(lockPath, "utf8")),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function isStaleLockFile(lockPath: string): boolean {
+  const lock = readHubLock(lockPath);
+  if (lock) {
+    return (
+      Date.now() - lock.createdAt > LOCK_STALE_MS || !isProcessAlive(lock.pid)
+    );
+  }
+  try {
+    return Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function releaseLockFile(lockPath: string): void {
+  const lock = readHubLock(lockPath);
+  if (lock && lock.pid !== process.pid) return;
+  rmSync(lockPath, { force: true });
+}
+
+async function acquireHubLock(stateDir: string): Promise<() => void> {
+  mkdirSync(stateDir, { recursive: true });
+  const lockPath = path.join(stateDir, "hub.lock");
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const fd = openSync(lockPath, "wx");
+      try {
+        const line = `${JSON.stringify({ pid: process.pid, createdAt: Date.now() })}\n`;
+        writeSync(fd, line, null, "utf8");
+      } finally {
+        closeSync(fd);
+      }
+      return () => releaseLockFile(lockPath);
+    } catch (error) {
+      if (getErrorCode(error) !== "EEXIST") throw error;
+      if (isStaleLockFile(lockPath)) {
+        rmSync(lockPath, { force: true });
+        continue;
+      }
+      await delay(POLL_INTERVAL_MS);
+    }
+  }
+  throw new Error(`Timed out waiting for pair hub lock at ${lockPath}.`);
+}
+
+function formatStartupErrorExcerpt(raw: string): string {
+  const lines = raw
+    .replaceAll("\r\n", "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return "";
+  const joined = lines.slice(0, 10).join(" | ");
+  return joined.length > 900 ? `${joined.slice(0, 899)}…` : joined;
+}
+
+const readLogSize = (logPath: string): number => {
+  try {
+    return statSync(logPath).size;
+  } catch {
+    return 0;
+  }
+};
+
+function readLogSinceOffset(logPath: string, offset: number): string {
+  const size = readLogSize(logPath);
+  if (size <= 0) return "";
+  const start =
+    offset >= 0 && offset < size
+      ? offset
+      : Math.max(0, size - MAX_EXCERPT_BYTES);
+  const length = Math.min(size - start, MAX_EXCERPT_BYTES);
+  const buf = Buffer.alloc(length);
+  try {
+    const fd = openSync(logPath, "r");
+    try {
+      readSync(fd, buf, 0, length, start);
+    } finally {
+      closeSync(fd);
+    }
+    return formatStartupErrorExcerpt(buf.toString("utf8"));
+  } catch {
+    return "";
+  }
+}
+
+export async function preflightDaemonEntrypoint(options: {
+  readonly entrypoint: string;
+  readonly daemonArgs?: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs?: number;
+}): Promise<void> {
+  const tempStateDir = mkdtempSync(path.join(os.tmpdir(), "pair-hub-check-"));
+  const env: NodeJS.ProcessEnv = {
+    ...options.env,
+    PAIR_STATE_DIR: tempStateDir,
+    PAIR_HUB_PORT: "0",
+    PAIR_HUB_HOST: "127.0.0.1",
+    PAIR_WAKE: "off",
+  };
+  try {
+    const result = await new Promise<{
+      readonly code: number | null;
+      readonly output: string;
+      readonly timedOut: boolean;
+    }>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [options.entrypoint, ...(options.daemonArgs ?? ["hub"]), "--check"],
+        { stdio: ["ignore", "pipe", "pipe"], cwd: os.homedir(), env },
+      );
+      let output = "";
+      let timedOut = false;
+      const append = (chunk: Buffer): void => {
+        if (output.length < MAX_EXCERPT_BYTES) output += chunk.toString("utf8");
+      };
+      child.stdout.on("data", append);
+      child.stderr.on("data", append);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, options.timeoutMs ?? DEFAULT_PREFLIGHT_TIMEOUT_MS);
+      timer.unref();
+      child.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        resolve({ code, output, timedOut });
+      });
+    });
+    if (result.timedOut) {
+      throw new Error(
+        `New pair hub build timed out during startup check (${options.entrypoint}).`,
+      );
+    }
+    if (result.code !== 0) {
+      const excerpt = formatStartupErrorExcerpt(result.output);
+      throw new Error(
+        `New pair hub build failed startup check (exit ${result.code ?? 1}); existing hub left running.${excerpt ? ` ${excerpt}` : ""}`,
+      );
+    }
+  } finally {
+    rmSync(tempStateDir, { recursive: true, force: true });
+  }
+}
 
 interface RunHubDaemonOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -72,27 +253,9 @@ interface RunHubDaemonOptions {
   readonly onLog?: (line: string) => void;
 }
 
-function noop(): void {
-  // Placeholder replaced synchronously before use.
-}
-
-function noopAsync(): Promise<void> {
-  return Promise.resolve();
-}
-
 function parseIdleSeconds(raw: string | undefined): number {
-  const trimmed = raw?.trim();
-  if (!trimmed) return 0;
-  const parsed = Number(trimmed);
-  if (Number.isInteger(parsed) && parsed > 0) {
-    return parsed;
-  }
-  return 0;
-}
-
-function resolveDaemonEntrypoint(explicit: string | undefined): string {
-  const raw = explicit ?? process.argv[1];
-  return raw ? resolveRealPath(raw) : "";
+  const parsed = Number(raw?.trim() || "0");
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function startIdleMonitor(
@@ -106,16 +269,13 @@ function startIdleMonitor(
   hub.server.on("request", () => {
     lastActivityMs = Date.now();
   });
-  const checkMs = Math.min(1000, Math.max(50, Math.floor(idleMs / 4)));
-  const timer = setInterval(() => {
-    if (hub.sse.clientCount() > 0) {
-      lastActivityMs = Date.now();
-      return;
-    }
-    if (Date.now() - lastActivityMs >= idleMs) {
-      onIdle();
-    }
-  }, checkMs);
+  const timer = setInterval(
+    () => {
+      if (hub.sse.clientCount() > 0) lastActivityMs = Date.now();
+      else if (Date.now() - lastActivityMs >= idleMs) onIdle();
+    },
+    Math.min(1000, Math.max(50, Math.floor(idleMs / 4))),
+  );
   timer.unref();
   return timer;
 }
@@ -125,34 +285,40 @@ async function resolveDaemonSetup(options: RunHubDaemonOptions) {
   const resolvedHost = resolveHubHost(env);
   const stateDir = options.stateDir ?? resolveStateDir(env);
   const configDir = options.configDir ?? resolveConfigDir(env);
-  const defaultPlugins = await instantiatePlugins({
-    defaultPlugins: options.defaultPlugins,
-    defaultPluginFactories: options.defaultPluginFactories,
-    stateDir,
-    configDir,
-    env,
-  });
+  const rawEntry = options.entrypoint ?? process.argv[1];
   return {
     env,
     stateDir,
-    configDir,
     bindHost: options.host ?? resolvedHost.bindHost,
     publicHost: options.publicHost ?? resolvedHost.publicHost,
     port: options.port ?? resolveHubPort(env),
     idleSeconds:
       options.idleSeconds ?? parseIdleSeconds(env.PAIR_HUB_IDLE_SECONDS),
-    entrypoint: resolveDaemonEntrypoint(options.entrypoint),
-    defaultPlugins,
+    entrypoint: rawEntry ? resolveRealPath(rawEntry) : "",
+    defaultPlugins: await instantiatePlugins({
+      defaultPlugins: options.defaultPlugins,
+      defaultPluginFactories: options.defaultPluginFactories,
+      stateDir,
+      configDir,
+      env,
+    }),
   };
 }
 
-export async function checkHubDaemon(
-  options: RunHubDaemonOptions = {},
-): Promise<void> {
-  const cfg = await resolveDaemonSetup(options);
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
+function createDaemonHubServer(
+  cfg: Awaited<ReturnType<typeof resolveDaemonSetup>>,
+  options: RunHubDaemonOptions,
+  overrides: {
+    readonly port: number;
+    readonly host: string;
+    readonly publicHost?: string;
+    readonly onShutdown?: () => void;
+  },
+): PairServerHandle {
+  return createPairServer({
+    port: overrides.port,
+    host: overrides.host,
+    publicHost: overrides.publicHost,
     stateDir: cfg.stateDir,
     configDir: options.configDir,
     env: cfg.env,
@@ -160,6 +326,17 @@ export async function checkHubDaemon(
     plugins: options.plugins,
     defaultPlugins: cfg.defaultPlugins,
     loadSettingsPlugins: options.loadSettingsPlugins,
+    onShutdown: overrides.onShutdown,
+  });
+}
+
+export async function checkHubDaemon(
+  options: RunHubDaemonOptions = {},
+): Promise<void> {
+  const cfg = await resolveDaemonSetup(options);
+  const hub = createDaemonHubServer(cfg, options, {
+    port: 0,
+    host: "127.0.0.1",
   });
   try {
     await hub.prepare();
@@ -172,36 +349,25 @@ export async function runHubDaemon(
   options: RunHubDaemonOptions = {},
 ): Promise<void> {
   const cfg = await resolveDaemonSetup(options);
-
-  let resolveDone: () => void = noop;
+  let resolveDone: (() => void) | null = null;
   const donePromise = new Promise<void>((resolve) => {
     resolveDone = resolve;
   });
-
   let shuttingDown = false;
   let idleTimer: NodeJS.Timeout | null = null;
-  let finalizeShutdown: () => Promise<void> = noopAsync;
+  let finalizeShutdown: (() => Promise<void>) | null = null;
   const onSignal = (): void => {
-    void finalizeShutdown();
+    void finalizeShutdown?.();
   };
-
   const rpcToken = randomBytes(24).toString("hex");
-  const hub = createPairServer({
+  const hub = createDaemonHubServer(cfg, options, {
     port: cfg.port,
     host: cfg.bindHost,
     publicHost: cfg.publicHost,
-    stateDir: cfg.stateDir,
-    configDir: options.configDir,
-    env: cfg.env,
-    buildHash: options.buildHash,
-    plugins: options.plugins,
-    defaultPlugins: cfg.defaultPlugins,
-    loadSettingsPlugins: options.loadSettingsPlugins,
     onShutdown: onSignal,
   });
   const rpcController = createDaemonMcpRpcHandler({ hub });
   hub.setRpcHandler(rpcController.rpcHandler, rpcToken);
-
   finalizeShutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -218,10 +384,9 @@ export async function runHubDaemon(
       await hub.close();
     } finally {
       removeOwnHubStateFile(cfg.stateDir);
-      resolveDone();
+      resolveDone?.();
     }
   };
-
   const bound = await hub.listen();
   const stateFile: HubStateFile = {
     pid: process.pid,
@@ -235,22 +400,17 @@ export async function runHubDaemon(
     rpcToken,
   };
   writeJsonAtomic(path.join(cfg.stateDir, "hub.json"), stateFile, 0o600);
-
   if (options.registerSignals !== false) {
     process.once("SIGINT", onSignal);
     process.once("SIGTERM", onSignal);
   }
   idleTimer = startIdleMonitor(hub, cfg.idleSeconds, onSignal);
-
   options.onLog?.(
     `[pair-hub] listening url=${bound.url} pid=${process.pid} fingerprint=${hub.fingerprint}`,
   );
   options.onReady?.(stateFile);
   await donePromise;
 }
-
-const DEFAULT_START_TIMEOUT_MS = 15_000;
-const DEFAULT_FRESH_CHECK_INTERVAL_MS = 2_000;
 
 interface EnsureDaemonHubOptions {
   readonly baseUrl: string;
@@ -271,44 +431,18 @@ interface EnsureDaemonHubResult {
   readonly pid?: number;
 }
 
-interface EnsureFreshDaemonOptions {
-  readonly baseUrl: string;
-  readonly stateDir: string;
-  readonly configDir?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly entrypoint: string;
-  readonly daemonArgs?: readonly string[];
-  readonly initialBuildHash: string;
-  readonly buildHash?: string;
-  readonly computeExpectedFingerprint: (buildHash: string) => string;
-  readonly minIntervalMs?: number;
-}
-
 function buildDaemonEnv(options: EnsureDaemonHubOptions): NodeJS.ProcessEnv {
   const parsed = new URL(options.baseUrl);
-  const urlPort = parseUrlPort(parsed);
   const urlHost = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
-  const baseEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
-  const existingHost = baseEnv.PAIR_HUB_HOST?.trim();
-  const keepExistingHost =
-    existingHost &&
-    formatHostForUrl(existingHost) === formatHostForUrl(urlHost);
-
-  baseEnv.PAIR_HUB_PORT = String(urlPort);
-  baseEnv.PAIR_HUB_HOST = keepExistingHost ? existingHost : urlHost;
-  baseEnv.PAIR_STATE_DIR = options.stateDir;
-  if (options.configDir !== undefined) {
-    baseEnv.PAIR_CONFIG_DIR = options.configDir;
-  }
-  return baseEnv;
-}
-
-interface SpawnedDaemonMonitor {
-  readonly logPath: string;
-  readonly logOffset: number;
-  readonly getSpawnError: () => Error | null;
-  readonly getEarlyExitCode: () => number | null;
-  readonly detach: () => void;
+  const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+  const existing = env.PAIR_HUB_HOST?.trim();
+  const keep =
+    existing && formatHostForUrl(existing) === formatHostForUrl(urlHost);
+  env.PAIR_HUB_PORT = String(parseUrlPort(parsed));
+  env.PAIR_HUB_HOST = keep ? existing : urlHost;
+  env.PAIR_STATE_DIR = options.stateDir;
+  if (options.configDir !== undefined) env.PAIR_CONFIG_DIR = options.configDir;
+  return env;
 }
 
 function spawnDetachedHub(options: {
@@ -316,14 +450,13 @@ function spawnDetachedHub(options: {
   readonly daemonArgs: readonly string[];
   readonly stateDir: string;
   readonly env: NodeJS.ProcessEnv;
-}): SpawnedDaemonMonitor {
+}) {
   mkdirSync(options.stateDir, { recursive: true });
   const logPath = path.join(options.stateDir, "hub.log");
-  const logOffset = readLogOffset(logPath);
+  const logOffset = readLogSize(logPath);
   const logFd = openSync(logPath, "a");
   let spawnError: Error | null = null;
   let earlyExitCode: number | null = null;
-
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(
@@ -346,7 +479,6 @@ function spawnDetachedHub(options: {
     earlyExitCode = code ?? 1;
   });
   child.unref();
-
   return {
     logPath,
     logOffset,
@@ -358,28 +490,31 @@ function spawnDetachedHub(options: {
   };
 }
 
-function buildEnsureResult(
+const buildEnsureResult = (
   baseUrl: string,
   restarted: boolean,
   pid: number | undefined,
-): EnsureDaemonHubResult {
-  if (pid === undefined) {
-    return { baseUrl, attached: true, restarted };
-  }
-  return { baseUrl, attached: true, restarted, pid };
-}
+): EnsureDaemonHubResult => ({
+  baseUrl,
+  attached: true,
+  restarted,
+  ...(pid === undefined ? {} : { pid }),
+});
 
 async function waitForDaemonReady(options: {
   readonly baseUrl: string;
   readonly expectedFingerprint: string;
   readonly hadStaleHub: boolean;
   readonly startTimeoutMs: number;
-  readonly monitor: SpawnedDaemonMonitor;
+  readonly monitor: ReturnType<typeof spawnDetachedHub>;
 }): Promise<EnsureDaemonHubResult> {
   const { baseUrl, expectedFingerprint, hadStaleHub, monitor } = options;
   const deadline = Date.now() + options.startTimeoutMs;
-  let lastFingerprint: string | undefined;
-
+  let lastFp: string | undefined;
+  const formatLog = () => {
+    const excerpt = readLogSinceOffset(monitor.logPath, monitor.logOffset);
+    return `${excerpt ? ` Log: ${excerpt}` : ""} (See ${monitor.logPath})`;
+  };
   while (Date.now() < deadline) {
     const spawnErr = monitor.getSpawnError();
     if (spawnErr) {
@@ -389,7 +524,7 @@ async function waitForDaemonReady(options: {
     }
     const health = await probePairHealth(baseUrl, 500);
     if (health) {
-      lastFingerprint = health.fingerprint;
+      lastFp = health.fingerprint;
       if (health.fingerprint === expectedFingerprint) {
         monitor.detach();
         return buildEnsureResult(baseUrl, hadStaleHub, health.pid);
@@ -397,51 +532,31 @@ async function waitForDaemonReady(options: {
     }
     const exitCode = monitor.getEarlyExitCode();
     if (exitCode !== null) {
-      const logExcerpt = readLogSinceOffset(monitor.logPath, monitor.logOffset);
-      const detail = logExcerpt ? ` Log: ${logExcerpt}` : "";
       throw new Error(
-        `Pair hub daemon exited early with code ${exitCode} before becoming healthy at ${baseUrl}.${detail} (See ${monitor.logPath})`,
+        `Pair hub daemon exited early with code ${exitCode} before becoming healthy at ${baseUrl}.${formatLog()}`,
       );
     }
     await delay(POLL_INTERVAL_MS);
   }
-
   monitor.detach();
-  const logExcerpt = readLogSinceOffset(monitor.logPath, monitor.logOffset);
-  const seen = lastFingerprint
-    ? ` (last fingerprint: "${lastFingerprint}")`
-    : "";
-  const detail = logExcerpt ? ` Log: ${logExcerpt}` : "";
+  const seen = lastFp ? ` (last fingerprint: "${lastFp}")` : "";
   throw new Error(
-    `Timed out waiting for pair hub daemon at ${baseUrl} with fingerprint "${expectedFingerprint}"${seen}.${detail} (See ${monitor.logPath})`,
+    `Timed out waiting for pair hub daemon at ${baseUrl} with fingerprint "${expectedFingerprint}"${seen}.${formatLog()}`,
   );
 }
 
-async function stopStaleHubForRestart(
+async function shutdownStaleHub(
   options: EnsureDaemonHubOptions,
-  staleHealth: HubHealthInfo,
+  pid: number | undefined,
+  fingerprint: string | undefined,
 ): Promise<void> {
   await requestHubShutdown(options.baseUrl);
-  const wentDown = await waitForHubDown(
-    options.baseUrl,
-    options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS,
-    staleHealth.pid,
-  );
-  if (!wentDown) {
+  const timeout = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  if (!(await waitForHubDown(options.baseUrl, timeout, pid))) {
     throw new Error(
-      `Running pair hub at ${options.baseUrl} has stale fingerprint "${staleHealth.fingerprint ?? "unknown"}" (expected "${options.expectedFingerprint}") and did not shut down in time.`,
+      `Running pair hub at ${options.baseUrl} has stale fingerprint "${fingerprint ?? "unknown"}" (expected "${options.expectedFingerprint}") and did not shut down in time.`,
     );
   }
-}
-
-function requireEntrypoint(entrypoint: string | undefined): string {
-  const raw = entrypoint ?? process.argv[1];
-  if (!raw?.trim()) {
-    throw new Error(
-      "Cannot spawn pair hub daemon: unable to resolve CLI entrypoint path.",
-    );
-  }
-  return resolveRealPath(raw);
 }
 
 async function ensureDaemonHubLocked(
@@ -451,11 +566,15 @@ async function ensureDaemonHubLocked(
   if (rechecked?.fingerprint === options.expectedFingerprint) {
     return buildEnsureResult(options.baseUrl, false, rechecked.pid);
   }
-
-  const entrypoint = requireEntrypoint(options.entrypoint);
+  const rawEntry = options.entrypoint ?? process.argv[1];
+  if (!rawEntry?.trim()) {
+    throw new Error(
+      "Cannot spawn pair hub daemon: unable to resolve CLI entrypoint path.",
+    );
+  }
+  const entrypoint = resolveRealPath(rawEntry);
   const daemonArgs = options.daemonArgs ?? ["hub"];
   const daemonEnv = buildDaemonEnv(options);
-  const hadStaleHub = rechecked !== null;
   if (rechecked) {
     if (daemonArgs.at(-1) === "hub") {
       await preflightDaemonEntrypoint({
@@ -464,23 +583,32 @@ async function ensureDaemonHubLocked(
         env: daemonEnv,
       });
     }
-    await stopStaleHubForRestart(options, rechecked);
+    await shutdownStaleHub(options, rechecked.pid, rechecked.fingerprint);
   }
-
-  const monitor = spawnDetachedHub({
-    entrypoint,
-    daemonArgs,
-    stateDir: options.stateDir,
-    env: daemonEnv,
-  });
-
   return waitForDaemonReady({
     baseUrl: options.baseUrl,
     expectedFingerprint: options.expectedFingerprint,
-    hadStaleHub,
+    hadStaleHub: rechecked !== null,
     startTimeoutMs: options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS,
-    monitor,
+    monitor: spawnDetachedHub({
+      entrypoint,
+      daemonArgs,
+      stateDir: options.stateDir,
+      env: daemonEnv,
+    }),
   });
+}
+
+async function withHubLock<T>(
+  stateDir: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const release = await acquireHubLock(stateDir);
+  try {
+    return await task();
+  } finally {
+    release();
+  }
 }
 
 export async function ensureDaemonHub(
@@ -490,41 +618,40 @@ export async function ensureDaemonHub(
   if (initialHealth?.fingerprint === options.expectedFingerprint) {
     return buildEnsureResult(options.baseUrl, false, initialHealth.pid);
   }
-
-  const releaseLock = await acquireHubLock(options.stateDir);
-  try {
-    return await ensureDaemonHubLocked(options);
-  } finally {
-    releaseLock();
-  }
+  return withHubLock(options.stateDir, () => ensureDaemonHubLocked(options));
 }
 
 export async function restartDaemonHub(
   options: EnsureDaemonHubOptions,
 ): Promise<EnsureDaemonHubResult> {
-  const releaseLock = await acquireHubLock(options.stateDir);
-  try {
+  return withHubLock(options.stateDir, async () => {
     await stopDaemonHub({
       baseUrl: options.baseUrl,
       stateDir: options.stateDir,
       timeoutMs: options.shutdownTimeoutMs,
     });
-    return await ensureDaemonHubLocked(options);
-  } finally {
-    releaseLock();
-  }
+    return ensureDaemonHubLocked(options);
+  });
 }
 
-export function createEnsureFreshDaemon(
-  options: EnsureFreshDaemonOptions,
-): (force?: boolean) => Promise<void> {
+export function createEnsureFreshDaemon(options: {
+  readonly baseUrl: string;
+  readonly stateDir: string;
+  readonly configDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly entrypoint: string;
+  readonly daemonArgs?: readonly string[];
+  readonly initialBuildHash: string;
+  readonly buildHash?: string;
+  readonly computeExpectedFingerprint: (buildHash: string) => string;
+  readonly minIntervalMs?: number;
+}): (force?: boolean) => Promise<void> {
   const minIntervalMs =
     options.minIntervalMs ?? DEFAULT_FRESH_CHECK_INTERVAL_MS;
   let lastCheckAt = 0;
   let lastKnownBuildHash = options.initialBuildHash;
   let inFlight: Promise<void> | null = null;
-
-  const ensureWithFingerprint = (expectedFingerprint: string) =>
+  const ensureWithFp = (expectedFingerprint: string) =>
     ensureDaemonHub({
       baseUrl: options.baseUrl,
       expectedFingerprint,
@@ -534,7 +661,6 @@ export function createEnsureFreshDaemon(
       entrypoint: options.entrypoint,
       daemonArgs: options.daemonArgs,
     });
-
   const checkAndRefresh = async (): Promise<void> => {
     lastCheckAt = Date.now();
     const diskBuildHash = resolveEffectiveBuildHash({
@@ -542,32 +668,26 @@ export function createEnsureFreshDaemon(
       env: options.env,
       entrypointPath: options.entrypoint,
     });
-    if (lastKnownBuildHash.length > 0 && diskBuildHash.length === 0) {
-      // dist/ is likely mid-rebuild; defer restart until the new build finishes.
-      return;
-    }
-    const expectedFingerprint =
-      options.computeExpectedFingerprint(diskBuildHash);
+    if (lastKnownBuildHash.length > 0 && diskBuildHash.length === 0) return;
+    const expectedFp = options.computeExpectedFingerprint(diskBuildHash);
     if (diskBuildHash !== lastKnownBuildHash) {
-      await ensureWithFingerprint(expectedFingerprint);
+      await ensureWithFp(expectedFp);
       lastKnownBuildHash = diskBuildHash;
       return;
     }
     const health = await probePairHealth(options.baseUrl, 500);
-    if (!health || health.fingerprint !== expectedFingerprint) {
-      await ensureWithFingerprint(expectedFingerprint);
+    if (!health || health.fingerprint !== expectedFp) {
+      await ensureWithFp(expectedFp);
     }
   };
-
   return (force = false): Promise<void> => {
     if (inFlight) return inFlight;
     if (!force && Date.now() - lastCheckAt < minIntervalMs) {
       return Promise.resolve();
     }
-    const next = checkAndRefresh().finally(() => {
+    inFlight = checkAndRefresh().finally(() => {
       inFlight = null;
     });
-    inFlight = next;
-    return next;
+    return inFlight;
   };
 }

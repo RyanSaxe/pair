@@ -41,186 +41,74 @@ export interface ThemePreset {
   readonly dark: ThemeTokens;
 }
 
+// Space-separated palette order matches THEME_TOKEN_KEYS:
+// page card raise fg fg-2 fg-3 accent on-accent note warn ok red ink
+function parseTokens(palette: string): ThemeTokens {
+  const v = palette.split(" ");
+  const at = (i: number): string => v[i] ?? "";
+  return {
+    page: at(0),
+    card: at(1),
+    raise: at(2),
+    fg: at(3),
+    "fg-2": at(4),
+    "fg-3": at(5),
+    accent: at(6),
+    "on-accent": at(7),
+    note: at(8),
+    warn: at(9),
+    ok: at(10),
+    red: at(11),
+    ink: at(12),
+  };
+}
+
+function makePreset(
+  id: ThemePresetId,
+  label: string,
+  palettes: readonly [light: string, dark: string],
+): ThemePreset {
+  return {
+    id,
+    label,
+    light: parseTokens(palettes[0]),
+    dark: parseTokens(palettes[1]),
+  };
+}
+
 export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
-  catppuccin: {
-    id: "catppuccin",
-    label: "Catppuccin",
-    light: {
-      page: "#eff1f5",
-      card: "#f8f9fb",
-      raise: "#fdfdfe",
-      fg: "#4c4f69",
-      "fg-2": "#5c5f77",
-      "fg-3": "#6c6f85",
-      accent: "#1e66f5",
-      "on-accent": "#ffffff",
-      note: "#8839ef",
-      warn: "#df8e1d",
-      ok: "#40a02b",
-      red: "#d20f39",
-      ink: "#fdfdfe",
-    },
-    dark: {
-      page: "#1a1a27",
-      card: "#1e1e2e",
-      raise: "#262637",
-      fg: "#cdd6f4",
-      "fg-2": "#a6adc8",
-      "fg-3": "#8f95ad",
-      accent: "#89b4fa",
-      "on-accent": "#1e1e2e",
-      note: "#cba6f7",
-      warn: "#f9e2af",
-      ok: "#a6e3a1",
-      red: "#f38ba8",
-      ink: "#2b2c3d",
-    },
-  },
-  warm: {
-    id: "warm",
-    label: "Warm",
-    light: {
-      page: "#f8f6f2",
-      card: "#fdfcf9",
-      raise: "#ffffff",
-      fg: "#292524",
-      "fg-2": "#57534e",
-      "fg-3": "#78716c",
-      accent: "#036ea8",
-      "on-accent": "#ffffff",
-      note: "#7c3aed",
-      warn: "#b45309",
-      ok: "#15803d",
-      red: "#b91c1c",
-      ink: "#ffffff",
-    },
-    dark: {
-      page: "#171513",
-      card: "#1e1b18",
-      raise: "#27231f",
-      fg: "#f5f5f4",
-      "fg-2": "#a8a29e",
-      "fg-3": "#968f89",
-      accent: "#38bdf8",
-      "on-accent": "#171513",
-      note: "#c4b5fd",
-      warn: "#fbbf24",
-      ok: "#4ade80",
-      red: "#f87171",
-      ink: "#292524",
-    },
-  },
-  neutral: {
-    id: "neutral",
-    label: "Neutral",
-    light: {
-      page: "#f6f6f7",
-      card: "#ffffff",
-      raise: "#ffffff",
-      fg: "#18181b",
-      "fg-2": "#52525b",
-      "fg-3": "#71717a",
-      accent: "#2563eb",
-      "on-accent": "#ffffff",
-      note: "#7c3aed",
-      warn: "#d97706",
-      ok: "#16a34a",
-      red: "#dc2626",
-      ink: "#ffffff",
-    },
-    dark: {
-      page: "#09090b",
-      card: "#141417",
-      raise: "#1c1c21",
-      fg: "#f4f4f5",
-      "fg-2": "#a1a1aa",
-      "fg-3": "#8a8a96",
-      accent: "#60a5fa",
-      "on-accent": "#09090b",
-      note: "#a78bfa",
-      warn: "#fbbf24",
-      ok: "#4ade80",
-      red: "#f87171",
-      ink: "#1f1f25",
-    },
-  },
-  "tokyo-night": {
-    id: "tokyo-night",
-    label: "Tokyo Night",
-    light: {
-      page: "#e1e2e7",
-      card: "#e9e9ed",
-      raise: "#f5f5f7",
-      fg: "#24283b",
-      "fg-2": "#414868",
-      "fg-3": "#565f89",
-      accent: "#1c5cc4",
-      "on-accent": "#ffffff",
-      note: "#7847bd",
-      warn: "#8c6c3e",
-      ok: "#587539",
-      red: "#c2184b",
-      ink: "#f5f5f7",
-    },
-    dark: {
-      page: "#1a1b26",
-      card: "#1f2335",
-      raise: "#24283b",
-      fg: "#c0caf5",
-      "fg-2": "#a9b1d6",
-      "fg-3": "#8b94bf",
-      accent: "#7aa2f7",
-      "on-accent": "#1a1b26",
-      note: "#bb9af7",
-      warn: "#e0af68",
-      ok: "#9ece6a",
-      red: "#f7768e",
-      ink: "#292e42",
-    },
-  },
-  "rose-pine": {
-    id: "rose-pine",
-    label: "Rose Pine",
-    light: {
-      page: "#faf4ed",
-      card: "#fffaf3",
-      raise: "#ffffff",
-      fg: "#575279",
-      "fg-2": "#656180",
-      "fg-3": "#75708a",
-      accent: "#286983",
-      "on-accent": "#ffffff",
-      note: "#907aa9",
-      warn: "#ea9d34",
-      ok: "#56949f",
-      red: "#a54e68",
-      ink: "#fffaf3",
-    },
-    dark: {
-      page: "#191724",
-      card: "#1f1d2e",
-      raise: "#26233a",
-      fg: "#e0def4",
-      "fg-2": "#9d99b8",
-      "fg-3": "#948fae",
-      accent: "#9ccfd8",
-      "on-accent": "#191724",
-      note: "#c4a7e7",
-      warn: "#f6c177",
-      ok: "#4e9eb9",
-      red: "#eb6f92",
-      ink: "#26233a",
-    },
-  },
+  catppuccin: makePreset("catppuccin", "Catppuccin", [
+    "#eff1f5 #f8f9fb #fdfdfe #4c4f69 #5c5f77 #6c6f85 #1e66f5 #ffffff #8839ef #df8e1d #40a02b #d20f39 #fdfdfe",
+    "#1a1a27 #1e1e2e #262637 #cdd6f4 #a6adc8 #8f95ad #89b4fa #1e1e2e #cba6f7 #f9e2af #a6e3a1 #f38ba8 #2b2c3d",
+  ]),
+  warm: makePreset("warm", "Warm", [
+    "#f8f6f2 #fdfcf9 #ffffff #292524 #57534e #78716c #036ea8 #ffffff #7c3aed #b45309 #15803d #b91c1c #ffffff",
+    "#171513 #1e1b18 #27231f #f5f5f4 #a8a29e #968f89 #38bdf8 #171513 #c4b5fd #fbbf24 #4ade80 #f87171 #292524",
+  ]),
+  neutral: makePreset("neutral", "Neutral", [
+    "#f6f6f7 #ffffff #ffffff #18181b #52525b #71717a #2563eb #ffffff #7c3aed #d97706 #16a34a #dc2626 #ffffff",
+    "#09090b #141417 #1c1c21 #f4f4f5 #a1a1aa #8a8a96 #60a5fa #09090b #a78bfa #fbbf24 #4ade80 #f87171 #1f1f25",
+  ]),
+  "tokyo-night": makePreset("tokyo-night", "Tokyo Night", [
+    "#e1e2e7 #e9e9ed #f5f5f7 #24283b #414868 #565f89 #1c5cc4 #ffffff #7847bd #8c6c3e #587539 #c2184b #f5f5f7",
+    "#1a1b26 #1f2335 #24283b #c0caf5 #a9b1d6 #8b94bf #7aa2f7 #1a1b26 #bb9af7 #e0af68 #9ece6a #f7768e #292e42",
+  ]),
+  "rose-pine": makePreset("rose-pine", "Rose Pine", [
+    "#faf4ed #fffaf3 #ffffff #575279 #656180 #75708a #286983 #ffffff #907aa9 #ea9d34 #56949f #a54e68 #fffaf3",
+    "#191724 #1f1d2e #26233a #e0def4 #9d99b8 #948fae #9ccfd8 #191724 #c4a7e7 #f6c177 #4e9eb9 #eb6f92 #26233a",
+  ]),
 };
 
 const SAFE_CSS_VALUE_RE = /^[^;{}<>\\]+$/;
 const SAFE_CSS_FILE_RE = /^[a-zA-Z0-9._/-]+$/;
 
 function isSafeRelativeCssFile(value: string): boolean {
-  if (!SAFE_CSS_FILE_RE.test(value)) return false;
-  if (value.startsWith("/") || value.includes("\\")) return false;
-  return !value.split("/").some((segment) => segment === "..");
+  return (
+    SAFE_CSS_FILE_RE.test(value) &&
+    !value.startsWith("/") &&
+    !value.includes("\\") &&
+    !value.split("/").some((segment) => segment === "..")
+  );
 }
 
 const TokenOverrideSchema = z.record(
@@ -285,18 +173,53 @@ export const DESIGN_HAIRLINE_TOKENS = {
 } as const;
 
 export function formatDesignScaleCssDecls(indent = "  "): string {
-  const radii = Object.entries(DESIGN_RADIUS_TOKENS).map(
-    ([key, value]) => `${indent}--${key}: ${value};`,
-  );
-  const hairlines = Object.entries(DESIGN_HAIRLINE_TOKENS).map(
-    ([key, value]) => `${indent}--${key}: ${value};`,
-  );
+  const decl = ([k, v]: [string, string]): string => `${indent}--${k}: ${v};`;
   return [
-    ...radii,
+    ...Object.entries(DESIGN_RADIUS_TOKENS).map(decl),
     `${indent}--focus-ring: ${DESIGN_FOCUS_RING};`,
-    ...hairlines,
+    ...Object.entries(DESIGN_HAIRLINE_TOKENS).map(decl),
   ].join("\n");
 }
+
+const KIT_TOKEN_ALIASES: ReadonlyArray<
+  readonly [string, ThemeTokenKey | "surface"]
+> = [
+  ["pk-bg", "page"],
+  ["pk-surface", "surface"],
+  ["pk-fg", "fg"],
+  ["pk-muted", "fg-2"],
+  ["pk-accent", "accent"],
+  ["pk-accent-fg", "on-accent"],
+  ["pk-ok", "ok"],
+  ["pk-danger", "red"],
+  ["background", "page"],
+  ["foreground", "fg"],
+  ["card-foreground", "fg"],
+  ["popover", "raise"],
+  ["popover-foreground", "fg"],
+  ["primary", "accent"],
+  ["primary-foreground", "on-accent"],
+  ["secondary-foreground", "fg"],
+  ["muted-foreground", "fg-2"],
+  ["ring", "accent"],
+  ["destructive", "red"],
+  ["destructive-foreground", "on-accent"],
+];
+
+const KIT_RAW_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ["pk-surface-2", "var(--wash)"],
+  ["pk-border", "var(--line)"],
+  ["pk-border-strong", "var(--line-2)"],
+  ["pk-accent-soft", "var(--accent-soft)"],
+  ["pk-warn", "var(--warn, light-dark(#df8e1d, #f9e2af))"],
+  ["pk-radius", "var(--radius-lg)"],
+  ["pk-radius-sm", "var(--radius-md)"],
+  ["secondary", "var(--wash)"],
+  ["muted", "var(--wash)"],
+  ["border", "var(--line)"],
+  ["input", "var(--line-2)"],
+  ["radius", "var(--radius-md)"],
+];
 
 export function formatKitAndShadcnAliasDecls(
   indent = "  ",
@@ -305,42 +228,14 @@ export function formatKitAndShadcnAliasDecls(
     readonly tokens?: ThemeTokens;
   },
 ): string {
-  const surfaceToken = options?.surfaceToken ?? "raise";
-  const t = options?.tokens;
-  const val = (key: ThemeTokenKey): string => (t ? t[key] : `var(--${key})`);
+  const surface = options?.surfaceToken ?? "raise";
+  const tokens = options?.tokens;
   return [
-    `${indent}--pk-bg: ${val("page")};`,
-    `${indent}--pk-surface: ${val(surfaceToken)};`,
-    `${indent}--pk-surface-2: var(--wash);`,
-    `${indent}--pk-fg: ${val("fg")};`,
-    `${indent}--pk-muted: ${val("fg-2")};`,
-    `${indent}--pk-border: var(--line);`,
-    `${indent}--pk-border-strong: var(--line-2);`,
-    `${indent}--pk-accent: ${val("accent")};`,
-    `${indent}--pk-accent-fg: ${val("on-accent")};`,
-    `${indent}--pk-accent-soft: var(--accent-soft);`,
-    `${indent}--pk-ok: ${val("ok")};`,
-    `${indent}--pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));`,
-    `${indent}--pk-danger: ${val("red")};`,
-    `${indent}--pk-radius: var(--radius-lg);`,
-    `${indent}--pk-radius-sm: var(--radius-md);`,
-    `${indent}--background: ${val("page")};`,
-    `${indent}--foreground: ${val("fg")};`,
-    `${indent}--card-foreground: ${val("fg")};`,
-    `${indent}--popover: ${val("raise")};`,
-    `${indent}--popover-foreground: ${val("fg")};`,
-    `${indent}--primary: ${val("accent")};`,
-    `${indent}--primary-foreground: ${val("on-accent")};`,
-    `${indent}--secondary: var(--wash);`,
-    `${indent}--secondary-foreground: ${val("fg")};`,
-    `${indent}--muted: var(--wash);`,
-    `${indent}--muted-foreground: ${val("fg-2")};`,
-    `${indent}--border: var(--line);`,
-    `${indent}--input: var(--line-2);`,
-    `${indent}--ring: ${val("accent")};`,
-    `${indent}--destructive: ${val("red")};`,
-    `${indent}--destructive-foreground: ${val("on-accent")};`,
-    `${indent}--radius: var(--radius-md);`,
+    ...KIT_TOKEN_ALIASES.map(([cssVar, ref]) => {
+      const key: ThemeTokenKey = ref === "surface" ? surface : ref;
+      return `${indent}--${cssVar}: ${tokens ? tokens[key] : `var(--${key})`};`;
+    }),
+    ...KIT_RAW_ALIASES.map(([cssVar, raw]) => `${indent}--${cssVar}: ${raw};`),
   ].join("\n");
 }
 
@@ -354,17 +249,18 @@ export interface FormatFullThemeCssOptions {
   readonly includeLayerOrder?: boolean;
 }
 
-const DEFAULT_THEME_SELECTORS = {
-  light: ':root, :root[data-theme="light"], [data-theme="light"]',
-  systemDark: ':root:not([data-theme="light"])',
-  dark: ':root[data-theme="dark"], [data-theme="dark"]',
-} as const;
-
-const ZERO_SPEC_THEME_SELECTORS = {
-  light:
-    ':where(:root), :where(:root[data-theme="light"]), :where([data-theme="light"])',
-  systemDark: ':where(:root:not([data-theme="light"]))',
-  dark: ':where(:root[data-theme="dark"]), :where([data-theme="dark"])',
+const THEME_SELECTORS = {
+  default: {
+    light: ':root, :root[data-theme="light"], [data-theme="light"]',
+    systemDark: ':root:not([data-theme="light"])',
+    dark: ':root[data-theme="dark"], [data-theme="dark"]',
+  },
+  zero: {
+    light:
+      ':where(:root), :where(:root[data-theme="light"]), :where([data-theme="light"])',
+    systemDark: ':where(:root:not([data-theme="light"]))',
+    dark: ':where(:root[data-theme="dark"]), :where([data-theme="dark"])',
+  },
 } as const;
 
 export function formatSemanticFgCssDecls(
@@ -416,8 +312,8 @@ function resolveFullThemeSelectors(options?: FormatFullThemeCssOptions): {
   readonly dark: string;
 } {
   const base = options?.zeroSpecificity
-    ? ZERO_SPEC_THEME_SELECTORS
-    : DEFAULT_THEME_SELECTORS;
+    ? THEME_SELECTORS.zero
+    : THEME_SELECTORS.default;
   return {
     light: options?.lightSelector ?? base.light,
     systemDark: options?.systemDarkSelector ?? base.systemDark,
@@ -433,34 +329,40 @@ export function formatFullThemeCss(
   const selectors = resolveFullThemeSelectors(options);
   const surfaceToken = options?.surfaceToken ?? "raise";
   const resolveKitTokens = options?.resolveKitTokens ?? false;
-  const lightDecls = formatFullTokenDecls({
-    tokens: palettes.light,
-    mode: "light",
-    surfaceToken,
-    resolveKitTokens,
-  });
-  const darkDecls = formatFullTokenDecls({
-    tokens: palettes.dark,
-    mode: "dark",
-    surfaceToken,
-    resolveKitTokens,
-  });
-  const blocks = [`${selectors.light} {\n${lightDecls}\n}`];
-  if (palettes.mode === "system") {
-    const sysDecls = formatFullTokenDecls({
-      tokens: palettes.dark,
-      mode: "dark",
+  const decls = (mode: "light" | "dark", indent?: string): string =>
+    formatFullTokenDecls({
+      tokens: palettes[mode],
+      mode,
       surfaceToken,
       resolveKitTokens,
-      indent: "    ",
+      indent,
     });
+  const blocks = [`${selectors.light} {\n${decls("light")}\n}`];
+  if (palettes.mode === "system") {
     blocks.push(
-      `@media (prefers-color-scheme: dark) {\n  ${selectors.systemDark} {\n${sysDecls}\n  }\n}`,
+      `@media (prefers-color-scheme: dark) {\n  ${selectors.systemDark} {\n${decls("dark", "    ")}\n  }\n}`,
     );
   }
-  blocks.push(`${selectors.dark} {\n${darkDecls}\n}`);
+  blocks.push(`${selectors.dark} {\n${decls("dark")}\n}`);
   const prefix = options?.includeLayerOrder
     ? "@layer theme, base, components, utilities;\n"
     : "";
   return `${prefix}${blocks.join("\n")}`;
+}
+
+export function formatOverlayThemeCss(input?: Partial<ThemeConfig>): string {
+  const palettes = resolveThemePalettes(input);
+  const scaleDecls = formatDesignScaleCssDecls("  ");
+  const block = (mode: "light" | "dark"): string => {
+    const tokens = palettes[mode];
+    const decls = [
+      ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${tokens[key]};`),
+      scaleDecls,
+      formatSemanticFgCssDecls(mode, "  "),
+      `  --blue: ${tokens.accent};`,
+      `  color-scheme: ${mode};`,
+    ].join("\n");
+    return `.ov-root[data-theme="${mode}"] {\n${decls}\n}`;
+  };
+  return `${block("light")}\n${block("dark")}`;
 }

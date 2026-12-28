@@ -21,7 +21,6 @@ import type {
 import type { StatusPillModel } from "../console/statusModel.ts";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
-import { HttpTransportError } from "../transport.ts";
 import { runHeightFoldAnimation } from "./foldMotion.ts";
 import {
   MOTION_FOLD_EXIT_MS,
@@ -30,12 +29,8 @@ import {
 } from "./surfaceMotion.ts";
 import {
   createFrameTask,
-  useSingleTimer,
   useDismissOnOutsideOrEscape,
 } from "./useDomPrimitives.ts";
-
-const PING_CONFIRM_MS = 2500;
-const PING_ERROR_MS = 4500;
 
 /** Smooth WAAPI height fold that avoids WebKit's 0fr->1fr quadratic gap bug. */
 export function useHeightFold(
@@ -417,54 +412,4 @@ export function useTrackedSlots<T>(
     setSlots((prev) => prev.filter((slot) => slot.key !== key));
   }, []);
   return { slots: merged ?? slots, activeByKey, prune };
-}
-
-function resolvePingErrorMessage(err: unknown): string {
-  if (err instanceof HttpTransportError && err.serverError) {
-    return `Could not ping agent: ${err.serverError}`;
-  }
-  if (err instanceof Error) {
-    const trimmed = err.message.trim();
-    if (trimmed.length > 0 && !trimmed.startsWith("Ping run failed (")) {
-      return trimmed;
-    }
-  }
-  return "Could not ping agent.";
-}
-
-export function usePingRun(
-  runId: string,
-  onPingRun: ((runId: string) => Promise<void> | void) | undefined,
-): {
-  readonly phase: "idle" | "sending" | "pinged" | "error";
-  readonly errorMessage: string | null;
-  readonly trigger: (event: { stopPropagation: () => void }) => void;
-} {
-  const [phase, setPhase] = useState<"idle" | "sending" | "pinged" | "error">(
-    "idle",
-  );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const timer = useSingleTimer();
-  const trigger = (event: { stopPropagation: () => void }): void => {
-    event.stopPropagation();
-    if (!onPingRun || phase === "sending") return;
-    timer.clear();
-    setPhase("sending");
-    setErrorMessage(null);
-    void Promise.resolve(onPingRun(runId)).then(
-      () => {
-        setPhase("pinged");
-        timer.start(() => setPhase("idle"), PING_CONFIRM_MS);
-      },
-      (err: unknown) => {
-        setPhase("error");
-        setErrorMessage(resolvePingErrorMessage(err));
-        timer.start(() => {
-          setPhase("idle");
-          setErrorMessage(null);
-        }, PING_ERROR_MS);
-      },
-    );
-  };
-  return { phase, errorMessage, trigger };
 }

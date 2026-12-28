@@ -5,7 +5,6 @@ import {
   useRef,
   type ReactNode,
   type RefObject,
-  useState,
 } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import {
@@ -18,6 +17,8 @@ import {
   useDropdownKeyboardFocus,
   useCopyFeedback,
 } from "../hooks/useSurfaceLifecycle.ts";
+import { useLiveClock } from "../state/liveClock.ts";
+import { canShowWakeRetry, useRunAction } from "../state/runStatus.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { parseSnippetHighlights } from "../workbench/workbenchSnippets.ts";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
@@ -450,21 +451,18 @@ function WakeRetryButton(props: {
   readonly retryTarget: WakeRetryRequest;
   readonly onRetryWake: RetryWake;
 }): ReactElement {
-  const [retrying, setRetrying] = useState(false);
+  const action = useRunAction({
+    kind: "retry",
+    run: () => props.onRetryWake(props.retryTarget),
+  });
   return (
     <button
       type="button"
       className="inline-warn-btn"
-      disabled={retrying}
-      onClick={() => {
-        if (retrying) return;
-        setRetrying(true);
-        void Promise.resolve(props.onRetryWake(props.retryTarget))
-          .catch(() => undefined)
-          .finally(() => setRetrying(false));
-      }}
+      disabled={action.busy}
+      onClick={action.trigger}
     >
-      {retrying ? "Retrying…" : "Retry"}
+      {action.busy ? "Retrying…" : "Retry"}
     </button>
   );
 }
@@ -515,7 +513,9 @@ export function WakeDeliveryBanner(props: {
   readonly actionsClassName?: string;
   readonly savedPrefix?: boolean;
 }): ReactElement | null {
+  const clock = useLiveClock();
   const { receipt } = props;
+  if (!canShowWakeRetry(clock)) return null;
   if (receipt.state !== "wake_failed" && receipt.state !== "wake_unavailable") {
     return null;
   }

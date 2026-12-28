@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { resolveNamespace } from "@ryansaxe/pair-protocol";
+import {
+  SEARCH_SNIPPET_MARK_CLOSE,
+  SEARCH_SNIPPET_MARK_OPEN,
+  resolveNamespace,
+} from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Collection,
-  LivenessState,
   PairPlugin,
   PluginCollectionMutationResult,
 } from "@ryansaxe/pair-protocol";
@@ -20,7 +23,6 @@ import {
   completePublishedPageRuns,
   createBackingPagesForGenericCollection,
   getCollectionPlugin,
-  resolveRequiredPlugin,
   validateCollectionPages,
 } from "./collection-pages.ts";
 import {
@@ -28,30 +30,39 @@ import {
   formatWakeResultFields,
   maybeOpenBrowser,
   resolveBaseUrl,
+  withToolLifecycle,
 } from "./tool-helpers.ts";
-import type { LeaseSessionManager } from "./tool-helpers.ts";
-import { withToolLifecycle } from "./tool-registry.ts";
+import type { ToolCtx } from "./tool-helpers.ts";
 import {
   CreateCollectionToolInputSchema,
+  ListCollectionsToolInputSchema,
+  SearchAllToolInputSchema,
   UpdateCollectionToolInputSchema,
 } from "./tool-schemas.ts";
 import type {
+  CollectionResultBase,
   CreateCollectionResult,
-  CreateToolHandlersOptions,
-  PairToolHandlers,
-  PublishedCollectionPageSummary,
+  ListCollectionsResult,
+  ListedCollectionSummary,
+  SearchAllResult,
   UpdateCollectionResult,
 } from "./tool-schemas.ts";
 
-export {
-  completePublishedPageRuns,
-  createCollectionPageArtifact,
-  findCollectionForArtifact,
-  upsertCollectionPage,
-} from "./collection-pages.ts";
+function resolveRequiredPlugin(
+  hub: PairServerHandle,
+  providerId: string,
+): PairPlugin | undefined {
+  if (providerId === "collection") return undefined;
+  const plugin = hub.plugins.getPlugin(providerId);
+  if (plugin) return plugin;
+  const loaded = hub.plugins.listPluginIds();
+  throw new Error(
+    `Unknown collection providerId "${providerId}". Loaded plugins: ${loaded.length > 0 ? loaded.join(", ") : "(none)"}. Enable a matching plugin with "pair-mcp plugin add <specifier>", or omit providerId for a generic collection.`,
+  );
+}
 
 function expandPluginExtras(
-  options: CreateToolHandlersOptions,
+  ctx: ToolCtx,
   extra: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
   if (!extra) return {};
@@ -64,7 +75,7 @@ function expandPluginExtras(
       typeof value === "string" &&
       value.startsWith("/")
     ) {
-      baseUrl ??= resolveBaseUrl(options);
+      baseUrl ??= resolveBaseUrl(ctx.options);
       const hrefKey = `${key.slice(0, -3)}Href`;
       if (!(hrefKey in out)) out[hrefKey] = value;
       out[key] = `${baseUrl}${value}`;
@@ -73,44 +84,22 @@ function expandPluginExtras(
   return out;
 }
 
-function persistPluginBaseHref(
+function syncCollectionBaseHref(
   hub: PairServerHandle,
-  collection: Collection,
+  rawCollection: Collection,
   pluginHref: string | undefined,
 ): Collection {
-  if (!pluginHref?.startsWith("/") || collection.baseHref === pluginHref) {
-    return collection;
+  if (!pluginHref?.startsWith("/") || rawCollection.baseHref === pluginHref) {
+    return rawCollection;
   }
   return (
-    hub.store.updateCollection(collection.id, { baseHref: pluginHref }) ??
-    collection
+    hub.store.updateCollection(rawCollection.id, { baseHref: pluginHref }) ??
+    rawCollection
   );
 }
 
-interface PublishedCollectionBase {
-  readonly id: string;
-  readonly collectionId: string;
-  readonly title: string;
-  readonly providerId: string;
-  readonly namespace: string;
-  readonly round: number;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly liveness: LivenessState;
-  readonly pageCount: number;
-  readonly pages: readonly PublishedCollectionPageSummary[];
-  readonly metadata?: Record<string, unknown>;
-  readonly wakeStatus: "ready" | "unconfigured";
-  readonly wakeHint?: string;
-  readonly takenOverFrom?: string;
-  readonly warnings?: readonly string[];
-  readonly [key: string]: unknown;
-}
-
 function publishCollectionMutation(options: {
-  readonly handlerOptions: CreateToolHandlersOptions;
-  readonly leases: LeaseSessionManager;
+  readonly ctx: ToolCtx;
   readonly rawCollection: Collection;
   readonly pluginResult?: PluginCollectionMutationResult;
   readonly warnings: readonly string[];
@@ -118,12 +107,11 @@ function publishCollectionMutation(options: {
 }): {
   readonly collection: Collection;
   readonly urls: { url: string; phoneUrl?: string; href: string };
-  readonly base: PublishedCollectionBase;
+  readonly base: CollectionResultBase;
 } {
-  const { handlerOptions, leases, pluginResult, warnings, takenOverFrom } =
-    options;
-  const { hub } = handlerOptions;
-  const collection = persistPluginBaseHref(
+  const { ctx, pluginResult, warnings, takenOverFrom } = options;
+  const { hub, leases } = ctx;
+  const collection = syncCollectionBaseHref(
     hub,
     options.rawCollection,
     pluginResult?.href,
@@ -141,18 +129,9 @@ function publishCollectionMutation(options: {
     pluginResult?.href ??
     collection.baseHref ??
     `/s/${encodeURIComponent(collection.id)}`;
-  const urls = buildTargetUrls(handlerOptions, href);
-  const baseUrl = resolveBaseUrl(handlerOptions);
-  const pages: PublishedCollectionPageSummary[] = collection.pages.map(
-    (page) => ({
-      id: page.id,
-      artifactId: page.artifactId,
-      href: page.href,
-      url: `${baseUrl}${page.href}`,
-    }),
-  );
+  const urls = buildTargetUrls(ctx.options, href);
+  const baseUrl = resolveBaseUrl(ctx.options);
   completePublishedPageRuns(hub, collection);
-  const extras = expandPluginExtras(handlerOptions, pluginResult?.extra);
   return {
     collection,
     urls,
@@ -167,59 +146,72 @@ function publishCollectionMutation(options: {
       url: urls.url,
       ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
       pageCount: collection.pages.length,
-      pages,
+      pages: collection.pages.map((p) => ({
+        id: p.id,
+        artifactId: p.artifactId,
+        href: p.href,
+        url: `${baseUrl}${p.href}`,
+      })),
       ...(collection.metadata === undefined
         ? {}
         : { metadata: collection.metadata }),
       ...(warnings.length > 0 ? { warnings } : {}),
       liveness,
       ...formatWakeResultFields(leases, takenOverFrom),
-      ...extras,
+      ...expandPluginExtras(ctx, pluginResult?.extra),
     },
   };
+}
+
+function applyCollectionAttrs(
+  hub: PairServerHandle,
+  created: Collection,
+  input: Pick<
+    z.output<typeof CreateCollectionToolInputSchema>,
+    "scratch" | "parentTargetId"
+  >,
+): Collection {
+  const patch = {
+    ...(input.scratch ? { scratch: true } : {}),
+    ...(input.parentTargetId ? { parentTargetId: input.parentTargetId } : {}),
+  };
+  if (Object.keys(patch).length === 0) return created;
+  return hub.store.updateCollection(created.id, patch) ?? created;
 }
 
 async function createCollectionViaPluginOrStore(options: {
   readonly hub: PairServerHandle;
   readonly plugin: PairPlugin | undefined;
+  readonly collectionId: string;
   readonly input: z.output<typeof CreateCollectionToolInputSchema>;
   readonly lease: AgentLease | null;
 }): Promise<{
   readonly collection: Collection;
   readonly pluginResult?: PluginCollectionMutationResult;
 }> {
-  const { hub, plugin, input, lease } = options;
-  const collectionId = input.id ?? `col-${randomUUID().slice(0, 12)}`;
+  const { hub, plugin, collectionId, input, lease } = options;
   let pluginResult: PluginCollectionMutationResult | undefined;
+  let created: Collection | undefined;
   if (plugin?.onCreateCollection) {
-    const rawResult = await plugin.onCreateCollection({
-      id: collectionId,
-      title: input.title,
-      providerId: input.providerId,
-      namespace: input.namespace,
-      round: input.round,
-      pages: input.pages,
-      metadata: input.metadata,
-      scratch: input.scratch,
-      parentTargetId: input.parentTargetId,
-      lease,
-    });
-    pluginResult = rawResult ?? undefined;
-    const synced =
-      pluginResult?.collection ?? hub.store.getCollection(collectionId);
-    if (synced) return { collection: synced, pluginResult };
+    pluginResult =
+      (await plugin.onCreateCollection({
+        id: collectionId,
+        title: input.title,
+        providerId: input.providerId,
+        namespace: input.namespace,
+        round: input.round,
+        pages: input.pages,
+        metadata: input.metadata,
+        scratch: input.scratch,
+        parentTargetId: input.parentTargetId,
+        lease,
+      })) ?? undefined;
+    created =
+      pluginResult?.collection ??
+      hub.store.getCollection(collectionId) ??
+      undefined;
   }
-
-  const pages = createBackingPagesForGenericCollection({
-    hub,
-    collectionId,
-    providerId: input.providerId,
-    namespace: input.namespace,
-    round: input.round,
-    lease,
-    pages: input.pages,
-  });
-  const collection = hub.store.createCollection({
+  created ??= hub.store.createCollection({
     id: collectionId,
     title: input.title,
     providerId: input.providerId,
@@ -229,19 +221,28 @@ async function createCollectionViaPluginOrStore(options: {
     scratch: input.scratch,
     parentTargetId: input.parentTargetId,
     lease,
-    pages,
+    pages: createBackingPagesForGenericCollection({
+      hub,
+      collectionId,
+      providerId: input.providerId,
+      namespace: input.namespace,
+      round: input.round,
+      lease,
+      pages: input.pages,
+    }),
   });
-  return { collection, ...(pluginResult ? { pluginResult } : {}) };
+  return {
+    collection: applyCollectionAttrs(hub, created, input),
+    pluginResult,
+  };
 }
 
 export function buildCreateCollectionHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["create_collection"] {
-  const { hub } = options;
+  ctx: ToolCtx,
+): (rawInput: unknown) => Promise<CreateCollectionResult> {
+  const { hub, leases } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: CreateCollectionToolInputSchema,
     afterTool: {
       tool: "create_collection",
@@ -252,34 +253,30 @@ export function buildCreateCollectionHandler(
       const plugin = resolveRequiredPlugin(hub, input.providerId);
       const warnings = await validateCollectionPages(hub, input.pages);
       const lease = leases.resolveForCreate(input.lease);
-      const { collection: created, pluginResult } =
-        await createCollectionViaPluginOrStore({ hub, plugin, input, lease });
-      const attrPatch = {
-        ...(input.scratch ? { scratch: true } : {}),
-        ...(input.parentTargetId
-          ? { parentTargetId: input.parentTargetId }
-          : {}),
-      };
-      const rawCollection =
-        Object.keys(attrPatch).length > 0
-          ? (hub.store.updateCollection(created.id, attrPatch) ?? created)
-          : created;
-      leases.trackOwned(rawCollection.id, lease);
-      for (const page of rawCollection.pages) {
+      const collectionId = input.id ?? `col-${randomUUID().slice(0, 12)}`;
+      const { collection, pluginResult } =
+        await createCollectionViaPluginOrStore({
+          hub,
+          plugin,
+          collectionId,
+          input,
+          lease,
+        });
+      leases.trackOwned(collection.id, lease);
+      for (const page of collection.pages) {
         if (hub.store.getArtifact(page.artifactId)) {
           leases.trackOwned(page.artifactId, lease);
         }
       }
       const published = publishCollectionMutation({
-        handlerOptions: options,
-        leases,
-        rawCollection,
+        ctx,
+        rawCollection: collection,
         pluginResult,
         warnings,
       });
       const openedBrowser = maybeOpenBrowser({
-        handlerOptions: options,
-        env: options.env ?? process.env,
+        handlerOptions: ctx.options,
+        env: ctx.options.env ?? process.env,
         openBrowser: input.openBrowser,
         url: published.urls.url,
       });
@@ -288,80 +285,85 @@ export function buildCreateCollectionHandler(
   });
 }
 
-function updateGenericCollectionRecord(options: {
-  readonly hub: PairServerHandle;
-  readonly existing: Collection;
-  readonly input: z.output<typeof UpdateCollectionToolInputSchema>;
-}): Collection {
-  const { hub, existing, input } = options;
-  const nextPages = input.pages
-    ? createBackingPagesForGenericCollection({
-        hub,
-        collectionId: existing.id,
-        providerId: existing.providerId,
-        namespace: existing.namespace,
-        round: input.round ?? existing.round,
-        lease: existing.lease,
-        existingPages: existing.pages,
-        replacePages: input.replacePages,
-        pages: input.pages,
-      })
-    : undefined;
-  const updated = hub.store.updateCollection(existing.id, {
+function updateGenericCollectionRecord(
+  hub: PairServerHandle,
+  existing: Collection,
+  input: z.output<typeof UpdateCollectionToolInputSchema>,
+): Collection | null {
+  return hub.store.updateCollection(existing.id, {
     title: input.title,
     round: input.round,
     metadata: input.metadata
       ? { ...existing.metadata, ...input.metadata }
       : undefined,
     archived: input.archived,
-    pages: nextPages,
+    pages: input.pages
+      ? createBackingPagesForGenericCollection({
+          hub,
+          collectionId: existing.id,
+          providerId: existing.providerId,
+          namespace: existing.namespace,
+          round: input.round ?? existing.round,
+          lease: existing.lease,
+          existingPages: existing.pages,
+          replacePages: input.replacePages,
+          pages: input.pages,
+        })
+      : undefined,
   });
-  if (!updated) throw new Error(`Collection "${existing.id}" not found.`);
-  return updated;
 }
 
-async function updateCollectionViaPluginOrStore(options: {
+async function mutateCollectionViaPluginOrStore(options: {
   readonly hub: PairServerHandle;
   readonly existing: Collection;
-  readonly plugin: PairPlugin | undefined;
   readonly input: z.output<typeof UpdateCollectionToolInputSchema>;
 }): Promise<{
-  readonly collection: Collection;
+  readonly mutated: Collection;
   readonly pluginResult?: PluginCollectionMutationResult;
 }> {
-  const { hub, existing, plugin, input } = options;
-  let pluginResult: PluginCollectionMutationResult | undefined;
-  if (plugin?.onUpdateCollection) {
-    const rawResult = await plugin.onUpdateCollection({
-      collectionId: existing.id,
-      title: input.title,
-      round: input.round,
-      pages: input.pages,
-      ...(input.replacePages === undefined
-        ? {}
-        : { replacePages: input.replacePages }),
-      metadata: input.metadata,
-      archived: input.archived,
-    });
-    pluginResult = rawResult ?? undefined;
-    if (pluginResult?.collection) {
-      return { collection: pluginResult.collection, pluginResult };
-    }
+  const { hub, existing, input } = options;
+  const plugin = getCollectionPlugin(hub, existing.providerId);
+  const pluginResult = plugin?.onUpdateCollection
+    ? ((await plugin.onUpdateCollection({
+        collectionId: existing.id,
+        title: input.title,
+        round: input.round,
+        pages: input.pages,
+        ...(input.replacePages === undefined
+          ? {}
+          : { replacePages: input.replacePages }),
+        metadata: input.metadata,
+        archived: input.archived,
+      })) ?? undefined)
+    : undefined;
+  const mutated =
+    pluginResult?.collection ??
+    updateGenericCollectionRecord(hub, existing, input);
+  if (!mutated) throw new Error(`Collection "${existing.id}" not found.`);
+  return { mutated, pluginResult };
+}
+
+async function applyCollectionArchiveCascade(
+  hub: PairServerHandle,
+  existing: Collection,
+  archived: boolean,
+): Promise<void> {
+  const archivePatch = buildArchivePatch(existing, archived);
+  if (archivePatch.scratch === false) {
+    hub.store.updateCollection(existing.id, archivePatch);
   }
-  return {
-    collection: updateGenericCollectionRecord({ hub, existing, input }),
-    ...(pluginResult ? { pluginResult } : {}),
-  };
+  syncCollectionBackingArtifactsArchived(hub, existing, archived);
+  for (const childId of findAttachedChildIds(hub.store, existing.id)) {
+    await archiveTargetWithCascade(hub, childId, archived);
+  }
 }
 
 export function buildUpdateCollectionHandler(
-  options: CreateToolHandlersOptions,
-  leases: LeaseSessionManager,
-): PairToolHandlers["update_collection"] {
-  const { hub } = options;
+  ctx: ToolCtx,
+): (rawInput: unknown) => Promise<UpdateCollectionResult> {
+  const { hub, leases } = ctx;
   return withToolLifecycle({
-    hub,
-    leases,
+    ctx,
     schema: UpdateCollectionToolInputSchema,
     afterTool: {
       tool: "update_collection",
@@ -374,30 +376,18 @@ export function buildUpdateCollectionHandler(
         throw new Error(`Collection "${input.collectionId}" not found.`);
       }
       const warnings = await validateCollectionPages(hub, input.pages);
-      const plugin = getCollectionPlugin(hub, existing.providerId);
-      const { collection: mutated, pluginResult } =
-        await updateCollectionViaPluginOrStore({
-          hub,
-          existing,
-          plugin,
-          input,
-        });
+      const { mutated, pluginResult } = await mutateCollectionViaPluginOrStore({
+        hub,
+        existing,
+        input,
+      });
       const claim = leases.claimTarget(mutated.id);
       if (input.archived !== undefined) {
-        const archivePatch = buildArchivePatch(existing, input.archived);
-        if (archivePatch.scratch === false) {
-          hub.store.updateCollection(mutated.id, archivePatch);
-        }
-        syncCollectionBackingArtifactsArchived(hub, existing, input.archived);
-        for (const childId of findAttachedChildIds(hub.store, mutated.id)) {
-          await archiveTargetWithCascade(hub, childId, input.archived);
-        }
+        await applyCollectionArchiveCascade(hub, existing, input.archived);
       }
-      const rawCollection = hub.store.getCollection(mutated.id) ?? mutated;
       const published = publishCollectionMutation({
-        handlerOptions: options,
-        leases,
-        rawCollection,
+        ctx,
+        rawCollection: hub.store.getCollection(mutated.id) ?? mutated,
         pluginResult,
         warnings,
         takenOverFrom: claim.takenOverFrom,
@@ -405,4 +395,85 @@ export function buildUpdateCollectionHandler(
       return { ...published.base, archived: published.collection.archived };
     },
   });
+}
+
+export function buildListCollectionsHandler(
+  ctx: ToolCtx,
+): (rawInput?: unknown) => Promise<ListCollectionsResult> {
+  const { hub } = ctx;
+  return async (rawInput = {}) => {
+    const input = ListCollectionsToolInputSchema.parse(rawInput);
+    const collections: ListedCollectionSummary[] = [];
+    for (const col of hub.store.listCollections()) {
+      const namespace = resolveNamespace(col.namespace, col.providerId);
+      if (input.namespace && namespace !== input.namespace) continue;
+      const urls = buildTargetUrls(
+        ctx.options,
+        col.baseHref ?? `/s/${encodeURIComponent(col.id)}`,
+      );
+      collections.push({
+        id: col.id,
+        collectionId: col.id,
+        title: col.title,
+        namespace,
+        round: col.round,
+        ...(col.metadata === undefined ? {} : { metadata: col.metadata }),
+        liveness: deriveTargetLiveness(hub.store, col),
+        href: urls.href,
+        url: urls.url,
+        ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+        pageCount: col.pages.length,
+        pages: col.pages.map((p) => ({
+          id: p.id,
+          artifactId: p.artifactId,
+          title: p.title,
+          kind: hub.store.getArtifact(p.artifactId)?.kind ?? "html",
+          status: p.status,
+        })),
+        updatedAt: col.updatedAt,
+      });
+    }
+    return { collections, total: collections.length };
+  };
+}
+
+export function buildSearchAllHandler(
+  ctx: ToolCtx,
+): (rawInput?: unknown) => Promise<SearchAllResult> {
+  const { hub } = ctx;
+  return async (rawInput = {}) => {
+    const input = SearchAllToolInputSchema.parse(rawInput);
+    hub.indexDb.upsertDocuments(await hub.plugins.collectSearchDocuments());
+    const match = input.namespace
+      ? null
+      : /(?:^|\s)in:([a-z0-9][a-z0-9._-]{0,63})(?=\s|$)/i.exec(input.text);
+    const namespace = input.namespace ?? match?.[1]?.toLowerCase();
+    const query = match
+      ? input.text
+          .replace(/(?:^|\s)in:[a-z0-9][a-z0-9._-]{0,63}(?=\s|$)/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+      : input.text;
+    const hits = hub.indexDb
+      .search({
+        text: query,
+        namespace,
+        includeExcluded: input.includeExcluded,
+        limit: input.limit,
+      })
+      .map((hit) =>
+        Object.assign({}, hit, {
+          snippet: hit.snippet
+            .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
+            .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, ""),
+        }),
+      );
+    return {
+      query,
+      ...(namespace ? { namespace } : {}),
+      includeExcluded: input.includeExcluded,
+      total: hits.length,
+      hits,
+    };
+  };
 }

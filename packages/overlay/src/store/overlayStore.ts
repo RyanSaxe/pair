@@ -60,7 +60,6 @@ export interface OverlayState {
   readonly feedback: FeedbackState;
   readonly hydrated: boolean;
   readonly connectionState: ConnectionState;
-  readonly resyncing: boolean;
   readonly sending: boolean;
   readonly showSendingPill: boolean;
   readonly revision: number;
@@ -93,14 +92,12 @@ export interface OverlayState {
   readonly activeWorkbenchThreadId: string | null;
   readonly effectiveOpenThreadId: string | null;
   readonly unreadThreadIds: ReadonlySet<string>;
-  readonly calmNowMs: number;
 }
 
 type OverlayPatchFields = Partial<
   Pick<
     OverlayState,
     | "connectionState"
-    | "resyncing"
     | "sending"
     | "showSendingPill"
     | "revision"
@@ -114,7 +111,6 @@ type OverlayPatchFields = Partial<
     | "docVisible"
     | "theme"
     | "summary"
-    | "calmNowMs"
     | "pickMode"
     | "captureMode"
     | "hoveredMarkId"
@@ -280,7 +276,6 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     feedback: rawFeedback,
     hydrated: false,
     connectionState: "connecting",
-    resyncing: false,
     sending: false,
     showSendingPill: false,
     revision: config.revision,
@@ -316,7 +311,6 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     activeWorkbenchThreadId: null,
     effectiveOpenThreadId: null,
     unreadThreadIds: new Set(),
-    calmNowMs: Date.now(),
   });
 }
 

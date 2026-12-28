@@ -59,26 +59,13 @@ function resolveRunStepText(
   return run.label.trim() || fallback;
 }
 
-function resolveRunningStep(
-  run: ThreadActiveStatusRun | undefined,
-): string | undefined {
-  if (!run || run.state !== "running") return undefined;
-  return resolveRunStepText(run, "Working");
-}
-
-function resolveErrorStep(
-  run: ThreadActiveStatusRun | undefined,
-): string | undefined {
-  if (!run || run.state !== "error") return undefined;
-  return resolveRunStepText(run, "Error");
-}
-
 function isNewerReviewerMessage(
   input: ThreadActiveStatusInput,
   completedAt: string | undefined,
 ): boolean {
-  if (input.lastAuthor !== "reviewer") return false;
-  if (!input.lastMessageAt || !completedAt) return false;
+  if (input.lastAuthor !== "reviewer" || !input.lastMessageAt || !completedAt) {
+    return false;
+  }
   const msgMs = Date.parse(input.lastMessageAt);
   const doneMs = Date.parse(completedAt);
   return Number.isFinite(msgMs) && Number.isFinite(doneMs) && msgMs > doneMs;
@@ -118,9 +105,9 @@ function resolveDirectStatus(
   if (status.state !== undefined && status.state !== "running") {
     return undefined;
   }
-  const matches =
+  const matchesTarget =
     status.targetId === input.threadId || matchesArtifactStatus(input, status);
-  return matches ? status.text.trim() || undefined : undefined;
+  return matchesTarget ? status.text.trim() || undefined : undefined;
 }
 
 export function isDeliveredReviewerFallback(
@@ -137,10 +124,8 @@ export function resolveThreadActiveStatus(
   input: ThreadActiveStatusInput,
 ): string | undefined {
   const run = input.runs?.[`thread:${input.threadId}`];
-  const runText = resolveRunningStep(run);
-  if (runText) return runText;
-  const errorText = resolveErrorStep(run);
-  if (errorText) return errorText;
+  if (run?.state === "running") return resolveRunStepText(run, "Working");
+  if (run?.state === "error") return resolveRunStepText(run, "Error");
   if (isThreadMarkedDone(input, run)) return undefined;
   const direct = resolveDirectStatus(input);
   if (direct) return direct;
