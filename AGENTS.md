@@ -89,10 +89,11 @@ and stalls `secd`).
   width breakpoints or conflicting pointer gates. Keep every touch input at or
   above `16px`. Verify every UI change across real Playwright geometries
   covering desktop (`1280x800`), portrait phone (`390x844` touch), landscape
-  short touch (`844x390` with active keyboard), foldable (`820x600`), and tablet
-  (`1024x768` coarse pointer with active keyboard), checking visibility inside
-  `visualViewport`, zero horizontal overflow, stable dock slots, and working
-  focus and input flows.
+  short touch (`844x390` with active keyboard), unfolded foldable (`820x840`
+  coarse pointer), compact foldable (`820x600`), and tablet (`1024x768` coarse
+  pointer with active keyboard), checking visibility inside `visualViewport`,
+  zero horizontal overflow, stable dock slots, and working focus and input
+  flows.
 - **Smooth, motion-safe transitions:** Animate every disclosure, drawer, modal,
   tab, card, or list transition that shifts surrounding layout with a short
   ease-out curve (180 to 220ms). Cancel in-flight animations cleanly on rapid
@@ -102,9 +103,37 @@ and stalls `secd`).
   flows before calling work done.
 - **Anti-sprawl guardrails:** Name tests after behavior rather than round or
   wave numbers, route all `.animate()` calls through the motion core modules,
-  keep every package and tracked directory under its ratcheted LOC ceiling in
-  `scripts/check-refactor-budget.mjs`, and avoid unused internal exports
+  keep every package source file at or under 700 lines
+  (`scripts/check-file-size.mjs`), and avoid unused internal exports
   (`scripts/check-unused-exports.mjs`).
+
+## Single-owner architecture map
+
+Each stateful subsystem has one canonical owner. BYOR `ast-grep` rules in
+`.byor/rules/project/` reject duplicate listeners, clocks, motion calls, scroll
+locks, and config readers outside these modules:
+
+- **Overlay connection, wake, and config:**
+  `packages/overlay/src/hub/hubConnection.ts` (`overlay.single-hub-connection`).
+- **Overlay live clock and wake barrier:**
+  `packages/overlay/src/state/liveClock.ts` (`overlay.single-live-clock`).
+- **Overlay run status, Ping, and Retry:**
+  `packages/overlay/src/state/runStatus.ts`.
+- **Overlay surface stack, Escape, and scroll lock:**
+  `packages/overlay/src/state/surfaceStack.ts` (`overlay.single-surface-stack`).
+- **Overlay threads, seen state, and undo toasts:**
+  `packages/overlay/src/state/threadStore.ts`, `threadActions.ts`,
+  `seenStore.ts`, `undoStore.ts`, and
+  `packages/overlay/src/components/ThreadConversation.tsx`.
+- **Overlay motion and WAAPI core:**
+  `packages/overlay/src/hooks/surfaceMotion.ts` and
+  `packages/overlay/src/hooks/listMotion.ts` (`overlay.single-motion-owner`).
+- **Server config and theme loader:** `packages/server/src/config.ts`
+  (`server.single-config-reader`).
+- **Server shared primitives for plugins:**
+  `packages/server/src/compiler/js-scan.ts`, `document-shell.ts`,
+  `compiler/tsx-export.ts`, `routes-assets.ts` (`createStaticAssetHandler`), and
+  `target-state.ts` (`updateOverlaySidecar`).
 
 ## Checks, branches, and repository skills
 

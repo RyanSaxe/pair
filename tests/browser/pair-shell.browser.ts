@@ -61,7 +61,7 @@ export default function CardsPage() {
 
 async function setupFullPairHub(t: TestContext) {
   const { hub } = await startTestHub({
-    prefix: "pair-v1-m3-shell-",
+    prefix: "pair-shell-",
     withPairPlugin: true,
     t,
   });
@@ -188,7 +188,7 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     await overlay(page, '[data-act="action:pair-sidebar"]').count(),
     1,
   );
-  await assertNoHorizontalOverflow(page, "m3 desktop light");
+  await assertNoHorizontalOverflow(page, "pair-shell desktop light");
 
   // Page-goes-first hover outlines real cards and ignores data-pair-ignore rail
   assert.equal(
@@ -364,7 +364,7 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     await overlay(page, '[data-act="action:pair-sidebar"]').count(),
     1,
   );
-  await assertNoHorizontalOverflow(page, "m3 375px webkit");
+  await assertNoHorizontalOverflow(page, "pair-shell 375px webkit");
 
   // Mobile sidebar drawer hides floating dock and closing via scrim restores it
   const isDockHidden = () =>

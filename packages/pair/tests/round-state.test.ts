@@ -488,10 +488,10 @@ void test("create_artifact on a Pair collection writes one revision and preserve
   );
 });
 
-void test("Bug 1: non-published placeholders skip backing artifacts, unviewed same-round self-fixes replace v1 in place, and seen/annotated/new-round edits bump to v2", async (t) => {
-  const h = await startPairHarness(t, "pair-bug1-churn-");
+void test("non-published placeholders skip backing artifacts, unviewed same-round self-fixes replace v1 in place, and seen/annotated/new-round edits bump to v2", async (t) => {
+  const h = await startPairHarness(t, "pair-rev-churn-");
   const created = await h.tools.create_collection({
-    id: "bug1-ses",
+    id: "rev-churn-ses",
     providerId: "pair",
     title: "No Churn",
     pages: [{ id: "spec", title: "Spec", kind: "html", status: "pending" }],
@@ -507,7 +507,7 @@ void test("Bug 1: non-published placeholders skip backing artifacts, unviewed sa
     content: "<p>draft scratch</p>",
   });
   assert.equal(started.revision, 0);
-  assert.equal(h.server.store.getArtifact("bug1-ses--spec"), null);
+  assert.equal(h.server.store.getArtifact("rev-churn-ses--spec"), null);
 
   // First real publish creates v1 with summary preserved
   const pub1 = await h.tools.create_artifact({
@@ -521,7 +521,7 @@ void test("Bug 1: non-published placeholders skip backing artifacts, unviewed sa
   });
   assert.equal(pub1.revision, 1);
   assert.equal(
-    h.server.store.getArtifact("bug1-ses--spec")?.revisions.length,
+    h.server.store.getArtifact("rev-churn-ses--spec")?.revisions.length,
     1,
   );
 
@@ -539,17 +539,17 @@ void test("Bug 1: non-published placeholders skip backing artifacts, unviewed sa
       },
     ],
   });
-  const afterFix = h.server.store.getArtifact("bug1-ses--spec");
+  const afterFix = h.server.store.getArtifact("rev-churn-ses--spec");
   assert.ok(afterFix);
   assert.equal(afterFix.currentRevision, 1);
   assert.equal(afterFix.revisions.length, 1);
   assert.equal(afterFix.revisions[0]?.summary, "Self-fixed typo");
-  const readV1 = h.server.store.readRevision("bug1-ses--spec", 1);
+  const readV1 = h.server.store.readRevision("rev-churn-ses--spec", 1);
   assert.ok(readV1);
   assert.match(readV1.content, /v1 fixed/);
 
   // Once a human views v1, subsequent edit MUST preserve v1 and bump to v2
-  const seenRes = await fetch(`${h.url}/api/pair/sessions/bug1-ses/seen`, {
+  const seenRes = await fetch(`${h.url}/api/pair/sessions/rev-churn-ses/seen`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -573,20 +573,20 @@ void test("Bug 1: non-published placeholders skip backing artifacts, unviewed sa
       },
     ],
   });
-  const afterV2 = h.server.store.getArtifact("bug1-ses--spec");
+  const afterV2 = h.server.store.getArtifact("rev-churn-ses--spec");
   assert.ok(afterV2);
   assert.equal(afterV2.currentRevision, 2);
   assert.equal(afterV2.revisions.length, 2);
 
   // Even without marking v2 seen, attaching a thread on v2 makes v2 immutable -> bumps to v3
-  h.server.store.createThread("bug1-ses", {
+  h.server.store.createThread("rev-churn-ses", {
     pageId: "spec",
     revision: 1,
     anchor: {
       type: "text",
       quote: "Spec v2",
       pageId: "spec",
-      route: "/s/bug1-ses/p/spec",
+      route: "/s/rev-churn-ses/p/spec",
     },
     text: "Please adjust heading",
   });
@@ -602,13 +602,13 @@ void test("Bug 1: non-published placeholders skip backing artifacts, unviewed sa
       },
     ],
   });
-  const afterV3 = h.server.store.getArtifact("bug1-ses--spec");
+  const afterV3 = h.server.store.getArtifact("rev-churn-ses--spec");
   assert.ok(afterV3);
   assert.equal(afterV3.currentRevision, 3);
 });
 
-void test("Bugs 3 & 4: revision-aware seenPages re-marks v2 as new, and server preview guard ignores automation requests", async (t) => {
-  const h = await startPairHarness(t, "pair-bug34-seen-");
+void test("revision-aware seenPages re-marks v2 as new, and server preview guard ignores automation requests", async (t) => {
+  const h = await startPairHarness(t, "pair-seen-revisions-");
   await h.tools.create_collection({
     id: "seen-ses",
     providerId: "pair",

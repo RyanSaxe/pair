@@ -178,9 +178,9 @@ async function verifyViewportInputs(options: {
     window.dispatchEvent(
       new CustomEvent("pair-overlay:register-settings-section", {
         detail: {
-          id: "qa-select-sec",
-          label: "QA Select",
-          eventName: "qa:setting-changed",
+          id: "select-sec",
+          label: "Custom Select",
+          eventName: "custom:setting-changed",
           fields: [
             {
               id: "density",
@@ -238,7 +238,9 @@ async function verifyViewportInputs(options: {
   // 4. Settings Modal (<select class="settings-select">)
   await page.keyboard.press(",");
   await overlay(page, ".settings-modal").waitFor({ state: "visible" });
-  await overlay(page, ".settings-tab").filter({ hasText: "QA Select" }).click();
+  await overlay(page, ".settings-tab")
+    .filter({ hasText: "Custom Select" })
+    .click();
   await overlay(page, ".settings-select").waitFor({ state: "visible" });
   await assertAllVisibleInputsAtLeast16px(page, `${label} settings modal`);
   await page.keyboard.press("Escape");
@@ -370,7 +372,7 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
   assert.deepEqual(errors, []);
 });
 
-void test("Chrome for Testing: QA regressions (Bell===Inbox, option description, reading pane actions, Pick mode C -> G cancel, U cycling)", async (t) => {
+void test("Chrome for Testing: Bell opens Inbox, option descriptions render, reading pane actions work, Pick mode cancels cleanly, and U cycles unread", async (t) => {
   const env = await setupMobileAndNavHub(t);
   const opened = await openOverlayPage(t, {
     engine: chromium,

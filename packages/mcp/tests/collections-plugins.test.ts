@@ -464,8 +464,8 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
   assert.match(await artRes.text(), /Still here after restart/);
 });
 
-void test("B01 + B14: default XDG settings path matches between plugin add and startPairMcpCli, --version prints version, unknown args fail", async (t) => {
-  const rootDir = createTempDir(t, "pair-mcp-b01-b14-");
+void test("default XDG settings path matches between plugin add and startPairMcpCli, --version prints version, unknown args fail", async (t) => {
+  const rootDir = createTempDir(t, "pair-mcp-cli-paths-");
   const stateDir = path.join(rootDir, "state");
   const pluginPath = path.join(rootDir, "xdg-plugin.mjs");
   writeFileSync(

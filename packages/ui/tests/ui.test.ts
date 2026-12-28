@@ -322,7 +322,7 @@ void test("formulaTex helpers validate annotated parts, rewrite to Temml data, s
     /<math\b[\s\S]*data-part="energy"[\s\S]*data-tone="rose"[\s\S]*<msup>/,
   );
 
-  // Omitted/loose fields and tex/description aliases normalize safely (B49)
+  // Omitted/loose fields and tex/description aliases normalize safely
   const looseParts = resolveFormulaParts([
     { symbol: "E", label: "Energy", text: "Total rest energy" },
     { id: "cap", label: "Cap", description: "Maximum backoff window" },

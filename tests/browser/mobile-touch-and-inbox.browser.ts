@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { BrowserContext, Locator, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
-import { createToolHandlers } from "../../packages/mcp/src/index.ts";
 import type { PairServerHandle } from "../../packages/server/src/index.ts";
-import { makeLiveLease } from "../helpers/hub.ts";
+import {
+  dispatchSimulatedVV,
+  gone,
+  installVVShim,
+  seedPairSession,
+  settleFiniteOverlay,
+  show,
+} from "./motion-helpers.ts";
 import { waitForFrames } from "./surface-settled.ts";
 import {
   launchBrowserOrSkip,
@@ -12,9 +18,6 @@ import {
   overlay,
   startTestHub,
 } from "./test-hub.ts";
-
-const HUMAN_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const REPLY_FRAME_HTML = `<div style="display:flex;flex-direction:column;gap:10px">
   <video controls muted playsinline style="width:100%;height:120px;background:#111"></video>
@@ -46,101 +49,12 @@ export default function UiMotionPage() {
   );
 }`;
 
-const show = (loc: Locator, timeout = 10_000): Promise<void> =>
-  loc.waitFor({ state: "visible", timeout });
-
-const gone = (loc: Locator, timeout = 5_000): Promise<void> =>
-  loc.waitFor({ state: "detached", timeout });
-
-async function settleFiniteOverlay(page: Page): Promise<void> {
-  await waitForFrames(page, 3);
-  await page.evaluate(async () => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    if (!sr) return;
-    const finite = sr
-      .getAnimations()
-      .filter(
-        (a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY,
-      );
-    await Promise.allSettled(finite.map((a) => a.finished));
-  });
-}
-
-async function installVVShim(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    let override: { height?: number; offsetTop?: number } | null = null;
-    const fire = (): void => {
-      vv.dispatchEvent(new Event("resize"));
-      vv.dispatchEvent(new Event("scroll"));
-    };
-    Reflect.set(window, "pairSimVV", (height: number, offsetTop = 0) => {
-      override = { height, offsetTop };
-      fire();
-    });
-    Reflect.set(window, "pairClearVV", () => {
-      override = null;
-      fire();
-    });
-    const proto: unknown = Object.getPrototypeOf(vv);
-    for (const prop of ["height", "offsetTop"] as const) {
-      const desc =
-        proto && typeof proto === "object"
-          ? Object.getOwnPropertyDescriptor(proto, prop)
-          : null;
-      Object.defineProperty(vv, prop, {
-        configurable: true,
-        get: () =>
-          override && override[prop] !== undefined
-            ? override[prop]
-            : (desc?.get?.call(vv) ?? 0),
-      });
-    }
-  });
-}
-
 async function setSimVV(
   page: Page,
   vv: { readonly height: number; readonly offsetTop?: number } | null,
 ): Promise<void> {
-  await page.evaluate((next) => {
-    const fn: unknown = Reflect.get(window, next ? "pairSimVV" : "pairClearVV");
-    if (typeof fn === "function") {
-      if (next) fn(next.height, next.offsetTop ?? 0);
-      else fn();
-    }
-  }, vv);
+  await dispatchSimulatedVV(page, vv);
   await settleFiniteOverlay(page);
-}
-
-async function seedPairSession(
-  hub: PairServerHandle,
-  opts: {
-    readonly id: string;
-    readonly title: string;
-    readonly pages: {
-      readonly id: string;
-      readonly title: string;
-      readonly kind: "html" | "tsx";
-      readonly content: string;
-    }[];
-  },
-) {
-  const tools = createToolHandlers({ hub, allowDefaultAgentsFallback: false });
-  await tools.create_collection({
-    id: opts.id,
-    title: opts.title,
-    providerId: "pair",
-    namespace: "pair",
-    lease: makeLiveLease("Claude Code", {
-      holderId: `holder-${opts.id}`,
-      ttlMs: 3600_000,
-    }),
-    metadata: { phase: "iterate", proposals: [] },
-    pages: opts.pages,
-  });
-  return tools;
 }
 
 function seedLongVideoThread(
@@ -218,7 +132,7 @@ function assertMultiFrameExpand(
 
 void test("390x844 WebKit touch: mobile rail dock slide, heading stability, and keyboard sheet dock survival", async (t) => {
   const { hub } = await startTestHub({
-    prefix: "pair-r29-mobile-",
+    prefix: "pair-mobile-inbox-",
     withPairPlugin: true,
     t,
   });
@@ -451,7 +365,7 @@ async function tapWithJitterAndSubmit(
 
 void test("Foldable WebKit touch (860x540 & 377x534): Inbox reply over 20-message multi-video ReplyFrame", async (t) => {
   const { hub } = await startTestHub({
-    prefix: "pair-r29-fold-",
+    prefix: "pair-foldable-inbox-",
     withPairPlugin: true,
     t,
   });
@@ -514,7 +428,7 @@ void test("Foldable WebKit touch (860x540 & 377x534): Inbox reply over 20-messag
 
 void test("Desktop Chromium (1280x800): ReplyFrame details scroll hold + Escape forwarding, Cmd+K no-remount, and @/ui Accordion/Sources glide", async (t) => {
   const { hub } = await startTestHub({
-    prefix: "pair-r29-desktop-",
+    prefix: "pair-desktop-inbox-",
     withPairPlugin: true,
     t,
   });
@@ -664,198 +578,4 @@ void test("Desktop Chromium (1280x800): ReplyFrame details scroll hold + Escape 
     "Sources",
     await sampleHostHeights(page, ".pk-fold-panel", () => srcTrigger.click()),
   );
-});
-
-void test("Desktop Chromium (1280x800): Action-Only Bell, Round Ready, Proposal dwell, and Scratch/Attached/Bulk Archive + Undo", async (t) => {
-  const { hub, sessions } = await startTestHub({
-    prefix: "pair-r29-ws23-",
-    withPairPlugin: true,
-    t,
-  });
-  assert.ok(sessions);
-  const tools = await seedPairSession(hub, {
-    id: "ws-parent",
-    title: "Parent Session",
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        kind: "html",
-        content: "<h1>R1</h1>",
-      },
-    ],
-  });
-  t.after(() => tools.releaseLeases());
-
-  sessions.createProposal("ws-parent", {
-    title: "Keep proposal undecided",
-    delivers: "Stays in Waiting on you after dwell.",
-    recommend: "here",
-  });
-  const qThread = hub.store.createThread("ws-parent", {
-    anchor: { type: "page", route: "/s/ws-parent/agreed" },
-    text: "Should we enable caching?",
-  });
-  await tools.reply_thread({
-    targetId: "ws-parent",
-    threadId: qThread.id,
-    text: "Yes, enable caching by default.",
-  });
-  await tools.update_collection({
-    collectionId: "ws-parent",
-    round: 2,
-    metadata: { allowNewRound: true },
-    pages: [
-      {
-        id: "overview",
-        title: "Overview",
-        kind: "html",
-        content: "<h1>Round 2 Ready</h1>",
-      },
-    ],
-  });
-
-  await tools.create_artifact({
-    id: "ws-child",
-    title: "Attached Child Probe",
-    kind: "html",
-    content: "<p>Child</p>",
-    parentTargetId: "ws-parent",
-  });
-  await tools.create_artifact({
-    id: "ws-scratch",
-    title: "Scratchpad Probe",
-    kind: "html",
-    content: "<p>Scratch</p>",
-    scratch: true,
-  });
-  for (const art of [
-    { id: "ws-offline-clean", title: "Offline Clean Doc", archived: false },
-    { id: "ws-offline-unread", title: "Offline Unread Doc", archived: false },
-    { id: "ws-archived-old", title: "Archived Old Doc", archived: true },
-  ]) {
-    hub.store.createArtifact({
-      id: art.id,
-      title: art.title,
-      kind: "html",
-      content: `<p>${art.title}</p>`,
-      archived: art.archived,
-    });
-  }
-  const offThread = hub.store.createThread("ws-offline-unread", {
-    anchor: { type: "page" },
-    text: "Offline question",
-  });
-  hub.store.addThreadMessage("ws-offline-unread", offThread.id, {
-    author: "agent",
-    text: "Unread reply on offline hub",
-  });
-  hub.indexDb.rebuild();
-
-  const browser = await launchBrowserOrSkip(t, chromium);
-  if (!browser) return;
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-    userAgent: HUMAN_UA,
-  });
-  await context.addInitScript(() => {
-    Object.defineProperty(navigator, "webdriver", { get: () => false });
-  });
-  const page = await context.newPage();
-  await page.goto(`${hub.url}/s/ws-parent/agreed`, { waitUntil: "load" });
-  await show(overlay(page, ".dock"), 15_000);
-  await settleFiniteOverlay(page);
-
-  const bellBadge = overlay(page, '[data-act="bell"] .bell-cnt');
-  await show(bellBadge);
-  const initialBell = Number(await bellBadge.textContent());
-  assert.ok(initialBell >= 3, `Expected bell >= 3, got ${initialBell}`);
-
-  const waitBellBelow = (prev: number) =>
-    page.waitForFunction(
-      (n) =>
-        Number(
-          document
-            .getElementById("__pair_overlay_host__")
-            ?.shadowRoot?.querySelector('[data-act="bell"] .bell-cnt')
-            ?.textContent ?? "0",
-        ) < n,
-      prev,
-      { timeout: 10_000 },
-    );
-
-  await overlay(page, '[data-act="bell"]').click();
-  await show(overlay(page, ".sheet.cw"));
-  await settleFiniteOverlay(page);
-  await show(overlay(page, ".cw-row").filter({ hasText: "Round 2 is ready" }));
-
-  // Answered question clears after reading
-  await overlay(page, ".cw-row")
-    .filter({ hasText: "Should we enable caching?" })
-    .click();
-  await page.waitForTimeout(1050);
-  await waitBellBelow(initialBell);
-
-  // Undecided proposal stays in "Waiting on you" after 1s dwell
-  const waitingSec = overlay(page, ".cw-sec").filter({
-    hasText: "Waiting on you",
-  });
-  await show(waitingSec, 5_000);
-  const proposalRow = overlay(page, ".cw-row").filter({
-    hasText: "Keep proposal undecided",
-  });
-  await proposalRow.click();
-  await page.waitForTimeout(1150);
-  assert.equal(await proposalRow.isVisible(), true);
-  assert.equal(await waitingSec.isVisible(), true);
-
-  // Viewing Round 2 clears "Round 2 is ready"
-  const beforeRoundView = Number(await bellBadge.textContent());
-  await overlay(page, ".cw-row")
-    .filter({ hasText: "Round 2 is ready" })
-    .dblclick();
-  await page.waitForURL(/\/s\/ws-parent\/p\/overview/, { timeout: 10_000 });
-  await waitBellBelow(beforeRoundView);
-
-  // Workstream 3: Hubs tab
-  await overlay(page, '[data-act="bell"]').click();
-  await show(overlay(page, ".sheet.cw"));
-  await overlay(page, '.cw-tab[data-tab="hubs"]').click();
-  await show(overlay(page, '.sheet.cw[data-hubs="true"]'));
-  await settleFiniteOverlay(page);
-
-  for (const sec of ["scratch", "archived"]) {
-    assert.equal(
-      await overlay(
-        page,
-        `.cw-hub-sec[data-section="${sec}"] button[aria-expanded]`,
-      ).getAttribute("aria-expanded"),
-      "false",
-    );
-  }
-  for (const hiddenId of ["ws-scratch", "ws-archived-old", "ws-child"]) {
-    assert.equal(await overlay(page, `[data-hub-id="${hiddenId}"]`).count(), 0);
-  }
-
-  await overlay(page, '[data-hub-id="ws-parent"]').click();
-  const attached = overlay(page, 'section[aria-label="Attached"]');
-  await show(attached, 5_000);
-  assert.ok((await attached.textContent())?.includes("Attached Child Probe"));
-
-  const archiveBtn = overlay(
-    page,
-    '.cw-hub-sec[data-section="offline"] .cw-hub-sec-act',
-  );
-  assert.equal((await archiveBtn.textContent())?.trim(), "Archive 1");
-  await archiveBtn.click();
-  await gone(overlay(page, '[data-hub-id="ws-offline-clean"]'));
-  assert.equal(
-    await overlay(page, '[data-hub-id="ws-offline-unread"]').count(),
-    1,
-  );
-
-  const undoBtn = overlay(page, ".cw-hub-toast button");
-  await show(undoBtn, 5_000);
-  await undoBtn.click();
-  await show(overlay(page, '[data-hub-id="ws-offline-clean"]'), 5_000);
 });

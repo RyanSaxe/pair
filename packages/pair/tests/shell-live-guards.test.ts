@@ -336,7 +336,7 @@ void test("live set_status syncs pending pages and Work rows, and post-Send /wor
   assert.match(doneWorkHtml, /Round 1 · 2 pages built/);
   assert.equal(doneWorkHtml.includes("Working on Round 2"), false);
 
-  // Post-Send (QA-14): submitting feedback on completed Round 1 shows active card on /work immediately
+  // Post-Send: submitting feedback on completed Round 1 shows active card on /work immediately
   const subRes = await postJson(
     `${h.url}/__pair/api/artifacts/work-ses/submissions`,
     { intent: "keep-iterating", summary: "Add cold-start numbers" },

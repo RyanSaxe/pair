@@ -69,12 +69,12 @@ async function isSearchInputFocused(page: Page): Promise<boolean> {
 
 void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width lock, and persistent nav indicator", async (t) => {
   const { hub } = await startTestHub({
-    prefix: "pair-r30-desktop-",
+    prefix: "pair-hover-desktop-",
     withPairPlugin: true,
     t,
   });
   const tools = await seedPairSession(hub, {
-    id: "r30-desktop",
+    id: "hover-desktop",
     title: "Desktop Interactions",
     pages: [
       {
@@ -94,29 +94,29 @@ void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width 
   });
   t.after(() => tools.releaseLeases());
 
-  const route = "/s/r30-desktop/p/overview";
-  const thread = hub.store.createThread("r30-desktop", {
+  const route = "/s/hover-desktop/p/overview";
+  const thread = hub.store.createThread("hover-desktop", {
     anchor: { type: "page", route, pageId: "overview" },
     text: "Desktop hover action thread",
   });
   await tools.reply_thread({
-    targetId: "r30-desktop",
+    targetId: "hover-desktop",
     threadId: thread.id,
     text: "Agent reply making this thread unread.",
   });
   // Seed a newer first thread so Desktop Inbox auto-selects row 0 while
   // "Desktop hover action thread" stays unselected and unread until hovered.
-  const newerThread = hub.store.createThread("r30-desktop", {
+  const newerThread = hub.store.createThread("hover-desktop", {
     anchor: { type: "page", route, pageId: "overview" },
     text: "Top selected thread row",
   });
   await tools.reply_thread({
-    targetId: "r30-desktop",
+    targetId: "hover-desktop",
     threadId: newerThread.id,
     text: "Most recent thread occupies row 0.",
   });
   const noteRes = await fetch(
-    `${hub.url}/__pair/api/artifacts/r30-desktop/notes`,
+    `${hub.url}/__pair/api/artifacts/hover-desktop/notes`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -129,7 +129,7 @@ void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width 
   );
   assert.equal(noteRes.ok, true, "Expected draft note creation to succeed");
   hub.store.createArtifact({
-    id: "r30-offline-hover",
+    id: "offline-hover",
     title: "Offline Hover Hub",
     kind: "html",
     content: "<p>Offline hub</p>",
@@ -213,7 +213,7 @@ void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width 
   await settleFiniteOverlay(page);
 
   const hubRow = overlay(page, ".ov-swipe-row").filter({
-    has: page.locator('[data-hub-id="r30-offline-hover"]'),
+    has: page.locator('[data-hub-id="offline-hover"]'),
   });
   await show(hubRow);
   const hubTitle = hubRow.locator(".cw-row-t");
@@ -345,7 +345,7 @@ void test("Desktop hover quick-actions, Resolve Undo toast, CodeView Copy width 
       }),
   );
   await detailsLink.click();
-  await page.waitForURL(/\/s\/r30-desktop\/p\/details/, { timeout: 10_000 });
+  await page.waitForURL(/\/s\/hover-desktop\/p\/details/, { timeout: 10_000 });
   const navRes = await navMotion;
   assert.equal(
     navRes.sameNode,
@@ -440,12 +440,12 @@ async function dispatchTouchPointerDrag(
 
 void test("Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe-zone detail back-swipe", async (t) => {
   const { hub } = await startTestHub({
-    prefix: "pair-r30-mobile-",
+    prefix: "pair-swipe-mobile-",
     withPairPlugin: true,
     t,
   });
   const tools = await seedPairSession(hub, {
-    id: "r30-mobile",
+    id: "swipe-mobile",
     title: "Mobile Gestures",
     pages: [
       {
@@ -459,18 +459,18 @@ void test("Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe
   });
   t.after(() => tools.releaseLeases());
 
-  const route = "/s/r30-mobile/p/overview";
-  const thread = hub.store.createThread("r30-mobile", {
+  const route = "/s/swipe-mobile/p/overview";
+  const thread = hub.store.createThread("swipe-mobile", {
     anchor: { type: "page", route, pageId: "overview" },
     text: "Mobile swipe thread item",
   });
   await tools.reply_thread({
-    targetId: "r30-mobile",
+    targetId: "swipe-mobile",
     threadId: thread.id,
     text: "Agent reply for mobile swipe test.",
   });
   hub.store.createArtifact({
-    id: "r30-mobile-offline",
+    id: "swipe-mobile-offline",
     title: "Mobile Offline Hub",
     kind: "html",
     content: "<p>Offline mobile hub</p>",
@@ -545,7 +545,7 @@ void test("Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe
     page,
     '.ov-swipe-row[data-swipe-enabled="true"]',
   ).filter({
-    has: page.locator('[data-hub-id="r30-mobile-offline"]'),
+    has: page.locator('[data-hub-id="swipe-mobile-offline"]'),
   });
   await show(hubRow);
   const hubBox = await measureBox(hubRow);
@@ -569,14 +569,14 @@ void test("Mobile 390x844 WebKit swipe-left actions (with Resolve Undo) and safe
   const hubToast = overlay(page, '.cw-hub-toast[data-open="true"]');
   await show(hubToast, 5_000);
   assert.ok((await hubToast.textContent())?.includes("Hub archived"));
-  await gone(overlay(page, '[data-hub-id="r30-mobile-offline"]'));
+  await gone(overlay(page, '[data-hub-id="swipe-mobile-offline"]'));
   const archivedToggle = overlay(
     page,
     '.cw-hub-sec[data-section="archived"] button[aria-expanded]',
   );
   await show(archivedToggle);
   await archivedToggle.tap();
-  await show(overlay(page, '[data-hub-id="r30-mobile-offline"]'), 5_000);
+  await show(overlay(page, '[data-hub-id="swipe-mobile-offline"]'), 5_000);
 
   // 3. Safe-zone detail back-swipe in Inbox
   await overlay(page, '.cw-tab[data-tab="inbox"]').tap();

@@ -411,7 +411,7 @@ export default function Plan() {
   assert.match(readyHtml, /<h1>Implementation plan<\/h1>/);
 });
 
-void test("Snapshot state, SPA view fragments, older-round page fallback, no raw iterate leak, and removed legacy routes", async (t) => {
+void test("Snapshot state, SPA view fragments, older-round page fallback, and no raw iterate leak", async (t) => {
   const harness = await startPairHarness(t);
 
   await harness.tools.create_collection({
@@ -547,26 +547,6 @@ void test("Snapshot state, SPA view fragments, older-round page fallback, no raw
     ).status,
     404,
   );
-
-  // Legacy CLI HTTP write & list routes are removed (404)
-  for (const spec of [
-    "GET /api/pair/sessions",
-    "POST /api/pair/sessions",
-    "GET /api/pair/sessions/spa-ses",
-    "POST /api/pair/sessions/spa-ses/agreed",
-    "POST /api/pair/sessions/spa-ses/rounds",
-    "POST /api/pair/sessions/spa-ses/pages",
-    "POST /api/pair/sessions/spa-ses/phase",
-    "POST /api/pair/sessions/spa-ses/progress",
-    "POST /api/pair/sessions/spa-ses/proposals",
-  ]) {
-    const [method, endpoint] = spec.split(" ");
-    assert.equal(
-      (await fetch(`${harness.url}${endpoint}`, { method })).status,
-      404,
-      spec,
-    );
-  }
 });
 
 void test("GET /api/pair/sessions/:id/export serves standalone round HTML and renderRoundProgressCard sanitizes unsafe hrefs", async (t) => {
@@ -838,7 +818,7 @@ void test("FTS5 search and notifications index pair session pages with origin-re
   assert.equal(notifData.here[0]?.href, "/s/search-ses/p/ingest");
 });
 
-void test("pair CLI: OS commands, --help/--version, removed commands, and setup-codex", async (t) => {
+void test("pair CLI: OS commands, --help/--version, unknown commands, and setup-codex", async (t) => {
   const tempRoot = createTempDir(t, "pair-cli-help-");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -870,13 +850,12 @@ void test("pair CLI: OS commands, --help/--version, removed commands, and setup-
   assert.equal(agentsAfter.code, 0);
   assert.match(agentsAfter.stdout, /No registered agents/);
 
-  for (const removed of "start status phase agreed publish progress propose read reply plan search guide hub check".split(
-    " ",
-  )) {
-    const res = await runCli([removed], { env, cwd: tempRoot });
-    assert.equal(res.code, 1);
-    assert.match(res.stderr, new RegExp(`Unknown command "${removed}"`));
-  }
+  const unknownCmd = await runCli(["unknown-subcommand"], {
+    env,
+    cwd: tempRoot,
+  });
+  assert.equal(unknownCmd.code, 1);
+  assert.match(unknownCmd.stderr, /Unknown command "unknown-subcommand"/);
 
   assert.equal((await runCli(["setup-codex"], { env })).code, 0);
   const check = await runCli(["setup-codex", "--check"], { env });

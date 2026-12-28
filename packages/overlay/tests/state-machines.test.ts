@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  createInitialConsoleState,
+  deriveConsoleModel,
+  reduceConsoleState,
+  resolveUnsuppressedStatus,
+} from "../src/console/consoleMachine.ts";
+import {
+  createInitialDockState,
+  reduceDockState,
+} from "../src/dock/dockMachine.ts";
 import { resolveThreadDeliveryStage } from "../src/state/runStatus.ts";
 import {
   dispatchStackEscape,
@@ -20,6 +30,16 @@ import {
   readActiveUndoToast,
   triggerUndoToast,
 } from "../src/state/undoStore.ts";
+import {
+  createPointerStore,
+  IDLE_POINTER_PHASE,
+  reducePointerPhase,
+} from "../src/targeting/domTarget.ts";
+import {
+  INITIAL_KEYBOARD_STATE,
+  KEYBOARD_INSET_ANIM_MS,
+  reduceKeyboardState,
+} from "../src/viewport.ts";
 
 void test("SurfaceStackMachine dispatches Escape LIFO across host & popup layers and balances scroll locks", () => {
   let lockCount = 0;
@@ -230,4 +250,333 @@ void test("resolveThreadDeliveryStage transitions cleanly from Sending to Waitin
   });
   assert.equal(waiting?.phase, "sent");
   assert.equal(waiting?.label, "Waiting for agent");
+});
+
+void test("reduceDockState keeps overflow closed while folded or dragging and settles expanded sizes cleanly", () => {
+  let state = createInitialDockState({ folded: false, compact: false });
+  assert.equal(state.still, true);
+  assert.equal(state.overflowOpen, false);
+
+  state = reduceDockState(state, { type: "mount_settled" });
+  assert.equal(state.still, false);
+
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, true);
+  state = reduceDockState(state, {
+    type: "drag_move",
+    offset: { x: 120, y: 240 },
+    previewSlot: "rm",
+    previewSeamEdge: null,
+  });
+  assert.equal(state.drag.active, true);
+  assert.equal(state.overflowOpen, false);
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, false);
+  state = reduceDockState(state, { type: "drag_end" });
+  assert.equal(state.drag.active, false);
+
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, true);
+  state = reduceDockState(state, { type: "toggle_folded" });
+  assert.equal(state.folded, true);
+  assert.equal(state.animatingFold, true);
+  assert.equal(state.suppressTips, true);
+  assert.equal(state.overflowOpen, false);
+  assert.equal(state.foldSeq, 1);
+  state = reduceDockState(state, { type: "toggle_overflow" });
+  assert.equal(state.overflowOpen, false);
+
+  state = reduceDockState(state, { type: "toggle_folded" });
+  assert.equal(state.folded, false);
+  state = reduceDockState(state, {
+    type: "dock_measured",
+    size: { w: 360, h: 42 },
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.settledSizes.bar, null);
+  state = reduceDockState(state, {
+    type: "finish_fold_anim",
+    foldSeq: 1,
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.animatingFold, true);
+  assert.equal(state.settledSizes.bar, null);
+  state = reduceDockState(state, {
+    type: "finish_fold_anim",
+    foldSeq: state.foldSeq,
+    orientation: "horizontal",
+    compact: false,
+  });
+  assert.equal(state.animatingFold, false);
+  assert.deepEqual(state.settledSizes.bar, { w: 360, h: 42 });
+});
+
+void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and reply dismissal cleanly", () => {
+  let state = createInitialConsoleState();
+  assert.equal(state.drawerOpen, false);
+
+  state = reduceConsoleState(state, {
+    type: "toggle_drawer",
+    hasDrawer: false,
+  });
+  assert.equal(state.drawerOpen, false);
+  state = reduceConsoleState(state, { type: "toggle_drawer", hasDrawer: true });
+  assert.equal(state.drawerOpen, true);
+  state = reduceConsoleState(state, {
+    type: "toggle_run",
+    runId: "run-2",
+    activeRunId: "run-1",
+  });
+  assert.equal(state.expandedRunId, "run-2");
+  state = reduceConsoleState(state, { type: "toggle_earlier" });
+  assert.equal(state.showEarlier, true);
+
+  state = reduceConsoleState(state, {
+    type: "set_copy_fallback",
+    key: "calm##",
+    text: "handoff",
+  });
+  state = reduceConsoleState(state, { type: "tuck", attentionKey: "calm##" });
+  assert.equal(state.drawerOpen, false);
+  assert.equal(state.copyFallback, null);
+  assert.equal(state.expandedRunId, undefined);
+  assert.equal(state.showEarlier, false);
+  assert.equal(state.tuckedForKey, "calm##");
+
+  state = reduceConsoleState(state, {
+    type: "untuck_and_open",
+    attentionKey: "calm##",
+    hasDrawer: true,
+  });
+  assert.equal(state.tuckedForKey, null);
+  assert.equal(state.expandedForKey, "calm##");
+  assert.equal(state.drawerOpen, true);
+
+  const model = deriveConsoleModel({
+    status: {
+      tone: "accent",
+      text: "Working · just now",
+      busy: true,
+      drawerEnabled: true,
+      runs: [
+        {
+          runId: "run-1",
+          label: "Agent",
+          state: "running",
+          startedAt: "2026-12-24T12:00:00Z",
+          updatedAt: "2026-12-24T12:00:00Z",
+          currentStep: "Working",
+          elapsed: { text: "just now", isJustNow: true },
+          recentSteps: [],
+        },
+      ],
+      secondaryLabel: "#1 replied ↗",
+      secondaryAction: { kind: "open_thread", threadId: "thr-1" },
+    },
+    pastRevision: null,
+    statusVisibility: "tucked",
+    state,
+  });
+  assert.equal(model.showDrawer, true);
+  assert.equal(model.tucked, false);
+  assert.equal(model.morphKey, "expanded");
+  assert.ok(model.replyShelf !== null);
+
+  state = reduceConsoleState(state, {
+    type: "dismiss_reply",
+    key: model.replyShelf.key,
+  });
+  const afterDismiss = deriveConsoleModel({
+    status: model.primary,
+    pastRevision: null,
+    statusVisibility: "tucked",
+    state: reduceConsoleState(state, { type: "collapse" }),
+  });
+  assert.equal(afterDismiss.replyShelf, null);
+  assert.equal(afterDismiss.showDrawer, false);
+  assert.equal(afterDismiss.tucked, true);
+  assert.equal(afterDismiss.morphKey, "tucked:Working · just now:");
+
+  const expandedModel = deriveConsoleModel({
+    status: model.primary,
+    pastRevision: null,
+    statusVisibility: "visible",
+    state: reduceConsoleState(state, {
+      type: "expand",
+      attentionKey: afterDismiss.attentionKey,
+    }),
+  });
+  assert.equal(expandedModel.tucked, false);
+  assert.equal(expandedModel.morphKey, "expanded");
+
+  const idlePill = {
+    tone: "neutral" as const,
+    text: "No agents working",
+    idle: true,
+  };
+  assert.equal(resolveUnsuppressedStatus(null, idlePill, "visible"), idlePill);
+  assert.equal(resolveUnsuppressedStatus(null, idlePill, "active"), null);
+});
+
+void test("reduceKeyboardState animates single-jump and multi-frame stepped opens monotonically without snapping to 0ms mid-open", () => {
+  let kb = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 364,
+  });
+  assert.equal(kb.phase, "opening");
+  assert.equal(kb.inset, 364);
+  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  kb = reduceKeyboardState(kb, { type: "settle" });
+  assert.equal(kb.phase, "open");
+  assert.equal(kb.transitionMs, 0);
+
+  kb = reduceKeyboardState(kb, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+  });
+  assert.equal(kb.phase, "closing");
+  assert.equal(kb.inset, 0);
+  assert.equal(kb.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  kb = reduceKeyboardState(kb, { type: "settle" });
+  assert.deepEqual(kb, INITIAL_KEYBOARD_STATE);
+
+  let stepped = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 64,
+  });
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 64);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  stepped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 144,
+  });
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 144);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  const dipped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 120,
+  });
+  assert.equal(dipped, stepped);
+
+  stepped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 284,
+  });
+  assert.equal(stepped.phase, "opening");
+  assert.equal(stepped.inset, 284);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  stepped = reduceKeyboardState(stepped, { type: "settle" });
+  assert.equal(stepped.phase, "open");
+  assert.equal(stepped.inset, 284);
+  assert.equal(stepped.transitionMs, 0);
+
+  stepped = reduceKeyboardState(stepped, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+  });
+  assert.equal(stepped.phase, "closing");
+  assert.equal(stepped.inset, 0);
+  assert.equal(stepped.transitionMs, KEYBOARD_INSET_ANIM_MS);
+
+  stepped = reduceKeyboardState(stepped, { type: "settle" });
+  assert.deepEqual(stepped, INITIAL_KEYBOARD_STATE);
+
+  let reduced = reduceKeyboardState(INITIAL_KEYBOARD_STATE, {
+    type: "sample",
+    keyboardOpen: true,
+    rawInset: 284,
+    reducedMotion: true,
+  });
+  assert.equal(reduced.phase, "open");
+  assert.equal(reduced.inset, 284);
+  assert.equal(reduced.transitionMs, 0);
+
+  reduced = reduceKeyboardState(reduced, {
+    type: "sample",
+    keyboardOpen: false,
+    rawInset: 0,
+    reducedMotion: true,
+  });
+  assert.deepEqual(reduced, INITIAL_KEYBOARD_STATE);
+});
+
+void test("reducePointerPhase transitions hover, drag-box, and selection cleanly without leaking stale rects", () => {
+  const rect = { left: 10, top: 20, width: 120, height: 40 };
+  let phase = reducePointerPhase(IDLE_POINTER_PHASE, {
+    type: "hover_set",
+    rect,
+  });
+  assert.equal(phase.kind, "hover");
+  assert.deepEqual(phase.rect, rect);
+
+  assert.equal(
+    reducePointerPhase(phase, { type: "hover_set", rect: { ...rect } }),
+    phase,
+  );
+
+  const draft = {
+    anchor: {
+      kind: "text" as const,
+      quote: "hello",
+      prefix: "",
+      suffix: "",
+      occurrence: 0,
+      selector: "p",
+    },
+    rect: { left: 10, top: 20, width: 50, height: 18, docLeft: 10, docTop: 20 },
+    docRect: { left: 10, top: 20, width: 50, height: 18 },
+  };
+  phase = reducePointerPhase(phase, { type: "selection_set", draft });
+  assert.equal(phase.kind, "selecting");
+  assert.equal(reducePointerPhase(phase, { type: "hover_set", rect }), phase);
+
+  const store = createPointerStore(phase);
+  let notifications = 0;
+  const unsub = store.subscribe(() => {
+    notifications += 1;
+  });
+  store.dispatch({
+    type: "drag_start",
+    source: "capture",
+    origin: { x: 100, y: 100 },
+  });
+  assert.equal(store.getState().kind, "dragging");
+  store.dispatch({
+    type: "drag_move",
+    point: { x: 103, y: 102 },
+    threshold: 6,
+  });
+  assert.equal(notifications, 1);
+  store.dispatch({
+    type: "drag_move",
+    point: { x: 140, y: 130 },
+    threshold: 6,
+  });
+  const dragging = store.getState();
+  assert.equal(dragging.kind, "dragging");
+  assert.deepEqual(dragging.rect, {
+    left: 100,
+    top: 100,
+    width: 40,
+    height: 30,
+  });
+  store.dispatch({ type: "drag_end" });
+  assert.equal(store.getState().kind, "idle");
+  unsub();
 });

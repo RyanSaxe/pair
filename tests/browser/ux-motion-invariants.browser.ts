@@ -1,0 +1,694 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { BrowserType } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
+import { updateTargetStatus } from "../../packages/server/src/index.ts";
+import {
+  CONSOLE,
+  DESKTOP_CHROMIUM_OPTS,
+  type HandoffMotionTrace,
+  MOBILE_WEBKIT_OPTS,
+  SHEET,
+  dispatchSimulatedVV,
+  gone,
+  installVVShim,
+  recordHandoffMotion,
+  seedPairSession,
+  settleFiniteOverlay,
+  show,
+} from "./motion-helpers.ts";
+import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
+import {
+  assertNoHorizontalOverflow,
+  launchBrowserOrSkip,
+  openOverlayPage,
+  overlay,
+  startTestHub,
+} from "./test-hub.ts";
+
+function assertCardHandoff(label: string, res: HandoffMotionTrace): void {
+  assert.equal(
+    res.sawSlideEdgeAttr,
+    false,
+    `${label}: must not set data-slide-edge`,
+  );
+  assert.ok(
+    res.maxAbsTranslateX < 20,
+    `${label}: must not horizontal-slide (maxX=${res.maxAbsTranslateX})`,
+  );
+  assert.equal(
+    res.sawFadeOrScale,
+    true,
+    `${label}: should use fade/scale handoff`,
+  );
+}
+
+const FOLDABLE_VIEWPORT = { width: 820, height: 840 } as const;
+const SIMPLE_PAGE_HTML =
+  '<h1>Motion QA</h1><p id="anchor-target">Target paragraph for thread anchor.</p>';
+
+async function setupSimpleSession(
+  t: test.TestContext,
+  id: string,
+  title: string,
+) {
+  const { hub } = await startTestHub({
+    prefix: `pair-${id}-`,
+    withPairPlugin: true,
+    t,
+  });
+  const tools = await seedPairSession(hub, {
+    id,
+    title,
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: SIMPLE_PAGE_HTML,
+      },
+    ],
+  });
+  t.after(() => tools.releaseLeases());
+  return { hub, url: `${hub.url}/s/${id}/p/overview` };
+}
+
+async function verifyFoldableCardHandoff(
+  t: test.TestContext,
+  engine: BrowserType,
+): Promise<void> {
+  const { hub, url } = await setupSimpleSession(
+    t,
+    "foldable-handoff",
+    "Foldable Handoff",
+  );
+  const thread = hub.store.createThread("foldable-handoff", {
+    anchor: {
+      type: "element",
+      selector: "#anchor-target",
+      route: "/s/foldable-handoff/p/overview",
+      pageId: "overview",
+    },
+    text: "Check unfolded foldable card handoff",
+  });
+  hub.store.addThreadMessage("foldable-handoff", thread.id, {
+    author: "agent",
+    text: "Ready for centered card verification.",
+  });
+  hub.indexDb.rebuild();
+
+  const opened = await openOverlayPage(t, {
+    engine,
+    url,
+    contextOptions: {
+      viewport: FOLDABLE_VIEWPORT,
+      hasTouch: true,
+      isMobile: true,
+    },
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  const rootAttrs = await overlay(page, ".ov-root").evaluate((el) => ({
+    coarse: el.getAttribute("data-vv-coarse"),
+    narrow: el.getAttribute("data-vv-narrow"),
+    surfaceMode: el.getAttribute("data-surface-mode"),
+  }));
+  assert.deepEqual(rootAttrs, {
+    coarse: "true",
+    narrow: "false",
+    surfaceMode: "sheet",
+  });
+
+  // Open Inbox -> assert centered card surface, zero overflow, visible controls
+  await overlay(page, '[data-act="bell"]').click();
+  const sheet = overlay(page, SHEET);
+  await waitForSurfaceSettled(sheet);
+  const sheetBox = await sheet.boundingBox();
+  assert.ok(sheetBox, `${engine.name()}: expected centered Inbox card box`);
+  assert.ok(
+    sheetBox.x >= 8 &&
+      sheetBox.x + sheetBox.width <= FOLDABLE_VIEWPORT.width - 8,
+    `${engine.name()}: Inbox card should stay centered inside viewport, got x=${sheetBox.x} w=${sheetBox.width}`,
+  );
+  await assertNoHorizontalOverflow(page, `${engine.name()} foldable inbox`);
+
+  // Select thread in Inbox and hand off Inbox -> Thread Popover (centered fade/scale, no slide-edge)
+  const row = overlay(
+    page,
+    `.cw-row[data-flip-key="thread:foldable-handoff:${thread.id}"]`,
+  );
+  await show(row);
+  await row.click();
+  const openBtn = overlay(page, ".cw-pane-open");
+  await show(openBtn);
+  const toDetail = await recordHandoffMotion(page, () => openBtn.click());
+  const popover = overlay(page, ".popover");
+  await waitForSurfaceSettled(popover);
+  assertCardHandoff(`${engine.name()} foldable sheet->popover`, toDetail);
+  const popBox = await popover.boundingBox();
+  assert.ok(
+    popBox &&
+      popBox.x >= 8 &&
+      popBox.x + popBox.width <= FOLDABLE_VIEWPORT.width - 8 &&
+      popBox.y >= 0 &&
+      popBox.y + popBox.height <= FOLDABLE_VIEWPORT.height,
+    `${engine.name()}: thread card clipped on foldable (${JSON.stringify(popBox)})`,
+  );
+  await assertNoHorizontalOverflow(page, `${engine.name()} foldable detail`);
+
+  // Back from Thread Popover -> Inbox (centered fade/scale, no slide-edge)
+  const backBtn = overlay(page, ".pop-inbox-btn");
+  await show(backBtn);
+  const backToInbox = await recordHandoffMotion(page, () => backBtn.click());
+  await waitForSurfaceSettled(sheet);
+  assertCardHandoff(`${engine.name()} foldable popover->sheet`, backToInbox);
+  await assertNoHorizontalOverflow(page, `${engine.name()} foldable back`);
+}
+
+for (const engine of [chromium, webkit] as const) {
+  void test(`${engine.name()} 820x840 unfolded foldable coarse: centered Inbox <-> Thread card handoff uses fade/scale without slide-edge push`, async (t) => {
+    await verifyFoldableCardHandoff(t, engine);
+  });
+}
+
+for (const engine of [chromium, webkit] as const) {
+  void test(`${engine.name()} Hubs preview iframe starts opacity 0 before load, reveals cleanly, and renders pair rail settled without transition`, async (t) => {
+    const { hub } = await startTestHub({
+      prefix: "pair-hub-preview-flash-",
+      withPairPlugin: true,
+      t,
+    });
+    const toolsA = await seedPairSession(hub, {
+      id: "active-session",
+      title: "Active Session",
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          kind: "html",
+          content: "<h1>Active Session</h1><p>Current page.</p>",
+        },
+      ],
+    });
+    const toolsB = await seedPairSession(hub, {
+      id: "preview-session",
+      title: "Preview Target Session",
+      pages: [],
+    });
+    t.after(() => {
+      toolsA.releaseLeases();
+      toolsB.releaseLeases();
+    });
+    hub.indexDb.rebuild();
+
+    const opened = await openOverlayPage(t, {
+      engine,
+      url: `${hub.url}/s/active-session/p/overview`,
+      contextOptions: DESKTOP_CHROMIUM_OPTS,
+    });
+    if (!opened) return;
+    const { page } = opened;
+
+    // Gate the preview iframe request so we observe the exact pre-load state deterministically
+    const gate: { release: (() => void) | null } = { release: null };
+    const previewRequested = new Promise<void>((resolve) => {
+      void page.route(
+        (url) => url.pathname.startsWith("/s/preview-session/"),
+        async (route) => {
+          resolve();
+          await new Promise<void>((done) => {
+            gate.release = done;
+          });
+          await route.continue();
+        },
+      );
+    });
+
+    await overlay(page, '[data-act="bell"]').click();
+    await waitForSurfaceSettled(overlay(page, SHEET));
+    await overlay(page, '.cw-tab[data-tab="hubs"]').click();
+    const targetRow = overlay(
+      page,
+      '.cw-hub-row[data-hub-id="preview-session"]',
+    );
+    await show(targetRow);
+    await targetRow.click();
+
+    await previewRequested;
+    const iframe = overlay(page, "iframe.cw-hub-preview-frame");
+    await iframe.waitFor({ state: "attached" });
+    const beforeLoad = await iframe.evaluate((el) => ({
+      dataLoaded: el.getAttribute("data-loaded"),
+      opacity: Number.parseFloat(getComputedStyle(el).opacity),
+      src: el.getAttribute("src") ?? "",
+    }));
+    assert.equal(
+      beforeLoad.dataLoaded,
+      null,
+      `${engine.name()}: iframe must not set data-loaded before load completes`,
+    );
+    assert.equal(
+      beforeLoad.opacity,
+      0,
+      `${engine.name()}: iframe must start at opacity 0 to prevent white flash`,
+    );
+
+    // Release preview response and verify settled opacity: 1 + data-pair-preview="true" + 0s rail transition
+    assert.ok(gate.release, "expected preview route gate callback");
+    gate.release();
+    await overlay(
+      page,
+      'iframe.cw-hub-preview-frame[data-loaded="true"]',
+    ).waitFor({ state: "attached", timeout: 10_000 });
+    await page.waitForFunction(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const el = sr?.querySelector("iframe.cw-hub-preview-frame");
+      return Boolean(
+        el && Number.parseFloat(getComputedStyle(el).opacity) === 1,
+      );
+    });
+    const afterOpacity = await iframe.evaluate((el) =>
+      Number.parseFloat(getComputedStyle(el).opacity),
+    );
+    assert.equal(
+      afterOpacity,
+      1,
+      `${engine.name()}: iframe should settle cleanly to opacity 1`,
+    );
+
+    const frame = page.frameLocator(
+      "#__pair_overlay_host__ iframe.cw-hub-preview-frame",
+    );
+    const frameCheck = await frame.locator("html").evaluate((html) => {
+      const rail = html.querySelector(".pair-rail");
+      const railCs = rail ? getComputedStyle(rail) : null;
+      return {
+        previewAttr: html.getAttribute("data-pair-preview"),
+        railTransitionDuration: railCs?.transitionDuration ?? null,
+        railVisibility: railCs?.visibility ?? null,
+      };
+    });
+    assert.deepEqual(frameCheck, {
+      previewAttr: "true",
+      railTransitionDuration: "0s",
+      railVisibility: "hidden",
+    });
+  });
+}
+
+void test("390x844 WebKit touch: stepped soft-keyboard open keeps --vv-kb-ms animated and sheet close locks height without bounce", async (t) => {
+  const { hub, url } = await setupSimpleSession(
+    t,
+    "kb-sheet",
+    "Mobile KB Lock",
+  );
+  hub.store.createThread("kb-sheet", {
+    anchor: {
+      type: "element",
+      selector: "#anchor-target",
+      route: "/s/kb-sheet/p/overview",
+      pageId: "overview",
+    },
+    text: "Tap reply textarea and verify keyboard animation & close lock",
+  });
+  hub.indexDb.rebuild();
+
+  const browser = await launchBrowserOrSkip(t, webkit);
+  if (!browser) return;
+  const context = await browser.newContext(MOBILE_WEBKIT_OPTS);
+  await installVVShim(context);
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: "load" });
+  await show(overlay(page, ".dock"));
+  await settleFiniteOverlay(page);
+
+  await overlay(page, "button.mark-corner-trigger").first().click();
+  const popover = overlay(page, 'dialog.popover[data-has-thread="true"]');
+  await waitForSurfaceSettled(popover);
+
+  const textarea = overlay(page, ".popover textarea");
+  await textarea.tap();
+  await page.waitForFunction(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return sr?.activeElement?.tagName === "TEXTAREA";
+  });
+
+  // Simulate stepped iOS soft keyboard height reductions (844 -> 720 -> 600 -> 504)
+  const kbMsSamples: string[] = [];
+  for (const height of [720, 600, 504]) {
+    await dispatchSimulatedVV(page, { height, offsetTop: 0 });
+    await waitForFrames(page, 2);
+    const kbMs = await overlay(page, ".ov-root").evaluate((el) =>
+      getComputedStyle(el).getPropertyValue("--vv-kb-ms").trim(),
+    );
+    kbMsSamples.push(kbMs);
+  }
+  for (const sample of kbMsSamples) {
+    assert.ok(
+      sample !== "0ms" && Number.parseFloat(sample) > 0,
+      `--vv-kb-ms snapped to ${sample} mid-open across stepped keyboard samples: ${JSON.stringify(kbMsSamples)}`,
+    );
+  }
+
+  // Close sheet while keyboard collapses -> verify exit lock and monotonic exit without height bounce
+  const closeTracePromise = page.evaluate(
+    () =>
+      new Promise<{
+        readonly sawExitLocked: boolean;
+        readonly lockedHeights: readonly number[];
+        readonly tops: readonly number[];
+      }>((resolve) => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        let sawExitLocked = false;
+        const lockedHeights: number[] = [];
+        const tops: number[] = [];
+        let done = false;
+        const tick = (): void => {
+          if (done) return;
+          const pop = sr?.querySelector<HTMLElement>("dialog.popover");
+          if (pop) {
+            if (pop.dataset.exitLocked === "true") {
+              sawExitLocked = true;
+              lockedHeights.push(
+                Math.round(pop.getBoundingClientRect().height),
+              );
+            }
+            if (pop.getAttribute("data-closing") === "true") {
+              tops.push(Math.round(pop.getBoundingClientRect().top));
+            }
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        window.setTimeout(() => {
+          done = true;
+          resolve({ sawExitLocked, lockedHeights, tops });
+        }, 420);
+      }),
+  );
+
+  await overlay(page, '.popover button[aria-label="Close"]').click();
+  await waitForFrames(page, 2);
+  await dispatchSimulatedVV(page, null);
+  const trace = await closeTracePromise;
+  await gone(popover);
+
+  assert.equal(
+    trace.sawExitLocked,
+    true,
+    "expected closing sheet to lock exit geometry",
+  );
+  assert.ok(
+    trace.lockedHeights.length >= 1,
+    "expected height samples while exit-locked",
+  );
+  const minH = Math.min(...trace.lockedHeights);
+  const maxH = Math.max(...trace.lockedHeights);
+  assert.ok(
+    maxH - minH <= 2,
+    `closing sheet height bounced while keyboard collapsed: ${JSON.stringify(trace.lockedHeights)}`,
+  );
+  for (let i = 1; i < trace.tops.length; i += 1) {
+    assert.ok(
+      (trace.tops[i] ?? 0) <= (trace.tops[i - 1] ?? 0) + 2,
+      `closing sheet top bounced downward during exit: ${JSON.stringify(trace.tops)}`,
+    );
+  }
+});
+
+for (const engine of [chromium, webkit] as const) {
+  void test(`${engine.name()} desktop: Dock & Top-Edge Console stagger return via data-chrome-returning and 1-digit .bell-cnt sits at (-6px, -8px)`, async (t) => {
+    const { hub, url } = await setupSimpleSession(
+      t,
+      "chrome-return",
+      "Chrome Return",
+    );
+    hub.store.saveNotification({
+      id: "single-unread",
+      providerId: "pair",
+      namespace: "pair",
+      targetId: "chrome-return",
+      title: "Single unread update",
+      summary: "Verifies 1-digit bell badge coordinates.",
+      category: "reply",
+      href: "/s/chrome-return/p/overview",
+      fallbackHref: "/s/chrome-return/p/overview",
+      unread: true,
+      createdAt: new Date().toISOString(),
+    });
+    updateTargetStatus(hub, "chrome-return", {
+      runId: "status-run",
+      label: "Status check",
+      state: "running",
+      text: "Checking staggered return",
+    });
+    hub.indexDb.rebuild();
+
+    const opened = await openOverlayPage(t, {
+      engine,
+      url,
+      contextOptions: DESKTOP_CHROMIUM_OPTS,
+    });
+    if (!opened) return;
+    const { page } = opened;
+
+    // 1-digit .bell-cnt position invariant
+    const badge = overlay(page, ".dock .pill .bell-cnt");
+    await show(badge);
+    const badgeInfo = await badge.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        text: el.textContent?.trim(),
+        wide: el.getAttribute("data-wide"),
+        top: cs.top,
+        right: cs.right,
+      };
+    });
+    assert.deepEqual(badgeInfo, {
+      text: "1",
+      wide: null,
+      top: "-6px",
+      right: "-8px",
+    });
+
+    // Open Inbox so dock & console hide, then close and observe data-chrome-returning="true"
+    await show(overlay(page, `${CONSOLE}[data-busy="true"]`));
+    await settleFiniteOverlay(page);
+    await overlay(page, '[data-act="bell"]').click();
+    await waitForSurfaceSettled(overlay(page, SHEET));
+    await overlay(page, '.dock[data-dock-hidden="true"]').waitFor({
+      state: "attached",
+    });
+
+    const returnProbe = page.evaluate(
+      () =>
+        new Promise<{
+          readonly sawChromeReturning: boolean;
+          readonly dockDelayMs: number;
+          readonly tecDelayMs: number;
+          readonly settledCleared: boolean;
+        }>((resolve) => {
+          const sr = document.getElementById(
+            "__pair_overlay_host__",
+          )?.shadowRoot;
+          const root = sr?.querySelector(".ov-root");
+          let sawChromeReturning = false;
+          let dockDelayMs = 0;
+          let tecDelayMs = 0;
+          const sample = (): void => {
+            if (!root || !sr) return;
+            if (root.getAttribute("data-chrome-returning") !== "true") return;
+            sawChromeReturning = true;
+            for (const [sel, kind] of [
+              ['.dock:not([data-dock-hidden="true"])', "dock"],
+              ['.tec[data-phase="open"]', "tec"],
+            ] as const) {
+              const el = sr.querySelector(sel);
+              if (!el) continue;
+              const raw = (
+                getComputedStyle(el).transitionDelay.split(",")[0] ?? "0s"
+              ).trim();
+              const ms = raw.endsWith("ms")
+                ? Number.parseFloat(raw)
+                : Number.parseFloat(raw) * 1000;
+              if (kind === "dock") dockDelayMs = Math.max(dockDelayMs, ms);
+              else tecDelayMs = Math.max(tecDelayMs, ms);
+            }
+          };
+          const observer = root ? new MutationObserver(sample) : null;
+          if (root && observer) {
+            observer.observe(root, {
+              attributes: true,
+              subtree: true,
+              attributeFilter: [
+                "data-chrome-returning",
+                "data-dock-hidden",
+                "data-phase",
+              ],
+            });
+          }
+          window.setTimeout(() => {
+            observer?.disconnect();
+            resolve({
+              sawChromeReturning,
+              dockDelayMs,
+              tecDelayMs,
+              settledCleared:
+                root?.getAttribute("data-chrome-returning") === null,
+            });
+          }, 720);
+        }),
+    );
+
+    await page.keyboard.press("Escape");
+    await gone(overlay(page, SHEET));
+    const returnRes = await returnProbe;
+
+    assert.equal(
+      returnRes.sawChromeReturning,
+      true,
+      `${engine.name()}: expected data-chrome-returning`,
+    );
+    assert.ok(
+      returnRes.dockDelayMs >= 80,
+      `${engine.name()}: dock stagger=${returnRes.dockDelayMs}ms`,
+    );
+    assert.ok(
+      returnRes.tecDelayMs >= 80,
+      `${engine.name()}: tec stagger=${returnRes.tecDelayMs}ms`,
+    );
+    assert.equal(
+      returnRes.settledCleared,
+      true,
+      `${engine.name()}: data-chrome-returning did not clear`,
+    );
+    await show(overlay(page, ".dock"));
+    await show(overlay(page, `${CONSOLE}[data-phase="open"]`));
+  });
+}
+
+void test("390x844 WebKit: tucked->expanded status console remounts .tec-fill.is-busy.is-sweep and sweeps full rail width", async (t) => {
+  const { hub, url } = await setupSimpleSession(
+    t,
+    "sweep-mobile",
+    "Sweep Continuity",
+  );
+  updateTargetStatus(hub, "sweep-mobile", {
+    runId: "sweep-run",
+    label: "Running sweep",
+    state: "running",
+    text: "Evaluating mobile hairline sweep",
+  });
+  hub.indexDb.rebuild();
+
+  const opened = await openOverlayPage(t, {
+    engine: webkit,
+    url,
+    contextOptions: MOBILE_WEBKIT_OPTS,
+  });
+  if (!opened) return;
+  const { page } = opened;
+
+  await show(overlay(page, `${CONSOLE}[data-busy="true"]`));
+  await settleFiniteOverlay(page);
+
+  // Tuck the console and capture the tucked sweep DOM node identity
+  await overlay(
+    page,
+    `${CONSOLE} button[aria-label="Retract status console"]`,
+  ).click();
+  await show(overlay(page, `${CONSOLE}.is-tucked`));
+  await settleFiniteOverlay(page);
+
+  const tuckedRailWidth = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const fill = sr?.querySelector(".tec-fill.is-busy.is-sweep");
+    const rail = sr?.querySelector(".tec-rail");
+    Reflect.set(window, "__tuckedSweepNode", fill);
+    return rail ? Math.round(rail.getBoundingClientRect().width) : 0;
+  });
+  assert.ok(
+    tuckedRailWidth > 0 && tuckedRailWidth < 260,
+    `expected compact tucked rail, got ${tuckedRailWidth}px`,
+  );
+
+  // Expand the console and verify remounted sweep node sweeps across full ~390px rail width
+  await overlay(page, `${CONSOLE} .tec-tuck-btn`).click();
+  await show(overlay(page, `${CONSOLE}:not(.is-tucked) .tec-row`));
+  await settleFiniteOverlay(page);
+
+  const sweepStats = await page.evaluate(
+    () =>
+      new Promise<{
+        readonly remounted: boolean;
+        readonly railWidth: number;
+        readonly fillWidth: number;
+        readonly leftRangePx: number;
+        readonly maxRightRel: number;
+      }>((resolve) => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        const fill = sr?.querySelector(".tec-fill.is-busy.is-sweep");
+        const rail = sr?.querySelector(".tec-rail");
+        const prev = Reflect.get(window, "__tuckedSweepNode");
+        if (!fill || !rail) {
+          resolve({
+            remounted: false,
+            railWidth: 0,
+            fillWidth: 0,
+            leftRangePx: 0,
+            maxRightRel: 0,
+          });
+          return;
+        }
+        const remounted = fill !== prev;
+        const railRect = rail.getBoundingClientRect();
+        let minLeft = Number.POSITIVE_INFINITY;
+        let maxLeft = Number.NEGATIVE_INFINITY;
+        let maxRightRel = 0;
+        const start = performance.now();
+        const sample = (): void => {
+          const r = fill.getBoundingClientRect();
+          const relLeft = r.left - railRect.left;
+          const relRight = r.right - railRect.left;
+          minLeft = Math.min(minLeft, relLeft);
+          maxLeft = Math.max(maxLeft, relLeft);
+          maxRightRel = Math.max(maxRightRel, relRight);
+          if (performance.now() - start >= 900) {
+            resolve({
+              remounted,
+              railWidth: Math.round(railRect.width),
+              fillWidth: Math.round(r.width),
+              leftRangePx: Math.round(maxLeft - minLeft),
+              maxRightRel: Math.round(maxRightRel),
+            });
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }),
+  );
+
+  assert.equal(
+    sweepStats.remounted,
+    true,
+    "expanding .tec must remount sweep node",
+  );
+  assert.ok(
+    sweepStats.railWidth >= 350,
+    `expanded mobile rail width=${sweepStats.railWidth}px`,
+  );
+  assert.ok(
+    sweepStats.fillWidth >= Math.round(sweepStats.railWidth * 0.35),
+    `sweep width=${sweepStats.fillWidth}px`,
+  );
+  assert.ok(
+    sweepStats.leftRangePx >= 120,
+    `sweep travel range=${sweepStats.leftRangePx}px`,
+  );
+  assert.ok(
+    sweepStats.maxRightRel >= Math.round(sweepStats.railWidth * 0.65),
+    `sweep maxRight=${sweepStats.maxRightRel}px`,
+  );
+});

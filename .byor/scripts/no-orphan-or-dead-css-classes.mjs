@@ -37,7 +37,7 @@ const DYNAMIC_CSS_CLASSES = new Set([
 const TEST_HOOK_CLASSES = new Set([
   // tests/browser/outline-compare.browser.ts
   "outline-page-item",
-  // tests/browser/m2-overlay-ui.browser.ts & overlay-drag.browser.ts
+  // overlay popover header & drag-resize browser tests
   "pop-whisper-hd",
   // tests/browser/ios-input-zoom.browser.ts
   "send-hd",

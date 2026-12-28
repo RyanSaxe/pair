@@ -34,8 +34,8 @@ export default function Showcase() {
       </Section>
       <Section title="Interactive Checklist">
         <Checklist
-          id="m2-scope"
-          label="Included in recovery build"
+          id="overlay-scope"
+          label="Included in showcase"
           items={[
             { id: "c1", label: "Real pair-mcp Preact overlay", detail: "DrawingStage, 90ms cursor, ReplyFrame" },
             { id: "c2", label: "Real CodeView", detail: "Copy, wrap, and code/unified/split modes" },
@@ -75,14 +75,14 @@ export default function Showcase() {
 async function setupLiveHub(
   t: TestContext,
 ): Promise<{ readonly url: string; readonly artifactId: string }> {
-  const { hub } = await startTestHub({ prefix: "pair-v1-m2-browser-", t });
+  const { hub } = await startTestHub({ prefix: "pair-overlay-ui-", t });
   const created = hub.store.createArtifact({
     title: "Real TSX Showcase",
     kind: "tsx",
     content: TSX_SHOWCASE_SOURCE,
     namespace: "artifact",
     lease: makeLiveLease("claude-code", {
-      holderId: "agent-m2",
+      holderId: "agent-overlay",
       ttlMs: 3600_000,
     }),
   });
@@ -127,7 +127,7 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
   assert.ok((await page.locator("math").count()) >= 1);
   assert.match(bodyText, /Copy/);
   assert.match(bodyText, /Unified|Split/);
-  await assertNoHorizontalOverflow(page, "m2 desktop light");
+  await assertNoHorizontalOverflow(page, "overlay desktop light");
 
   await page.getByText("Icon-only Comment", { exact: true }).click();
   await page.waitForFunction(() =>
@@ -219,7 +219,7 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
   if (!opened) return;
   const { page, errors } = opened;
   await page.waitForSelector("math");
-  await assertNoHorizontalOverflow(page, "m2 375px webkit");
+  await assertNoHorizontalOverflow(page, "overlay 375px webkit");
 
   await page
     .locator("#demo-anchored-block")
@@ -346,41 +346,43 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
       const c2 = document.getElementById("c2");
       const c3 = document.getElementById("c3");
-      const m2 = sr?.querySelector(`.mark-frame[data-mark-ids*="${id2}"]`);
-      const m3 = sr?.querySelector(`.mark-frame[data-mark-id="${id3}"]`);
-      const b2 = m2?.querySelector(".mark-corner-trigger");
-      if (!c2 || !c3 || !m2 || !m3 || !b2) return null;
+      const mark2 = sr?.querySelector(`.mark-frame[data-mark-ids*="${id2}"]`);
+      const mark3 = sr?.querySelector(`.mark-frame[data-mark-id="${id3}"]`);
+      const badge2 = mark2?.querySelector(".mark-corner-trigger");
+      if (!c2 || !c3 || !mark2 || !mark3 || !badge2) return null;
       return {
-        m2BoxShadow: window.getComputedStyle(m2).boxShadow,
-        m2Count: b2.getAttribute("data-count"),
-        m2DeltaHeight: Math.round(
-          m2.getBoundingClientRect().height - c2.getBoundingClientRect().height,
+        mark2BoxShadow: window.getComputedStyle(mark2).boxShadow,
+        mark2Count: badge2.getAttribute("data-count"),
+        mark2DeltaHeight: Math.round(
+          mark2.getBoundingClientRect().height -
+            c2.getBoundingClientRect().height,
         ),
-        m3DeltaHeight: Math.round(
-          m3.getBoundingClientRect().height - c3.getBoundingClientRect().height,
+        mark3DeltaHeight: Math.round(
+          mark3.getBoundingClientRect().height -
+            c3.getBoundingClientRect().height,
         ),
       };
     },
     { id2: thr1.id, id3: thr3.id },
   );
   assert.deepEqual(markInfo, {
-    m2BoxShadow: "none",
-    m2Count: "3",
-    m2DeltaHeight: 0,
-    m3DeltaHeight: 0,
+    mark2BoxShadow: "none",
+    mark2Count: "3",
+    mark2DeltaHeight: 0,
+    mark3DeltaHeight: 0,
   });
 
   // Inner-scroll advance locks to -220px on the compositor frame
   const syncCheck = await page.evaluate(async (id2) => {
     const pane = document.getElementById("pane");
     const c2 = document.getElementById("c2");
-    const m2 = document
+    const mark2 = document
       .getElementById("__pair_overlay_host__")
       ?.shadowRoot?.querySelector(`.mark-frame[data-mark-ids*="${id2}"]`);
-    if (!pane || !c2 || !m2) return { before: 999, afterFrame: 999 };
+    if (!pane || !c2 || !mark2) return { before: 999, afterFrame: 999 };
     const delta = () =>
       Math.round(
-        m2.getBoundingClientRect().top - c2.getBoundingClientRect().top,
+        mark2.getBoundingClientRect().top - c2.getBoundingClientRect().top,
       );
     const before = delta();
     pane.scrollTop = 220;
@@ -485,7 +487,7 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   });
 });
 
-void test("Cross-hub Inbox shows live working status + unified Composer, and Hubs A1 shows Working alongside unread replies", async (t) => {
+void test("Cross-hub Inbox shows live working status + unified Composer, and Hubs tab shows Working alongside unread replies", async (t) => {
   const { hub } = await startTestHub({ prefix: "pair-v1-inbox-parity-", t });
   const lease = makeLiveLease("Claude Code", {
     holderId: "agent-parity",
@@ -578,8 +580,8 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
   assert.match(await statusStrip.innerText(), /Running cross-hub check/);
 });
 
-void test("B45 Playwright: rapid typing in @/ui Input with 200ms delayed /inputs echoes preserves 100% of characters", async (t) => {
-  const { hub } = await startTestHub({ prefix: "pair-v1-b45-typing-", t });
+void test("rapid typing in @/ui Input with 200ms delayed /inputs echoes preserves 100% of characters", async (t) => {
+  const { hub } = await startTestHub({ prefix: "pair-rapid-typing-", t });
   const browser = await launchBrowserOrSkip(t, chromium);
   if (!browser) return;
 
