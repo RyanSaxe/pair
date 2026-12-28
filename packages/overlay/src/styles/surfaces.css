@@ -1,10 +1,7 @@
 /* visualViewport stage, dialog shell, header band, presence transitions, resize handles, and host modal. */
 
 .ov-root[data-vv-narrow="true"] {
-  --hm-ft-pad-b: max(14px, env(safe-area-inset-bottom, 0px));
-  --hm-actions-ml: 0;
-  --hm-actions-w: 100%;
-  --hm-action-flex: 1 1 0;
+  --hm-ft-pad-b: max(12px, env(safe-area-inset-bottom, 0px));
 }
 .ov-root[data-vv-coarse="true"] {
   --hm-check-min-h: 40px;
@@ -573,9 +570,9 @@
   color: var(--red);
 }
 .hm-ft {
-  gap: 12px;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  padding: 12px 18px var(--hm-ft-pad-b, 12px) 18px;
+  padding: 10px 16px var(--hm-ft-pad-b, 10px) 16px;
   border-top: 1px solid var(--line);
   background: var(--raise);
 }
@@ -605,11 +602,12 @@
   background: var(--accent);
 }
 .hm-actions {
-  margin-left: var(--hm-actions-ml, auto);
-  width: var(--hm-actions-w, auto);
+  margin-left: auto;
 }
 .hm-actions .btn {
-  flex: var(--hm-action-flex, 0 1 auto);
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
   justify-content: center;
 }
 .hm-actions .btn:not(.primary) {

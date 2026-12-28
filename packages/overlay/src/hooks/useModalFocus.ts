@@ -414,6 +414,20 @@ export function useBlurOnClose(
 }
 
 /** Keeps the focused form field inside a scrollable modal body above the footer when the keyboard shrinks visualViewport. */
+function scrollFocusedIntoContainer(
+  container: HTMLElement,
+  active: HTMLElement,
+): void {
+  const cr = container.getBoundingClientRect();
+  const ar = active.getBoundingClientRect();
+  const pad = 10;
+  if (ar.bottom > cr.bottom - pad) {
+    container.scrollTop += ar.bottom - (cr.bottom - pad);
+  } else if (ar.top < cr.top + pad) {
+    container.scrollTop -= cr.top + pad - ar.top;
+  }
+}
+
 export function useKeepFocusedFieldInView(
   containerRef: RefObject<HTMLElement | null>,
 ): void {
@@ -430,7 +444,7 @@ export function useKeepFocusedFieldInView(
           el.contains(active) &&
           (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
         ) {
-          active.scrollIntoView({ block: "nearest" });
+          scrollFocusedIntoContainer(el, active);
         }
       });
     };
