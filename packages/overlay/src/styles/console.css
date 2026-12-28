@@ -402,6 +402,9 @@
   );
   animation: tec-indeterminate 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
+.tec[data-morphing="true"] .tec-fill.is-busy.is-sweep {
+  animation: none;
+}
 .tec-fill.is-busy.is-pulse {
   animation: tec-pulse 2.4s ease-in-out infinite;
 }

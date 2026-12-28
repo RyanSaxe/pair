@@ -313,7 +313,9 @@ export function selectDerivedStatus(opts: {
       hostStatus,
       nowMs,
     }),
-    idleStatus: buildIdleStatusPill(state.feedback, state.liveness, nowMs),
+    idleStatus: state.hydrated
+      ? buildIdleStatusPill(state.feedback, state.liveness, nowMs)
+      : null,
     handoffText,
     inboxSignal: state.inboxSeq,
     hubsSignal: state.inboxSeq + state.hubsSeq,
