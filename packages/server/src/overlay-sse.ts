@@ -1,44 +1,25 @@
-import {
-  LiveRunSchema,
-  LivenessStateSchema,
-  StatusLineSchema,
-  type LivenessState,
-} from "@ryansaxe/pair-protocol";
+/**
+ * Typed overlay SSE bridge: translates typed SseBroker broadcasts into
+ * per-target overlay frames with frame deduplication across sibling clients.
+ */
+import type { LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   OverlayOutlineConfig,
   ServerEvent,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { z } from "zod";
 import { parsePositiveInt } from "./http-utils.ts";
+import type { ServerRouteContext } from "./routes-system.ts";
+import {
+  buildArtifactOutlineConfig,
+  buildCollectionOutline,
+} from "./routes-views.ts";
+import type { SseBroadcastArgs, SseBroker, SseEventMap } from "./sse.ts";
 import {
   buildArtifactSnapshot,
   buildFeedbackState,
   protocolMessageToOverlay,
   readOverlaySidecar,
 } from "./target-state.ts";
-import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
-import { buildCollectionOutline } from "./routes-collection-views.ts";
-import type { ServerRouteContext } from "./routes-system.ts";
-import type { SseBroker, SseEventName } from "./sse.ts";
-
-const LiveRunsMapSchema = z.record(LiveRunSchema);
-
-function extractRecordField(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null) return undefined;
-  return Reflect.get(value, key);
-}
-
-function extractStringField(value: unknown, key: string): string | undefined {
-  const raw = extractRecordField(value, key);
-  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
-}
-
-function extractLiveness(payload: unknown): LivenessState | undefined {
-  const parsed = LivenessStateSchema.safeParse(
-    extractRecordField(payload, "liveness"),
-  );
-  return parsed.success ? parsed.data : undefined;
-}
 
 function resolveViewedRevision(ctx: ServerRouteContext): number | undefined {
   const direct = parsePositiveInt(ctx.url.searchParams.get("rev"));
@@ -52,50 +33,58 @@ function resolveViewedRevision(ctx: ServerRouteContext): number | undefined {
   }
 }
 
-function forwardThreadUpdatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
+function latestAgentReplyMessage(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId: string,
+) {
+  const stored = ctx.store.getThread(targetId, threadId);
+  const latest = stored?.messages.at(-1);
+  if (!stored || latest?.author !== "agent") return null;
+  if (!latest.text && !latest.html && !latest.tsx) return null;
+  return stored.messages.slice(0, -1).some((m) => m.author === "reviewer")
+    ? latest
+    : null;
+}
+
+function forwardThreadUpdated(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly data: SseEventMap["thread:updated"];
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, payload, writeEvent } = options;
+  const { ctx, targetId, data, writeEvent } = options;
+  if (data.targetId !== targetId) {
+    writeEvent({ type: "inbox_changed", targetId: data.targetId });
+    return;
+  }
   writeEvent({
     type: "feedback",
     feedback: buildFeedbackState(ctx.store, targetId),
   });
-  if (extractRecordField(payload, "metadataOnly") === true) return;
-  const thread = extractRecordField(payload, "thread");
-  const threadId = extractRecordField(thread, "id");
-  if (typeof threadId !== "string") return;
-  const storedThread = ctx.store.getThread(targetId, threadId);
-  if (!storedThread) return;
-  const { messages } = storedThread;
-  const latest = messages.at(-1);
-  if (latest?.author !== "agent") return;
-  if (!messages.slice(0, -1).some((m) => m.author === "reviewer")) return;
-  if (!latest.text && !latest.html && !latest.tsx) return;
+  if (data.metadataOnly || !data.thread?.id) return;
+  const latest = latestAgentReplyMessage(ctx, targetId, data.thread.id);
+  if (!latest) return;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   writeEvent({
     type: "thread_reply",
-    threadId,
+    threadId: data.thread.id,
     message: protocolMessageToOverlay(latest, sidecar.assetMeta),
   });
 }
 
-function forwardFeedbackCreatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
+function forwardFeedbackCreated(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly data: SseEventMap["feedback:created"];
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, payload, writeEvent } = options;
+  const { ctx, targetId, data, writeEvent } = options;
+  if (data.targetId !== targetId) return;
   const feedback = buildFeedbackState(ctx.store, targetId);
   writeEvent({ type: "feedback", feedback });
-  const batch = extractRecordField(payload, "feedback");
-  const batchId = extractRecordField(batch, "id");
-  if (typeof batchId !== "string") return;
-  if (extractRecordField(payload, "silent") === true) return;
-  const sub = feedback.submissions.find((s) => s.id === batchId);
+  if (data.silent || !data.feedback?.id) return;
+  const sub = feedback.submissions.find((s) => s.id === data.feedback?.id);
   if (sub?.reply) {
     writeEvent({
       type: "reply_feedback",
@@ -105,54 +94,20 @@ function forwardFeedbackCreatedEvent(options: {
   }
 }
 
-function computeGenericCollectionMaxPageRev(
+function resolveCollectionUpdateRevision(
   ctx: ServerRouteContext,
   collectionId: string,
+  rawRev: number | undefined,
 ): number {
   const stored = ctx.store.getCollection(collectionId);
-  if (!stored || stored.providerId !== "collection") return 1;
-  let maxRev = 1;
+  const baseRev = rawRev ?? stored?.round ?? 1;
+  if (stored?.providerId !== "collection") return baseRev;
+  let maxRev = baseRev;
   for (const page of stored.pages) {
     const rev = ctx.store.getArtifact(page.artifactId)?.currentRevision ?? 1;
     if (rev > maxRev) maxRev = rev;
   }
   return maxRev;
-}
-
-function resolveCollectionUpdateRevision(
-  ctx: ServerRouteContext,
-  collectionId: string,
-  rawRev: unknown,
-): number {
-  const stored = ctx.store.getCollection(collectionId);
-  const baseRev = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
-  if (stored?.providerId === "collection") {
-    return Math.max(
-      baseRev,
-      computeGenericCollectionMaxPageRev(ctx, collectionId),
-    );
-  }
-  return baseRev;
-}
-
-function extractCollectionUpdate(
-  payload: unknown,
-  ctx: ServerRouteContext,
-): { id: string; revision: number; hasPrevious: boolean } | null {
-  const collection = extractRecordField(payload, "collection");
-  const rawId =
-    extractRecordField(payload, "collectionId") ??
-    extractRecordField(collection, "id");
-  if (typeof rawId !== "string") return null;
-  const rawRev =
-    extractRecordField(payload, "revision") ??
-    extractRecordField(payload, "round") ??
-    extractRecordField(collection, "round");
-  const revision = resolveCollectionUpdateRevision(ctx, rawId, rawRev);
-  const rawHasPrev = extractRecordField(payload, "hasPrevious");
-  const hasPrevious =
-    typeof rawHasPrev === "boolean" ? rawHasPrev : revision > 1;
-  return { id: rawId, revision, hasPrevious };
 }
 
 function resolveCollectionPageForArtifact(
@@ -165,10 +120,9 @@ function resolveCollectionPageForArtifact(
   const matched = collection.pages.find((p) => p.artifactId === artifactId);
   if (matched) return matched.id;
   const prefix = `${collection.id}--`;
-  if (artifactId.startsWith(prefix)) {
-    return artifactId.slice(prefix.length) || null;
-  }
-  return null;
+  return artifactId.startsWith(prefix)
+    ? artifactId.slice(prefix.length) || null
+    : null;
 }
 
 function buildUpdatedOutline(options: {
@@ -200,31 +154,18 @@ function buildUpdatedOutline(options: {
   return buildArtifactOutlineConfig(artifact, activeRevision);
 }
 
-function isBackingArtifactOfTarget(
-  ctx: ServerRouteContext,
-  targetId: string,
-  artifactId: string,
-): boolean {
-  const collection = ctx.store.getCollection(targetId);
-  if (!collection) return false;
-  return (
-    collection.pages.some((p) => p.artifactId === artifactId) ||
-    artifactId.startsWith(`${collection.id}--`)
-  );
-}
-
 function emitUpdatedWithLiveness(options: {
   readonly ctx: ServerRouteContext;
   readonly targetId: string;
-  readonly payload: unknown;
+  readonly explicitLiveness?: LivenessState;
   readonly revision: number;
   readonly hasPrevious: boolean;
   readonly pageId?: string;
   readonly outline?: OverlayOutlineConfig;
   readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, payload, revision, hasPrevious, writeEvent } = options;
-  const explicitLiveness = extractLiveness(payload);
+  const { ctx, targetId, explicitLiveness, revision, hasPrevious, writeEvent } =
+    options;
   const liveness =
     explicitLiveness ?? ctx.store.getTargetLiveness(targetId) ?? undefined;
   writeEvent({
@@ -240,258 +181,211 @@ function emitUpdatedWithLiveness(options: {
   }
 }
 
-function forwardArtifactUpdatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  viewedRevision?: number;
-  writeEvent: (ev: ServerEvent) => void;
+function isBackingArtifactOfTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  artifactId: string,
+): boolean {
+  const collection = ctx.store.getCollection(targetId);
+  return Boolean(
+    collection &&
+    (collection.pages.some((p) => p.artifactId === artifactId) ||
+      artifactId.startsWith(`${collection.id}--`)),
+  );
+}
+
+function forwardArtifactUpdated(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly data: SseEventMap["artifact:updated"];
+  readonly viewedRevision?: number;
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, payload, viewedRevision, writeEvent } = options;
-  const artifact = extractRecordField(payload, "artifact");
-  const artifactId = extractRecordField(artifact, "id");
-  if (typeof artifactId !== "string") return;
+  const { ctx, targetId, data, viewedRevision, writeEvent } = options;
+  const { artifact } = data;
   let pageId: string | undefined;
-  if (artifactId !== targetId) {
-    const matchedPageId = resolveCollectionPageForArtifact(
+  if (artifact.id !== targetId) {
+    const matched = resolveCollectionPageForArtifact(
       ctx,
       targetId,
-      artifactId,
+      artifact.id,
     );
-    if (!matchedPageId) {
-      if (!isBackingArtifactOfTarget(ctx, targetId, artifactId)) {
-        writeEvent({ type: "hubs_changed", targetId: artifactId });
+    if (!matched) {
+      if (!isBackingArtifactOfTarget(ctx, targetId, artifact.id)) {
+        writeEvent({ type: "hubs_changed", targetId: artifact.id });
       }
       return;
     }
-    pageId = matchedPageId;
+    pageId = matched;
   }
-  const rev = extractRecordField(artifact, "currentRevision");
-  const revisions = extractRecordField(artifact, "revisions");
-  const pageRev = typeof rev === "number" ? rev : 1;
   emitUpdatedWithLiveness({
     ctx,
     targetId,
-    payload,
-    revision: pageRev,
-    hasPrevious:
-      pageRev > 1 || (Array.isArray(revisions) && revisions.length > 1),
+    explicitLiveness: data.liveness,
+    revision: artifact.currentRevision,
+    hasPrevious: artifact.currentRevision > 1 || artifact.revisions.length > 1,
     pageId,
     outline: buildUpdatedOutline({ ctx, targetId, pageId, viewedRevision }),
     writeEvent,
   });
 }
 
-function forwardProgressUpdatedEvent(
-  payload: unknown,
+function emitHubsChanged(
+  targetId: string | undefined,
   writeEvent: (ev: ServerEvent) => void,
 ): void {
-  const parsedStatus = StatusLineSchema.safeParse(
-    extractRecordField(payload, "status"),
-  );
-  const parsedRuns = LiveRunsMapSchema.safeParse(
-    extractRecordField(payload, "runs"),
-  );
   writeEvent({
-    type: "status",
-    ...(parsedStatus.success ? { status: parsedStatus.data } : {}),
-    ...(parsedRuns.success ? { runs: parsedRuns.data } : {}),
+    type: "hubs_changed",
+    ...(targetId ? { targetId } : {}),
   });
 }
 
-function emitInboxChanged(
-  payload: unknown,
-  writeEvent: (ev: ServerEvent) => void,
-): void {
-  const target = extractRecordField(payload, "targetId");
-  writeEvent({
-    type: "inbox_changed",
-    ...(typeof target === "string" ? { targetId: target } : {}),
-  });
+function resolveCollectionRawRev(
+  data: SseEventMap["collection:updated"],
+): number | undefined {
+  return data.revision ?? data.round ?? data.collection?.round;
 }
 
-function forwardTargetHubEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  eventName: SseEventName;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
+function forwardCollectionUpdated(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly data: SseEventMap["collection:updated"];
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, eventName, payload, writeEvent } = options;
-  if (eventName === "thread:updated") {
-    forwardThreadUpdatedEvent({ ctx, targetId, payload, writeEvent });
+  const { ctx, targetId, data, writeEvent } = options;
+  const colId = data.collectionId ?? data.collection?.id;
+  if (data.kind === "pages:seen") {
+    emitHubsChanged(colId ?? data.targetId, writeEvent);
     return;
   }
-  if (eventName === "feedback:created") {
-    forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
-    return;
-  }
-  if (eventName === "progress:updated") {
-    forwardProgressUpdatedEvent(payload, writeEvent);
-  }
-}
-
-function isCrossTargetInboxEvent(eventName: SseEventName): boolean {
-  return eventName === "thread:updated" || eventName === "progress:updated";
-}
-
-function forwardCollectionUpdatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
-}): void {
-  const { ctx, targetId, payload, writeEvent } = options;
-  if (extractRecordField(payload, "kind") === "pages:seen") {
-    const seenTargetId =
-      extractCollectionTargetId(payload) ??
-      extractStringField(payload, "targetId");
-    writeEvent({
-      type: "hubs_changed",
-      ...(seenTargetId ? { targetId: seenTargetId } : {}),
-    });
-    return;
-  }
-  const update = extractCollectionUpdate(payload, ctx);
-  if (update && update.id === targetId) {
+  if (colId === targetId) {
+    const revision = resolveCollectionUpdateRevision(
+      ctx,
+      colId,
+      resolveCollectionRawRev(data),
+    );
     emitUpdatedWithLiveness({
       ctx,
       targetId,
-      payload,
-      revision: update.revision,
-      hasPrevious: update.hasPrevious,
+      explicitLiveness: data.liveness,
+      revision,
+      hasPrevious: data.hasPrevious ?? revision > 1,
       outline: buildUpdatedOutline({ ctx, targetId }),
       writeEvent,
     });
     return;
   }
-  const otherId = update?.id ?? extractStringField(payload, "targetId");
-  if (otherId && otherId !== targetId) {
-    writeEvent({ type: "hubs_changed", targetId: otherId });
-  }
+  const otherId = colId ?? data.targetId;
+  if (otherId && otherId !== targetId) emitHubsChanged(otherId, writeEvent);
 }
 
-function emitCrossTargetHubChange(
-  eventName: SseEventName,
-  payload: unknown,
-  writeEvent: (ev: ServerEvent) => void,
-): void {
-  if (isCrossTargetInboxEvent(eventName)) {
-    emitInboxChanged(payload, writeEvent);
-  }
-  if (eventName === "progress:updated") {
-    const otherId = extractRecordField(payload, "targetId");
-    if (typeof otherId === "string" && otherId.length > 0) {
-      writeEvent({ type: "hubs_changed", targetId: otherId });
-    }
-  }
-}
-
-function forwardArtifactDataUpdatedEvent(options: {
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
+function forwardProgressUpdated(options: {
+  readonly targetId: string;
+  readonly data: SseEventMap["progress:updated"];
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { targetId, payload, writeEvent } = options;
-  if (extractStringField(payload, "targetId") !== targetId) return;
-  const artifactId = extractStringField(payload, "artifactId");
-  const updatedAt = extractStringField(payload, "updatedAt");
-  const rawRevision = extractRecordField(payload, "revision");
-  if (!artifactId || !updatedAt || typeof rawRevision !== "number") return;
-  const pageId = extractStringField(payload, "pageId");
+  const { targetId, data, writeEvent } = options;
+  if (data.targetId !== targetId) {
+    writeEvent({ type: "inbox_changed", targetId: data.targetId });
+    if (data.targetId) emitHubsChanged(data.targetId, writeEvent);
+    return;
+  }
   writeEvent({
-    type: "artifact_data_updated",
-    targetId,
-    artifactId,
-    ...(pageId ? { pageId } : {}),
-    revision: rawRevision,
-    updatedAt,
+    type: "status",
+    ...(data.status ? { status: data.status } : {}),
+    ...(data.runs ? { runs: data.runs } : {}),
   });
 }
 
-function forwardHubEventToOverlay(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  eventName: SseEventName;
-  payload: unknown;
-  viewedRevision?: number;
-  writeEvent: (ev: ServerEvent) => void;
+function forwardTargetScopedEvent(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly args: SseBroadcastArgs;
+  readonly writeEvent: (ev: ServerEvent) => void;
 }): void {
-  const { ctx, targetId, eventName, payload, viewedRevision, writeEvent } =
-    options;
-  if (eventName === "artifact:updated") {
-    forwardArtifactUpdatedEvent({
+  const { ctx, targetId, args, writeEvent } = options;
+  if (args[0] === "liveness:updated") {
+    if (args[1].targetId === targetId) {
+      writeEvent({ type: "liveness", liveness: args[1].liveness });
+    }
+    return;
+  }
+  if (args[0] === "notification:created" || args[0] === "notification:read") {
+    writeEvent({
+      type: "inbox_changed",
+      ...(args[1].targetId ? { targetId: args[1].targetId } : {}),
+    });
+    return;
+  }
+  if (args[0] === "thread:updated") {
+    forwardThreadUpdated({ ctx, targetId, data: args[1], writeEvent });
+  } else if (args[0] === "feedback:created") {
+    forwardFeedbackCreated({ ctx, targetId, data: args[1], writeEvent });
+  } else if (args[0] === "progress:updated") {
+    forwardProgressUpdated({ targetId, data: args[1], writeEvent });
+  }
+}
+
+function forwardHubEventToOverlay(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly args: SseBroadcastArgs;
+  readonly viewedRevision?: number;
+  readonly writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, args, viewedRevision, writeEvent } = options;
+  if (args[0] === "artifact:updated") {
+    forwardArtifactUpdated({
       ctx,
       targetId,
-      payload,
+      data: args[1],
       viewedRevision,
       writeEvent,
     });
     return;
   }
-  if (eventName === "artifact:data-updated") {
-    forwardArtifactDataUpdatedEvent({ targetId, payload, writeEvent });
-    return;
-  }
-  if (eventName === "collection:updated") {
-    forwardCollectionUpdatedEvent({ ctx, targetId, payload, writeEvent });
-    return;
-  }
-  if (eventName === "liveness:updated") {
-    if (extractRecordField(payload, "targetId") === targetId) {
-      const liveness = extractLiveness(payload);
-      if (liveness) writeEvent({ type: "liveness", liveness });
+  if (args[0] === "artifact:data-updated") {
+    if (args[1].targetId === targetId) {
+      writeEvent({
+        type: "artifact_data_updated",
+        targetId,
+        artifactId: args[1].artifactId,
+        ...(args[1].pageId ? { pageId: args[1].pageId } : {}),
+        revision: args[1].revision,
+        updatedAt: args[1].updatedAt,
+      });
     }
     return;
   }
-  if (
-    eventName === "notification:created" ||
-    eventName === "notification:read"
-  ) {
-    emitInboxChanged(payload, writeEvent);
+  if (args[0] === "collection:updated") {
+    forwardCollectionUpdated({ ctx, targetId, data: args[1], writeEvent });
     return;
   }
-  if (extractRecordField(payload, "targetId") !== targetId) {
-    emitCrossTargetHubChange(eventName, payload, writeEvent);
-    return;
-  }
-  forwardTargetHubEvent(options);
+  forwardTargetScopedEvent({ ctx, targetId, args, writeEvent });
 }
 
-function extractCollectionTargetId(payload: unknown): string | null {
-  const direct = extractRecordField(payload, "collectionId");
-  if (typeof direct === "string") return direct;
-  const collection = extractRecordField(payload, "collection");
-  const nested = extractRecordField(collection, "id");
-  return typeof nested === "string" ? nested : null;
-}
-
-function forwardNamedTargetEvent(options: {
-  targetId: string;
-  eventName: SseEventName;
-  payload: unknown;
-  writeNamedEvent: (name: string, payload: unknown) => void;
-}): void {
-  const { targetId, eventName, payload, writeNamedEvent } = options;
-  if (eventName === "config:updated") {
-    writeNamedEvent("config:updated", payload);
-    return;
+function formatNamedTargetFrame(
+  targetId: string,
+  args: SseBroadcastArgs,
+): string {
+  if (args[0] === "config:updated") {
+    return `event: config:updated\ndata: ${JSON.stringify(args[1])}\n\n`;
+  }
+  if (args[0] === "collection:updated") {
+    const colId = args[1].collectionId ?? args[1].collection?.id;
+    return colId === targetId
+      ? `event: collection:updated\ndata: ${JSON.stringify(args[1])}\n\n`
+      : "";
   }
   if (
-    eventName === "collection:updated" &&
-    extractCollectionTargetId(payload) === targetId
+    (args[0] === "progress:updated" ||
+      args[0] === "feedback:created" ||
+      args[0] === "artifact:data-updated") &&
+    args[1].targetId === targetId
   ) {
-    writeNamedEvent("collection:updated", payload);
-    return;
+    return `event: ${args[0]}\ndata: ${JSON.stringify(args[1])}\n\n`;
   }
-  if (
-    (eventName === "progress:updated" ||
-      eventName === "feedback:created" ||
-      eventName === "artifact:data-updated") &&
-    extractRecordField(payload, "targetId") === targetId
-  ) {
-    writeNamedEvent(eventName, payload);
-  }
+  return "";
 }
 
 interface OverlaySseClient {
@@ -514,16 +408,6 @@ function serializeOverlayEvents(
   let out = "";
   collect((ev) => {
     out += `data: ${JSON.stringify(ev)}\n\n`;
-  });
-  return out;
-}
-
-function serializeNamedEvents(
-  collect: (writeNamedEvent: (name: string, payload: unknown) => void) => void,
-): string {
-  let out = "";
-  collect((name, payload) => {
-    out += `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
   });
   return out;
 }
@@ -556,26 +440,18 @@ function getOrBuildFrame(
 
 function deliverBroadcastToClient(options: {
   readonly client: OverlaySseClient;
-  readonly eventName: SseEventName;
-  readonly payload: unknown;
+  readonly args: SseBroadcastArgs;
   readonly frameCache: Map<string, string>;
 }): boolean {
-  const { client, eventName, payload, frameCache } = options;
+  const { client, args, frameCache } = options;
   if (client.res.writableEnded || client.res.destroyed) return false;
   const namedChunk = getOrBuildFrame(frameCache, `n:${client.targetId}`, () =>
-    serializeNamedEvents((writeNamedEvent) => {
-      forwardNamedTargetEvent({
-        targetId: client.targetId,
-        eventName,
-        payload,
-        writeNamedEvent,
-      });
-    }),
+    formatNamedTargetFrame(client.targetId, args),
   );
   if (!writeChunkSafe(client.res, namedChunk)) return false;
-  if (eventName === "config:updated") return true;
+  if (args[0] === "config:updated") return true;
   const revSuffix =
-    eventName === "artifact:updated"
+    args[0] === "artifact:updated"
       ? `:${String(client.viewedRevision ?? "")}`
       : "";
   const evChunk = getOrBuildFrame(
@@ -586,8 +462,7 @@ function deliverBroadcastToClient(options: {
         forwardHubEventToOverlay({
           ctx: client.ctx,
           targetId: client.targetId,
-          eventName,
-          payload,
+          args,
           viewedRevision: client.viewedRevision,
           writeEvent,
         });
@@ -604,12 +479,10 @@ function getOverlaySseHub(sse: SseBroker): OverlaySseHub {
   }
   if (!hub.unsubscribe) {
     const activeHub = hub;
-    activeHub.unsubscribe = sse.subscribe((eventName, payload) => {
+    activeHub.unsubscribe = sse.subscribeTyped((args) => {
       const frameCache = new Map<string, string>();
       for (const client of activeHub.clients) {
-        if (
-          !deliverBroadcastToClient({ client, eventName, payload, frameCache })
-        ) {
+        if (!deliverBroadcastToClient({ client, args, frameCache })) {
           activeHub.clients.delete(client);
         }
       }
@@ -634,7 +507,6 @@ export function sendOverlaySse(
     "X-Accel-Buffering": "no",
   });
   ctx.sse.trackRawClient(req, res);
-  const viewedRevision = resolveViewedRevision(ctx);
   const snapshotFrame = serializeOverlayEvents((writeEvent) => {
     writeEvent({
       type: "snapshot",
@@ -643,7 +515,12 @@ export function sendOverlaySse(
   });
   if (!writeChunkSafe(res, snapshotFrame)) return;
   const hub = getOverlaySseHub(ctx.sse);
-  const client: OverlaySseClient = { ctx, targetId, viewedRevision, res };
+  const client: OverlaySseClient = {
+    ctx,
+    targetId,
+    viewedRevision: resolveViewedRevision(ctx),
+    res,
+  };
   hub.clients.add(client);
   const cleanup = (): void => {
     hub.clients.delete(client);

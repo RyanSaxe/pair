@@ -5,8 +5,7 @@ message: Avoid `useEffect` and `useLayoutEffect` outside the explicit external D
 ignores:
   - "packages/ui/src/hooks/useArtifactBridge.ts"
   - "packages/ui/src/hooks/useCopyFeedback.ts"
-  - "packages/ui/src/hooks/useTabMotion.ts"
-  - "packages/ui/src/hooks/useTabOverflow.ts"
+  - "packages/ui/src/hooks/useTabs.ts"
   - "packages/ui/src/hooks/useVisualMounts.ts"
   - "packages/overlay/src/hooks/listMotion.ts"
   - "packages/overlay/src/hooks/surfaceDragResize.ts"

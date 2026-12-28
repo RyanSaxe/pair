@@ -1,7 +1,5 @@
 /**
- * Structured review blocks for @/ui: Decision, Checklist (both auto-bound to
- * window.__artifact inputs via useFeedbackState and registered via
- * useInputMeta), Sources, and Steps.
+ * Structured review blocks for @/ui: Decision, Checklist, Sources, and Steps.
  */
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { useId, useMemo, useState } from "react";
@@ -12,7 +10,7 @@ import {
   useFeedbackState,
   useInputMeta,
 } from "../hooks/useArtifactBridge.ts";
-import { cx } from "./classNames.ts";
+import { cx, Icon } from "./shared.tsx";
 
 export interface DecisionOption {
   value?: string;
@@ -20,13 +18,6 @@ export interface DecisionOption {
   label: string;
   description?: string;
 }
-
-function resolveDecisionOptionValue(opt: DecisionOption): string {
-  if (typeof opt.value === "string" && opt.value.length > 0) return opt.value;
-  if (typeof opt.id === "string" && opt.id.length > 0) return opt.id;
-  return "";
-}
-
 export interface DecisionProps {
   id: string;
   label: string;
@@ -35,116 +26,11 @@ export interface DecisionProps {
   className?: string;
   style?: CSSProperties;
 }
-
-function hydrateString(raw: unknown): string | undefined {
-  return typeof raw === "string" ? raw : undefined;
-}
-
-function hydrateStringList(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  return raw.filter((item): item is string => typeof item === "string");
-}
-
-function formatDecisionValueLabel(
-  value: string,
-  options: readonly DecisionOption[],
-): string {
-  return (
-    options.find((opt) => resolveDecisionOptionValue(opt) === value)?.label ??
-    value
-  );
-}
-
-function formatChecklistValueLabel(
-  values: readonly string[],
-  items: readonly ChecklistItem[],
-): string {
-  return values
-    .map((id) => items.find((item) => item.id === id)?.label ?? id)
-    .join(", ");
-}
-
-export function Decision(props: DecisionProps): ReactElement {
-  const readOnly = isReadOnlyDocument();
-  const scopedKey = scopeInputKey(props.id);
-  const meta = useMemo<InputDescriptor>(
-    () => ({
-      label: props.label,
-      options: Object.fromEntries(
-        props.options
-          .map((opt) => [resolveDecisionOptionValue(opt), opt.label] as const)
-          .filter(([val]) => val.length > 0),
-      ),
-    }),
-    [props.label, props.options],
-  );
-  useInputMeta(props.id, meta);
-
-  const [selected, setSelected] = useFeedbackState<string>(
-    props.id,
-    props.defaultValue ?? "",
-    {
-      hydrate: hydrateString,
-      label: props.label,
-      kind: "decision",
-      formatValueLabel: (val) => formatDecisionValueLabel(val, props.options),
-    },
-  );
-
-  return (
-    <fieldset
-      className={cx("pk-decision", props.className)}
-      data-decision-id={props.id}
-      data-readonly={readOnly ? "true" : undefined}
-      disabled={readOnly}
-      style={props.style}
-    >
-      <legend className="pk-decision-legend">{props.label}</legend>
-      <div className="pk-decision-list">
-        {props.options.map((opt, index) => {
-          const optValue = resolveDecisionOptionValue(opt);
-          const isSelected = optValue.length > 0 && selected === optValue;
-          return (
-            <label
-              key={optValue || `opt-${index}`}
-              className="pk-decision-opt"
-              data-selected={isSelected}
-            >
-              <input
-                type="radio"
-                name={`pk-decision-${scopedKey}`}
-                value={optValue}
-                checked={isSelected}
-                disabled={readOnly || optValue.length === 0}
-                onClick={() => {
-                  if (readOnly || !isSelected) return;
-                  setSelected("");
-                }}
-                onChange={() => {
-                  if (readOnly || optValue.length === 0) return;
-                  setSelected(optValue);
-                }}
-              />
-              <span>
-                <div className="pk-decision-title">{opt.label}</div>
-                {opt.description && (
-                  <div className="pk-decision-desc">{opt.description}</div>
-                )}
-              </span>
-            </label>
-          );
-        })}
-      </div>
-    </fieldset>
-  );
-}
-
 export interface ChecklistItem {
   id: string;
   label: string;
   detail?: string;
 }
-
 export interface ChecklistProps {
   id: string;
   label: string;
@@ -154,68 +40,85 @@ export interface ChecklistProps {
   style?: CSSProperties;
 }
 
-export function Checklist(props: ChecklistProps): ReactElement {
-  const readOnly = isReadOnlyDocument();
+interface ReviewOpt {
+  readonly value: string;
+  readonly label: string;
+  readonly detail?: string;
+}
+
+function ReviewOptions(props: {
+  readonly id: string;
+  readonly kind: "decision" | "checklist";
+  readonly label: string;
+  readonly options: readonly ReviewOpt[];
+  readonly readOnly: boolean;
+  readonly radioName?: string;
+  readonly isSelected: (val: string) => boolean;
+  readonly onSelect: (val: string, selected: boolean) => void;
+  readonly className?: string;
+  readonly style?: CSSProperties;
+}): ReactElement {
+  const isDecision = props.kind === "decision";
   const meta = useMemo<InputDescriptor>(
     () => ({
       label: props.label,
       options: Object.fromEntries(
-        props.items.map((item) => [item.id, item.label]),
+        props.options.filter((o) => o.value).map((o) => [o.value, o.label]),
       ),
-      emptyText: "None selected",
+      ...(isDecision ? {} : { emptyText: "None selected" }),
     }),
-    [props.label, props.items],
+    [isDecision, props.label, props.options],
   );
   useInputMeta(props.id, meta);
 
-  const [checked, setChecked] = useFeedbackState<string[]>(
-    props.id,
-    props.defaultChecked ?? [],
-    {
-      hydrate: hydrateStringList,
-      label: props.label,
-      kind: "checklist",
-      formatValueLabel: (vals) => formatChecklistValueLabel(vals, props.items),
-    },
-  );
-
-  const toggle = (itemId: string): void => {
-    if (readOnly) return;
-    const next = checked.includes(itemId)
-      ? checked.filter((id) => id !== itemId)
-      : [...checked, itemId];
-    setChecked(next);
-  };
+  const rowClass = isDecision ? "pk-decision-opt" : "pk-check-item";
+  const inputType = isDecision ? "radio" : "checkbox";
+  const titleClass = isDecision ? "pk-decision-title" : "pk-check-label";
 
   return (
     <fieldset
       className={cx("pk-decision", props.className)}
-      data-checklist-id={props.id}
-      data-readonly={readOnly ? "true" : undefined}
-      disabled={readOnly}
+      data-decision-id={isDecision ? props.id : undefined}
+      data-checklist-id={isDecision ? undefined : props.id}
+      data-readonly={props.readOnly ? "true" : undefined}
+      disabled={props.readOnly}
       style={props.style}
     >
       <legend className="pk-decision-legend">{props.label}</legend>
-      <div className="pk-check-list">
-        {props.items.map((item) => {
-          const isChecked = checked.includes(item.id);
+      <div className={isDecision ? "pk-decision-list" : "pk-check-list"}>
+        {props.options.map((opt, idx) => {
+          const active = opt.value.length > 0 && props.isSelected(opt.value);
+          const stateAttr = isDecision
+            ? { "data-selected": active }
+            : { "data-checked": active };
           return (
             <label
-              key={item.id}
-              className="pk-check-item"
-              data-checked={isChecked}
+              key={opt.value || `opt-${idx}`}
+              className={rowClass}
+              {...stateAttr}
             >
               <input
-                type="checkbox"
-                value={item.id}
-                checked={isChecked}
-                disabled={readOnly}
-                onChange={() => toggle(item.id)}
+                type={inputType}
+                name={props.radioName}
+                value={opt.value}
+                checked={active}
+                disabled={props.readOnly || !opt.value}
+                onClick={
+                  isDecision && active
+                    ? () => props.onSelect(opt.value, true)
+                    : undefined
+                }
+                onChange={() => props.onSelect(opt.value, false)}
               />
               <span>
-                <span className="pk-check-label">{item.label}</span>
-                {item.detail && (
-                  <div className="pk-decision-desc">{item.detail}</div>
+                <span
+                  className={titleClass}
+                  style={isDecision ? { display: "block" } : undefined}
+                >
+                  {opt.label}
+                </span>
+                {opt.detail && (
+                  <div className="pk-decision-desc">{opt.detail}</div>
                 )}
               </span>
             </label>
@@ -226,12 +129,106 @@ export function Checklist(props: ChecklistProps): ReactElement {
   );
 }
 
+const optVal = (o: DecisionOption): string =>
+  (typeof o.value === "string" && o.value) ||
+  (typeof o.id === "string" && o.id) ||
+  "";
+
+export function Decision(props: DecisionProps): ReactElement {
+  const readOnly = isReadOnlyDocument();
+  const options = useMemo<ReviewOpt[]>(
+    () =>
+      props.options.map((o) => ({
+        value: optVal(o),
+        label: o.label,
+        detail: o.description,
+      })),
+    [props.options],
+  );
+  const [selected, setSelected] = useFeedbackState<string>(
+    props.id,
+    props.defaultValue ?? "",
+    {
+      hydrate: (raw) => (typeof raw === "string" ? raw : undefined),
+      label: props.label,
+      kind: "decision",
+      formatValueLabel: (v) => options.find((o) => o.value === v)?.label ?? v,
+    },
+  );
+
+  return (
+    <ReviewOptions
+      id={props.id}
+      kind="decision"
+      label={props.label}
+      options={options}
+      readOnly={readOnly}
+      radioName={`pk-decision-${scopeInputKey(props.id)}`}
+      isSelected={(v) => selected === v}
+      onSelect={(v, deselect) => {
+        if (!readOnly) setSelected(deselect ? "" : v);
+      }}
+      className={props.className}
+      style={props.style}
+    />
+  );
+}
+
+export function Checklist(props: ChecklistProps): ReactElement {
+  const readOnly = isReadOnlyDocument();
+  const options = useMemo<ReviewOpt[]>(
+    () =>
+      props.items.map((i) => ({
+        value: i.id,
+        label: i.label,
+        detail: i.detail,
+      })),
+    [props.items],
+  );
+  const [checked, setChecked] = useFeedbackState<string[]>(
+    props.id,
+    props.defaultChecked ?? [],
+    {
+      hydrate: (raw) =>
+        Array.isArray(raw)
+          ? raw.filter((v): v is string => typeof v === "string")
+          : undefined,
+      label: props.label,
+      kind: "checklist",
+      formatValueLabel: (vals) =>
+        vals
+          .map((id) => options.find((o) => o.value === id)?.label ?? id)
+          .join(", "),
+    },
+  );
+
+  return (
+    <ReviewOptions
+      id={props.id}
+      kind="checklist"
+      label={props.label}
+      options={options}
+      readOnly={readOnly}
+      isSelected={(v) => checked.includes(v)}
+      onSelect={(v) => {
+        if (readOnly) return;
+        setChecked(
+          checked.includes(v)
+            ? checked.filter((id) => id !== v)
+            : [...checked, v],
+        );
+      }}
+      className={props.className}
+      style={props.style}
+    />
+  );
+}
+
 export interface SourceItem {
   title: string;
   path?: string;
   excerpt?: string;
 }
-
 export interface SourcesProps {
   title?: string;
   items: SourceItem[];
@@ -239,17 +236,27 @@ export interface SourcesProps {
   className?: string;
   style?: CSSProperties;
 }
+export interface StepItem {
+  label: string;
+  detail?: string;
+  status?: "pending" | "active" | "done";
+}
+export interface StepsProps {
+  title?: string;
+  items: StepItem[];
+  defaultOpen?: boolean;
+  className?: string;
+  style?: CSSProperties;
+}
 
-interface FoldProps {
+function Fold(props: {
   readonly title: string;
   readonly badge: string | number;
   readonly defaultOpen: boolean;
   readonly className?: string;
   readonly style?: CSSProperties;
   readonly children: ReactNode;
-}
-
-function Fold(props: FoldProps): ReactElement {
+}): ReactElement {
   const [open, setOpen] = useState(props.defaultOpen);
   const panelId = useId();
   return (
@@ -263,25 +270,12 @@ function Fold(props: FoldProps): ReactElement {
         className="pk-fold-summary"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => setOpen((p) => !p)}
       >
         <span>{props.title}</span>
         <span className="pk-fold-meta">
           <span className="pk-badge">{props.badge}</span>
-          <svg
-            className="pk-fold-chevron"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 6l4 4 4-4" />
-          </svg>
+          <Icon name="chevronDown" className="pk-fold-chevron" />
         </span>
       </button>
       <div
@@ -316,20 +310,6 @@ export function Sources(props: SourcesProps): ReactElement {
       ))}
     </Fold>
   );
-}
-
-export interface StepItem {
-  label: string;
-  detail?: string;
-  status?: "pending" | "active" | "done";
-}
-
-export interface StepsProps {
-  title?: string;
-  items: StepItem[];
-  defaultOpen?: boolean;
-  className?: string;
-  style?: CSSProperties;
 }
 
 export function Steps(props: StepsProps): ReactElement {

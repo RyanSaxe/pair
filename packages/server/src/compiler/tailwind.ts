@@ -1,9 +1,5 @@
 /**
  * Pure-JS offline Tailwind v4 JIT compiler for HTML and TSX artifacts.
- * Resolves Tailwind's built-in theme and utilities stylesheets locally from
- * disk (cached in memory), maps pair semantic theme tokens via `@theme inline`,
- * supports both `[data-theme="dark"]` and system dark mode via `@custom-variant
- * dark`, and caches minified CSS in LRUs keyed by source and candidate digests.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,12 +10,11 @@ import { loadEsbuild } from "./esbuild.ts";
 import { LruCache } from "./lru.ts";
 
 const TAILWIND_CACHE_MAX = 128;
-const sourceCssCache = new LruCache<string, string>(TAILWIND_CACHE_MAX);
 const MAX_CANDIDATE_LEN = 120;
-
-const requireFromHere = createRequire(import.meta.url);
-const stylesheetCache = new Map<string, string>();
+const sourceCssCache = new LruCache<string, string>(TAILWIND_CACHE_MAX);
 const compiledCssCache = new LruCache<string, string>(TAILWIND_CACHE_MAX);
+const stylesheetCache = new Map<string, string>();
+const requireFromHere = createRequire(import.meta.url);
 
 const TAILWIND_ENTRY_CSS = `
 @layer theme, base, components, utilities;
@@ -27,13 +22,9 @@ const TAILWIND_ENTRY_CSS = `
 @import "tailwindcss/utilities.css" layer(utilities);
 
 @custom-variant dark {
-  &:where([data-theme="dark"], [data-theme="dark"] *) {
-    @slot;
-  }
+  &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
   @media (prefers-color-scheme: dark) {
-    &:where(:not([data-theme="light"], [data-theme="light"] *)) {
-      @slot;
-    }
+    &:where(:not([data-theme="light"], [data-theme="light"] *)) { @slot; }
   }
 }
 
@@ -87,31 +78,19 @@ const TSX_BUTTON_RESET_CSS = `
 @layer theme, base, components, utilities;
 @layer base {
   :where(#__pair_tsx_root__) :where(button, [type="button"], [type="submit"], [type="reset"]) {
-    appearance: none;
-    -webkit-appearance: none;
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
-    background-color: transparent;
-    border: 0 solid var(--border);
-    padding: 0;
-    margin: 0;
+    appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit;
+    color: inherit; background-color: transparent; border: 0 solid var(--border); padding: 0; margin: 0;
   }
-}
-`.trim();
-
-function resolveStylesheetPath(id: string, base: string): string {
-  if (id.startsWith(".") && base.length > 0) {
-    return path.resolve(base, id);
-  }
-  return requireFromHere.resolve(id);
-}
+}`.trim();
 
 function loadLocalStylesheet(
   id: string,
   base: string,
 ): Promise<{ path: string; base: string; content: string }> {
-  const resolved = resolveStylesheetPath(id, base);
+  const resolved =
+    id.startsWith(".") && base.length > 0
+      ? path.resolve(base, id)
+      : requireFromHere.resolve(id);
   let content = stylesheetCache.get(resolved);
   if (content === undefined) {
     content = readFileSync(resolved, "utf8");
@@ -124,17 +103,22 @@ function loadLocalStylesheet(
   });
 }
 
-function isTokenBreak(ch: string, bracketDepth: number): boolean {
-  if (HARD_BREAK_CHARS.has(ch)) return true;
-  return bracketDepth === 0 && OUTER_BREAK_CHARS.has(ch);
+function recordCandidate(raw: string, out: Set<string>): void {
+  if (
+    raw.length > 0 &&
+    raw.length <= MAX_CANDIDATE_LEN &&
+    VALID_CANDIDATE_START_RE.test(raw) &&
+    HAS_WORD_CHAR_RE.test(raw)
+  ) {
+    out.add(raw);
+  }
 }
 
-function recordCandidate(raw: string, out: Set<string>): void {
-  if (raw.length === 0 || raw.length > MAX_CANDIDATE_LEN) return;
-  if (!VALID_CANDIDATE_START_RE.test(raw) || !HAS_WORD_CHAR_RE.test(raw)) {
-    return;
-  }
-  out.add(raw);
+function isTokenBreak(ch: string, bracketDepth: number): boolean {
+  return (
+    HARD_BREAK_CHARS.has(ch) ||
+    (bracketDepth === 0 && OUTER_BREAK_CHARS.has(ch))
+  );
 }
 
 function extractTailwindCandidates(source: string): string[] {
@@ -153,40 +137,23 @@ function extractTailwindCandidates(source: string): string[] {
       continue;
     }
     if (tokenStart === -1) tokenStart = i;
-    if (ch === "[") {
-      bracketDepth += 1;
-    } else if (ch === "]" && bracketDepth > 0) {
-      bracketDepth -= 1;
-    }
+    if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
   }
-  if (tokenStart !== -1) {
-    recordCandidate(source.slice(tokenStart), candidates);
-  }
+  if (tokenStart !== -1) recordCandidate(source.slice(tokenStart), candidates);
   return [...candidates].toSorted();
 }
 
 function hasEmittedCssRules(css: string): boolean {
-  const withoutComments = css.replaceAll(/\/\*[\s\S]*?\*\//g, "");
-  const withoutLayerDecls = withoutComments.replaceAll(/@layer[^{;]+;/g, "");
-  return withoutLayerDecls.includes("{") && withoutLayerDecls.trim().length > 0;
+  const cleaned = css
+    .replaceAll(/\/\*[\s\S]*?\*\//g, "")
+    .replaceAll(/@layer[^{;]+;/g, "");
+  return cleaned.includes("{") && cleaned.trim().length > 0;
 }
 
-export async function compileTailwindCss(source: string): Promise<string> {
-  const digest = createHash("sha256").update(source).digest("hex");
-  const hit = sourceCssCache.get(digest);
-  if (hit !== undefined) return hit;
-  const css = await compileSourceCss(source);
-  sourceCssCache.set(digest, css);
-  return css;
-}
-
-function needsTsxButtonReset(source: string): boolean {
-  return !FULL_HTML_DOC_RE.test(source) && RAW_BUTTON_RE.test(source);
-}
-
-async function buildRawTailwindCss(
+async function buildRawCss(
   candidates: readonly string[],
-  includeTsxButtonReset: boolean,
+  includeReset: boolean,
 ): Promise<string> {
   let utilitiesCss = "";
   if (candidates.length > 0) {
@@ -196,8 +163,7 @@ async function buildRawTailwindCss(
     const built = builder.build([...candidates]);
     if (hasEmittedCssRules(built)) utilitiesCss = built;
   }
-  if (!utilitiesCss && !includeTsxButtonReset) return "";
-  if (!includeTsxButtonReset) return utilitiesCss;
+  if (!includeReset) return utilitiesCss;
   return utilitiesCss
     ? `${TSX_BUTTON_RESET_CSS}\n${utilitiesCss}`
     : TSX_BUTTON_RESET_CSS;
@@ -205,29 +171,40 @@ async function buildRawTailwindCss(
 
 async function compileSourceCss(source: string): Promise<string> {
   const candidates = extractTailwindCandidates(source);
-  const includeTsxButtonReset = needsTsxButtonReset(source);
-  if (candidates.length === 0 && !includeTsxButtonReset) return "";
+  const includeReset =
+    !FULL_HTML_DOC_RE.test(source) && RAW_BUTTON_RE.test(source);
+  if (candidates.length === 0 && !includeReset) return "";
 
   const cacheKey = createHash("sha256")
-    .update(includeTsxButtonReset ? "btn:1\n" : "btn:0\n")
+    .update(includeReset ? "btn:1\n" : "btn:0\n")
     .update(candidates.join("\n"))
     .digest("hex");
   const cached = compiledCssCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const rawCss = await buildRawTailwindCss(candidates, includeTsxButtonReset);
+  const rawCss = await buildRawCss(candidates, includeReset);
   if (!rawCss) {
     compiledCssCache.set(cacheKey, "");
     return "";
   }
 
   const esbuild = await loadEsbuild();
-  const transformed = await esbuild.transform(rawCss, {
-    loader: "css",
-    minify: true,
-    legalComments: "none",
-  });
-  const output = transformed.code.trim();
+  const output = (
+    await esbuild.transform(rawCss, {
+      loader: "css",
+      minify: true,
+      legalComments: "none",
+    })
+  ).code.trim();
   compiledCssCache.set(cacheKey, output);
   return output;
+}
+
+export async function compileTailwindCss(source: string): Promise<string> {
+  const digest = createHash("sha256").update(source).digest("hex");
+  const hit = sourceCssCache.get(digest);
+  if (hit !== undefined) return hit;
+  const css = await compileSourceCss(source);
+  sourceCssCache.set(digest, css);
+  return css;
 }

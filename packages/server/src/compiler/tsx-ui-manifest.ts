@@ -2,6 +2,22 @@
  * Declarative @/ui and @/ui/radix export manifests and prop validation tables.
  */
 
+export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ["react", "react.js"],
+  ["react/jsx-runtime", "react-jsx-runtime.js"],
+  ["react-dom/client", "react-dom-client.js"],
+  ["lucide-react", "lucide-react.js"],
+  ["echarts", "echarts.js"],
+  ["@observablehq/plot", "plot.js"],
+  ["pele", "pele.js"],
+  ["temml", "temml.js"],
+  ["@/ui", "kit.js"],
+  ["@ryansaxe/pair-ui", "kit.js"],
+  ["@pair-mcp/sdk", "kit.js"],
+  ["@/ui/radix", "radix.js"],
+  ["@ryansaxe/pair-ui/radix", "radix.js"],
+];
+
 export const UI_EXPORT_NAMES = [
   "Accordion",
   "Alert",
@@ -57,7 +73,7 @@ export const RADIX_VALUE_EXPORTS: ReadonlySet<string> = new Set(
   RADIX_EXPORT_NAMES,
 );
 export const UI_COMPONENT_EXPORTS: ReadonlySet<string> = new Set(
-  UI_EXPORT_NAMES.filter((name) => /^[A-Z]/.test(name)),
+  UI_EXPORT_NAMES.filter((n) => /^[A-Z]/.test(n)),
 );
 export const UI_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
   "@/ui",
@@ -107,13 +123,29 @@ const BUTTON_VARIANTS = new Set([
   "destructive",
 ]);
 const BUTTON_SIZES = new Set(["sm", "md", "lg"]);
+const FULL_TONE_LIST = '"default" | "accent" | "ok" | "warn" | "danger"';
 
-function mapBad(
-  keys: readonly string[],
-  template: string,
-): Record<string, string> {
-  return Object.fromEntries(keys.map((k) => [k, template.replace("$", k)]));
-}
+const mapBad = (keys: readonly string[], tpl: string): Record<string, string> =>
+  Object.fromEntries(keys.map((k) => [k, tpl.replace("$", k)]));
+
+const toneRule = (
+  tag: string,
+  bad: readonly string[],
+  tones: ReadonlySet<string> = FULL_TONES,
+): PropRule => ({
+  badProps: mapBad(
+    bad,
+    `<${tag}> uses tone=${tones === FULL_TONES ? FULL_TONE_LIST : '"accent" | "ok" | "warn" | "danger"'}, not "$".`,
+  ),
+  allowedTones: tones,
+});
+
+const inputLikeRule = (tag: string): PropRule => ({
+  badProps: {
+    onValueChange: `<${tag}> uses standard React "onChange", not "onValueChange".`,
+    ...mapBad(["helperText", "description"], `<${tag}> uses "hint", not "$".`),
+  },
+});
 
 export const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
   Table: {
@@ -131,34 +163,10 @@ export const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
       data: '<DataTable> takes "rows" instead of "data" (passing "data" leaves rows undefined).',
     },
   },
-  Callout: {
-    badProps: mapBad(
-      ["variant", "type", "severity", "color"],
-      '<Callout> uses tone="default" | "accent" | "ok" | "warn" | "danger", not "$".',
-    ),
-    allowedTones: FULL_TONES,
-  },
-  Alert: {
-    badProps: mapBad(
-      ["variant", "type", "severity", "color"],
-      '<Alert> uses tone="default" | "accent" | "ok" | "warn" | "danger", not "$".',
-    ),
-    allowedTones: FULL_TONES,
-  },
-  Badge: {
-    badProps: mapBad(
-      ["variant", "type", "color"],
-      '<Badge> uses tone="default" | "accent" | "ok" | "warn" | "danger", not "$".',
-    ),
-    allowedTones: FULL_TONES,
-  },
-  Progress: {
-    badProps: mapBad(
-      ["variant", "color"],
-      '<Progress> uses tone="accent" | "ok" | "warn" | "danger", not "$".',
-    ),
-    allowedTones: ACCENT_TONES,
-  },
+  Callout: toneRule("Callout", ["variant", "type", "severity", "color"]),
+  Alert: toneRule("Alert", ["variant", "type", "severity", "color"]),
+  Badge: toneRule("Badge", ["variant", "type", "color"]),
+  Progress: toneRule("Progress", ["variant", "color"], ACCENT_TONES),
   Button: {
     badProps: mapBad(
       ["tone", "color"],
@@ -307,23 +315,8 @@ export const UI_PROP_RULES: Readonly<Record<string, PropRule>> = {
       '<Tooltip> requires "content", not "$".',
     ),
   },
-  Input: {
-    badProps: {
-      onValueChange:
-        '<Input> uses standard React "onChange", not "onValueChange".',
-      ...mapBad(["helperText", "description"], '<Input> uses "hint", not "$".'),
-    },
-  },
-  Textarea: {
-    badProps: {
-      onValueChange:
-        '<Textarea> uses standard React "onChange", not "onValueChange".',
-      ...mapBad(
-        ["helperText", "description"],
-        '<Textarea> uses "hint", not "$".',
-      ),
-    },
-  },
+  Input: inputLikeRule("Input"),
+  Textarea: inputLikeRule("Textarea"),
   Page: {
     badProps: { description: '<Page> uses "subtitle", not "description".' },
   },
@@ -392,12 +385,11 @@ const UNMAPPED_TOKEN_SUGGESTIONS: Readonly<Record<string, string>> = {
 const FIXED_COLOR_RE =
   /^(?:bg-white|bg-black|text-black|bg-(?:gray|slate|zinc|neutral|stone)-(?:50|100|900|950)|text-(?:gray|slate|zinc|neutral|stone)-(?:700|800|900|950))$/;
 
-function stripVariantAndOpacity(rawToken: string): {
-  readonly base: string;
-  readonly hasDarkVariant: boolean;
-} {
-  const parts = rawToken.split(":");
-  const utility = parts.at(-1) ?? rawToken;
+const countFmt = (n: number): string => (n > 1 ? ` (${n}x)` : "");
+
+function stripVariantAndOpacity(raw: string) {
+  const parts = raw.split(":");
+  const utility = parts.at(-1) ?? raw;
   const slash = utility.indexOf("/");
   return {
     base: slash === -1 ? utility : utility.slice(0, slash),
@@ -405,55 +397,35 @@ function stripVariantAndOpacity(rawToken: string): {
   };
 }
 
-interface ClassWarningHit {
-  readonly token: string;
-  readonly format: (tok: string, count: number) => string;
-  count: number;
-}
-
-function countFmt(n: number): string {
-  return n > 1 ? ` (${n}x)` : "";
-}
-
-interface ClassFindingMatch {
-  readonly severity: "error" | "warning";
-  readonly key: string;
-  readonly token: string;
-  readonly format: (t: string, n: number) => string;
-}
-
-function matchClassTokenFinding(
-  rawToken: string,
+function matchTokenFinding(
+  parsed: { readonly base: string; readonly hasDarkVariant: boolean },
   dark: { readonly hasDarkBg: boolean; readonly hasDarkText: boolean },
-): ClassFindingMatch | null {
-  const { base, hasDarkVariant } = stripVariantAndOpacity(rawToken);
+) {
+  const { base, hasDarkVariant } = parsed;
   const surfaceHint = SURFACE_TEXT_SUGGESTIONS[base];
   if (surfaceHint) {
     return {
-      severity: "warning",
+      severity: "warning" as const,
       key: `surface-text:${base}`,
-      token: base,
-      format: (t, n) =>
-        `Class "${t}"${countFmt(n)} paints a surface wash token as text color (very low contrast). Use "${surfaceHint}" instead.`,
+      format: (n: number) =>
+        `Class "${base}"${countFmt(n)} paints a surface wash token as text color (very low contrast). Use "${surfaceHint}" instead.`,
     };
   }
   if (TEXT_BG_TOKENS.has(base)) {
     return {
-      severity: "warning",
+      severity: "warning" as const,
       key: `text-bg:${base}`,
-      token: base,
-      format: (t, n) =>
-        `Class "${t}"${countFmt(n)} uses a text ink token as a background fill. Use a surface token such as "bg-card", "bg-muted", or "bg-secondary".`,
+      format: (n: number) =>
+        `Class "${base}"${countFmt(n)} uses a text ink token as a background fill. Use a surface token such as "bg-card", "bg-muted", or "bg-secondary".`,
     };
   }
   const unmappedHint = UNMAPPED_TOKEN_SUGGESTIONS[base];
   if (unmappedHint) {
     return {
-      severity: "error",
+      severity: "error" as const,
       key: `unmapped:${base}`,
-      token: base,
-      format: (t, n) =>
-        `Class "${t}"${countFmt(n)} is not a mapped @/ui Tailwind color token and emits no CSS. Use "${unmappedHint}" instead.`,
+      format: (n: number) =>
+        `Class "${base}"${countFmt(n)} is not a mapped @/ui Tailwind color token and emits no CSS. Use "${unmappedHint}" instead.`,
     };
   }
   const paired =
@@ -461,36 +433,32 @@ function matchClassTokenFinding(
     (base.startsWith("text-") && dark.hasDarkText);
   if (!hasDarkVariant && !paired && FIXED_COLOR_RE.test(base)) {
     return {
-      severity: "warning",
+      severity: "warning" as const,
       key: `fixed-color:${base}`,
-      token: base,
-      format: (t, n) =>
-        `Class "${t}"${countFmt(n)} hardcodes a fixed light/dark color without a paired "dark:" variant in the same className. Prefer theme tokens ("bg-card", "bg-muted", "text-foreground") or pair with "dark:...".`,
+      format: (n: number) =>
+        `Class "${base}"${countFmt(n)} hardcodes a fixed light/dark color without a paired "dark:" variant in the same className. Prefer theme tokens ("bg-card", "bg-muted", "text-foreground") or pair with "dark:...".`,
     };
   }
   return null;
 }
 
-function recordClassHit(
-  hits: Map<string, ClassWarningHit>,
-  match: ClassFindingMatch,
-): void {
-  const existing = hits.get(match.key);
-  if (existing) {
-    existing.count += 1;
-  } else {
-    hits.set(match.key, { token: match.token, format: match.format, count: 1 });
-  }
-}
-
 export function collectClassNameFindings(
   groups: readonly (readonly string[])[],
 ): { readonly errors: string[]; readonly warnings: string[] } {
-  const errorHits = new Map<string, ClassWarningHit>();
-  const warningHits = new Map<string, ClassWarningHit>();
+  const errors = new Map<
+    string,
+    { format: (n: number) => string; count: number }
+  >();
+  const warnings = new Map<
+    string,
+    { format: (n: number) => string; count: number }
+  >();
   for (const literals of groups) {
-    const tokens = literals.join(" ").split(/\s+/).filter(Boolean);
-    const parsed = tokens.map(stripVariantAndOpacity);
+    const parsed = literals
+      .join(" ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(stripVariantAndOpacity);
     const dark = {
       hasDarkBg: parsed.some(
         (p) => p.hasDarkVariant && p.base.startsWith("bg-"),
@@ -499,15 +467,18 @@ export function collectClassNameFindings(
         (p) => p.hasDarkVariant && p.base.startsWith("text-"),
       ),
     };
-    for (const rawToken of tokens) {
-      const m = matchClassTokenFinding(rawToken, dark);
+    for (const item of parsed) {
+      const m = matchTokenFinding(item, dark);
       if (!m) continue;
-      recordClassHit(m.severity === "error" ? errorHits : warningHits, m);
+      const bag = m.severity === "error" ? errors : warnings;
+      const existing = bag.get(m.key);
+      if (existing) existing.count += 1;
+      else bag.set(m.key, { format: m.format, count: 1 });
     }
   }
   return {
-    errors: [...errorHits.values()].map((h) => h.format(h.token, h.count)),
-    warnings: [...warningHits.values()].map((h) => h.format(h.token, h.count)),
+    errors: [...errors.values()].map((h) => h.format(h.count)),
+    warnings: [...warnings.values()].map((h) => h.format(h.count)),
   };
 }
 
@@ -522,11 +493,7 @@ function skipWsAndJsxComments(source: string, start: number): number {
   return pos;
 }
 
-function nextJsxTagName(source: string, pos: number): string | undefined {
-  return /^<([A-Za-z][\w$]*)[\s/>]/.exec(source.slice(pos))?.[1];
-}
-
-function checkBadgeTagPlacement(opts: {
+function checkOneBadgePlacement(opts: {
   readonly source: string;
   readonly closeEnd: number;
   readonly badgeLocals: ReadonlySet<string>;
@@ -534,8 +501,8 @@ function checkBadgeTagPlacement(opts: {
   readonly add: AddFinding;
 }): void {
   const { source, closeEnd, badgeLocals, pageLocals, add } = opts;
-  const nextPos = skipWsAndJsxComments(source, closeEnd);
-  const nextTag = nextJsxTagName(source, nextPos);
+  const pos = skipWsAndJsxComments(source, closeEnd);
+  const nextTag = /^<([A-Za-z][\w$]*)[\s/>]/.exec(source.slice(pos))?.[1];
   if (nextTag && badgeLocals.has(nextTag)) {
     add(
       "ui-badge-strip",
@@ -544,12 +511,11 @@ function checkBadgeTagPlacement(opts: {
     return;
   }
   const wrap = /^<\/(?:div|span|header|p|section)\s*>\s*/i.exec(
-    source.slice(nextPos),
+    source.slice(pos),
   );
-  const afterTag = nextJsxTagName(
-    source,
-    wrap ? nextPos + wrap[0].length : nextPos,
-  );
+  const afterTag = /^<([A-Za-z][\w$]*)[\s/>]/.exec(
+    source.slice(wrap ? pos + wrap[0].length : pos),
+  )?.[1];
   if (
     afterTag === "h1" ||
     afterTag === "h2" ||
@@ -578,7 +544,7 @@ export function checkStackedBadgeErrors(opts: {
   if (badgeLocals.size === 0) return;
   for (const tag of tags) {
     if (tag.canonical === "Badge") {
-      checkBadgeTagPlacement({
+      checkOneBadgePlacement({
         source,
         closeEnd: tag.closeEnd,
         badgeLocals,

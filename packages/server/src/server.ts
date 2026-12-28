@@ -26,9 +26,6 @@ import {
 } from "./http-utils.ts";
 import { PairIndexDb } from "./index-db.ts";
 import { PluginHost, loadConfiguredPlugins } from "./plugins.ts";
-import { handleArtifactViewRoutes } from "./routes-artifact-views.ts";
-import { startQuietRunNudgeLoop } from "./thread-wake.ts";
-import { handleGenericCollectionFallback } from "./routes-collection-views.ts";
 import { handleAssetAndComputeRoutes } from "./routes-assets.ts";
 import {
   getHubPackageVersion,
@@ -46,8 +43,13 @@ import type {
   PluginSyncState,
   ServerRouteContext,
 } from "./routes-system.ts";
+import {
+  handleArtifactViewRoutes,
+  handleGenericCollectionFallback,
+} from "./routes-views.ts";
 import { SseBroker } from "./sse.ts";
 import { PairStore } from "./storage.ts";
+import { startQuietRunNudgeLoop } from "./thread-wake.ts";
 import { DEFAULT_MAX_UPLOAD_BYTES, PayloadTooLargeError } from "./uploads.ts";
 
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
@@ -74,189 +76,6 @@ export interface PairServerOptions {
   readonly rpcToken?: string;
 }
 
-export type CreatePairServerOptions = PairServerOptions;
-
-function assertNonEmptyOption(value: string | undefined, name: string): void {
-  if (value !== undefined && value.trim().length === 0) {
-    throw new Error(`createPairServer option "${name}" must not be empty.`);
-  }
-}
-
-function assertValidPort(port: number | undefined): void {
-  if (port === undefined) return;
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(
-      `Invalid port "${String(port)}": expected an integer between 0 and 65535.`,
-    );
-  }
-}
-
-function assertPositiveInt(value: number | undefined, name: string): void {
-  if (value === undefined) return;
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error(
-      `Invalid ${name} "${String(value)}": expected a positive integer.`,
-    );
-  }
-}
-
-function assertFiniteMin(
-  value: number | undefined,
-  name: string,
-  min: number,
-): void {
-  if (value === undefined) return;
-  if (!Number.isFinite(value) || value < min) {
-    throw new Error(
-      `Invalid ${name} "${String(value)}": expected a number >= ${min}.`,
-    );
-  }
-}
-
-function validateServerOptions(options: PairServerOptions): void {
-  assertValidPort(options.port);
-  assertNonEmptyOption(options.host, "host");
-  assertNonEmptyOption(options.stateDir, "stateDir");
-  assertNonEmptyOption(options.configDir, "configDir");
-  assertPositiveInt(options.maxUploadBytes, "maxUploadBytes");
-  assertFiniteMin(options.heartbeatMs, "heartbeatMs", 0);
-  if (
-    options.upstreamTimeoutMs !== undefined &&
-    (!Number.isFinite(options.upstreamTimeoutMs) ||
-      options.upstreamTimeoutMs <= 0)
-  ) {
-    throw new Error(
-      `Invalid upstreamTimeoutMs "${String(options.upstreamTimeoutMs)}": expected a positive number.`,
-    );
-  }
-}
-
-function buildAllowedHosts(options: {
-  bindHost: string;
-  publicHost?: string;
-  configHost?: string;
-}): Set<string> {
-  const hosts = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
-  hosts.add(options.bindHost.toLowerCase());
-  if (options.publicHost) hosts.add(options.publicHost.toLowerCase());
-  if (options.configHost) hosts.add(options.configHost.toLowerCase());
-  return hosts;
-}
-
-function requiresCsrfCheck(pathname: string, method: string): boolean {
-  if (!MUTATING_METHODS.has(method)) return false;
-  if (pathname.startsWith("/api/")) return true;
-  if (pathname === "/__pair/api/highlight-batch") return false;
-  return pathname.startsWith("/__pair/api/");
-}
-
-function formatErrorResponse(res: ServerResponse, error: unknown): void {
-  if (res.headersSent) {
-    res.end();
-    return;
-  }
-  if (error instanceof PayloadTooLargeError) {
-    res.setHeader("Connection", "close");
-    sendJson(res, 413, { error: error.message, maxBytes: error.maxBytes });
-    return;
-  }
-  if (error instanceof HttpError) {
-    sendError(res, error.statusCode, error.message);
-    return;
-  }
-  if (error instanceof InvalidIdError) {
-    sendError(res, 400, error.message);
-    return;
-  }
-  if (error instanceof ZodError) {
-    const first = error.issues[0];
-    const fieldPath = first?.path.length ? `${first.path.join(".")}: ` : "";
-    sendError(
-      res,
-      400,
-      first ? `${fieldPath}${first.message}` : "Validation failed.",
-    );
-    return;
-  }
-  const message =
-    error instanceof Error ? error.message : "Internal server error.";
-  sendError(res, 500, message);
-}
-
-async function indexRegisteredPlugins(
-  plugins: PluginHost,
-  indexDb: PairIndexDb,
-  pluginSync: PluginSyncState,
-): Promise<void> {
-  if (plugins.listPlugins().length === 0) return;
-  const pluginDocs = await plugins.collectSearchDocuments();
-  indexDb.rebuild();
-  indexDb.upsertDocuments(pluginDocs);
-  const pluginNotifs = await plugins.collectNotifications();
-  indexDb.upsertNotifications(pluginNotifs);
-  const now = Date.now();
-  pluginSync.docsDirty = false;
-  pluginSync.docsSyncedAtMs = now;
-  pluginSync.notificationsDirty = false;
-  pluginSync.notificationsSyncedAtMs = now;
-}
-
-function collectPluginSpecifiers(
-  serverOptions: PairServerOptions,
-  env: NodeJS.ProcessEnv,
-): string[] {
-  const settingsSpecifiers =
-    serverOptions.loadSettingsPlugins === false
-      ? []
-      : loadMcpSettings({ configDir: serverOptions.configDir, env }).plugins;
-  return [...settingsSpecifiers, ...(serverOptions.pluginSpecifiers ?? [])];
-}
-
-async function registerServerPlugins(options: {
-  readonly serverOptions: PairServerOptions;
-  readonly plugins: PluginHost;
-  readonly indexDb: PairIndexDb;
-  readonly pluginSync: PluginSyncState;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly env: NodeJS.ProcessEnv;
-}): Promise<void> {
-  const {
-    serverOptions,
-    plugins,
-    indexDb,
-    pluginSync,
-    stateDir,
-    configDir,
-    env,
-  } = options;
-
-  for (const plugin of serverOptions.plugins ?? []) {
-    await plugins.registerPlugin(plugin);
-  }
-
-  const specifiers = collectPluginSpecifiers(serverOptions, env);
-  if (specifiers.length > 0) {
-    const loaded = await loadConfiguredPlugins({
-      specifiers,
-      ctx: { stateDir, configDir, env },
-    });
-    for (const entry of loaded) {
-      await plugins.registerPlugin(entry.plugin, {
-        specifier: entry.specifier,
-      });
-    }
-  }
-
-  for (const plugin of serverOptions.defaultPlugins ?? []) {
-    if (!plugins.hasPlugin(plugin.id)) {
-      await plugins.registerPlugin(plugin);
-    }
-  }
-
-  await indexRegisteredPlugins(plugins, indexDb, pluginSync);
-}
-
 export interface PairServerHandle {
   readonly server: Server;
   readonly prepare: () => Promise<void>;
@@ -281,6 +100,166 @@ export interface PairServerHandle {
   readonly getConfig: () => ServerConfig;
 }
 
+const noopAsync = (): Promise<void> => Promise.resolve();
+
+function validateOptionNumber(
+  value: number | undefined,
+  predicate: (n: number) => boolean,
+  message: string,
+): void {
+  if (value !== undefined && !predicate(value)) throw new Error(message);
+}
+
+function validateServerOptions(o: PairServerOptions): void {
+  validateOptionNumber(
+    o.port,
+    (n) => Number.isInteger(n) && n >= 0 && n <= 65535,
+    `Invalid port "${String(o.port)}": expected an integer between 0 and 65535.`,
+  );
+  for (const [name, val] of [
+    ["host", o.host],
+    ["stateDir", o.stateDir],
+    ["configDir", o.configDir],
+  ] as const) {
+    if (val !== undefined && val.trim().length === 0) {
+      throw new Error(`createPairServer option "${name}" must not be empty.`);
+    }
+  }
+  validateOptionNumber(
+    o.maxUploadBytes,
+    (n) => Number.isInteger(n) && n > 0,
+    `Invalid maxUploadBytes "${String(o.maxUploadBytes)}": expected a positive integer.`,
+  );
+  validateOptionNumber(
+    o.heartbeatMs,
+    (n) => Number.isFinite(n) && n >= 0,
+    `Invalid heartbeatMs "${String(o.heartbeatMs)}": expected a number >= 0.`,
+  );
+  validateOptionNumber(
+    o.upstreamTimeoutMs,
+    (n) => Number.isFinite(n) && n > 0,
+    `Invalid upstreamTimeoutMs "${String(o.upstreamTimeoutMs)}": expected a positive number.`,
+  );
+}
+
+function buildAllowedHosts(
+  bindHost: string,
+  publicHost?: string,
+  configHost?: string,
+): Set<string> {
+  const hosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+  hosts.add(bindHost.toLowerCase());
+  if (publicHost) hosts.add(publicHost.toLowerCase());
+  if (configHost) hosts.add(configHost.toLowerCase());
+  return hosts;
+}
+
+function requiresCsrfCheck(pathname: string, method: string): boolean {
+  if (!MUTATING_METHODS.has(method)) return false;
+  if (pathname.startsWith("/api/")) return true;
+  return (
+    pathname !== "/__pair/api/highlight-batch" &&
+    pathname.startsWith("/__pair/api/")
+  );
+}
+
+function formatErrorResponse(res: ServerResponse, error: unknown): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  if (error instanceof PayloadTooLargeError) {
+    res.setHeader("Connection", "close");
+    sendJson(res, 413, { error: error.message, maxBytes: error.maxBytes });
+    return;
+  }
+  if (error instanceof HttpError) {
+    sendError(res, error.statusCode, error.message);
+    return;
+  }
+  if (error instanceof InvalidIdError) {
+    sendError(res, 400, error.message);
+    return;
+  }
+  if (error instanceof ZodError) {
+    const first = error.issues[0];
+    const prefix = first?.path.length ? `${first.path.join(".")}: ` : "";
+    sendError(
+      res,
+      400,
+      first ? `${prefix}${first.message}` : "Validation failed.",
+    );
+    return;
+  }
+  sendError(
+    res,
+    500,
+    error instanceof Error ? error.message : "Internal server error.",
+  );
+}
+
+async function syncInitialPluginIndex(
+  plugins: PluginHost,
+  indexDb: PairIndexDb,
+  pluginSync: PluginSyncState,
+): Promise<void> {
+  if (plugins.listPlugins().length === 0) return;
+  const pluginDocs = await plugins.collectSearchDocuments();
+  indexDb.rebuild();
+  indexDb.upsertDocuments(pluginDocs);
+  indexDb.upsertNotifications(await plugins.collectNotifications());
+  const now = Date.now();
+  pluginSync.docsDirty = false;
+  pluginSync.docsSyncedAtMs = now;
+  pluginSync.notificationsDirty = false;
+  pluginSync.notificationsSyncedAtMs = now;
+}
+
+async function registerServerPlugins(opts: {
+  readonly serverOptions: PairServerOptions;
+  readonly plugins: PluginHost;
+  readonly indexDb: PairIndexDb;
+  readonly pluginSync: PluginSyncState;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+}): Promise<void> {
+  const {
+    serverOptions,
+    plugins,
+    indexDb,
+    pluginSync,
+    stateDir,
+    configDir,
+    env,
+  } = opts;
+  for (const plugin of serverOptions.plugins ?? []) {
+    await plugins.registerPlugin(plugin);
+  }
+  const settingsSpecs =
+    serverOptions.loadSettingsPlugins === false
+      ? []
+      : loadMcpSettings({ configDir: serverOptions.configDir, env }).plugins;
+  const specifiers = [
+    ...settingsSpecs,
+    ...(serverOptions.pluginSpecifiers ?? []),
+  ];
+  if (specifiers.length > 0) {
+    for (const entry of await loadConfiguredPlugins({
+      specifiers,
+      ctx: { stateDir, configDir, env },
+    })) {
+      await plugins.registerPlugin(entry.plugin, {
+        specifier: entry.specifier,
+      });
+    }
+  }
+  for (const plugin of serverOptions.defaultPlugins ?? []) {
+    if (!plugins.hasPlugin(plugin.id)) await plugins.registerPlugin(plugin);
+  }
+  await syncInitialPluginIndex(plugins, indexDb, pluginSync);
+}
+
 const CORE_ROUTE_HANDLERS: ReadonlyArray<
   (ctx: ServerRouteContext) => Promise<boolean> | boolean
 > = [
@@ -297,19 +276,15 @@ async function routeRequest(ctx: ServerRouteContext): Promise<void> {
   for (const handler of CORE_ROUTE_HANDLERS) {
     if (await handler(ctx)) return;
   }
-  const handledByPlugin = await ctx.plugins.dispatchRoute({
+  const handled = await ctx.plugins.dispatchRoute({
     req: ctx.req,
     res: ctx.res,
     url: ctx.url,
     pathname: ctx.pathname,
     method: ctx.method,
   });
-  if (handledByPlugin || (await handleGenericCollectionFallback(ctx))) return;
+  if (handled || (await handleGenericCollectionFallback(ctx))) return;
   sendError(ctx.res, 404, "Not found.");
-}
-
-function noopAsync(): Promise<void> {
-  return Promise.resolve();
 }
 
 function resolveDefaultOverlayScriptUrl(hasCustomBundle: boolean): string {
@@ -410,40 +385,37 @@ export function createPairServer(
         overlayPrefs: currentConfig.overlay ?? {},
       }),
   });
-
   indexDb.rebuild();
 
   let closeFn: () => Promise<void> = noopAsync;
+  let stopQuietNudge: (() => void) | null = null;
 
   const onRequest = async (
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
-    const rawUrl = req.url ?? "/";
-    const urlHost = formatHostForUrl(bindHost);
-    const parsedUrl = new URL(rawUrl, `http://${urlHost}:${boundPort}`);
-    const pathname = parsedUrl.pathname;
-
-    const allowedHosts = buildAllowedHosts({
+    const parsedUrl = new URL(
+      req.url ?? "/",
+      `http://${formatHostForUrl(bindHost)}:${boundPort}`,
+    );
+    const allowedHosts = buildAllowedHosts(
       bindHost,
       publicHost,
-      configHost: currentConfig.host,
-    });
-
-    if (requiresCsrfCheck(pathname, method)) {
+      currentConfig.host,
+    );
+    if (requiresCsrfCheck(parsedUrl.pathname, method)) {
       const csrf = validateCsrf({ req, port: boundPort, allowedHosts });
       if (!csrf.ok) {
         sendError(res, 403, csrf.reason);
         return;
       }
     }
-
-    const ctx: ServerRouteContext = {
+    await routeRequest({
       req,
       res,
       url: parsedUrl,
-      pathname,
+      pathname: parsedUrl.pathname,
       method,
       store,
       indexDb,
@@ -472,15 +444,13 @@ export function createPairServer(
       pluginSync,
       rpcHandler: activeRpcHandler,
       rpcToken: activeRpcToken,
-    };
-
-    await routeRequest(ctx);
+    });
   };
 
   const server = http.createServer((req, res) => {
-    void onRequest(req, res).catch((error: unknown) => {
-      formatErrorResponse(res, error);
-    });
+    void onRequest(req, res).catch((err: unknown) =>
+      formatErrorResponse(res, err),
+    );
   });
 
   const prepare = async (): Promise<void> => {
@@ -497,8 +467,6 @@ export function createPairServer(
     pluginsPrepared = true;
   };
 
-  let stopQuietNudge: (() => void) | null = null;
-
   const listen = async (): Promise<{ url: string; port: number }> => {
     await prepare();
     await new Promise<void>((resolve, reject) => {
@@ -509,14 +477,14 @@ export function createPairServer(
       });
     });
     const addr = server.address();
-    if (addr && typeof addr === "object") {
-      boundPort = addr.port;
-    }
+    if (addr && typeof addr === "object") boundPort = addr.port;
     isListening = true;
     stopQuietNudge?.();
     stopQuietNudge = startQuietRunNudgeLoop({ store, configDir, env });
-    const url = `http://${formatHostForUrl(bindHost)}:${boundPort}`;
-    return { url, port: boundPort };
+    return {
+      url: `http://${formatHostForUrl(bindHost)}:${boundPort}`,
+      port: boundPort,
+    };
   };
 
   const close = async (): Promise<void> => {
@@ -525,12 +493,10 @@ export function createPairServer(
     sse.close();
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
-        const forceCloseTimer = setTimeout(() => {
-          server.closeAllConnections();
-        }, 300);
-        forceCloseTimer.unref();
+        const timer = setTimeout(() => server.closeAllConnections(), 300);
+        timer.unref();
         server.close((err) => {
-          clearTimeout(forceCloseTimer);
+          clearTimeout(timer);
           if (err) reject(err);
           else resolve();
         });
@@ -552,20 +518,20 @@ export function createPairServer(
       activeRpcHandler = handler;
       activeRpcToken = token;
     },
-    get listening(): boolean {
+    get listening() {
       return isListening;
     },
-    get url(): string {
+    get url() {
       return isListening
         ? `http://${formatHostForUrl(bindHost)}:${boundPort}`
         : "";
     },
-    get port(): number {
+    get port() {
       return boundPort;
     },
     version,
     buildHash,
-    get fingerprint(): string {
+    get fingerprint() {
       return plugins.computeFingerprint(version, buildHash);
     },
     store,

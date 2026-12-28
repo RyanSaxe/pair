@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   deriveLiveness,
   resolveAckMessageId,
@@ -8,26 +9,24 @@ import {
   type Thread,
 } from "@ryansaxe/pair-protocol";
 import { resolveThreadActiveStatus } from "@ryansaxe/pair-protocol/format";
-import { createHash } from "node:crypto";
 import type {
-  ArtifactIndexDraftSummary,
   ArtifactIndexEntry,
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
   LiveRun,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { parsePositiveInt, sendError, sendJson } from "./http-utils.ts";
+import { resolveAttachmentImageDims } from "./image-dims.ts";
+import { windowThreadMessages } from "./overlay-wire.ts";
+import { prepareOverlayReplyHtml } from "./reply-media.ts";
+import type { ServerRouteContext } from "./routes-system.ts";
+import type { PairStore } from "./storage.ts";
 import {
   protocolMessageToOverlay,
   readOverlaySidecar,
   toWireHtmlMarker,
   toWireTsxMarker,
 } from "./target-state.ts";
-import { resolveAttachmentImageDims } from "./image-dims.ts";
-import { windowThreadMessages } from "./overlay-wire.ts";
-import { prepareOverlayReplyHtml } from "./reply-media.ts";
-import { parsePositiveInt, sendError, sendJson } from "./http-utils.ts";
-import type { ServerRouteContext } from "./routes-system.ts";
-import type { PairStore } from "./storage.ts";
 import {
   createThreadTargetCache,
   enrichThread,
@@ -37,6 +36,10 @@ import {
 
 const MAX_RECENT_THREADS = 3;
 const MAX_EXCERPT_LEN = 120;
+const THREAD_PAGE_DEFAULT_LIMIT = 15;
+const THREAD_PAGE_MAX_LIMIT = 50;
+const OVERLAY_FULL_TAIL_THREAD_LIMIT = 20;
+const OVERLAY_SUMMARY_TAIL_LIMIT = 1;
 
 function formatProviderKindLabel(
   providerId: string,
@@ -49,51 +52,35 @@ function formatProviderKindLabel(
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-function formatArtifactKindLabel(kind: "html" | "tsx" | "url"): string {
-  if (kind === "tsx") return "TSX";
-  if (kind === "url") return "URL";
-  return "HTML";
-}
-
 function collapseExcerpt(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.replace(/\s+/g, " ").trim();
+  const cleaned = raw?.replace(/\s+/g, " ").trim();
   if (!cleaned) return undefined;
   return cleaned.length > MAX_EXCERPT_LEN
     ? `${cleaned.slice(0, MAX_EXCERPT_LEN - 1).trimEnd()}…`
     : cleaned;
 }
 
-function resolveThreadTitle(thread: Thread): string {
-  const titled = thread.title?.trim();
-  if (titled) return titled;
-  const quote = collapseExcerpt(thread.anchor.quote);
-  if (quote) return quote;
-  return collapseExcerpt(thread.messages[0]?.text) ?? "Thread";
+function resolveThreadSummaryTitle(thread: Thread): string {
+  return (
+    thread.title?.trim() ||
+    collapseExcerpt(thread.anchor.quote) ||
+    collapseExcerpt(thread.messages[0]?.text) ||
+    "Thread"
+  );
 }
 
 function summarizeThread(thread: Thread): ArtifactIndexThreadSummary {
   const latest = thread.messages.at(-1);
-  const title = resolveThreadTitle(thread);
+  const title = resolveThreadSummaryTitle(thread);
   const excerpt = collapseExcerpt(latest?.text);
-  const summary: ArtifactIndexThreadSummary = {
+  return {
     id: thread.id,
     title,
     state: thread.state,
     updatedAt: thread.updatedAt,
+    ...(latest?.author ? { author: latest.author } : {}),
+    ...(excerpt && excerpt !== title ? { excerpt } : {}),
   };
-  if (latest?.author) summary.author = latest.author;
-  if (excerpt && excerpt !== title) summary.excerpt = excerpt;
-  return summary;
-}
-
-function summarizeRecentThreads(
-  threads: readonly Thread[],
-): ArtifactIndexThreadSummary[] {
-  return [...threads]
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, MAX_RECENT_THREADS)
-    .map(summarizeThread);
 }
 
 function extractLiveRunActivity(
@@ -102,10 +89,12 @@ function extractLiveRunActivity(
 ): { readonly activeRunCount: number; readonly statusText?: string } {
   if (liveness !== "live") return { activeRunCount: 0 };
   const running = Object.values(sidecar.runs ?? {}).filter(
-    (run) => run.state === "running",
+    (r) => r.state === "running",
   );
-  const statusRunning = sidecar.status?.state === "running";
-  const count = Math.max(running.length, statusRunning ? 1 : 0);
+  const count = Math.max(
+    running.length,
+    sidecar.status?.state === "running" ? 1 : 0,
+  );
   if (count === 0) return { activeRunCount: 0 };
   const statusText =
     collapseExcerpt(sidecar.status?.text) ??
@@ -115,67 +104,67 @@ function extractLiveRunActivity(
     : { activeRunCount: count };
 }
 
-function summarizeDrafts(
-  notes: OverlaySidecar["notes"],
-): ArtifactIndexDraftSummary[] {
-  return notes
-    .filter((note) => !note.submittedIn)
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, MAX_RECENT_THREADS)
-    .map((note) => ({
-      id: note.id,
-      text: collapseExcerpt(note.text) ?? "Attachment draft",
-      updatedAt: note.updatedAt,
-    }));
-}
-
-function countTargetActivity(
+function buildTargetIndexBase(
   store: PairStore,
-  target: Pick<Artifact | Collection, "id" | "archived" | "scratch" | "lease">,
-): {
-  readonly liveness: "live" | "offline" | "archived";
-  readonly unreadCount: number;
-  readonly openThreadCount: number;
-  readonly draftCount: number;
-  readonly activeRunCount: number;
-  readonly statusText?: string;
-  readonly recentThreads: ArtifactIndexThreadSummary[];
-  readonly drafts: ArtifactIndexDraftSummary[];
-} {
+  target: Pick<
+    Artifact | Collection,
+    | "id"
+    | "title"
+    | "updatedAt"
+    | "archived"
+    | "scratch"
+    | "parentTargetId"
+    | "lease"
+  >,
+  extra: Pick<
+    ArtifactIndexEntry,
+    "format" | "url" | "revision" | "kindLabel" | "targetKind"
+  >,
+): { readonly entry: ArtifactIndexEntry; readonly sidecar: OverlaySidecar } {
   const sidecar = readOverlaySidecar(store, target.id);
   const threads = store.listThreads(target.id);
   const unsent = sidecar.notes.filter((n) => !n.submittedIn);
-  const hasActiveReviewerState =
-    unsent.length > 0 ||
-    threads.some((t) => t.state === "unread" || t.state === "replying");
   const liveness = deriveLiveness({
     archived: target.archived,
     scratch: target.scratch,
-    hasActiveReviewerState,
+    hasActiveReviewerState:
+      unsent.length > 0 ||
+      threads.some((t) => t.state === "unread" || t.state === "replying"),
     lease: target.lease,
   });
   const activity = extractLiveRunActivity(sidecar, liveness);
-  return {
-    liveness,
+  const recentThreads = threads
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_RECENT_THREADS)
+    .map(summarizeThread);
+  const drafts = unsent
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_RECENT_THREADS)
+    .map((n) => ({
+      id: n.id,
+      text: collapseExcerpt(n.text) ?? "Attachment draft",
+      updatedAt: n.updatedAt,
+    }));
+  const entry: ArtifactIndexEntry = {
+    artifactId: target.id,
+    title: target.title,
+    updatedAt: target.updatedAt,
     unreadCount: threads.filter((t) => t.state === "unread").length,
-    openThreadCount: threads.filter((t) => t.state !== "resolved").length,
     draftCount: unsent.length,
-    activeRunCount: activity.activeRunCount,
-    statusText: activity.statusText,
-    recentThreads: summarizeRecentThreads(threads),
-    drafts: summarizeDrafts(unsent),
+    openThreadCount: threads.filter((t) => t.state !== "resolved").length,
+    archived: target.archived,
+    ...(target.scratch ? { scratch: true } : {}),
+    ...(target.parentTargetId ? { parentTargetId: target.parentTargetId } : {}),
+    liveness,
+    ...(activity.activeRunCount > 0
+      ? { activeRunCount: activity.activeRunCount }
+      : {}),
+    ...(activity.statusText ? { statusText: activity.statusText } : {}),
+    ...(recentThreads.length > 0 ? { recentThreads } : {}),
+    ...(drafts.length > 0 ? { drafts } : {}),
+    ...extra,
   };
-}
-
-function attachActivityExtras(
-  entry: ArtifactIndexEntry,
-  meta: ReturnType<typeof countTargetActivity>,
-): ArtifactIndexEntry {
-  if (meta.activeRunCount > 0) entry.activeRunCount = meta.activeRunCount;
-  if (meta.statusText) entry.statusText = meta.statusText;
-  if (meta.recentThreads.length > 0) entry.recentThreads = meta.recentThreads;
-  if (meta.drafts.length > 0) entry.drafts = meta.drafts;
-  return entry;
+  return { entry, sidecar };
 }
 
 function buildCollectionIndexEntry(
@@ -183,12 +172,17 @@ function buildCollectionIndexEntry(
   collection: Collection,
   resolveKindLabel?: (providerId: string) => string | undefined,
 ): ArtifactIndexEntry {
-  const meta = countTargetActivity(store, collection);
-  const sidecar = readOverlaySidecar(store, collection.id);
-  const publishedPages = collection.pages.filter(
-    (page) => page.status === "published",
-  );
-  const pages: ArtifactIndexPageSummary[] = publishedPages.map((page) => {
+  const published = collection.pages.filter((p) => p.status === "published");
+  const { entry, sidecar } = buildTargetIndexBase(store, collection, {
+    format: "html",
+    url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
+    revision: collection.round,
+    kindLabel: formatProviderKindLabel(collection.providerId, resolveKindLabel),
+    targetKind: "collection",
+  });
+  entry.round = collection.round;
+  entry.pageCount = published.length;
+  const pages: ArtifactIndexPageSummary[] = published.map((page) => {
     const backing = store.getArtifact(page.artifactId);
     const summary: ArtifactIndexPageSummary = {
       id: page.id,
@@ -199,74 +193,44 @@ function buildCollectionIndexEntry(
       summary.latestRevision = backing.currentRevision;
       if (backing.updatedAt) summary.updatedAt = backing.updatedAt;
     }
-    if (page.unseen !== undefined) {
-      summary.unseen = page.unseen;
-    } else if (sidecar.seenPages?.[page.id] !== undefined) {
+    if (page.unseen !== undefined) summary.unseen = page.unseen;
+    else if (sidecar.seenPages?.[page.id] !== undefined) {
       summary.unseen =
         (summary.latestRevision ?? 1) > (sidecar.seenPages[page.id] ?? 0);
     }
     return summary;
   });
-  const entry: ArtifactIndexEntry = {
-    artifactId: collection.id,
-    title: collection.title,
-    format: "html",
-    url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
-    updatedAt: collection.updatedAt,
-    revision: collection.round,
-    round: collection.round,
-    pageCount: publishedPages.length,
-    unreadCount: meta.unreadCount,
-    draftCount: meta.draftCount,
-    openThreadCount: meta.openThreadCount,
-    archived: collection.archived,
-    ...(collection.scratch ? { scratch: true } : {}),
-    ...(collection.parentTargetId
-      ? { parentTargetId: collection.parentTargetId }
-      : {}),
-    liveness: meta.liveness,
-    kindLabel: formatProviderKindLabel(collection.providerId, resolveKindLabel),
-    targetKind: "collection",
-  };
   if (pages.length > 0) entry.pages = pages;
-  return attachActivityExtras(entry, meta);
+  return entry;
 }
+
+const ARTIFACT_KIND_LABELS: Record<Artifact["kind"], string> = {
+  tsx: "TSX",
+  url: "URL",
+  html: "HTML",
+};
 
 function buildArtifactIndexEntry(
   store: PairStore,
   artifact: Artifact,
 ): ArtifactIndexEntry {
-  const meta = countTargetActivity(store, artifact);
-  const sidecar = readOverlaySidecar(store, artifact.id);
-  const latestSummary = collapseExcerpt(artifact.revisions.at(-1)?.summary);
-  const entry: ArtifactIndexEntry = {
-    artifactId: artifact.id,
-    title: artifact.title,
+  const { entry, sidecar } = buildTargetIndexBase(store, artifact, {
     format: artifact.kind === "url" ? "proxy" : artifact.kind,
     url: `/a/${encodeURIComponent(artifact.id)}`,
-    updatedAt: artifact.updatedAt,
     revision: artifact.currentRevision,
-    ...(sidecar.seenRevision === undefined
-      ? {}
-      : { seenRevision: sidecar.seenRevision }),
-    unreadCount: meta.unreadCount,
-    draftCount: meta.draftCount,
-    openThreadCount: meta.openThreadCount,
-    archived: artifact.archived,
-    ...(artifact.scratch ? { scratch: true } : {}),
-    ...(artifact.parentTargetId
-      ? { parentTargetId: artifact.parentTargetId }
-      : {}),
-    liveness: meta.liveness,
-    kindLabel: formatArtifactKindLabel(artifact.kind),
+    kindLabel: ARTIFACT_KIND_LABELS[artifact.kind],
     targetKind: "artifact",
-  };
+  });
+  if (sidecar.seenRevision !== undefined) {
+    entry.seenRevision = sidecar.seenRevision;
+  }
   if (artifact.upstreamUrl) entry.proxyTarget = artifact.upstreamUrl;
-  if (latestSummary) entry.revisionSummary = latestSummary;
-  return attachActivityExtras(entry, meta);
+  const summary = collapseExcerpt(artifact.revisions.at(-1)?.summary);
+  if (summary) entry.revisionSummary = summary;
+  return entry;
 }
 
-export interface CollectionBackingIndex {
+interface CollectionBackingIndex {
   readonly backingIds: ReadonlySet<string>;
   readonly prefixes: readonly string[];
   readonly activeBackingIds: ReadonlySet<string>;
@@ -280,69 +244,60 @@ export function buildCollectionBackingIndex(
   const prefixes: string[] = [];
   const activeBackingIds = new Set<string>();
   const activePrefixes: string[] = [];
-  for (const collection of collections) {
-    const prefix = `${collection.id}--`;
+  for (const col of collections) {
+    const prefix = `${col.id}--`;
     prefixes.push(prefix);
-    if (!collection.archived) activePrefixes.push(prefix);
-    for (const page of collection.pages) {
+    if (!col.archived) activePrefixes.push(prefix);
+    for (const page of col.pages) {
       backingIds.add(page.artifactId);
-      backingIds.add(`${collection.id}--${page.id}`);
-      if (!collection.archived) {
+      backingIds.add(`${col.id}--${page.id}`);
+      if (!col.archived) {
         activeBackingIds.add(page.artifactId);
-        activeBackingIds.add(`${collection.id}--${page.id}`);
+        activeBackingIds.add(`${col.id}--${page.id}`);
       }
     }
   }
   return { backingIds, prefixes, activeBackingIds, activePrefixes };
 }
 
-/**
- * True when an artifact is a collection backing page, including orphaned
- * backing pages whose parent collection metadata is no longer on disk.
- */
 export function isCollectionBackingArtifact(
   artifact: Pick<Artifact, "id" | "providerId">,
   index: Pick<CollectionBackingIndex, "backingIds" | "prefixes">,
 ): boolean {
-  if (index.backingIds.has(artifact.id)) return true;
-  if (index.prefixes.some((prefix) => artifact.id.startsWith(prefix))) {
-    return true;
-  }
-  return artifact.providerId !== "artifact" && artifact.id.includes("--");
+  return (
+    index.backingIds.has(artifact.id) ||
+    index.prefixes.some((p) => artifact.id.startsWith(p)) ||
+    (artifact.providerId !== "artifact" && artifact.id.includes("--"))
+  );
 }
 
-/** True for backing pages whose parent collection is archived or missing. */
 export function isInactiveCollectionBackingArtifact(
   artifact: Pick<Artifact, "id" | "providerId">,
   index: CollectionBackingIndex,
 ): boolean {
   if (
     index.activeBackingIds.has(artifact.id) ||
-    index.activePrefixes.some((prefix) => artifact.id.startsWith(prefix))
+    index.activePrefixes.some((p) => artifact.id.startsWith(p))
   ) {
     return false;
   }
   return isCollectionBackingArtifact(artifact, index);
 }
 
-export function buildArtifactIndexEntries(
+function buildArtifactIndexEntries(
   store: PairStore,
-  options?: {
-    readonly resolveKindLabel?: (providerId: string) => string | undefined;
-  },
+  resolveKindLabel?: (providerId: string) => string | undefined,
 ): ArtifactIndexEntry[] {
   const collections = store.listCollections();
   const backingIndex = buildCollectionBackingIndex(collections);
-  const entries: ArtifactIndexEntry[] = collections.map((collection) =>
-    buildCollectionIndexEntry(store, collection, options?.resolveKindLabel),
+  const entries = collections.map((c) =>
+    buildCollectionIndexEntry(store, c, resolveKindLabel),
   );
-
-  for (const artifact of store.listArtifacts()) {
-    if (!isCollectionBackingArtifact(artifact, backingIndex)) {
-      entries.push(buildArtifactIndexEntry(store, artifact));
+  for (const art of store.listArtifacts()) {
+    if (!isCollectionBackingArtifact(art, backingIndex)) {
+      entries.push(buildArtifactIndexEntry(store, art));
     }
   }
-
   return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -354,33 +309,24 @@ type OverlayEnrichedThread = EnrichedThread & {
   readonly hasOlderMessages?: boolean;
 };
 
-function resolveOverlayThreadActiveRunSteps(
-  threadId: string,
-  sidecar: OverlaySidecar,
-): LiveRun["steps"] | undefined {
-  const run = sidecar.runs?.[`thread:${threadId}`] ?? sidecar.runs?.[threadId];
-  return run?.state === "running" && run.steps.length > 0
-    ? run.steps
-    : undefined;
+interface OverlayThreadEnrichCaches {
+  readonly sidecars: Map<string, OverlaySidecar>;
+  readonly targets: ThreadTargetCache;
 }
-
-const THREAD_PAGE_DEFAULT_LIMIT = 15;
-const THREAD_PAGE_MAX_LIMIT = 50;
 
 function resolveOverlayThreadActiveStatus(
   thread: Thread,
   sidecar: OverlaySidecar,
 ): string | undefined {
   const last = thread.messages.at(-1);
-  const lastDeliveryState = last
-    ? sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state
-    : undefined;
   return resolveThreadActiveStatus({
     threadId: thread.id,
     artifactId: thread.targetId,
     lastAuthor: last?.author,
     lastMessageAt: last?.createdAt,
-    lastDeliveryState,
+    lastDeliveryState: last
+      ? sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state
+      : undefined,
     status: sidecar.status,
     runs: sidecar.runs,
   });
@@ -398,32 +344,23 @@ function readCachedSidecar(
   return loaded;
 }
 
-interface OverlayThreadEnrichCaches {
-  readonly sidecars: Map<string, OverlaySidecar>;
-  readonly targets: ThreadTargetCache;
-}
-
 function prepareOverlayEnrichedMessage(
   msg: Thread["messages"][number],
-  options: {
+  opts: {
     readonly store: PairStore;
     readonly targetId: string;
     readonly sidecar: OverlaySidecar;
     readonly delivery?: DeliveryReceipt;
   },
-): Thread["messages"][number] & { readonly delivery?: DeliveryReceipt } {
-  const htmlWire = prepareOverlayReplyHtml(
-    options.store,
-    options.targetId,
-    msg.html,
-  );
+) {
+  const htmlWire = prepareOverlayReplyHtml(opts.store, opts.targetId, msg.html);
   const tsxMarker = toWireTsxMarker(msg.tsx);
   const attachments = [];
   for (const att of msg.attachments ?? []) {
     const dims = resolveAttachmentImageDims(
-      options.store.stateDir,
+      opts.store.stateDir,
       att,
-      options.sidecar.assetMeta[att.id],
+      opts.sidecar.assetMeta[att.id],
     );
     attachments.push(
       dims
@@ -437,14 +374,14 @@ function prepareOverlayEnrichedMessage(
     attachments,
     ...(htmlWire ? { html: htmlWire } : {}),
     ...(tsxMarker ? { tsx: tsxMarker } : {}),
-    ...(options.delivery ? { delivery: options.delivery } : {}),
+    ...(opts.delivery ? { delivery: opts.delivery } : {}),
   };
 }
 
 function stripWireMessageBody(
   msg: Thread["messages"][number],
   delivery?: DeliveryReceipt,
-): Thread["messages"][number] & { readonly delivery?: DeliveryReceipt } {
+) {
   const htmlMarker = toWireHtmlMarker(msg.html);
   const tsxMarker = toWireTsxMarker(msg.tsx);
   const { html: _h, tsx: _t, ...rest } = msg;
@@ -456,8 +393,25 @@ function stripWireMessageBody(
   };
 }
 
-const OVERLAY_FULL_TAIL_THREAD_LIMIT = 20;
-const OVERLAY_SUMMARY_TAIL_LIMIT = 1;
+function resolveOverlayThreadExtras(
+  thread: Thread,
+  sidecar: OverlaySidecar,
+): Pick<
+  OverlayEnrichedThread,
+  "activeStatusText" | "activeRunSteps" | "acknowledgedMessageId"
+> {
+  const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
+  const run =
+    sidecar.runs?.[`thread:${thread.id}`] ?? sidecar.runs?.[thread.id];
+  const activeRunSteps =
+    run?.state === "running" && run.steps.length > 0 ? run.steps : undefined;
+  const ackId = resolveAckMessageId(thread, sidecar.threadExtras[thread.id]);
+  return {
+    ...(activeStatusText ? { activeStatusText } : {}),
+    ...(activeRunSteps ? { activeRunSteps } : {}),
+    ...(ackId ? { acknowledgedMessageId: ackId } : {}),
+  };
+}
 
 export function enrichOverlayThread(
   store: PairStore,
@@ -466,11 +420,7 @@ export function enrichOverlayThread(
 ): OverlayEnrichedThread {
   const base = enrichThread(store, thread, caches?.targets);
   const sidecar = readCachedSidecar(store, thread.targetId, caches?.sidecars);
-  const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
-  const activeRunSteps = resolveOverlayThreadActiveRunSteps(thread.id, sidecar);
   const extra = sidecar.threadExtras[thread.id];
-  const acknowledgedMessageId = resolveAckMessageId(thread, extra);
-  const deliveries = extra?.messageDeliveries;
   const windowed = windowThreadMessages(base.messages, caches?.tailLimit);
   return {
     ...base,
@@ -479,61 +429,56 @@ export function enrichOverlayThread(
         store,
         targetId: thread.targetId,
         sidecar,
-        delivery: deliveries?.[msg.id],
+        delivery: extra?.messageDeliveries?.[msg.id],
       }),
     ),
     ...(windowed.totalMessageCount === undefined
       ? {}
       : { totalMessageCount: windowed.totalMessageCount }),
     ...(windowed.hasOlderMessages ? { hasOlderMessages: true } : {}),
-    ...(activeStatusText ? { activeStatusText } : {}),
-    ...(activeRunSteps ? { activeRunSteps } : {}),
-    ...(acknowledgedMessageId ? { acknowledgedMessageId } : {}),
+    ...resolveOverlayThreadExtras(thread, sidecar),
   };
 }
 
 function listEnrichedOverlayThreads(store: PairStore): OverlayEnrichedThread[] {
   const caches: OverlayThreadEnrichCaches = {
-    sidecars: new Map<string, OverlaySidecar>(),
+    sidecars: new Map(),
     targets: createThreadTargetCache(),
   };
-  const threads = store
-    .listAllThreads()
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   let unreadFullCount = 0;
-  return threads.map((thread, idx) => {
-    const sidecar = readCachedSidecar(store, thread.targetId, caches.sidecars);
-    const isUnreadHot =
-      thread.state === "unread" &&
-      unreadFullCount < OVERLAY_FULL_TAIL_THREAD_LIMIT;
-    if (isUnreadHot) unreadFullCount += 1;
-    const isHot =
-      idx < OVERLAY_FULL_TAIL_THREAD_LIMIT ||
-      isUnreadHot ||
-      Boolean(resolveOverlayThreadActiveStatus(thread, sidecar));
-    return enrichOverlayThread(store, thread, {
-      ...caches,
-      ...(isHot ? {} : { tailLimit: OVERLAY_SUMMARY_TAIL_LIMIT }),
+  return store
+    .listAllThreads()
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map((thread, idx) => {
+      const sidecar = readCachedSidecar(
+        store,
+        thread.targetId,
+        caches.sidecars,
+      );
+      const isUnreadHot =
+        thread.state === "unread" &&
+        unreadFullCount < OVERLAY_FULL_TAIL_THREAD_LIMIT;
+      if (isUnreadHot) unreadFullCount += 1;
+      const isHot =
+        idx < OVERLAY_FULL_TAIL_THREAD_LIMIT ||
+        isUnreadHot ||
+        Boolean(resolveOverlayThreadActiveStatus(thread, sidecar));
+      return enrichOverlayThread(store, thread, {
+        ...caches,
+        ...(isHot ? {} : { tailLimit: OVERLAY_SUMMARY_TAIL_LIMIT }),
+      });
     });
-  });
 }
 
-interface CompactEnrichedThread extends EnrichedThread {
-  readonly totalMessageCount?: number;
-  readonly hasOlderMessages?: boolean;
-}
-
-export function listCompactEnrichedThreads(
-  store: PairStore,
-): CompactEnrichedThread[] {
+export function listCompactEnrichedThreads(store: PairStore) {
   const cache = createThreadTargetCache();
-  const out: CompactEnrichedThread[] = [];
+  const out = [];
   for (const thread of store.listAllThreads()) {
     const enriched = enrichThread(store, thread, cache);
     const windowed = windowThreadMessages(enriched.messages);
     out.push({
       ...enriched,
-      messages: windowed.messages.map((msg) => stripWireMessageBody(msg)),
+      messages: windowed.messages.map((m) => stripWireMessageBody(m)),
       ...(windowed.totalMessageCount === undefined
         ? {}
         : { totalMessageCount: windowed.totalMessageCount }),
@@ -541,16 +486,6 @@ export function listCompactEnrichedThreads(
     });
   }
   return out;
-}
-
-function resolveMessageSliceBounds(
-  all: readonly Thread["messages"][number][],
-  before: string | undefined,
-  limit: number,
-): { readonly startIdx: number; readonly endIdx: number } {
-  const idx = before ? all.findIndex((m) => m.id === before) : all.length;
-  const endIdx = idx < 0 ? all.length : idx;
-  return { startIdx: Math.max(0, endIdx - limit), endIdx };
 }
 
 export function handleGetThreadMessages(
@@ -569,26 +504,23 @@ export function handleGetThreadMessages(
       THREAD_PAGE_DEFAULT_LIMIT,
   );
   const before = ctx.url.searchParams.get("before")?.trim() || undefined;
-  const { startIdx, endIdx } = resolveMessageSliceBounds(
-    thread.messages,
-    before,
-    limit,
-  );
+  const idx = before ? thread.messages.findIndex((m) => m.id === before) : -1;
+  const endIdx = idx < 0 ? thread.messages.length : idx;
+  const startIdx = Math.max(0, endIdx - limit);
   const slice = thread.messages.slice(startIdx, endIdx);
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const deliveries = sidecar.threadExtras[threadId]?.messageDeliveries;
   const isOverlay = ctx.url.searchParams.get("format") === "overlay";
-  const messages = slice.map((msg) =>
-    isOverlay
-      ? protocolMessageToOverlay(msg, sidecar.assetMeta, {
-          delivery: deliveries?.[msg.id],
-          store: ctx.store,
-          targetId,
-        })
-      : stripWireMessageBody(msg, deliveries?.[msg.id]),
-  );
   sendJson(ctx.res, 200, {
-    messages,
+    messages: slice.map((msg) =>
+      isOverlay
+        ? protocolMessageToOverlay(msg, sidecar.assetMeta, {
+            delivery: deliveries?.[msg.id],
+            store: ctx.store,
+            targetId,
+          })
+        : stripWireMessageBody(msg, deliveries?.[msg.id]),
+    ),
     totalCount: thread.messages.length,
     hasOlder: startIdx > 0,
     oldestMessageId: slice[0]?.id ?? null,
@@ -599,9 +531,10 @@ export function handleGlobalOverlayGet(ctx: ServerRouteContext): boolean {
   if (ctx.method !== "GET") return false;
   if (ctx.pathname === "/__pair/api/artifacts") {
     sendJson(ctx.res, 200, {
-      artifacts: buildArtifactIndexEntries(ctx.store, {
-        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
-      }),
+      artifacts: buildArtifactIndexEntries(
+        ctx.store,
+        (id) => ctx.plugins.getPlugin(id)?.kindLabel,
+      ),
     });
     return true;
   }

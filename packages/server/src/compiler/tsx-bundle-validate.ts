@@ -1,8 +1,17 @@
 /**
- * Shared JS/TSX lexical scanners and single-pass compiled bundle validator:
- * disallowed attributes, @/ui and @/ui/radix named export verification,
- * unbound UI component checks, and renderable entry export verification.
+ * Single-pass compiled bundle validator: disallowed attributes, @/ui and
+ * @/ui/radix named export verification, unbound UI component checks, and
+ * renderable entry export verification.
  */
+import {
+  findMatchingBracket,
+  isIdentChar,
+  readQuotedSpan,
+  scanTemplateLiteral,
+  skipJsComment,
+  skipJsTokenAt,
+  skipSpaces,
+} from "./js-scan.ts";
 import {
   RADIX_EXPORT_NAMES,
   RADIX_MODULE_SPECIFIERS,
@@ -12,114 +21,6 @@ import {
   UI_MODULE_SPECIFIERS,
   UI_VALUE_EXPORTS,
 } from "./tsx-ui-manifest.ts";
-
-export function skipJsComment(source: string, i: number): number | null {
-  if (source[i] !== "/") return null;
-  if (source[i + 1] === "/") {
-    const nl = source.indexOf("\n", i + 2);
-    return nl === -1 ? source.length : nl + 1;
-  }
-  if (source[i + 1] === "*") {
-    const end = source.indexOf("*/", i + 2);
-    return end === -1 ? source.length : end + 2;
-  }
-  return null;
-}
-
-export function readQuotedSpan(
-  source: string,
-  start: number,
-  quote: string,
-): { readonly text: string; readonly end: number } {
-  let i = start + 1;
-  let text = "";
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === "\\") {
-      text += source[i + 1] ?? "";
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return { text, end: i + 1 };
-    text += ch;
-    i += 1;
-  }
-  return { text, end: source.length };
-}
-
-function noopStr(_value: string): void {
-  // Default callback when caller only needs the end offset.
-}
-
-export function scanTemplateLiteral(
-  source: string,
-  start: number,
-  cbs: {
-    onText?: (text: string) => void;
-    onExpr?: (expr: string) => void;
-  } = {},
-): number {
-  const onText = cbs.onText ?? noopStr;
-  const onExpr = cbs.onExpr ?? noopStr;
-  let i = start + 1;
-  let buf = "";
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === "\\") {
-      buf += source[i + 1] ?? "";
-      i += 2;
-    } else if (ch === "`") {
-      onText(buf);
-      return i + 1;
-    } else if (ch === "$" && source[i + 1] === "{") {
-      onText(buf);
-      buf = "";
-      const end = skipBracedSpan(source, i + 1);
-      onExpr(source.slice(i + 2, end - 1));
-      i = end;
-    } else {
-      buf += ch;
-      i += 1;
-    }
-  }
-  onText(buf);
-  return source.length;
-}
-
-function skipJsTokenAt(source: string, i: number): number | null {
-  const commentEnd = skipJsComment(source, i);
-  if (commentEnd !== null) return commentEnd;
-  const ch = source[i];
-  if (ch === "'" || ch === '"') return readQuotedSpan(source, i, ch).end;
-  if (ch === "`") return scanTemplateLiteral(source, i);
-  return null;
-}
-
-export function skipBracedSpan(source: string, start: number): number {
-  let i = start + 1;
-  let depth = 1;
-  while (i < source.length && depth > 0) {
-    const skipped = skipJsTokenAt(source, i);
-    if (skipped !== null) {
-      i = skipped;
-      continue;
-    }
-    if (source[i] === "{") depth += 1;
-    else if (source[i] === "}") depth -= 1;
-    i += 1;
-  }
-  return i;
-}
-
-export function skipSpaces(source: string, start: number): number {
-  let i = start;
-  while (i < source.length && /\s/.test(source[i] ?? "")) i += 1;
-  return i;
-}
-
-export function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
-}
 
 interface ModuleStmtInfo {
   readonly kind: "import" | "export";
@@ -137,6 +38,13 @@ const JSX_RUNTIME_EXPORTS = new Set(["jsx", "jsxs", "jsxDEV"]);
 const OPEN_BRACKETS = new Set(["(", "{", "["]);
 const CLOSE_BRACKETS = new Set([")", "}", "]"]);
 const PATTERN_PUNCT = new Set([",", ".", "{", "}", "[", "]"]);
+const ARTIFACT_EXPORTS = new Set(["default", "Artifact", "App"]);
+const REPLY_EXPORTS = new Set(["default", "Reply", "Artifact", "App"]);
+const DISALLOWED_PAIR_IGNORE_PATTERNS = [
+  /["']data-pair-ignore["']\s*:/,
+  /\.setAttribute\s*\(\s*["']data-pair-ignore["']/,
+  /\.dataset\s*(?:\.\s*pairIgnore\b|\[\s*["']pairIgnore["']\s*\])/,
+];
 
 function isDeclStop(code: string, i: number, stopAtAssign: boolean): boolean {
   const ch = code[i];
@@ -150,9 +58,8 @@ function skipBalanced(
   pos: number,
   stopAtAssign: boolean,
 ): number {
-  let i = pos;
   let depth = 0;
-  while (i < code.length) {
+  for (let i = pos; i < code.length; i += 1) {
     const ch = code[i] ?? "";
     if (OPEN_BRACKETS.has(ch)) depth += 1;
     else if (CLOSE_BRACKETS.has(ch)) {
@@ -161,61 +68,30 @@ function skipBalanced(
     } else if (depth === 0 && isDeclStop(code, i, stopAtAssign)) {
       return i;
     }
-    i += 1;
   }
-  return i;
+  return code.length;
 }
 
 function collectPatternBindings(slice: string, out: Set<string>): void {
-  let i = 0;
-  while (i < slice.length) {
+  for (let i = 0; i < slice.length;) {
     i = skipSpaces(slice, i);
     const ch = slice[i] ?? "";
     if (!ch) break;
     if (PATTERN_PUNCT.has(ch)) {
       i += 1;
-      continue;
-    }
-    if (ch === "=") {
+    } else if (ch === "=") {
       i = skipBalanced(slice, i + 1, false);
-      continue;
-    }
-    if (/[A-Za-z_$]/.test(ch)) {
+    } else if (/[A-Za-z_$]/.test(ch)) {
       let end = i + 1;
       while (end < slice.length && isIdentChar(slice[end])) end += 1;
       const after = skipSpaces(slice, end);
-      if (slice[after] === ":") {
-        i = after + 1;
-        continue;
+      if (slice[after] === ":") i = after + 1;
+      else {
+        out.add(slice.slice(i, end));
+        i = end;
       }
-      out.add(slice.slice(i, end));
-      i = end;
-      continue;
-    }
-    i += 1;
-  }
-}
-
-function findMatchingParen(code: string, openIdx: number): number {
-  let depth = 0;
-  for (let j = openIdx; j < code.length; j += 1) {
-    if (code[j] === "(") depth += 1;
-    else if (code[j] === ")") {
-      depth -= 1;
-      if (depth === 0) return j;
-    }
-  }
-  return -1;
-}
-
-function collectParamListBindings(stripped: string, out: Set<string>): void {
-  for (let i = 0; i < stripped.length; i += 1) {
-    if (stripped[i] !== "(") continue;
-    const closeIdx = findMatchingParen(stripped, i);
-    if (closeIdx === -1) continue;
-    const nextIdx = skipSpaces(stripped, closeIdx + 1);
-    if (stripped[nextIdx] === "{" || stripped.startsWith("=>", nextIdx)) {
-      collectPatternBindings(stripped.slice(i + 1, closeIdx), out);
+    } else {
+      i += 1;
     }
   }
 }
@@ -238,21 +114,28 @@ function collectVarBindings(stripped: string, out: Set<string>): void {
 
 function collectLocalDeclarations(stripped: string): Set<string> {
   const declared = new Set<string>();
-  const directRe =
-    /(?<![A-Za-z0-9_$.])(?:(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)\b|([A-Za-z_$][\w$]*)\s*=>)/g;
-  for (const m of stripped.matchAll(directRe)) {
+  for (const m of stripped.matchAll(
+    /(?<![A-Za-z0-9_$.])(?:(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)\b|([A-Za-z_$][\w$]*)\s*=>)/g,
+  )) {
     const name = m[1] ?? m[2];
     if (name) declared.add(name);
   }
   collectVarBindings(stripped, declared);
-  collectParamListBindings(stripped, declared);
+  for (let i = 0; i < stripped.length; i += 1) {
+    if (stripped[i] !== "(") continue;
+    const closeIdx = findMatchingBracket(stripped, i);
+    const nextIdx = closeIdx === -1 ? -1 : skipSpaces(stripped, closeIdx + 1);
+    if (
+      nextIdx !== -1 &&
+      (stripped[nextIdx] === "{" || stripped.startsWith("=>", nextIdx))
+    ) {
+      collectPatternBindings(stripped.slice(i + 1, closeIdx), declared);
+    }
+  }
   return declared;
 }
 
-function collectImportInfo(statements: readonly ModuleStmtInfo[]): {
-  readonly importedLocals: Set<string>;
-  readonly jsxRuntimeFns: Set<string>;
-} {
+function collectImportInfo(statements: readonly ModuleStmtInfo[]) {
   const importedLocals = new Set<string>();
   const jsxRuntimeFns = new Set<string>();
   for (const stmt of statements) {
@@ -272,45 +155,28 @@ function checkUnboundUiComponents(
 ): void {
   const { importedLocals, jsxRuntimeFns } = collectImportInfo(statements);
   if (jsxRuntimeFns.size === 0) return;
-
-  const used: string[] = [];
-  const seen = new Set<string>();
-  const pattern = new RegExp(
+  const used = new Set<string>();
+  const re = new RegExp(
     `(?<![A-Za-z0-9_$.])(?:${[...jsxRuntimeFns].join("|")})\\s*\\(\\s*([A-Z][\\w$]*)\\s*,`,
     "g",
   );
-  for (const m of stripped.matchAll(pattern)) {
-    const name = m[1];
-    if (name && UI_COMPONENT_EXPORTS.has(name) && !seen.has(name)) {
-      seen.add(name);
-      used.push(name);
-    }
+  for (const m of stripped.matchAll(re)) {
+    if (m[1] && UI_COMPONENT_EXPORTS.has(m[1])) used.add(m[1]);
   }
-  if (used.length === 0) return;
-
+  if (used.size === 0) return;
   const locals = collectLocalDeclarations(stripped);
-  const unbound = used.filter(
+  const unbound = [...used].filter(
     (name) => !importedLocals.has(name) && !locals.has(name),
   );
   if (unbound.length === 0) return;
-  if (unbound.length === 1) {
-    throw new Error(
-      `Unbound UI component <${unbound[0]}>: add import { ${unbound[0]} } from "@/ui".`,
-    );
-  }
-  const tags = unbound.map((n) => `<${n}>`).join(", ");
+  const label =
+    unbound.length === 1
+      ? `component <${unbound[0]}>`
+      : `components ${unbound.map((n) => `<${n}>`).join(", ")}`;
   throw new Error(
-    `Unbound UI components ${tags}: add import { ${unbound.join(", ")} } from "@/ui".`,
+    `Unbound UI ${label}: add import { ${unbound.join(", ")} } from "@/ui".`,
   );
 }
-
-const ARTIFACT_EXPORTS = new Set(["default", "Artifact", "App"]);
-const REPLY_EXPORTS = new Set(["default", "Reply", "Artifact", "App"]);
-const DISALLOWED_PAIR_IGNORE_PATTERNS = [
-  /["']data-pair-ignore["']\s*:/,
-  /\.setAttribute\s*\(\s*["']data-pair-ignore["']/,
-  /\.dataset\s*(?:\.\s*pairIgnore\b|\[\s*["']pairIgnore["']\s*\])/,
-];
 
 function stripQuotes(raw: string): string {
   const t = raw.trim();
@@ -321,29 +187,25 @@ function stripQuotes(raw: string): string {
     : t;
 }
 
-function parseModuleHeader(statement: string): {
-  readonly kind: "import" | "export";
-  readonly clause: string;
-  readonly specifier: string;
-} | null {
+function parseModuleHeader(statement: string) {
   const trimmed = statement.trim().replace(/;$/, "").trimEnd();
   let kind: "import" | "export" | null = null;
   if (/^import[\s{*]/.test(trimmed)) kind = "import";
   else if (/^export[\s{*]/.test(trimmed)) kind = "export";
-  if (!kind) return null;
   const quote = trimmed.at(-1);
-  if (quote !== '"' && quote !== "'") return null;
+  if (!kind || (quote !== '"' && quote !== "'")) return null;
   const specStart = trimmed.lastIndexOf(quote, trimmed.length - 2);
   if (specStart <= 6) return null;
   const beforeSpec = trimmed.slice(6, specStart).trimEnd();
-  if (!beforeSpec.endsWith("from")) return null;
-  const clause = beforeSpec.slice(0, -4).trim();
+  const clause = beforeSpec.endsWith("from")
+    ? beforeSpec.slice(0, -4).trim()
+    : "";
   return clause
     ? { kind, clause, specifier: trimmed.slice(specStart + 1, -1) }
     : null;
 }
 
-function parseNamedBindingsBlock(
+function parseNamedBlock(
   block: string,
   out: {
     importedNames: string[];
@@ -356,8 +218,8 @@ function parseNamedBindingsBlock(
     if (!item) continue;
     const asMatch = /^(.+?)\s+as\s+([A-Za-z_$][\w$]*)$/i.exec(item);
     const imported = stripQuotes(asMatch?.[1] ?? item);
-    const local = asMatch?.[2] ?? imported;
     if (!imported) continue;
+    const local = asMatch?.[2] ?? imported;
     out.importedNames.push(imported);
     out.localNames.push(local);
     out.namedPairs.push([imported, local]);
@@ -380,30 +242,20 @@ function parseModuleStatement(statement: string): ModuleStmtInfo | null {
     .replace(/,\s*$/, "")
     .trim();
   const ns = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(head);
-  if (ns?.[1]) {
-    out.localNames.push(ns[1]);
-  } else if (head.length > 0 && !head.startsWith("*")) {
+  if (ns?.[1]) out.localNames.push(ns[1]);
+  else if (head.length > 0 && !head.startsWith("*")) {
     out.importedNames.push("default");
     if (/^[A-Za-z_$][\w$]*$/.test(head)) out.localNames.push(head);
   }
   if (braceStart !== -1 && braceEnd > braceStart) {
-    parseNamedBindingsBlock(header.clause.slice(braceStart + 1, braceEnd), out);
+    parseNamedBlock(header.clause.slice(braceStart + 1, braceEnd), out);
   }
   return { kind: header.kind, specifier: header.specifier, ...out };
 }
 
-function isTopLevelModuleStart(body: string, i: number): boolean {
-  if (isIdentChar(body[i - 1]) || body[i - 1] === ".") return false;
-  if (!body.startsWith("import", i) && !body.startsWith("export", i)) {
-    return false;
-  }
-  return /[\s{*]/.test(body[i + 6] ?? "");
-}
-
 function readStatementEnd(code: string, start: number): number {
-  let i = start;
   let depth = 0;
-  while (i < code.length) {
+  for (let i = start; i < code.length;) {
     const skipped = skipJsTokenAt(code, i);
     if (skipped !== null) {
       i = skipped;
@@ -441,16 +293,23 @@ function stripOneToken(body: string, i: number, out: string[]): number | null {
   return null;
 }
 
+function isTopLevelModuleStart(body: string, i: number): boolean {
+  return (
+    !isIdentChar(body[i - 1]) &&
+    body[i - 1] !== "." &&
+    (body.startsWith("import", i) || body.startsWith("export", i)) &&
+    /[\s{*]/.test(body[i + 6] ?? "")
+  );
+}
+
 function stripNonCodeAndCollectStatements(body: string): {
   readonly statements: ModuleStmtInfo[];
   readonly stripped: string;
 } {
   const statements: ModuleStmtInfo[] = [];
   const out: string[] = [];
-  let i = 0;
   let braceDepth = 0;
-
-  while (i < body.length) {
+  for (let i = 0; i < body.length;) {
     const tokenEnd = stripOneToken(body, i, out);
     if (tokenEnd !== null) {
       i = tokenEnd;
@@ -532,7 +391,6 @@ function validateModuleExports(opts: {
     }
   }
   if (invalid.length === 0) return;
-  const label = invalid.length === 1 ? "import" : "imports";
   const details = invalid
     .map((name) => {
       if (name === "default") {
@@ -545,7 +403,7 @@ function validateModuleExports(opts: {
     })
     .join(", ");
   throw new Error(
-    `Invalid ${opts.moduleLabel} ${label}: ${details}. Valid ${opts.moduleLabel} exports: ${opts.validNames.join(", ")}.`,
+    `Invalid ${opts.moduleLabel} ${invalid.length === 1 ? "import" : "imports"}: ${details}. Valid ${opts.moduleLabel} exports: ${opts.validNames.join(", ")}.`,
   );
 }
 
@@ -556,13 +414,11 @@ export function validateCompiledBundle(input: {
 }): void {
   const mapIdx = input.code.lastIndexOf("\n//# sourceMappingURL=");
   const body = mapIdx === -1 ? input.code : input.code.slice(0, mapIdx);
-
   if (DISALLOWED_PAIR_IGNORE_PATTERNS.some((re) => re.test(body))) {
     throw new Error(
       'Disallowed attribute "data-pair-ignore" in author TSX: author artifacts must remain reviewable and annotatable. Remove data-pair-ignore from your component.',
     );
   }
-
   const { statements, stripped } = stripNonCodeAndCollectStatements(body);
   validateModuleExports({
     statements,
@@ -581,7 +437,6 @@ export function validateCompiledBundle(input: {
     exampleImport: 'import { Dialog, Select } from "@/ui/radix"',
   });
   checkUnboundUiComponents(statements, stripped);
-
   const allowedExports =
     input.kind === "reply" ? REPLY_EXPORTS : ARTIFACT_EXPORTS;
   if (!input.exports.some((name) => allowedExports.has(name))) {

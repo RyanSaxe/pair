@@ -422,38 +422,6 @@ void test("GET /api/threads preserves explicit thread namespace even when anchor
   assert.equal(match.namespace, "payments");
 });
 
-void test("POST /api/system/broadcast relays SSE events to live listeners and rejects unknown events", async (t) => {
-  const env = await startInboxHub(t);
-  const received: Array<{ event: string; data: unknown }> = [];
-  const unsubscribe = env.server.sse.subscribe((event, data) => {
-    received.push({ event, data });
-  });
-  t.after(unsubscribe);
-
-  const okRes = await fetch(`${env.url}/api/system/broadcast`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      event: "thread:updated",
-      data: { targetId: "demo-art", threadId: "thr-1" },
-    }),
-  });
-  assert.equal(okRes.status, 200);
-  assert.equal(received.length, 1);
-  assert.equal(received[0]?.event, "thread:updated");
-  assert.deepEqual(received[0]?.data, {
-    targetId: "demo-art",
-    threadId: "thr-1",
-  });
-
-  const badRes = await fetch(`${env.url}/api/system/broadcast`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "not:a:real:event", data: {} }),
-  });
-  assert.equal(badRes.status, 400);
-});
-
 void test("replying to an existing thread after agent disconnects updates thread delivery to wake_unavailable", async (t) => {
   const env = await startInboxHub(t);
   env.server.store.createArtifact({

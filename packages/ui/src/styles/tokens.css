@@ -1,11 +1,6 @@
 /**
- * Theme-inheriting CSS tokens and document defaults for the optional @/ui kit.
- * Inherits pair theme tokens (--page, --raise, --wash, --line, --line-2, --fg,
- * --fg-2, --accent, --on-accent, --ok, --note, --red) with Catppuccin Latte and
- * Mocha defaults via color-scheme + light-dark(), and exposes shadcn-compatible
- * aliases (--background, --foreground, --card, --popover, --primary, --muted,
- * --border, --ring, --destructive) as a strict DAG (no custom-property cycles)
- * so every pair preset renders natively in light and dark mode.
+ * Theme-inheriting CSS tokens (Catppuccin Latte/Mocha fallbacks + shadcn
+ * aliases) and scoped base resets for the optional @/ui kit.
  */
 @layer theme {
   :where(:root) {
@@ -37,14 +32,13 @@
     --pk-warn-soft: color-mix(in srgb, var(--pk-warn) 12%, transparent);
     --pk-danger: var(--red, light-dark(#d20f39, #f38ba8));
     --pk-danger-soft: color-mix(in srgb, var(--pk-danger) 12%, transparent);
-    /* AA-contrast foreground tokens for semantic badges and pills across all presets */
     --pk-accent-text: light-dark(
       color-mix(in srgb, var(--pk-accent) 75%, #111318),
       var(--pk-accent)
     );
     --pk-ok-text: light-dark(
       color-mix(in srgb, var(--pk-ok) 62%, #111318),
-      color-mix(in srgb, var(--pk-ok) 88%, #ffffff)
+      color-mix(in srgb, var(--pk-ok) 88%, #fff)
     );
     --pk-warn-text: light-dark(
       color-mix(
@@ -56,21 +50,14 @@
     );
     --pk-danger-text: light-dark(
       color-mix(in srgb, var(--pk-danger) 78%, #111318),
-      color-mix(in srgb, var(--pk-danger) 92%, #ffffff)
+      color-mix(in srgb, var(--pk-danger) 92%, #fff)
     );
     --pk-scroll-shadow: light-dark(
       color-mix(in srgb, var(--pk-fg) 22%, transparent),
       rgba(0, 0, 0, 0.44)
     );
-
-    --pk-code-bg: light-dark(
-      color-mix(in srgb, var(--pk-bg) 97%, var(--pk-fg)),
-      color-mix(in srgb, var(--pk-bg) 96%, var(--pk-fg))
-    );
-    --pk-code-header: light-dark(
-      color-mix(in srgb, var(--pk-bg) 92%, var(--pk-fg)),
-      color-mix(in srgb, var(--pk-bg) 90%, var(--pk-fg))
-    );
+    --pk-code-bg: color-mix(in srgb, var(--pk-bg) 96%, var(--pk-fg));
+    --pk-code-header: color-mix(in srgb, var(--pk-bg) 91%, var(--pk-fg));
     --pk-code-fg: var(--pk-fg);
     --pk-code-gutter: var(--pk-muted);
     --pk-diff-add-bg: light-dark(
@@ -91,22 +78,30 @@
       rgba(243, 139, 168, 0.17)
     );
     --pk-diff-del-sign: light-dark(#cf222e, #f38ba8);
-
+    --pk-f-blue: light-dark(#1e5fd6, #89b4fa);
+    --pk-f-amber: light-dark(#a8590a, #fab387);
+    --pk-f-green: light-dark(#2b7d2f, #a6e3a1);
+    --pk-f-rose: light-dark(#cf1d4b, #f38ba8);
+    --pk-f-violet: light-dark(#8839ef, #cba6f7);
+    --pk-f-teal: light-dark(#0a7482, #89dceb);
     --pk-font-sans:
       -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     --pk-font-mono:
       ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --pk-font-math:
+      "STIX Two Math", "Cambria Math", "NotoSansMath-Regular",
+      "Latin Modern Math", math;
     --radius-xs: 4px;
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 12px;
     --radius-xl: 16px;
+    --pk-ease: cubic-bezier(0.22, 1, 0.36, 1);
     --focus-ring: 0 0 0 2px
       color-mix(in srgb, var(--pk-accent) 28%, transparent);
     --pk-radius: var(--radius-lg);
     --pk-radius-sm: var(--radius-md);
-
-    /* shadcn-compatible CSS token aliases */
+    /* shadcn-compatible aliases */
     --background: var(--page, var(--pk-bg));
     --foreground: var(--fg, var(--pk-fg));
     --card: var(--pk-surface);
@@ -126,12 +121,10 @@
     --destructive-foreground: var(--on-accent, var(--pk-accent-fg));
     --radius: var(--pk-radius-sm);
   }
-
   :root[data-theme="light"],
   :root.light {
     color-scheme: light;
   }
-
   :root[data-theme="dark"],
   :root.dark {
     color-scheme: dark;
@@ -142,91 +135,76 @@
   * {
     box-sizing: border-box;
   }
-
   img,
-  video {
-    max-width: 100%;
-    height: auto;
-  }
-
+  video,
   canvas {
     max-width: 100%;
   }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(*, *::before, *::after) {
-    border-color: var(--border);
+  img,
+  video {
+    height: auto;
   }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(
-      button,
-      [type="button"],
-      [type="submit"],
-      [type="reset"],
-      input,
-      select,
-      textarea,
-      optgroup
-    ) {
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
-    margin: 0;
+  :where(
+    #__pair_tsx_root__,
+    .pk-page,
+    .pk-dialog-content,
+    .pk-popover-content
+  ) {
+    & :where(*, *::before, *::after) {
+      border-color: var(--border);
+    }
+    &
+      :where(
+        button,
+        [type="button"],
+        [type="submit"],
+        [type="reset"],
+        input,
+        select,
+        textarea,
+        optgroup
+      ) {
+      font: inherit;
+      letter-spacing: inherit;
+      color: inherit;
+      margin: 0;
+    }
+    & :where(button, [type="button"], [type="submit"], [type="reset"]) {
+      background-color: transparent;
+      border: 0 solid var(--border);
+      padding: 0;
+    }
+    & textarea {
+      resize: none;
+    }
+    & :where(input, textarea)::placeholder {
+      color: var(--muted-foreground);
+      opacity: 1;
+    }
+    & :where(input[type="checkbox"], input[type="radio"], input[type="range"]) {
+      accent-color: var(--primary);
+    }
+    & [hidden]:where(:not([hidden="until-found"])) {
+      display: none !important;
+    }
+    & hr {
+      height: 0;
+      border: 0;
+      border-top: 1px solid var(--border);
+    }
+    & fieldset {
+      border: 0;
+      margin: 0;
+      padding: 0;
+      min-width: 0;
+    }
+    & legend {
+      padding: 0;
+    }
   }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(button, [type="button"], [type="submit"], [type="reset"]) {
-    background-color: transparent;
-    border: 0 solid var(--border);
-    padding: 0;
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    textarea {
-    resize: none;
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(input, textarea)::placeholder {
-    color: var(--muted-foreground);
-    opacity: 1;
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    :where(input[type="checkbox"], input[type="radio"], input[type="range"]) {
-    accent-color: var(--primary);
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    [hidden]:where(:not([hidden="until-found"])) {
-    display: none !important;
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    hr {
-    height: 0;
-    border: 0;
-    border-top: 1px solid var(--border);
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    fieldset {
-    border: 0;
-    margin: 0;
-    padding: 0;
-    min-width: 0;
-  }
-
-  :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
-    legend {
-    padding: 0;
-  }
-
   .pk-page img:not(a img):not(button img):not([data-no-zoom]) {
     cursor: zoom-in;
   }
-
   body {
     margin: 0;
     background: var(--pk-bg);
@@ -236,12 +214,7 @@
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
-
   @media (pointer: coarse), (max-width: 768px) {
-    .pk-page input,
-    .pk-page textarea,
-    .pk-page select,
-    .pk-page [contenteditable],
     input,
     textarea,
     select,

@@ -4,28 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
-import type { SseEventName } from "./sse.ts";
 
 const LOOPBACK_ADDRS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-const RELAYABLE_NAMES: readonly SseEventName[] = [
-  "artifact:updated",
-  "collection:updated",
-  "thread:updated",
-  "feedback:created",
-  "notification:created",
-  "notification:read",
-  "config:updated",
-  "progress:updated",
-];
-const RELAYABLE_SSE_EVENTS: ReadonlyMap<string, SseEventName> = new Map(
-  RELAYABLE_NAMES.map((name) => [name, name]),
-);
-
-function parseRelayableSseEvent(value: unknown): SseEventName | null {
-  if (typeof value !== "string") return null;
-  return RELAYABLE_SSE_EVENTS.get(value) ?? null;
-}
-
+const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
 const cachedPackageVersions = new Map<string, string>();
 
 export function readPackageVersion(
@@ -35,16 +16,20 @@ export function readPackageVersion(
   const cached = cachedPackageVersions.get(importMetaUrl);
   if (cached !== undefined) return cached;
   try {
-    const here = path.dirname(fileURLToPath(importMetaUrl));
-    const pkgPath = path.resolve(here, "..", "package.json");
+    const pkgPath = path.resolve(
+      path.dirname(fileURLToPath(importMetaUrl)),
+      "..",
+      "package.json",
+    );
     const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (typeof parsed === "object" && parsed !== null) {
-      const version = Reflect.get(parsed, "version");
-      if (typeof version === "string" && version.trim().length > 0) {
-        const trimmed = version.trim();
-        cachedPackageVersions.set(importMetaUrl, trimmed);
-        return trimmed;
-      }
+    const version =
+      typeof parsed === "object" && parsed !== null
+        ? Reflect.get(parsed, "version")
+        : undefined;
+    if (typeof version === "string" && version.trim().length > 0) {
+      const trimmed = version.trim();
+      cachedPackageVersions.set(importMetaUrl, trimmed);
+      return trimmed;
     }
   } catch {
     // Fall back to default version string if package.json is unavailable.
@@ -57,18 +42,13 @@ export function getHubPackageVersion(): string {
   return readPackageVersion(import.meta.url);
 }
 
-const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
-
-function isLoopbackRemoteAddress(addr: string | undefined): boolean {
-  if (!addr) return false;
-  return LOOPBACK_ADDRS.has(addr.trim());
-}
+const isLoopbackRemoteAddress = (addr: string | undefined): boolean =>
+  Boolean(addr && LOOPBACK_ADDRS.has(addr.trim()));
 
 function tokensEqual(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8");
   const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function authorizeSystemRpc(ctx: ServerRouteContext): boolean {
@@ -139,54 +119,26 @@ function handleShutdownRoute(ctx: ServerRouteContext): boolean {
   return true;
 }
 
-async function handleBroadcastRelay(ctx: ServerRouteContext): Promise<boolean> {
-  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
-    sendError(ctx.res, 403, "Broadcast relay is only permitted from loopback.");
-    return true;
-  }
-  const body = await readJsonBody(ctx.req);
-  const event = parseRelayableSseEvent(
-    body && typeof body === "object" ? Reflect.get(body, "event") : undefined,
-  );
-  const data =
-    body && typeof body === "object" ? Reflect.get(body, "data") : undefined;
-  if (!event) {
-    sendError(ctx.res, 400, "Invalid SSE event name.");
-    return true;
-  }
-  ctx.sse.broadcast(event, data);
-  sendJson(ctx.res, 200, { ok: true, relayed: true });
-  return true;
-}
-
 export function handleLifecycleRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> | boolean {
   const { method, pathname } = ctx;
-  if (method === "GET" && pathname === "/health") {
-    return handleHealthRoute(ctx);
-  }
+  if (method === "GET" && pathname === "/health") return handleHealthRoute(ctx);
   if (method !== "POST") return false;
-  if (pathname === "/api/system/broadcast") return handleBroadcastRelay(ctx);
   if (pathname === "/api/system/rpc") return handleSystemRpc(ctx);
-  if (pathname === "/api/system/shutdown") {
-    return handleShutdownRoute(ctx);
-  }
+  if (pathname === "/api/system/shutdown") return handleShutdownRoute(ctx);
   return false;
 }
 
-export interface ResolveBuildHashOptions {
+interface ResolveBuildHashOptions {
   readonly buildHash?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly entrypointPath?: string;
   readonly moduleUrl?: string;
 }
 
-function toFilePath(input: string): string {
-  return input.startsWith("file://")
-    ? fileURLToPath(input)
-    : path.resolve(input);
-}
+const toFilePath = (input: string): string =>
+  input.startsWith("file://") ? fileURLToPath(input) : path.resolve(input);
 
 function safeRealpath(filePath: string): string {
   try {
@@ -247,7 +199,6 @@ function discoverRelevantDistDirs(distDir: string): string[] {
   } else if (parentName === "@ryansaxe") {
     for (const dir of collectChildDistDirs(parentDir, "pair-")) found.add(dir);
   }
-
   const nestedScope = path.join(pkgDir, "node_modules", "@ryansaxe");
   if (isDirectory(nestedScope)) {
     for (const dir of collectChildDistDirs(nestedScope, "pair-")) {
@@ -257,27 +208,30 @@ function discoverRelevantDistDirs(distDir: string): string[] {
   return [...found].toSorted((a, b) => a.localeCompare(b));
 }
 
-function collectDistAssets(dir: string, relPrefix = ""): string[] | null {
-  let names: string[];
+function comparePathSegments(a: string, b: string): number {
+  const aParts = a.split("/");
+  const bParts = b.split("/");
+  const limit = Math.min(aParts.length, bParts.length);
+  for (let i = 0; i < limit; i += 1) {
+    const cmp = (aParts[i] ?? "").localeCompare(bParts[i] ?? "");
+    if (cmp !== 0) return cmp;
+  }
+  return aParts.length - bParts.length;
+}
+
+function collectDistAssets(dir: string): string[] | null {
   try {
-    names = readdirSync(dir);
+    const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
+    const files: string[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.(?:js|css)$/i.test(entry.name)) continue;
+      const rel = path.relative(dir, path.join(entry.parentPath, entry.name));
+      files.push(rel.split(path.sep).join("/"));
+    }
+    return files.toSorted(comparePathSegments);
   } catch {
     return null;
   }
-  names.sort((a, b) => a.localeCompare(b));
-  const files: string[] = [];
-  for (const name of names) {
-    const fullPath = path.join(dir, name);
-    const relPath = relPrefix ? `${relPrefix}/${name}` : name;
-    if (isDirectory(fullPath)) {
-      const nested = collectDistAssets(fullPath, relPath);
-      if (nested === null) return null;
-      files.push(...nested);
-    } else if (/\.(?:js|css)$/i.test(name)) {
-      files.push(relPath);
-    }
-  }
-  return files;
 }
 
 function hashDistDir(
@@ -287,7 +241,6 @@ function hashDistDir(
   const relFiles = collectDistAssets(distDir);
   if (relFiles === null) return null;
   const pkgLabel = path.basename(path.dirname(distDir));
-  let count = 0;
   for (const relPath of relFiles) {
     let bytes: Buffer;
     try {
@@ -295,15 +248,9 @@ function hashDistDir(
     } catch {
       return null;
     }
-    hash.update(pkgLabel);
-    hash.update("/");
-    hash.update(relPath);
-    hash.update("\0");
-    hash.update(bytes);
-    hash.update("\0");
-    count += 1;
+    hash.update(`${pkgLabel}/${relPath}\0`).update(bytes).update("\0");
   }
-  return count;
+  return relFiles.length;
 }
 
 function computeDiskBuildHash(entrypointPath?: string): string {

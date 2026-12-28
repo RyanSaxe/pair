@@ -16,7 +16,7 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
   const emptyRes = await fetch(`${url}/`, { redirect: "manual" });
   assert.equal(emptyRes.status, 200);
   assert.equal(emptyRes.headers.get("cache-control"), "no-store");
-  assert.match(await emptyRes.text(), /No live sessions or artifacts yet\./);
+  assert.match(await emptyRes.text(), /No live workspaces or artifacts yet\./);
 
   server.store.createArtifact({
     id: "arch-only",

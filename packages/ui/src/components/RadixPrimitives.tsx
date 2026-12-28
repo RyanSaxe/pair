@@ -13,59 +13,18 @@ import {
 } from "radix-ui";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { isValidElement, useId, useState } from "react";
-import { cx } from "./classNames.ts";
+import { cx, FieldFrame, Icon } from "./shared.tsx";
 
-function CloseIcon(): ReactElement {
+function renderButtonTrigger(
+  Trigger: typeof RadixDialog.Trigger | typeof RadixPopover.Trigger,
+  trigger: ReactNode,
+): ReactElement | null {
+  if (!trigger) return null;
+  if (isValidElement(trigger)) return <Trigger asChild>{trigger}</Trigger>;
   return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
-  );
-}
-
-function ChevronDownIcon(props: { className?: string }): ReactElement {
-  return (
-    <svg
-      className={props.className}
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 6l4 4 4-4" />
-    </svg>
-  );
-}
-
-function CheckIcon(): ReactElement {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
-    </svg>
+    <Trigger className="pk-btn" data-variant="outline">
+      {trigger}
+    </Trigger>
   );
 }
 
@@ -82,48 +41,28 @@ export interface DialogProps {
   style?: CSSProperties;
 }
 
-function renderDialogTrigger(trigger: ReactNode): ReactElement | null {
-  if (!trigger) return null;
-  if (isValidElement(trigger)) {
-    return <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>;
-  }
-  return (
-    <RadixDialog.Trigger className="pk-btn" data-variant="outline">
-      {trigger}
-    </RadixDialog.Trigger>
-  );
-}
-
 export function Dialog(props: DialogProps): ReactElement {
-  const describedByProps = props.description
-    ? {}
-    : { "aria-describedby": undefined };
-
   return (
     <RadixDialog.Root
       open={props.open}
       defaultOpen={props.defaultOpen}
       onOpenChange={props.onOpenChange}
     >
-      {renderDialogTrigger(props.trigger)}
+      {renderButtonTrigger(RadixDialog.Trigger, props.trigger)}
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="pk-dialog-overlay" />
         <RadixDialog.Content
           className={cx("pk-dialog-content", props.className)}
           style={props.style}
-          {...describedByProps}
+          {...(props.description ? {} : { "aria-describedby": undefined })}
         >
           <div className="pk-dialog-head">
             <div>
-              {props.title ? (
-                <RadixDialog.Title className="pk-dialog-title">
-                  {props.title}
-                </RadixDialog.Title>
-              ) : (
-                <RadixDialog.Title className="pk-sr-only">
-                  Dialog
-                </RadixDialog.Title>
-              )}
+              <RadixDialog.Title
+                className={props.title ? "pk-dialog-title" : "pk-sr-only"}
+              >
+                {props.title ?? "Dialog"}
+              </RadixDialog.Title>
               {props.description && (
                 <RadixDialog.Description className="pk-dialog-desc">
                   {props.description}
@@ -134,7 +73,7 @@ export function Dialog(props: DialogProps): ReactElement {
               className="pk-dialog-close"
               aria-label="Close dialog"
             >
-              <CloseIcon />
+              <Icon name="close" />
             </RadixDialog.Close>
           </div>
           <div className="pk-dialog-body">{props.children}</div>
@@ -165,13 +104,7 @@ export function Popover(props: PopoverProps): ReactElement {
       defaultOpen={props.defaultOpen}
       onOpenChange={props.onOpenChange}
     >
-      {isValidElement(props.trigger) ? (
-        <RadixPopover.Trigger asChild>{props.trigger}</RadixPopover.Trigger>
-      ) : (
-        <RadixPopover.Trigger className="pk-btn" data-variant="outline">
-          {props.trigger}
-        </RadixPopover.Trigger>
-      )}
+      {renderButtonTrigger(RadixPopover.Trigger, props.trigger)}
       <RadixPopover.Portal>
         <RadixPopover.Content
           className={cx("pk-popover-content", props.className)}
@@ -201,13 +134,13 @@ export function Tooltip(props: TooltipProps): ReactElement {
   return (
     <RadixTooltip.Provider delayDuration={props.delayDuration ?? 250}>
       <RadixTooltip.Root>
-        {isValidElement(props.children) ? (
-          <RadixTooltip.Trigger asChild>{props.children}</RadixTooltip.Trigger>
-        ) : (
-          <RadixTooltip.Trigger asChild>
+        <RadixTooltip.Trigger asChild>
+          {isValidElement(props.children) ? (
+            props.children
+          ) : (
             <span>{props.children}</span>
-          </RadixTooltip.Trigger>
-        )}
+          )}
+        </RadixTooltip.Trigger>
         <RadixTooltip.Portal>
           <RadixTooltip.Content
             className={cx("pk-tooltip-content", props.className)}
@@ -248,59 +181,50 @@ export function Select(props: SelectProps): ReactElement {
   const generatedId = useId();
   const triggerId = props.id ?? generatedId;
 
-  const control = (
-    <RadixSelect.Root
-      value={props.value}
-      defaultValue={props.defaultValue}
-      onValueChange={props.onValueChange}
-      disabled={props.disabled}
-      name={props.name}
-    >
-      <RadixSelect.Trigger
-        id={triggerId}
-        className={cx("pk-select-trigger", props.className)}
-        style={props.style}
-      >
-        <RadixSelect.Value placeholder={props.placeholder ?? "Select…"} />
-        <RadixSelect.Icon className="pk-select-icon">
-          <ChevronDownIcon />
-        </RadixSelect.Icon>
-      </RadixSelect.Trigger>
-      <RadixSelect.Portal>
-        <RadixSelect.Content
-          className="pk-select-content"
-          position="popper"
-          sideOffset={4}
-        >
-          <RadixSelect.Viewport className="pk-select-viewport">
-            {props.options.map((opt) => (
-              <RadixSelect.Item
-                key={opt.value}
-                value={opt.value}
-                disabled={opt.disabled}
-                className="pk-select-item"
-              >
-                <RadixSelect.ItemIndicator className="pk-select-check">
-                  <CheckIcon />
-                </RadixSelect.ItemIndicator>
-                <RadixSelect.ItemText>{opt.label}</RadixSelect.ItemText>
-              </RadixSelect.Item>
-            ))}
-          </RadixSelect.Viewport>
-        </RadixSelect.Content>
-      </RadixSelect.Portal>
-    </RadixSelect.Root>
-  );
-
-  if (!props.label) return control;
-
   return (
-    <div className="pk-field">
-      <label className="pk-field-label" htmlFor={triggerId}>
-        {props.label}
-      </label>
-      {control}
-    </div>
+    <FieldFrame fieldId={triggerId} label={props.label}>
+      <RadixSelect.Root
+        value={props.value}
+        defaultValue={props.defaultValue}
+        onValueChange={props.onValueChange}
+        disabled={props.disabled}
+        name={props.name}
+      >
+        <RadixSelect.Trigger
+          id={triggerId}
+          className={cx("pk-select-trigger", props.className)}
+          style={props.style}
+        >
+          <RadixSelect.Value placeholder={props.placeholder ?? "Select…"} />
+          <RadixSelect.Icon className="pk-select-icon">
+            <Icon name="chevronDown" />
+          </RadixSelect.Icon>
+        </RadixSelect.Trigger>
+        <RadixSelect.Portal>
+          <RadixSelect.Content
+            className="pk-select-content"
+            position="popper"
+            sideOffset={4}
+          >
+            <RadixSelect.Viewport className="pk-select-viewport">
+              {props.options.map((opt) => (
+                <RadixSelect.Item
+                  key={opt.value}
+                  value={opt.value}
+                  disabled={opt.disabled}
+                  className="pk-select-item"
+                >
+                  <RadixSelect.ItemIndicator className="pk-select-check">
+                    <Icon name="check" />
+                  </RadixSelect.ItemIndicator>
+                  <RadixSelect.ItemText>{opt.label}</RadixSelect.ItemText>
+                </RadixSelect.Item>
+              ))}
+            </RadixSelect.Viewport>
+          </RadixSelect.Content>
+        </RadixSelect.Portal>
+      </RadixSelect.Root>
+    </FieldFrame>
   );
 }
 
@@ -323,79 +247,69 @@ export interface AccordionProps {
   style?: CSSProperties;
 }
 
-function AccordionItems(props: {
-  items: readonly AccordionItemSpec[];
-}): ReactElement {
-  return (
-    <>
-      {props.items.map((item, idx) => {
-        const itemValue = item.value ?? item.id ?? `item-${idx}`;
-        return (
-          <RadixAccordion.Item
-            key={itemValue}
-            value={itemValue}
-            disabled={item.disabled}
-            className="pk-accordion-item"
-          >
-            <RadixAccordion.Header className="pk-accordion-header">
-              <RadixAccordion.Trigger className="pk-accordion-trigger">
-                <span>{item.title}</span>
-                <ChevronDownIcon className="pk-accordion-chevron" />
-              </RadixAccordion.Trigger>
-            </RadixAccordion.Header>
-            <RadixAccordion.Content forceMount className="pk-accordion-content">
-              <div className="pk-accordion-panel">
-                <div className="pk-accordion-inner">
-                  <div className="pk-accordion-body">{item.content}</div>
-                </div>
-              </div>
-            </RadixAccordion.Content>
-          </RadixAccordion.Item>
-        );
-      })}
-    </>
-  );
-}
-
-function asStringOrUndefined(
-  val: string | string[] | undefined,
-): string | undefined {
-  return typeof val === "string" ? val : undefined;
-}
-
-function asStringListOrUndefined(
-  val: string | string[] | undefined,
-): string[] | undefined {
-  return Array.isArray(val) ? val : undefined;
+function renderAccordionItems(
+  items: readonly AccordionItemSpec[],
+): ReactElement[] {
+  return items.map((item, idx) => {
+    const itemValue = item.value ?? item.id ?? `item-${idx}`;
+    return (
+      <RadixAccordion.Item
+        key={itemValue}
+        value={itemValue}
+        disabled={item.disabled}
+        className="pk-accordion-item"
+      >
+        <RadixAccordion.Header className="pk-accordion-header">
+          <RadixAccordion.Trigger className="pk-accordion-trigger">
+            <span>{item.title}</span>
+            <Icon name="chevronDown" className="pk-accordion-chevron" />
+          </RadixAccordion.Trigger>
+        </RadixAccordion.Header>
+        <RadixAccordion.Content forceMount className="pk-accordion-content">
+          <div className="pk-accordion-panel">
+            <div className="pk-accordion-inner">
+              <div className="pk-accordion-body">{item.content}</div>
+            </div>
+          </div>
+        </RadixAccordion.Content>
+      </RadixAccordion.Item>
+    );
+  });
 }
 
 export function Accordion(props: AccordionProps): ReactElement {
+  const shared = {
+    className: cx("pk-accordion", props.className),
+    style: props.style,
+  };
+  const children = renderAccordionItems(props.items);
   if (props.type === "multiple") {
     return (
       <RadixAccordion.Root
+        {...shared}
         type="multiple"
-        value={asStringListOrUndefined(props.value)}
-        defaultValue={asStringListOrUndefined(props.defaultValue)}
+        value={Array.isArray(props.value) ? props.value : undefined}
+        defaultValue={
+          Array.isArray(props.defaultValue) ? props.defaultValue : undefined
+        }
         onValueChange={props.onValueChange}
-        className={cx("pk-accordion", props.className)}
-        style={props.style}
       >
-        <AccordionItems items={props.items} />
+        {children}
       </RadixAccordion.Root>
     );
   }
-
   return (
     <RadixAccordion.Root
+      {...shared}
       type="single"
       collapsible={props.collapsible ?? true}
-      value={asStringOrUndefined(props.value)}
-      defaultValue={asStringOrUndefined(props.defaultValue)}
+      value={typeof props.value === "string" ? props.value : undefined}
+      defaultValue={
+        typeof props.defaultValue === "string" ? props.defaultValue : undefined
+      }
       onValueChange={props.onValueChange}
-      className={cx("pk-accordion", props.className)}
-      style={props.style}
     >
-      <AccordionItems items={props.items} />
+      {children}
     </RadixAccordion.Root>
   );
 }
@@ -416,6 +330,7 @@ export interface SwitchProps {
 export function Switch(props: SwitchProps): ReactElement {
   const generatedId = useId();
   const switchId = props.id ?? generatedId;
+  const hasText = Boolean(props.label || props.description);
   const control = (
     <RadixSwitch.Root
       id={switchId}
@@ -424,18 +339,13 @@ export function Switch(props: SwitchProps): ReactElement {
       onCheckedChange={props.onCheckedChange}
       disabled={props.disabled}
       name={props.name}
-      className={cx(
-        "pk-switch",
-        props.label || props.description ? undefined : props.className,
-      )}
-      style={props.label || props.description ? undefined : props.style}
+      className={cx("pk-switch", hasText ? undefined : props.className)}
+      style={hasText ? undefined : props.style}
     >
       <RadixSwitch.Thumb className="pk-switch-thumb" />
     </RadixSwitch.Root>
   );
-
-  if (!props.label && !props.description) return control;
-
+  if (!hasText) return control;
   return (
     <div className={cx("pk-switch-row", props.className)} style={props.style}>
       {control}
@@ -471,10 +381,10 @@ export interface SliderProps {
   "aria-valuetext"?: string;
 }
 
-function SliderHeader(props: {
-  label?: string;
-  showValue?: boolean;
-  values: readonly number[];
+function SliderHead(props: {
+  readonly label?: string;
+  readonly showValue?: boolean;
+  readonly values: readonly number[];
 }): ReactElement | null {
   if (!props.label && !props.showValue) return null;
   return (
@@ -497,42 +407,30 @@ export function Slider(props: SliderProps): ReactElement {
     onValueChange,
     label,
     showValue,
-    disabled,
-    name,
-    className,
-    style,
-    "aria-label": ariaLabel,
-    "aria-labelledby": ariaLabelledBy,
-    "aria-valuetext": ariaValueText,
   } = props;
   const fallbackValues = defaultValue ?? [min];
   const [internal, setInternal] = useState<number[]>(fallbackValues);
   const currentValues = value ?? internal;
   const thumbKeys = currentValues.map((_v, idx) => `thumb-${idx}`);
-  const thumbAriaLabel = ariaLabel ?? (ariaLabelledBy ? undefined : label);
-
-  const handleChange = (next: number[]): void => {
-    setInternal(next);
-    onValueChange?.(next);
-  };
+  const thumbAriaLabel =
+    props["aria-label"] ?? (props["aria-labelledby"] ? undefined : label);
 
   return (
-    <div className={cx("pk-slider-wrap", className)} style={style}>
-      <SliderHeader
-        label={label}
-        showValue={showValue}
-        values={currentValues}
-      />
+    <div className={cx("pk-slider-wrap", props.className)} style={props.style}>
+      <SliderHead label={label} showValue={showValue} values={currentValues} />
       <RadixSlider.Root
         className="pk-slider"
         value={value}
         defaultValue={fallbackValues}
-        onValueChange={handleChange}
+        onValueChange={(next) => {
+          setInternal(next);
+          onValueChange?.(next);
+        }}
         min={min}
         max={max}
         step={step}
-        disabled={disabled}
-        name={name}
+        disabled={props.disabled}
+        name={props.name}
       >
         <RadixSlider.Track className="pk-slider-track">
           <RadixSlider.Range className="pk-slider-range" />
@@ -542,8 +440,8 @@ export function Slider(props: SliderProps): ReactElement {
             key={key}
             className="pk-slider-thumb"
             aria-label={thumbAriaLabel}
-            aria-labelledby={ariaLabelledBy}
-            aria-valuetext={ariaValueText}
+            aria-labelledby={props["aria-labelledby"]}
+            aria-valuetext={props["aria-valuetext"]}
           />
         ))}
       </RadixSlider.Root>

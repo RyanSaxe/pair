@@ -21,9 +21,7 @@ export class InvalidIdError extends Error {
 }
 
 export function assertSafeId(value: string, label = "id"): string {
-  if (SAFE_ID_RE.test(value)) {
-    return value;
-  }
+  if (SAFE_ID_RE.test(value)) return value;
   throw new InvalidIdError(`Invalid ${label}: "${value}".`);
 }
 
@@ -77,8 +75,7 @@ export function readTextIfExists(filePath: string): string | null {
 
 export function readJsonIfExists(filePath: string): unknown {
   const raw = readTextIfExists(filePath);
-  if (raw === null) return null;
-  return JSON.parse(raw);
+  return raw === null ? null : JSON.parse(raw);
 }
 
 export function listDirNames(dirPath: string): string[] {
@@ -124,6 +121,20 @@ export class JsonFileCache<T> {
     this.maxEntries = maxEntries;
   }
 
+  private putStamped(filePath: string, info: FileStamp, value: T): void {
+    this.entries.delete(filePath);
+    if (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(filePath, {
+      ino: info.ino,
+      mtimeNs: info.mtimeNs,
+      size: info.size,
+      value,
+    });
+  }
+
   read(filePath: string): T | null {
     const info = statFileStamp(filePath);
     if (!info) {
@@ -145,16 +156,21 @@ export class JsonFileCache<T> {
       return null;
     }
     const value = this.parse(raw);
-    if (this.entries.size >= this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
-    }
-    this.entries.set(filePath, {
-      ino: info.ino,
-      mtimeNs: info.mtimeNs,
-      size: info.size,
-      value,
-    });
+    this.putStamped(filePath, info, value);
+    return value;
+  }
+
+  /** Write-through cache population after atomic disk write (avoids immediate re-read). */
+  set(filePath: string, value: T): void {
+    const info = statFileStamp(filePath);
+    if (info) this.putStamped(filePath, info, value);
+    else this.entries.delete(filePath);
+  }
+
+  /** Atomically writes JSON to disk and populates the cache in one step. */
+  write(filePath: string, value: T, mode?: number): T {
+    writeJsonAtomic(filePath, value, mode);
+    this.set(filePath, value);
     return value;
   }
 

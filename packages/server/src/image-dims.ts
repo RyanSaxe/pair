@@ -4,6 +4,7 @@ import type {
   AssetMeta,
   Attachment as ProtocolAttachment,
 } from "@ryansaxe/pair-protocol";
+import { LruCache } from "./compiler/lru.ts";
 import type { PairStore } from "./storage.ts";
 
 export interface ImageDimensions {
@@ -12,12 +13,17 @@ export interface ImageDimensions {
 }
 
 const MAX_HEADER_BYTES = 65_536;
-const MAX_CACHED_DIMS = 512;
-const dimsByPath = new Map<string, ImageDimensions | null>();
+const dimsByPath = new LruCache<string, ImageDimensions | null>(512);
+const TKHD_TAG = Buffer.from("tkhd", "ascii");
+
+const toDims = (w: number, h: number): ImageDimensions | null =>
+  w > 0 && h > 0 ? { width: w, height: h } : null;
+const isValidMediaDim = (n: number | null): n is number =>
+  n !== null && n > 0 && n <= 16384;
 
 function readPngDimensions(buf: Buffer): ImageDimensions | null {
-  if (buf.length < 24) return null;
   if (
+    buf.length < 24 ||
     buf[0] !== 0x89 ||
     buf[1] !== 0x50 ||
     buf[2] !== 0x4e ||
@@ -25,25 +31,25 @@ function readPngDimensions(buf: Buffer): ImageDimensions | null {
   ) {
     return null;
   }
-  const width = buf.readUInt32BE(16);
-  const height = buf.readUInt32BE(20);
-  return width > 0 && height > 0 ? { width, height } : null;
+  return toDims(buf.readUInt32BE(16), buf.readUInt32BE(20));
 }
 
 function readGifDimensions(buf: Buffer): ImageDimensions | null {
   if (buf.length < 10) return null;
   const sig = buf.toString("ascii", 0, 6);
   if (sig !== "GIF87a" && sig !== "GIF89a") return null;
-  const width = buf.readUInt16LE(6);
-  const height = buf.readUInt16LE(8);
-  return width > 0 && height > 0 ? { width, height } : null;
+  return toDims(buf.readUInt16LE(6), buf.readUInt16LE(8));
 }
 
-function toDims(width: number, height: number): ImageDimensions | null {
-  return width > 0 && height > 0 ? { width, height } : null;
-}
-
-function readWebpChunkDims(buf: Buffer, chunk: string): ImageDimensions | null {
+function readWebpDimensions(buf: Buffer): ImageDimensions | null {
+  if (
+    buf.length < 30 ||
+    buf.toString("ascii", 0, 4) !== "RIFF" ||
+    buf.toString("ascii", 8, 12) !== "WEBP"
+  ) {
+    return null;
+  }
+  const chunk = buf.toString("ascii", 12, 16);
   if (chunk === "VP8X") {
     return toDims(1 + buf.readUIntLE(24, 3), 1 + buf.readUIntLE(27, 3));
   }
@@ -57,73 +63,55 @@ function readWebpChunkDims(buf: Buffer, chunk: string): ImageDimensions | null {
   return null;
 }
 
-function readWebpDimensions(buf: Buffer): ImageDimensions | null {
-  if (buf.length < 30) return null;
-  if (buf.toString("ascii", 0, 4) !== "RIFF") return null;
-  if (buf.toString("ascii", 8, 12) !== "WEBP") return null;
-  return readWebpChunkDims(buf, buf.toString("ascii", 12, 16));
-}
-
-function isJpegSofMarker(marker: number): boolean {
-  return (
-    marker >= 0xc0 &&
-    marker <= 0xcf &&
-    marker !== 0xc4 &&
-    marker !== 0xc8 &&
-    marker !== 0xcc
-  );
+function isJpegSofMarker(m: number): boolean {
+  return m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
 }
 
 function nextJpegMarkerOffset(buf: Buffer, start: number): number {
-  let offset = start;
-  while (offset < buf.length && buf[offset] !== 0xff) offset += 1;
-  while (offset < buf.length && buf[offset] === 0xff) offset += 1;
-  return offset;
+  let off = start;
+  while (off < buf.length && buf[off] !== 0xff) off += 1;
+  while (off < buf.length && buf[off] === 0xff) off += 1;
+  return off;
 }
 
-function readJpegSegmentDims(
+function readJpegSofAt(
   buf: Buffer,
   marker: number,
-  offset: number,
+  off: number,
 ): ImageDimensions | null {
-  if (!isJpegSofMarker(marker) || offset + 6 >= buf.length) return null;
-  return toDims(buf.readUInt16BE(offset + 5), buf.readUInt16BE(offset + 3));
+  if (!isJpegSofMarker(marker) || off + 6 >= buf.length) return null;
+  return toDims(buf.readUInt16BE(off + 5), buf.readUInt16BE(off + 3));
 }
 
-function isJpegStart(buf: Buffer): boolean {
+function hasJpegSoi(buf: Buffer): boolean {
   return buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8;
 }
 
 function readJpegDimensions(buf: Buffer): ImageDimensions | null {
-  if (!isJpegStart(buf)) return null;
-  let offset = 2;
-  while (offset + 3 < buf.length) {
-    offset = nextJpegMarkerOffset(buf, offset);
-    if (offset + 2 >= buf.length) return null;
-    const marker = buf[offset] ?? 0;
-    offset += 1;
+  if (!hasJpegSoi(buf)) return null;
+  let off = 2;
+  while (off + 3 < buf.length) {
+    off = nextJpegMarkerOffset(buf, off);
+    if (off + 2 >= buf.length) return null;
+    const marker = buf[off] ?? 0;
+    off += 1;
     if (marker === 0xd9 || marker === 0xda) return null;
-    const segLen = buf.readUInt16BE(offset);
-    if (segLen < 2 || offset + segLen > buf.length) return null;
-    const dims = readJpegSegmentDims(buf, marker, offset);
+    const segLen = buf.readUInt16BE(off);
+    if (segLen < 2 || off + segLen > buf.length) return null;
+    const dims = readJpegSofAt(buf, marker, off);
     if (dims) return dims;
-    offset += segLen;
+    off += segLen;
   }
   return null;
 }
 
-const TKHD_TAG = Buffer.from("tkhd", "ascii");
-
-function isValidMediaDim(n: number | null): n is number {
-  return n !== null && n > 0 && n <= 16384;
-}
-
-function isRotated90(buf: Buffer, matrixOff: number): boolean {
-  const a = buf.readInt32BE(matrixOff);
-  const b = buf.readInt32BE(matrixOff + 4);
-  const c = buf.readInt32BE(matrixOff + 12);
-  const d = buf.readInt32BE(matrixOff + 16);
-  return a === 0 && d === 0 && b !== 0 && c !== 0;
+function isRotated90(buf: Buffer, mOff: number): boolean {
+  return (
+    buf.readInt32BE(mOff) === 0 &&
+    buf.readInt32BE(mOff + 16) === 0 &&
+    buf.readInt32BE(mOff + 4) !== 0 &&
+    buf.readInt32BE(mOff + 12) !== 0
+  );
 }
 
 function readTkhdDimensions(
@@ -160,9 +148,15 @@ function readMp4Dimensions(buf: Buffer): ImageDimensions | null {
 function readEbmlUint(buf: Buffer, offset: number): number | null {
   if (offset + 1 >= buf.length) return null;
   const sizeByte = buf[offset] ?? 0;
-  if ((sizeByte & 0x80) === 0) return null;
   const len = sizeByte & 0x7f;
-  if (len < 1 || len > 4 || offset + 1 + len > buf.length) return null;
+  if (
+    (sizeByte & 0x80) === 0 ||
+    len < 1 ||
+    len > 4 ||
+    offset + 1 + len > buf.length
+  ) {
+    return null;
+  }
   let val = 0;
   for (let i = 0; i < len; i += 1) {
     val = (val << 8) | (buf[offset + 1 + i] ?? 0);
@@ -180,21 +174,16 @@ function isEbmlHeader(buf: Buffer): boolean {
   );
 }
 
-function readWebmDimsAt(buf: Buffer, idx: number): ImageDimensions | null {
-  const w = readEbmlUint(buf, idx + 1);
-  if (!isValidMediaDim(w)) return null;
-  const hTagOff = idx + 2 + ((buf[idx + 1] ?? 0) & 0x7f);
-  if (buf[hTagOff] !== 0xba) return null;
-  const h = readEbmlUint(buf, hTagOff + 1);
-  return isValidMediaDim(h) ? { width: w, height: h } : null;
-}
-
 function readWebmDimensions(buf: Buffer): ImageDimensions | null {
   if (!isEbmlHeader(buf)) return null;
   let idx = buf.indexOf(0xb0, 4);
   while (idx >= 4 && idx + 8 < buf.length) {
-    const dims = readWebmDimsAt(buf, idx);
-    if (dims) return dims;
+    const w = readEbmlUint(buf, idx + 1);
+    const hTagOff = idx + 2 + ((buf[idx + 1] ?? 0) & 0x7f);
+    if (isValidMediaDim(w) && buf[hTagOff] === 0xba) {
+      const h = readEbmlUint(buf, hTagOff + 1);
+      if (isValidMediaDim(h)) return { width: w, height: h };
+    }
     idx = buf.indexOf(0xb0, idx + 1);
   }
   return null;
@@ -246,23 +235,7 @@ export function rememberImageDimensions(
   absPath: string,
   dims: ImageDimensions | null,
 ): void {
-  dimsByPath.delete(absPath);
   dimsByPath.set(absPath, dims);
-  if (dimsByPath.size > MAX_CACHED_DIMS) {
-    const oldest = dimsByPath.keys().next().value;
-    if (typeof oldest === "string") dimsByPath.delete(oldest);
-  }
-}
-
-function readFileImageDimensions(absPath: string): ImageDimensions | null {
-  if (dimsByPath.has(absPath)) return dimsByPath.get(absPath) ?? null;
-  const slices = readFileHeaderAndTail(absPath);
-  const dims = slices
-    ? (readImageDimensions(slices.head) ??
-      (slices.tail ? readMp4Dimensions(slices.tail) : null))
-    : null;
-  rememberImageDimensions(absPath, dims);
-  return dims;
 }
 
 export function resolveAttachmentImageDims(
@@ -275,7 +248,16 @@ export function resolveAttachmentImageDims(
   }
   const mime = att.mimeType.toLowerCase();
   if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null;
-  return readFileImageDimensions(path.join(path.resolve(stateDir), att.path));
+  const absPath = path.join(path.resolve(stateDir), att.path);
+  const cached = dimsByPath.get(absPath);
+  if (cached !== undefined) return cached;
+  const slices = readFileHeaderAndTail(absPath);
+  const dims = slices
+    ? (readImageDimensions(slices.head) ??
+      (slices.tail ? readMp4Dimensions(slices.tail) : null))
+    : null;
+  dimsByPath.set(absPath, dims);
+  return dims;
 }
 
 export function resolveUploadImageDims(
@@ -284,6 +266,5 @@ export function resolveUploadImageDims(
   attId: string,
 ): ImageDimensions | null {
   const att = store.getAttachment(targetId, attId);
-  if (!att) return null;
-  return resolveAttachmentImageDims(store.stateDir, att);
+  return att ? resolveAttachmentImageDims(store.stateDir, att) : null;
 }

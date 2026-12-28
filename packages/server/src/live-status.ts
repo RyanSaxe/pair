@@ -18,7 +18,7 @@ import type { PairStore } from "./storage.ts";
 import {
   filterZombieRunningRuns,
   readOverlaySidecar,
-  writeOverlaySidecar,
+  updateOverlaySidecar,
 } from "./target-state.ts";
 
 const MAX_LIVE_RUN_STEPS = 20;
@@ -26,23 +26,18 @@ const MAX_COMPLETED_NON_MAIN_RUNS = 6;
 const STALE_COMPLETED_RUN_MS = 10 * 60_000;
 const MAX_THREAD_SNIPPET_CHARS = 36;
 
-export function formatThreadRunId(threadId: string): string {
-  return `thread:${threadId}`;
-}
+export const formatThreadRunId = (threadId: string): string =>
+  `thread:${threadId}`;
 
-function lastStepText(run?: LiveRun): string | undefined {
-  if (!run || run.steps.length === 0) return undefined;
-  return run.steps[run.steps.length - 1]?.text;
-}
+const lastStepText = (run?: LiveRun): string | undefined =>
+  run?.steps.at(-1)?.text;
 
 function transitionRunningSteps(
   steps: readonly LiveRunStep[],
   nextStatus: LiveRunState,
 ): LiveRunStep[] {
-  return steps.map((step) =>
-    step.status === "running"
-      ? { text: step.text, at: step.at, status: nextStatus }
-      : step,
+  return steps.map((s) =>
+    s.status === "running" ? { text: s.text, at: s.at, status: nextStatus } : s,
   );
 }
 
@@ -56,27 +51,17 @@ function appendLiveRunStep(options: {
   if (!text) {
     return transitionRunningSteps(baseSteps, state).slice(-MAX_LIVE_RUN_STEPS);
   }
-  const prev = baseSteps[baseSteps.length - 1];
-  if (prev && prev.text === text) {
-    const updatedLast: LiveRunStep = {
-      text: prev.text,
-      at: now,
-      status: state,
-    };
-    return [...baseSteps.slice(0, -1), updatedLast].slice(-MAX_LIVE_RUN_STEPS);
+  const prev = baseSteps.at(-1);
+  if (prev?.text === text) {
+    return [
+      ...baseSteps.slice(0, -1),
+      { text: prev.text, at: now, status: state },
+    ].slice(-MAX_LIVE_RUN_STEPS);
   }
-  const completed = transitionRunningSteps(baseSteps, "done");
-  return [...completed, { text, at: now, status: state }].slice(
-    -MAX_LIVE_RUN_STEPS,
-  );
-}
-
-function isPinnedOrActiveRun(
-  id: string,
-  run: LiveRun,
-  keepRunId?: string,
-): boolean {
-  return id === keepRunId || run.state === "running";
+  return [
+    ...transitionRunningSteps(baseSteps, "done"),
+    { text, at: now, status: state },
+  ].slice(-MAX_LIVE_RUN_STEPS);
 }
 
 function isStaleCompletedRun(run: LiveRun, nowMs: number): boolean {
@@ -96,20 +81,16 @@ function pruneCompletedRuns(
 ): Record<string, LiveRun> {
   const { keepRunId, pruneAllNonMain = false, nowMs } = options;
   const kept: Record<string, LiveRun> = {};
-  const completedCandidates: LiveRun[] = [];
-
+  const completed: LiveRun[] = [];
   for (const [id, run] of Object.entries(runs)) {
-    if (isPinnedOrActiveRun(id, run, keepRunId)) {
-      kept[id] = run;
-    } else if (!pruneAllNonMain && !isStaleCompletedRun(run, nowMs)) {
-      completedCandidates.push(run);
+    if (id === keepRunId || run.state === "running") kept[id] = run;
+    else if (!pruneAllNonMain && !isStaleCompletedRun(run, nowMs)) {
+      completed.push(run);
     }
   }
-
-  const recent = completedCandidates
+  for (const run of completed
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, MAX_COMPLETED_NON_MAIN_RUNS);
-  for (const run of recent) {
+    .slice(0, MAX_COMPLETED_NON_MAIN_RUNS)) {
     kept[run.runId] = run;
   }
   return kept;
@@ -126,16 +107,6 @@ function findEarliestStartedAt(
   return earliest;
 }
 
-function findLatestActiveRun(
-  activeRuns: readonly LiveRun[],
-): LiveRun | undefined {
-  let latest = activeRuns[0];
-  for (const run of activeRuns) {
-    if (latest && run.updatedAt >= latest.updatedAt) latest = run;
-  }
-  return latest;
-}
-
 function pickActiveStatusText(
   activeRuns: readonly LiveRun[],
   updatedRun?: LiveRun,
@@ -144,7 +115,10 @@ function pickActiveStatusText(
     const own = lastStepText(updatedRun);
     if (own) return own;
   }
-  const latest = findLatestActiveRun(activeRuns);
+  let latest = activeRuns[0];
+  for (const run of activeRuns) {
+    if (latest && run.updatedAt >= latest.updatedAt) latest = run;
+  }
   return lastStepText(latest) || latest?.label || "Working";
 }
 
@@ -205,13 +179,10 @@ function resolveActiveStatusTargetId(options: {
     return threadId;
   }
   const chosen =
-    updatedRun?.state === "running"
-      ? updatedRun
-      : activeRuns[activeRuns.length - 1];
-  if (chosen?.runId.startsWith("thread:")) {
-    return chosen.runId.slice("thread:".length);
-  }
-  return targetId;
+    updatedRun?.state === "running" ? updatedRun : activeRuns.at(-1);
+  return chosen?.runId.startsWith("thread:")
+    ? chosen.runId.slice("thread:".length)
+    : targetId;
 }
 
 function computeTopLevelStatus(options: {
@@ -252,11 +223,12 @@ function computeTopLevelStatus(options: {
 
 function truncateThreadSnippet(raw: string): string {
   const collapsed = raw.replace(/\s+/g, " ").trim();
-  if (collapsed.length <= MAX_THREAD_SNIPPET_CHARS) return collapsed;
-  return `${collapsed.slice(0, MAX_THREAD_SNIPPET_CHARS - 1).trimEnd()}…`;
+  return collapsed.length <= MAX_THREAD_SNIPPET_CHARS
+    ? collapsed
+    : `${collapsed.slice(0, MAX_THREAD_SNIPPET_CHARS - 1).trimEnd()}…`;
 }
 
-function extractThreadSnippet(
+function readThreadSnippet(
   store: PairStore,
   targetId: string,
   threadId: string,
@@ -267,19 +239,19 @@ function extractThreadSnippet(
   return raw ? truncateThreadSnippet(raw) : "";
 }
 
-export function resolveThreadRunLabel(options: {
+function resolveThreadRunLabel(options: {
   readonly store: PairStore;
   readonly targetId: string;
   readonly threadId: string;
   readonly sidecar?: OverlaySidecar;
 }): string {
   const { store, targetId, threadId, sidecar } = options;
-  const snippet = extractThreadSnippet(store, targetId, threadId);
+  const snippet = readThreadSnippet(store, targetId, threadId);
   if (snippet) return snippet;
-  const effectiveSidecar = sidecar ?? readOverlaySidecar(store, targetId);
-  const seq = effectiveSidecar.threadExtras[threadId]?.seq;
-  if (seq !== undefined) return `Thread #${seq}`;
-  return "Thread";
+  const seq = (sidecar ?? readOverlaySidecar(store, targetId)).threadExtras[
+    threadId
+  ]?.seq;
+  return seq === undefined ? "Thread" : `Thread #${seq}`;
 }
 
 function resolveRunLabel(options: {
@@ -343,17 +315,18 @@ function buildUpdatedLiveRun(options: {
 function writeStatusSidecar(options: {
   readonly store: PairStore;
   readonly targetId: string;
-  readonly sidecar: OverlaySidecar;
   readonly status?: StatusLine;
   readonly runs: Record<string, LiveRun>;
 }): TargetStatusUpdateResult {
-  const { store, targetId, sidecar, status, runs } = options;
-  const { status: _prevStatus, runs: _prevRuns, ...rest } = sidecar;
-  writeOverlaySidecar(store, targetId, {
-    ...rest,
-    lastEventId: sidecar.lastEventId + 1,
-    ...(status ? { status } : {}),
-    ...(Object.keys(runs).length > 0 ? { runs } : {}),
+  const { store, targetId, status, runs } = options;
+  updateOverlaySidecar(store, targetId, (sidecar) => {
+    const { status: _s, runs: _r, ...rest } = sidecar;
+    return {
+      ...rest,
+      lastEventId: sidecar.lastEventId + 1,
+      ...(status ? { status } : {}),
+      ...(Object.keys(runs).length > 0 ? { runs } : {}),
+    };
   });
   return status ? { status, runs } : { runs };
 }
@@ -370,63 +343,18 @@ export function broadcastTargetStatus(
   });
 }
 
-function clearTargetStatus(options: {
-  readonly store: PairStore;
-  readonly targetId: string;
-  readonly sidecar: OverlaySidecar;
-  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
-  readonly now: string;
-}): TargetStatusUpdateResult {
-  const { store, targetId, sidecar, input, now } = options;
-  if (!input.runId) {
-    return writeStatusSidecar({ store, targetId, sidecar, runs: {} });
-  }
-  const nextRuns: Record<string, LiveRun> = { ...sidecar.runs };
-  delete nextRuns[input.runId];
-  const status = computeTopLevelStatus({
-    targetId,
-    ...(input.threadId ? { threadId: input.threadId } : {}),
-    runs: nextRuns,
-    trimmedText: "",
-    now,
-  });
-  return writeStatusSidecar({
-    store,
-    targetId,
-    sidecar,
-    status,
-    runs: nextRuns,
-  });
-}
-
 export function readTargetLiveStatus(
   store: PairStore,
   targetId: string,
 ): TargetStatusUpdateResult {
   const sidecar = readOverlaySidecar(store, targetId);
-  const runs = filterZombieRunningRuns({
-    store,
-    targetId,
-    runs: sidecar.runs,
-  });
+  const runs = filterZombieRunningRuns({ store, targetId, runs: sidecar.runs });
   const hasRunning = Object.values(runs).some((r) => r.state === "running");
   const status =
     sidecar.status?.state === "running" && !hasRunning
       ? undefined
       : sidecar.status;
-  return {
-    ...(status ? { status } : {}),
-    runs,
-  };
-}
-
-function resolveEffectiveRunId(
-  input: z.output<typeof TargetStatusUpdateInputSchema>,
-): string {
-  if (input.threadId && (!input.runId || input.runId === "main")) {
-    return formatThreadRunId(input.threadId);
-  }
-  return input.runId ?? "main";
+  return { ...(status ? { status } : {}), runs };
 }
 
 function clearCompletedThreadRun(
@@ -435,10 +363,11 @@ function clearCompletedThreadRun(
   threadId: string,
 ): void {
   const runId = formatThreadRunId(threadId);
-  const sidecar = readOverlaySidecar(deps.store, targetId);
-  const existing = sidecar.runs?.[runId];
-  if (!existing || existing.state !== "done") return;
-  updateTargetStatus(deps, targetId, { text: null, runId, threadId });
+  if (
+    readOverlaySidecar(deps.store, targetId).runs?.[runId]?.state === "done"
+  ) {
+    updateTargetStatus(deps, targetId, { text: null, runId, threadId });
+  }
 }
 
 export function recordWakeMilestoneIfLive(
@@ -467,17 +396,15 @@ export function recordWakeMilestoneIfLive(
   });
 }
 
-function extractGuardedThreadId(
+function resolveGuardedThreadId(
   input: z.output<typeof TargetStatusUpdateInputSchema>,
   runId: string,
 ): string | undefined {
   const explicit = input.threadId?.trim();
   if (explicit) return explicit;
-  if (runId.startsWith("thread:")) {
-    const tail = runId.slice("thread:".length).trim();
-    if (tail) return tail;
-  }
-  return undefined;
+  return runId.startsWith("thread:")
+    ? runId.slice("thread:".length).trim() || undefined
+    : undefined;
 }
 
 function hasUnansweredReviewerMessage(
@@ -486,8 +413,11 @@ function hasUnansweredReviewerMessage(
   threadId: string,
 ): boolean {
   const thread = store.getThread(targetId, threadId);
-  if (!thread || thread.state === "resolved") return false;
-  return thread.messages.at(-1)?.author === "reviewer";
+  return Boolean(
+    thread &&
+    thread.state !== "resolved" &&
+    thread.messages.at(-1)?.author === "reviewer",
+  );
 }
 
 function guardUnansweredThreadDone(options: {
@@ -505,7 +435,7 @@ function guardUnansweredThreadDone(options: {
   if (!input.guardUnansweredThread || input.state !== "done") {
     return { input, trimmedText };
   }
-  const threadId = extractGuardedThreadId(input, runId);
+  const threadId = resolveGuardedThreadId(input, runId);
   if (!threadId || !hasUnansweredReviewerMessage(store, targetId, threadId)) {
     return { input, trimmedText };
   }
@@ -517,13 +447,48 @@ function guardUnansweredThreadDone(options: {
   };
 }
 
+function clearTargetStatus(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly sidecar: OverlaySidecar;
+  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
+  readonly now: string;
+}): TargetStatusUpdateResult {
+  const { store, targetId, sidecar, input, now } = options;
+  if (!input.runId) return writeStatusSidecar({ store, targetId, runs: {} });
+  const nextRuns: Record<string, LiveRun> = { ...sidecar.runs };
+  delete nextRuns[input.runId];
+  return writeStatusSidecar({
+    store,
+    targetId,
+    status: computeTopLevelStatus({
+      targetId,
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      runs: nextRuns,
+      trimmedText: "",
+      now,
+    }),
+    runs: nextRuns,
+  });
+}
+
 function isStatusClearInput(
   input: z.output<typeof TargetStatusUpdateInputSchema>,
   trimmedText: string,
 ): boolean {
-  if (input.state !== undefined) return false;
-  if (input.text === null) return true;
-  return typeof input.text === "string" && trimmedText.length === 0;
+  return (
+    input.state === undefined &&
+    (input.text === null ||
+      (typeof input.text === "string" && trimmedText.length === 0))
+  );
+}
+
+function resolveEffectiveRunId(
+  input: z.output<typeof TargetStatusUpdateInputSchema>,
+): string {
+  return input.threadId && (!input.runId || input.runId === "main")
+    ? formatThreadRunId(input.threadId)
+    : (input.runId ?? "main");
 }
 
 export function persistTargetStatus(
@@ -571,32 +536,26 @@ export function persistTargetStatus(
     input,
     now,
   });
-  const startingNewMainRound =
+  const startingNewMainRun =
     runId === "main" &&
     nextRun.state === "running" &&
     (currentRuns.main?.state !== "running" || input.pruneCompleted === true);
   const nextRuns = pruneCompletedRuns(
     { ...currentRuns, [runId]: nextRun },
-    {
-      keepRunId: runId,
-      pruneAllNonMain: startingNewMainRound,
-      nowMs,
-    },
+    { keepRunId: runId, pruneAllNonMain: startingNewMainRun, nowMs },
   );
-  const status = computeTopLevelStatus({
-    targetId,
-    ...(input.threadId ? { threadId: input.threadId } : {}),
-    runs: nextRuns,
-    updatedRun: nextRun,
-    transitionedState: nextRun.state,
-    trimmedText,
-    now,
-  });
   const persisted = writeStatusSidecar({
     store,
     targetId,
-    sidecar,
-    status,
+    status: computeTopLevelStatus({
+      targetId,
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      runs: nextRuns,
+      updatedRun: nextRun,
+      transitionedState: nextRun.state,
+      trimmedText,
+      now,
+    }),
     runs: nextRuns,
   });
   return warning ? { ...persisted, warning } : persisted;

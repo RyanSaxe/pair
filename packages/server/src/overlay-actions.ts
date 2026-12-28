@@ -12,7 +12,7 @@ import {
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
-import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
+import { readOverlaySidecar, updateOverlaySidecar } from "./target-state.ts";
 import {
   formatNewThreadWakeMessage,
   formatPingRunMessage,
@@ -23,7 +23,7 @@ import {
   wakeTargetWithMessage,
 } from "./thread-wake.ts";
 
-export interface SnapshotQueryOptions {
+interface SnapshotQueryOptions {
   readonly pageId?: string;
   readonly route?: string;
   readonly resolvePluginSnapshots?: (
@@ -32,17 +32,13 @@ export interface SnapshotQueryOptions {
 }
 
 const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/[^/]+)*\/p\/([^/]+)/;
+const MAX_ARCHIVE_BODY_BYTES = 16 * 1024;
 
-function extractRoutePath(rawRoute: string | undefined): string | null {
-  if (!rawRoute) return null;
-  const trimmed = rawRoute.trim();
-  if (!trimmed) return null;
-  return trimmed.split(/[?#]/, 1)[0] ?? null;
-}
-
-function extractPageIdFromRoute(routePath: string | null): string | undefined {
-  if (!routePath) return undefined;
-  const match = COLLECTION_PAGE_ROUTE_RE.exec(routePath);
+function extractPageIdFromRoute(
+  rawRoute: string | undefined,
+): string | undefined {
+  const pathOnly = rawRoute?.trim().split(/[?#]/, 1)[0];
+  const match = pathOnly ? COLLECTION_PAGE_ROUTE_RE.exec(pathOnly) : null;
   if (!match?.[1]) return undefined;
   try {
     return decodeURIComponent(match[1]);
@@ -83,8 +79,8 @@ function buildRoundFallbackSnapshots(
   collection: Collection,
 ): SnapshotSummary[] {
   if (collection.round <= 1) return [];
-  const cid = encodeURIComponent(collection.id);
-  const latestHref = collection.baseHref ?? `/s/${cid}`;
+  const latestHref =
+    collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`;
   const out: SnapshotSummary[] = [];
   for (let roundNum = 1; roundNum <= collection.round; roundNum += 1) {
     out.push({
@@ -113,9 +109,9 @@ function resolveCollectionSnapshotTarget(
     : collection.pages[0];
   const resolvedPageId = matchedPage?.id ?? requestedPageId;
   if (!resolvedPageId) return null;
-  const backingId =
-    matchedPage?.artifactId ?? `${collection.id}--${resolvedPageId}`;
-  const backing = store.getArtifact(backingId);
+  const backing = store.getArtifact(
+    matchedPage?.artifactId ?? `${collection.id}--${resolvedPageId}`,
+  );
   return backing ? { backing, pageId: resolvedPageId } : null;
 }
 
@@ -125,23 +121,19 @@ function buildCollectionSnapshotSummaries(
   options?: SnapshotQueryOptions,
 ): SnapshotSummary[] {
   const pluginSnapshots = options?.resolvePluginSnapshots?.(collection);
-  if (pluginSnapshots !== undefined) {
-    return [...pluginSnapshots];
-  }
-  const routePath = extractRoutePath(options?.route);
+  if (pluginSnapshots !== undefined) return [...pluginSnapshots];
   const requestedPageId =
-    options?.pageId?.trim() || extractPageIdFromRoute(routePath);
+    options?.pageId?.trim() || extractPageIdFromRoute(options?.route);
   const resolved = resolveCollectionSnapshotTarget(
     store,
     collection,
     requestedPageId,
   );
   if (resolved) {
-    const pageHref = `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(resolved.pageId)}`;
     return mapArtifactSnapshots({
       store,
       artifact: resolved.backing,
-      baseHref: pageHref,
+      baseHref: `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(resolved.pageId)}`,
       pageId: resolved.pageId,
     });
   }
@@ -162,10 +154,9 @@ export function buildSnapshotSummaries(
     });
   }
   const collection = store.getCollection(targetId);
-  if (collection) {
-    return buildCollectionSnapshotSummaries(store, collection, options);
-  }
-  return [];
+  return collection
+    ? buildCollectionSnapshotSummaries(store, collection, options)
+    : [];
 }
 
 const WakeRetryBodySchema = z.object({
@@ -174,31 +165,7 @@ const WakeRetryBodySchema = z.object({
   messageId: z.string().min(1).optional(),
 });
 
-const PingRunBodySchema = z.object({
-  runId: z.string().trim().min(1),
-});
-
-function buildThreadRetryTarget(
-  ctx: ServerRouteContext,
-  targetId: string,
-  threadId: string,
-): {
-  readonly message: string;
-  readonly thread: ReturnType<ServerRouteContext["store"]["getThread"]>;
-} {
-  const thread = ctx.store.getThread(targetId, threadId);
-  if (!thread) {
-    return {
-      thread: null,
-      message: `Reviewer requested a reply on thread ${threadId} for target ${targetId}. Read with read_thread({ targetId: "${targetId}", threadId: "${threadId}" }).`,
-    };
-  }
-  const lastText = thread.messages.at(-1)?.text ?? "";
-  return {
-    thread,
-    message: formatNewThreadWakeMessage({ targetId, thread, text: lastText }),
-  };
-}
+const PingRunBodySchema = z.object({ runId: z.string().trim().min(1) });
 
 function buildWakeRetryTarget(
   ctx: ServerRouteContext,
@@ -210,15 +177,30 @@ function buildWakeRetryTarget(
   readonly submissionId?: string;
 } {
   if (body.targetKind === "thread" && body.targetId) {
-    return buildThreadRetryTarget(ctx, targetId, body.targetId);
+    const thread = ctx.store.getThread(targetId, body.targetId);
+    return thread
+      ? {
+          thread,
+          message: formatNewThreadWakeMessage({
+            targetId,
+            thread,
+            text: thread.messages.at(-1)?.text ?? "",
+          }),
+        }
+      : {
+          thread: null,
+          message: `Reviewer requested a reply on thread ${body.targetId} for target ${targetId}. Read with read_thread({ targetId: "${targetId}", threadId: "${body.targetId}" }).`,
+        };
   }
   const batch = body.targetId
     ? ctx.store.getFeedback(targetId, body.targetId)
     : (ctx.store.listFeedback(targetId).at(-1) ?? null);
-  const message = batch
-    ? formatSubmissionWakeMessage({ targetId, batch })
-    : `Reviewer retried wake on target ${targetId}. Read with read_feedback({ targetId: "${targetId}" }).`;
-  return { message, submissionId: batch?.id };
+  return {
+    message: batch
+      ? formatSubmissionWakeMessage({ targetId, batch })
+      : `Reviewer retried wake on target ${targetId}. Read with read_feedback({ targetId: "${targetId}" }).`,
+    submissionId: batch?.id,
+  };
 }
 
 export async function handleWakeRetry(
@@ -272,10 +254,7 @@ export async function handlePingRun(
   targetId: string,
 ): Promise<void> {
   const body = PingRunBodySchema.parse(await readJsonBody(ctx.req));
-  const exists =
-    ctx.store.getArtifact(targetId) !== null ||
-    ctx.store.getCollection(targetId) !== null;
-  if (!exists) {
+  if (!ctx.store.getArtifact(targetId) && !ctx.store.getCollection(targetId)) {
     sendError(ctx.res, 404, "Target not found.");
     return;
   }
@@ -348,22 +327,10 @@ export async function notifyCollectionFeedbackSubmitted(
   batch: ReturnType<ServerRouteContext["store"]["createFeedback"]>,
 ): Promise<void> {
   const found = resolveCollectionPlugin(ctx, targetId);
-  if (found?.plugin.onFeedbackSubmitted) {
-    await found.plugin.onFeedbackSubmitted({
-      collection: found.collection,
-      batch,
-    });
-  }
-}
-
-const MAX_ARCHIVE_BODY_BYTES = 16 * 1024;
-
-function parseArchivedFlag(raw: unknown): boolean | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const value: unknown = Reflect.get(raw, "archived");
-  return typeof value === "boolean" ? value : null;
+  await found?.plugin.onFeedbackSubmitted?.({
+    collection: found.collection,
+    batch,
+  });
 }
 
 export async function handleArchiveTarget(
@@ -371,8 +338,11 @@ export async function handleArchiveTarget(
   targetId: string,
 ): Promise<void> {
   const body = await readJsonBody(ctx.req, MAX_ARCHIVE_BODY_BYTES);
-  const archived = parseArchivedFlag(body);
-  if (archived === null) {
+  const archived =
+    typeof body === "object" && body !== null && !Array.isArray(body)
+      ? Reflect.get(body, "archived")
+      : null;
+  if (typeof archived !== "boolean") {
     sendError(ctx.res, 400, "Request body requires boolean 'archived'.");
     return;
   }
@@ -391,18 +361,16 @@ export async function handleArchiveTarget(
   });
 }
 
-function formatSeenResponse(seen: {
+const formatSeenResponse = (seen: {
   readonly seenRevision?: number;
   readonly seenPages?: Record<string, number>;
-}): Record<string, unknown> {
-  return {
-    ok: true,
-    ...(seen.seenRevision === undefined
-      ? {}
-      : { seenRevision: seen.seenRevision }),
-    ...(seen.seenPages ? { seenPages: seen.seenPages } : {}),
-  };
-}
+}): Record<string, unknown> => ({
+  ok: true,
+  ...(seen.seenRevision === undefined
+    ? {}
+    : { seenRevision: seen.seenRevision }),
+  ...(seen.seenPages ? { seenPages: seen.seenPages } : {}),
+});
 
 function mergeSeenPages(
   existing: Record<string, number> | undefined,
@@ -436,42 +404,36 @@ export async function handleMarkTargetSeen(
   ctx: ServerRouteContext,
   targetId: string,
 ): Promise<void> {
-  const exists =
-    ctx.store.getArtifact(targetId) !== null ||
-    ctx.store.getCollection(targetId) !== null;
-  if (!exists) {
+  if (!ctx.store.getArtifact(targetId) && !ctx.store.getCollection(targetId)) {
     sendError(ctx.res, 404, "Target not found.");
     return;
   }
   const input = TargetSeenRequestSchema.parse(await readJsonBody(ctx.req));
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
   if (isExplicitPreviewRequest(ctx.req, ctx.url)) {
-    sendJson(ctx.res, 200, formatSeenResponse(sidecar));
+    sendJson(
+      ctx.res,
+      200,
+      formatSeenResponse(readOverlaySidecar(ctx.store, targetId)),
+    );
     return;
   }
-  const nextSeenRevision =
-    input.revision === undefined
-      ? sidecar.seenRevision
-      : Math.max(sidecar.seenRevision ?? 0, input.revision);
-  const { seenPages: nextSeenPages, changed: pagesChanged } = mergeSeenPages(
-    sidecar.seenPages,
-    input,
-  );
-  if (nextSeenRevision !== sidecar.seenRevision || pagesChanged) {
-    writeOverlaySidecar(ctx.store, targetId, {
+  const saved = updateOverlaySidecar(ctx.store, targetId, (sidecar) => {
+    const nextSeenRevision =
+      input.revision === undefined
+        ? sidecar.seenRevision
+        : Math.max(sidecar.seenRevision ?? 0, input.revision);
+    const { seenPages: nextSeenPages, changed } = mergeSeenPages(
+      sidecar.seenPages,
+      input,
+    );
+    if (nextSeenRevision === sidecar.seenRevision && !changed) return null;
+    return {
       ...sidecar,
       ...(nextSeenRevision === undefined
         ? {}
         : { seenRevision: nextSeenRevision }),
       ...(nextSeenPages ? { seenPages: nextSeenPages } : {}),
-    });
-  }
-  sendJson(
-    ctx.res,
-    200,
-    formatSeenResponse({
-      seenRevision: nextSeenRevision,
-      seenPages: nextSeenPages,
-    }),
-  );
+    };
+  });
+  sendJson(ctx.res, 200, formatSeenResponse(saved));
 }

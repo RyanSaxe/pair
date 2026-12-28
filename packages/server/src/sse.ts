@@ -1,37 +1,99 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type {
+  Artifact,
+  LivenessState,
+  NotificationItem,
+  Thread,
+} from "@ryansaxe/pair-protocol";
+import type {
+  LiveRun,
+  StatusLine,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { ServerConfig } from "./config.ts";
 
-export type SseEventName =
-  | "artifact:updated"
-  | "artifact:data-updated"
-  | "collection:updated"
-  | "liveness:updated"
-  | "thread:updated"
-  | "feedback:created"
-  | "notification:created"
-  | "notification:read"
-  | "config:updated"
-  | "progress:updated";
+export interface SseEventMap {
+  readonly "artifact:updated": {
+    readonly artifact: Pick<Artifact, "id" | "currentRevision" | "revisions">;
+    readonly revision?: unknown;
+    readonly liveness?: LivenessState;
+    readonly collectionId?: string;
+    readonly pageId?: string;
+  };
+  readonly "artifact:data-updated": {
+    readonly targetId: string;
+    readonly artifactId: string;
+    readonly pageId?: string;
+    readonly revision: number;
+    readonly updatedAt: string;
+  };
+  readonly "collection:updated": {
+    readonly collectionId?: string;
+    readonly targetId?: string;
+    readonly collection?: { readonly id: string; readonly round?: number };
+    readonly revision?: number;
+    readonly round?: number;
+    readonly hasPrevious?: boolean;
+    readonly liveness?: LivenessState;
+    readonly kind?: string;
+    readonly [extra: string]: unknown;
+  };
+  readonly "liveness:updated": {
+    readonly targetId: string;
+    readonly liveness: LivenessState;
+  };
+  readonly "thread:updated": {
+    readonly targetId: string;
+    readonly thread?: Pick<Thread, "id"> | null;
+    readonly metadataOnly?: boolean;
+    readonly deletedThreadId?: string;
+  };
+  readonly "feedback:created": {
+    readonly targetId: string;
+    readonly feedback?: { readonly id: string } | null;
+    readonly silent?: boolean;
+    readonly note?: unknown;
+    readonly deletedNoteId?: string;
+    readonly inputs?: Record<string, unknown>;
+  };
+  readonly "notification:created": NotificationItem;
+  readonly "notification:read": {
+    readonly id: string;
+    readonly targetId?: string;
+  };
+  readonly "config:updated": ServerConfig;
+  readonly "progress:updated": {
+    readonly targetId: string;
+    readonly status?: StatusLine;
+    readonly runs?: Record<string, LiveRun>;
+  };
+}
 
-export interface SseBrokerOptions {
+export type SseEventName = keyof SseEventMap;
+
+export type SseBroadcastArgs = {
+  [K in SseEventName]: readonly [event: K, data: SseEventMap[K]];
+}[SseEventName];
+
+interface SseBrokerOptions {
   readonly heartbeatMs?: number;
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
-export type SseEventListener = (event: SseEventName, data: unknown) => void;
+type SseEventListener = (event: SseEventName, data: unknown) => void;
+type SseTypedListener = (args: SseBroadcastArgs) => void;
 
 export class SseBroker {
   private readonly clients = new Set<ServerResponse>();
   private readonly rawClients = new Set<ServerResponse>();
   private readonly listeners = new Set<SseEventListener>();
+  private readonly typedListeners = new Set<SseTypedListener>();
   private readonly timer: NodeJS.Timeout | null;
 
   constructor(options: SseBrokerOptions = {}) {
     const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
     if (heartbeatMs > 0) {
-      this.timer = setInterval(() => {
-        this.sendHeartbeat();
-      }, heartbeatMs);
+      this.timer = setInterval(() => this.sendHeartbeat(), heartbeatMs);
       this.timer.unref();
     } else {
       this.timer = null;
@@ -67,19 +129,32 @@ export class SseBroker {
 
   subscribe(listener: SseEventListener): () => void {
     this.listeners.add(listener);
-    return (): void => {
+    return () => {
       this.listeners.delete(listener);
     };
   }
 
-  broadcast(event: SseEventName, data: unknown): void {
+  subscribeTyped(listener: SseTypedListener): () => void {
+    this.typedListeners.add(listener);
+    return () => {
+      this.typedListeners.delete(listener);
+    };
+  }
+
+  broadcast(...args: SseBroadcastArgs): void {
+    const [event, data] = args;
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of this.clients) {
-      this.writeSafe(client, payload);
-    }
+    for (const client of this.clients) this.writeSafe(client, payload);
     for (const listener of this.listeners) {
       try {
         listener(event, data);
+      } catch {
+        // Ignore failing listeners so other subscribers still receive events.
+      }
+    }
+    for (const listener of this.typedListeners) {
+      try {
+        listener(args);
       } catch {
         // Ignore failing listeners so other subscribers still receive events.
       }
@@ -103,6 +178,7 @@ export class SseBroker {
       set.clear();
     }
     this.listeners.clear();
+    this.typedListeners.clear();
   }
 
   private sendHeartbeat(): void {

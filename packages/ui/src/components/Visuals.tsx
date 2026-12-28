@@ -1,54 +1,66 @@
 /**
  * Visual components for @/ui backed by local vendor bundles:
- * Diagram (Pele Mermaid SVG with data-mermaid-source for editable drawing),
- * Chart (ECharts SVG), and Plot (Observable Plot).
+ * Diagram (Pele Mermaid SVG), Chart (ECharts SVG), and Plot (Observable Plot).
  */
 import type * as ObservablePlot from "@observablehq/plot";
 import type * as echarts from "echarts";
-import type { CSSProperties, ReactElement } from "react";
+import type { CSSProperties, ReactElement, RefObject } from "react";
 import { useRef } from "react";
 import {
   useECharts,
   useObservablePlot,
   usePeleDiagram,
 } from "../hooks/useVisualMounts.ts";
-import { cx } from "./classNames.ts";
+import { cx } from "./shared.tsx";
 
-export interface DiagramProps {
+interface BaseVisualProps {
   id?: string;
-  source: string;
   caption?: string;
   className?: string;
   style?: CSSProperties;
 }
 
-export function Diagram(props: DiagramProps): ReactElement {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  usePeleDiagram(hostRef, props.source);
+export interface DiagramProps extends BaseVisualProps {
+  source: string;
+}
 
+export interface ChartProps extends BaseVisualProps {
+  option: echarts.EChartsOption;
+  height?: number | string;
+}
+
+export interface PlotProps extends BaseVisualProps {
+  render: (
+    plot: typeof ObservablePlot,
+    width: number,
+    theme: "light" | "dark",
+  ) => SVGSVGElement | HTMLElement;
+}
+
+function VisualFigure(
+  props: BaseVisualProps & {
+    readonly hostRef: RefObject<HTMLDivElement | null>;
+    readonly stageStyle?: CSSProperties;
+    readonly dataAttrs: Readonly<Record<string, string>>;
+  },
+): ReactElement {
   return (
     <figure
       id={props.id}
       className={cx("pk-figure", props.className)}
-      data-diagram="mermaid"
-      data-mermaid-source={props.source}
       style={props.style}
+      {...props.dataAttrs}
     >
-      <div className="pk-figure-stage" ref={hostRef} />
+      <div
+        className="pk-figure-stage"
+        ref={props.hostRef}
+        style={props.stageStyle}
+      />
       {props.caption && (
         <figcaption className="pk-figure-cap">{props.caption}</figcaption>
       )}
     </figure>
   );
-}
-
-export interface ChartProps {
-  id?: string;
-  option: echarts.EChartsOption;
-  height?: number | string;
-  caption?: string;
-  className?: string;
-  style?: CSSProperties;
 }
 
 function resolveChartHeight(height: number | string | undefined): string {
@@ -64,56 +76,42 @@ function resolveChartHeight(height: number | string | undefined): string {
   return "280px";
 }
 
-export function Chart(props: ChartProps): ReactElement {
+export function Diagram(props: DiagramProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  useECharts(hostRef, props.option);
-
+  usePeleDiagram(hostRef, props.source);
   return (
-    <figure
-      id={props.id}
-      className={cx("pk-figure", props.className)}
-      data-chart="echarts"
-      style={props.style}
-    >
-      <div
-        className="pk-figure-stage"
-        ref={hostRef}
-        style={{ height: resolveChartHeight(props.height) }}
-      />
-      {props.caption && (
-        <figcaption className="pk-figure-cap">{props.caption}</figcaption>
-      )}
-    </figure>
+    <VisualFigure
+      {...props}
+      hostRef={hostRef}
+      dataAttrs={{
+        "data-diagram": "mermaid",
+        "data-mermaid-source": props.source,
+      }}
+    />
   );
 }
 
-export interface PlotProps {
-  id?: string;
-  render: (
-    plot: typeof ObservablePlot,
-    width: number,
-    theme: "light" | "dark",
-  ) => SVGSVGElement | HTMLElement;
-  caption?: string;
-  className?: string;
-  style?: CSSProperties;
+export function Chart(props: ChartProps): ReactElement {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  useECharts(hostRef, props.option);
+  return (
+    <VisualFigure
+      {...props}
+      hostRef={hostRef}
+      stageStyle={{ height: resolveChartHeight(props.height) }}
+      dataAttrs={{ "data-chart": "echarts" }}
+    />
+  );
 }
 
 export function Plot(props: PlotProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
   useObservablePlot(hostRef, props.render);
-
   return (
-    <figure
-      id={props.id}
-      className={cx("pk-figure", props.className)}
-      data-plot="observable"
-      style={props.style}
-    >
-      <div className="pk-figure-stage" ref={hostRef} />
-      {props.caption && (
-        <figcaption className="pk-figure-cap">{props.caption}</figcaption>
-      )}
-    </figure>
+    <VisualFigure
+      {...props}
+      hostRef={hostRef}
+      dataAttrs={{ "data-plot": "observable" }}
+    />
   );
 }

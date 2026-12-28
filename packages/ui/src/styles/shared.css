@@ -1,8 +1,7 @@
 /**
- * Shared component-layer utilities and cross-component rules for @/ui:
- * screen-reader helper, shared card/scroll surfaces, semantic tone variables,
- * unified focus rings, thin theme-matched scrollbars, coarse-pointer touch
- * sizing, and reduced-motion.
+ * Shared component utilities for @/ui: elevated surfaces, scroll shadows, grid
+ * disclosures, semantic tones, focus rings, scrollbars, touch sizing, and
+ * reduced-motion.
  */
 @layer components {
   .pk-sr-only {
@@ -17,7 +16,6 @@
     border: 0;
   }
 
-  /* Shared elevated card surface across layout, data, review, and figure blocks */
   .pk-card,
   .pk-metric,
   .pk-table-wrap,
@@ -31,31 +29,93 @@
     border-radius: var(--pk-radius);
   }
 
+  .pk-field,
+  .pk-datatable,
+  .pk-table-block,
+  .pk-progress,
+  .pk-slider-wrap,
+  .pk-switch-text,
+  .pk-split {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .pk-table-toolbar,
+  .pk-progress-head,
+  .pk-slider-head,
+  .pk-accordion-trigger,
+  .pk-fold-summary,
+  .pk-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pk-badge,
+  .pk-btn,
+  .pk-table-sort-btn,
+  .pk-fold-meta,
+  .pk-code-seg,
+  .pk-code-actions,
+  .pk-code-action,
+  .pk-formula-copy {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .pk-accordion-item,
+  .pk-check-item,
+  .pk-source-row {
+    border-bottom: 1px solid var(--pk-border);
+    &:last-child {
+      border-bottom: 0;
+    }
+  }
+
+  :is(
+    .pk-btn,
+    .pk-input,
+    .pk-textarea,
+    .pk-select-trigger,
+    .pk-switch
+  ):disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+
+  :is(.pk-tab, .pk-code-copy-label)::after {
+    font-weight: 600;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+
   /* Drop redundant outer frame when disclosures nest directly inside a Card */
-  .pk-card > .pk-accordion,
-  .pk-card > .pk-fold {
-    background-color: transparent;
-    border: 0;
-    border-top: 1px solid var(--pk-border);
-    border-radius: 0;
+  .pk-card {
+    & > :is(.pk-accordion, .pk-fold) {
+      background-color: transparent;
+      border: 0;
+      border-top: 1px solid var(--pk-border);
+      border-radius: 0;
+      &:first-child {
+        border-top: 0;
+      }
+    }
+    & > .pk-accordion .pk-accordion-trigger,
+    & > .pk-fold > .pk-fold-summary {
+      padding-inline: 2px;
+      border-radius: var(--pk-radius-sm);
+    }
+    & > .pk-accordion .pk-accordion-body,
+    & > .pk-fold > .pk-fold-panel .pk-fold-body {
+      padding-inline: 2px;
+    }
   }
 
-  .pk-card > :is(.pk-accordion, .pk-fold):first-child {
-    border-top: 0;
-  }
-
-  .pk-card > .pk-accordion .pk-accordion-trigger,
-  .pk-card > .pk-fold > .pk-fold-summary {
-    padding-inline: 2px;
-    border-radius: var(--pk-radius-sm);
-  }
-
-  .pk-card > .pk-accordion .pk-accordion-body,
-  .pk-card > .pk-fold > .pk-fold-panel .pk-fold-body {
-    padding-inline: 2px;
-  }
-
-  /* Shared horizontal scroll containers (code blocks, split panes, formulas) */
+  /* Horizontal scroll containers + parameterized 4-layer scroll shadows */
   .pk-code-scroll,
   .pk-split-pane,
   .pk-formula-stage {
@@ -66,29 +126,99 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  .pk-scroll-fade,
+  .pk-table-wrap,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-formula-stage {
+    --_bg: var(--pk-fade-bg, var(--pk-surface));
+    --_sh: var(--pk-fade-shadow, var(--pk-scroll-shadow));
+    --_x: var(--pk-fade-left, 0px);
+    --_w: var(--pk-fade-w, 18px);
+    background-color: var(--_bg);
+    background-image:
+      linear-gradient(to right, var(--_bg) 35%, transparent),
+      linear-gradient(to left, var(--_bg) 35%, transparent),
+      linear-gradient(to right, var(--_sh), transparent),
+      linear-gradient(to left, var(--_sh), transparent);
+    background-position:
+      var(--_x) center,
+      right center,
+      var(--_x) center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      36px 100%,
+      36px 100%,
+      var(--_w) 100%,
+      var(--_w) 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  /* Shared grid disclosure panels (Fold + Radix Accordion) */
+  .pk-fold-chevron,
+  .pk-accordion-chevron {
+    color: var(--pk-muted);
+    flex-shrink: 0;
+    transition: transform 180ms ease-out;
+  }
+
+  .pk-fold-panel,
+  .pk-accordion-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 0fr;
+    min-width: 0;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.2s var(--pk-ease),
+      opacity 0.16s ease-out;
+  }
+
+  .pk-accordion-panel {
+    visibility: hidden;
+    transition:
+      grid-template-rows 0.2s var(--pk-ease),
+      opacity 0.16s ease-out,
+      visibility 0s linear 0.2s;
+  }
+
+  .pk-fold[data-open="true"] > .pk-fold-panel,
+  .pk-accordion-content[data-state="open"] > .pk-accordion-panel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+
+  .pk-fold-inner,
+  .pk-accordion-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+
   /* Semantic tone variables shared by Badge, Callout/Alert, and Progress */
-  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="accent"] {
-    --pk-tone: var(--pk-accent);
-    --pk-tone-fg: var(--pk-accent-text);
-    --pk-tone-soft: var(--pk-accent-soft);
-  }
-
-  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="ok"] {
-    --pk-tone: var(--pk-ok);
-    --pk-tone-fg: var(--pk-ok-text);
-    --pk-tone-soft: var(--pk-ok-soft);
-  }
-
-  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="warn"] {
-    --pk-tone: var(--pk-warn);
-    --pk-tone-fg: var(--pk-warn-text);
-    --pk-tone-soft: var(--pk-warn-soft);
-  }
-
-  :is(.pk-badge, .pk-callout, .pk-progress)[data-tone="danger"] {
-    --pk-tone: var(--pk-danger);
-    --pk-tone-fg: var(--pk-danger-text);
-    --pk-tone-soft: var(--pk-danger-soft);
+  :is(.pk-badge, .pk-callout, .pk-progress) {
+    &[data-tone="accent"] {
+      --pk-tone: var(--pk-accent);
+      --pk-tone-fg: var(--pk-accent-text);
+      --pk-tone-soft: var(--pk-accent-soft);
+    }
+    &[data-tone="ok"] {
+      --pk-tone: var(--pk-ok);
+      --pk-tone-fg: var(--pk-ok-text);
+      --pk-tone-soft: var(--pk-ok-soft);
+    }
+    &[data-tone="warn"] {
+      --pk-tone: var(--pk-warn);
+      --pk-tone-fg: var(--pk-warn-text);
+      --pk-tone-soft: var(--pk-warn-soft);
+    }
+    &[data-tone="danger"] {
+      --pk-tone: var(--pk-danger);
+      --pk-tone-fg: var(--pk-danger-text);
+      --pk-tone-soft: var(--pk-danger-soft);
+    }
   }
 
   /* Shared keyboard focus rings */
@@ -116,8 +246,7 @@
     box-shadow: 0 0 0 3px var(--pk-accent-soft);
   }
 
-  /* Crisp, thin, theme-matched scrollbars across @/ui scroll containers
-     (fine pointers only; leave root html unstyled so macOS keeps native overlay scrollbars) */
+  /* Thin, theme-matched scrollbars on fine pointers */
   @media (pointer: fine) {
     :where(
       .pk-page *,
@@ -129,98 +258,21 @@
     ) {
       scrollbar-width: thin;
       scrollbar-color: var(--line-2, var(--pk-border-strong)) transparent;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-track,
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-corner {
-      background: transparent;
-    }
-
-    :where(
-      .pk-page *,
-      .pk-code-scroll,
-      .pk-split-pane,
-      .pk-figure-stage,
-      .pk-formula-stage,
-      .pk-error-pre
-    )::-webkit-scrollbar-thumb {
-      background: var(--line-2, var(--pk-border-strong));
-      border-radius: 999px;
-    }
-
-    :where(
-        .pk-page *,
-        .pk-code-scroll,
-        .pk-split-pane,
-        .pk-figure-stage,
-        .pk-formula-stage,
-        .pk-error-pre
-      )::-webkit-scrollbar-thumb:hover {
-      background: var(--fg-3, var(--pk-muted));
-    }
-  }
-
-  /* Touch inputs >= 16px to prevent iOS Safari zoom */
-  @media (pointer: coarse), (max-width: 768px) {
-    .pk-input,
-    .pk-textarea,
-    .pk-table-search {
-      font-size: 16px;
-    }
-  }
-
-  @media (pointer: coarse) {
-    .pk-select-trigger,
-    .pk-select-item {
-      font-size: 16px;
-    }
-  }
-
-  /* Motion safety across all animated @/ui components */
-  @media (prefers-reduced-motion: reduce) {
-    .pk-tab,
-    .pk-tabs-ink,
-    .pk-tabs-nav,
-    .pk-btn,
-    .pk-input,
-    .pk-textarea,
-    .pk-accordion-chevron,
-    .pk-switch,
-    .pk-switch-thumb,
-    .pk-formula math [data-part],
-    .pk-formula-part,
-    .pk-formula-copy {
-      transition: none;
-    }
-
-    .pk-progress-bar::-webkit-progress-value {
-      transition: none;
+      &::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      &::-webkit-scrollbar-track,
+      &::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      &::-webkit-scrollbar-thumb {
+        background: var(--line-2, var(--pk-border-strong));
+        border-radius: 999px;
+        &:hover {
+          background: var(--fg-3, var(--pk-muted));
+        }
+      }
     }
   }
 }

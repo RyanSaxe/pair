@@ -2,7 +2,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { deriveLiveness, resolveThemePalettes } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
-  Collection,
   LivenessState,
   NotificationItem,
 } from "@ryansaxe/pair-protocol";
@@ -19,7 +18,7 @@ import {
   renderArtifactHtml,
   renderEmptyRootHtml,
   renderInboxPageForTarget,
-} from "./html.ts";
+} from "./document-shell.ts";
 import {
   HttpError,
   isExplicitPreviewRequest,
@@ -32,30 +31,27 @@ import {
   validateCsrf,
 } from "./http-utils.ts";
 import type { CurationTier, PairIndexDb } from "./index-db.ts";
+import {
+  buildCollectionBackingIndex,
+  isCollectionBackingArtifact,
+  listCompactEnrichedThreads,
+} from "./overlay-index.ts";
 import { capNotificationSummary, compactSearchHit } from "./overlay-wire.ts";
 import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
-import {
-  buildCollectionBackingIndex,
-  isCollectionBackingArtifact,
-  type CollectionBackingIndex,
-} from "./overlay-index.ts";
 import type { PairStore } from "./storage.ts";
-import { listCompactEnrichedThreads } from "./overlay-index.ts";
 
 export interface HubRpcRequest {
   readonly method: string;
   readonly params?: unknown;
 }
-
 export interface HubRpcResponse {
   readonly ok: boolean;
   readonly result?: unknown;
   readonly error?: string;
   readonly statusCode?: number;
 }
-
 export type HubRpcHandler = (
   request: HubRpcRequest,
 ) => Promise<HubRpcResponse> | HubRpcResponse;
@@ -106,6 +102,9 @@ export interface RouteRule {
   ) => Promise<void> | void;
 }
 
+const PLUGIN_SYNC_MAX_AGE_MS = 30_000;
+const LAST_TARGET_COOKIE = "pair-last";
+
 export async function dispatchRouteRules(
   ctx: ServerRouteContext,
   rules: readonly RouteRule[],
@@ -148,50 +147,35 @@ export async function computeArtifactLiveness(
   });
 }
 
-const PLUGIN_SYNC_MAX_AGE_MS = 30_000;
-
-function isPluginSyncStale(dirty: boolean, syncedAtMs: number): boolean {
-  return dirty || Date.now() - syncedAtMs >= PLUGIN_SYNC_MAX_AGE_MS;
-}
+const isPluginSyncStale = (dirty: boolean, syncedAtMs: number): boolean =>
+  dirty || Date.now() - syncedAtMs >= PLUGIN_SYNC_MAX_AGE_MS;
 
 async function syncPluginNotifications(ctx: ServerRouteContext): Promise<void> {
-  if (ctx.plugins.listNotificationProviders().length === 0) return;
-  const sync = ctx.pluginSync;
   if (
-    !isPluginSyncStale(sync.notificationsDirty, sync.notificationsSyncedAtMs)
+    ctx.plugins.listNotificationProviders().length === 0 ||
+    !isPluginSyncStale(
+      ctx.pluginSync.notificationsDirty,
+      ctx.pluginSync.notificationsSyncedAtMs,
+    )
   ) {
     return;
   }
-  const adjusted: NotificationItem[] = [];
-  for (const item of await ctx.plugins.collectNotifications()) {
-    adjusted.push(
-      ctx.markedReadIds.has(item.id) ? { ...item, unread: false } : item,
-    );
-  }
+  const adjusted = (await ctx.plugins.collectNotifications()).map((item) =>
+    ctx.markedReadIds.has(item.id)
+      ? Object.assign({}, item, { unread: false })
+      : item,
+  );
   ctx.indexDb.upsertNotifications(adjusted);
-  sync.notificationsDirty = false;
-  sync.notificationsSyncedAtMs = Date.now();
+  ctx.pluginSync.notificationsDirty = false;
+  ctx.pluginSync.notificationsSyncedAtMs = Date.now();
 }
 
-interface RootTarget {
-  readonly id: string;
-  readonly href: string;
-  readonly liveness: LivenessState;
-  readonly updatedAt: string;
-}
+export const formatLastTargetCookie = (targetId: string): string =>
+  `${LAST_TARGET_COOKIE}=${encodeURIComponent(targetId)}; Path=/; HttpOnly; SameSite=Lax`;
 
-const LAST_TARGET_COOKIE = "pair-last";
-
-export function formatLastTargetCookie(targetId: string): string {
-  return `${LAST_TARGET_COOKIE}=${encodeURIComponent(targetId)}; Path=/; HttpOnly; SameSite=Lax`;
-}
-
-function readCookie(
-  cookieHeader: string | undefined,
-  name: string,
-): string | null {
-  if (!cookieHeader) return null;
-  for (const part of cookieHeader.split(";")) {
+function readCookie(header: string | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq <= 0 || part.slice(0, eq).trim() !== name) continue;
     const raw = part.slice(eq + 1).trim();
@@ -204,58 +188,57 @@ function readCookie(
   return null;
 }
 
-function isExcludedRootArtifact(
-  artifact: Artifact,
-  backingIndex: CollectionBackingIndex,
-): boolean {
-  return (
-    artifact.archived ||
-    Boolean(artifact.scratch) ||
-    Boolean(artifact.parentTargetId) ||
-    isCollectionBackingArtifact(artifact, backingIndex)
-  );
+interface RootTarget {
+  readonly id: string;
+  readonly href: string;
+  readonly liveness: LivenessState;
+  readonly updatedAt: string;
 }
 
-function isExcludedRootCollection(collection: Collection): boolean {
-  return (
-    collection.archived ||
-    Boolean(collection.scratch) ||
-    Boolean(collection.parentTargetId)
-  );
+function isVisibleRootItem(item: {
+  readonly archived: boolean;
+  readonly scratch?: boolean;
+  readonly parentTargetId?: string;
+}): boolean {
+  return !item.archived && !item.scratch && !item.parentTargetId;
 }
 
 async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
   const targets: RootTarget[] = [];
   const collections = ctx.store.listCollections();
   const backingIndex = buildCollectionBackingIndex(collections);
-  for (const artifact of ctx.store.listArtifacts()) {
-    if (isExcludedRootArtifact(artifact, backingIndex)) continue;
-    const liveness = await computeArtifactLiveness(
-      artifact,
-      ctx.upstreamTimeoutMs,
-    );
-    if (liveness === "archived") continue;
-    targets.push({
-      id: artifact.id,
-      href: `/a/${encodeURIComponent(artifact.id)}`,
-      liveness,
-      updatedAt: artifact.updatedAt,
-    });
+  for (const art of ctx.store.listArtifacts()) {
+    if (
+      !isVisibleRootItem(art) ||
+      isCollectionBackingArtifact(art, backingIndex)
+    ) {
+      continue;
+    }
+    const liveness = await computeArtifactLiveness(art, ctx.upstreamTimeoutMs);
+    if (liveness !== "archived") {
+      targets.push({
+        id: art.id,
+        href: `/a/${encodeURIComponent(art.id)}`,
+        liveness,
+        updatedAt: art.updatedAt,
+      });
+    }
   }
-  for (const collection of collections) {
-    if (isExcludedRootCollection(collection)) continue;
+  for (const col of collections) {
+    if (!isVisibleRootItem(col)) continue;
     const liveness = deriveLiveness({
-      archived: collection.archived,
-      scratch: collection.scratch,
-      lease: collection.lease,
+      archived: col.archived,
+      scratch: col.scratch,
+      lease: col.lease,
     });
-    if (liveness === "archived") continue;
-    targets.push({
-      id: collection.id,
-      href: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
-      liveness,
-      updatedAt: collection.updatedAt,
-    });
+    if (liveness !== "archived") {
+      targets.push({
+        id: col.id,
+        href: col.baseHref ?? `/s/${encodeURIComponent(col.id)}`,
+        liveness,
+        updatedAt: col.updatedAt,
+      });
+    }
   }
   return targets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -266,8 +249,8 @@ async function findUnreadLiveTarget(
 ): Promise<RootTarget | null> {
   if (liveById.size === 0) return null;
   await syncPluginNotifications(ctx);
-  const unread = ctx.indexDb.listNotifications({ unreadOnly: true }).items;
-  for (const item of unread) {
+  for (const item of ctx.indexDb.listNotifications({ unreadOnly: true })
+    .items) {
     const match = liveById.get(item.targetId);
     if (match) return match;
   }
@@ -281,52 +264,32 @@ async function pickRootTarget(
   const live = targets.filter((t) => t.liveness === "live");
   const offline = targets.filter((t) => t.liveness === "offline");
   if (live.length === 0 && offline.length === 0) return null;
-
   const liveById = new Map(live.map((t) => [t.id, t]));
-  const unreadLive = await findUnreadLiveTarget(ctx, liveById);
-  if (unreadLive) return unreadLive;
-
+  const unread = await findUnreadLiveTarget(ctx, liveById);
+  if (unread) return unread;
   const lastId = readCookie(ctx.req.headers.cookie, LAST_TARGET_COOKIE);
   const lastLive = lastId ? liveById.get(lastId) : undefined;
-  if (lastLive) return lastLive;
-  if (live[0]) return live[0];
-
-  const lastOffline = lastId ? offline.find((t) => t.id === lastId) : undefined;
-  return lastOffline ?? offline[0] ?? null;
-}
-
-async function handleRootRequest(ctx: ServerRouteContext): Promise<void> {
-  const isInbox = ctx.url.searchParams.get("inbox") === "1";
-  const target = await pickRootTarget(ctx);
-  if (target) {
-    const location = isInbox ? `${target.href}${ctx.url.search}` : target.href;
-    ctx.res.writeHead(302, { Location: location, "Cache-Control": "no-store" });
-    ctx.res.end();
-    return;
-  }
-  const cfg = ctx.getConfig();
-  const theme = cfg.theme;
-  const html = isInbox
-    ? renderInboxPageForTarget({
-        theme,
-        threadId: ctx.url.searchParams.get("thread"),
-        listAllThreads: () => ctx.store.listAllThreads(),
-        overlayScriptUrl: ctx.overlayScriptUrl,
-        overlayPrefs: cfg.overlay ?? {},
-      })
-    : renderEmptyRootHtml(theme);
-  sendHtml(ctx.res, 200, html);
+  return (
+    lastLive ??
+    live[0] ??
+    (lastId ? offline.find((t) => t.id === lastId) : undefined) ??
+    offline[0] ??
+    null
+  );
 }
 
 function applyAllowedCorsHeaders(ctx: ServerRouteContext): boolean {
   const origin = ctx.req.headers.origin;
   if (!origin) return true;
-  const check = validateCsrf({
-    req: ctx.req,
-    port: ctx.getPort(),
-    allowedHosts: ctx.getAllowedHosts(),
-  });
-  if (!check.ok) return false;
+  if (
+    !validateCsrf({
+      req: ctx.req,
+      port: ctx.getPort(),
+      allowedHosts: ctx.getAllowedHosts(),
+    }).ok
+  ) {
+    return false;
+  }
   ctx.res.setHeader("Access-Control-Allow-Origin", origin);
   ctx.res.setHeader("Access-Control-Allow-Methods", "GET, PATCH, OPTIONS");
   ctx.res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -334,46 +297,40 @@ function applyAllowedCorsHeaders(ctx: ServerRouteContext): boolean {
   return true;
 }
 
-function buildConfigPayload(config: ServerConfig): {
-  config: ServerConfig;
-  palettes: ReturnType<typeof resolveThemePalettes>;
-  themeCss: string;
-  overlayThemeCss: string;
-} {
-  return {
-    config,
-    palettes: resolveThemePalettes(config.theme),
-    themeCss: formatPageThemeCss(config.theme, { surfaceToken: "raise" }),
-    overlayThemeCss: formatOverlayThemeCss(config.theme),
-  };
-}
+const buildConfigPayload = (config: ServerConfig) => ({
+  config,
+  palettes: resolveThemePalettes(config.theme),
+  themeCss: formatPageThemeCss(config.theme, { surfaceToken: "raise" }),
+  overlayThemeCss: formatOverlayThemeCss(config.theme),
+});
 
 async function handleConfigRoutes(ctx: ServerRouteContext): Promise<boolean> {
-  const { method, pathname, res } = ctx;
-  if (pathname !== "/api/config" && pathname !== "/__pair/api/config") {
+  if (ctx.pathname !== "/api/config" && ctx.pathname !== "/__pair/api/config") {
     return false;
   }
-  if (method === "OPTIONS") {
+  if (ctx.method === "OPTIONS") {
     if (!applyAllowedCorsHeaders(ctx)) {
-      sendError(res, 403, "Cross-origin request rejected.");
+      sendError(ctx.res, 403, "Cross-origin request rejected.");
       return true;
     }
-    res.writeHead(204);
-    res.end();
+    ctx.res.writeHead(204);
+    ctx.res.end();
     return true;
   }
-  if (method === "GET") {
+  if (ctx.method === "GET") {
     applyAllowedCorsHeaders(ctx);
-    sendJson(res, 200, buildConfigPayload(ctx.getConfig()));
+    sendJson(ctx.res, 200, buildConfigPayload(ctx.getConfig()));
     return true;
   }
-  if (method === "PATCH") {
+  if (ctx.method === "PATCH") {
     applyAllowedCorsHeaders(ctx);
-    const patch = ServerConfigPatchSchema.parse(await readJsonBody(ctx.req));
-    const updated = saveConfig(patch, ctx.configDir);
+    const updated = saveConfig(
+      ServerConfigPatchSchema.parse(await readJsonBody(ctx.req)),
+      ctx.configDir,
+    );
     ctx.setConfig(updated);
     ctx.sse.broadcast("config:updated", updated);
-    sendJson(res, 200, buildConfigPayload(updated));
+    sendJson(ctx.res, 200, buildConfigPayload(updated));
     return true;
   }
   return false;
@@ -383,7 +340,30 @@ export async function handleSystemRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   if (ctx.method === "GET" && ctx.pathname === "/") {
-    await handleRootRequest(ctx);
+    const isInbox = ctx.url.searchParams.get("inbox") === "1";
+    const target = await pickRootTarget(ctx);
+    if (target) {
+      ctx.res.writeHead(302, {
+        Location: isInbox ? `${target.href}${ctx.url.search}` : target.href,
+        "Cache-Control": "no-store",
+      });
+      ctx.res.end();
+      return true;
+    }
+    const cfg = ctx.getConfig();
+    sendHtml(
+      ctx.res,
+      200,
+      isInbox
+        ? renderInboxPageForTarget({
+            theme: cfg.theme,
+            threadId: ctx.url.searchParams.get("thread"),
+            listAllThreads: () => ctx.store.listAllThreads(),
+            overlayScriptUrl: ctx.overlayScriptUrl,
+            overlayPrefs: cfg.overlay ?? {},
+          })
+        : renderEmptyRootHtml(cfg.theme),
+    );
     return true;
   }
   if (
@@ -400,24 +380,6 @@ const CurationBodySchema = z.object({
   tier: z.enum(["pinned", "excluded"]).nullable().optional(),
   action: z.enum(["pin", "exclude", "clear"]).optional(),
 });
-
-async function syncPluginDocuments(ctx: ServerRouteContext): Promise<void> {
-  if (ctx.plugins.listSearchAdapters().length === 0) return;
-  const sync = ctx.pluginSync;
-  if (!isPluginSyncStale(sync.docsDirty, sync.docsSyncedAtMs)) return;
-  ctx.indexDb.upsertDocuments(await ctx.plugins.collectSearchDocuments());
-  sync.docsDirty = false;
-  sync.docsSyncedAtMs = Date.now();
-}
-
-function resolveCurationTier(
-  body: z.output<typeof CurationBodySchema>,
-): CurationTier | null {
-  if (body.tier !== undefined) return body.tier;
-  if (body.action === "pin") return "pinned";
-  if (body.action === "exclude") return "excluded";
-  return null;
-}
 
 async function handleListNotifications(ctx: ServerRouteContext): Promise<void> {
   await syncPluginNotifications(ctx);
@@ -442,77 +404,80 @@ async function handleListNotifications(ctx: ServerRouteContext): Promise<void> {
   });
 }
 
-async function handleMarkNotificationRead(
-  ctx: ServerRouteContext,
-  rawId: string,
-): Promise<void> {
-  if (isExplicitPreviewRequest(ctx.req, ctx.url)) {
-    sendJson(ctx.res, 200, { ok: true, ignored: true });
-    return;
-  }
-  const id = decodeSegment(rawId);
-  ctx.markedReadIds.add(id);
-  ctx.store.markNotificationRead(id);
-  ctx.indexDb.markRead(id);
-  await ctx.plugins.markProviderNotificationRead(id);
-  ctx.sse.broadcast("notification:read", { id });
-  sendJson(ctx.res, 200, { ok: true, id });
-}
-
 async function handleSearchQuery(ctx: ServerRouteContext): Promise<void> {
-  await syncPluginDocuments(ctx);
-  const text =
-    ctx.url.searchParams.get("q") ?? ctx.url.searchParams.get("text") ?? "";
-  const namespace = ctx.url.searchParams.get("namespace") ?? undefined;
-  const rawExcluded = ctx.url.searchParams.get("includeExcluded");
-  const includeExcluded = rawExcluded === "true" || rawExcluded === "1";
-  const limit = parsePositiveInt(ctx.url.searchParams.get("limit"));
+  if (
+    ctx.plugins.listSearchAdapters().length > 0 &&
+    isPluginSyncStale(ctx.pluginSync.docsDirty, ctx.pluginSync.docsSyncedAtMs)
+  ) {
+    ctx.indexDb.upsertDocuments(await ctx.plugins.collectSearchDocuments());
+    ctx.pluginSync.docsDirty = false;
+    ctx.pluginSync.docsSyncedAtMs = Date.now();
+  }
+  const rawExcl = ctx.url.searchParams.get("includeExcluded");
   const hits = ctx.indexDb
-    .search({ text, namespace, includeExcluded, limit })
+    .search({
+      text:
+        ctx.url.searchParams.get("q") ?? ctx.url.searchParams.get("text") ?? "",
+      namespace: ctx.url.searchParams.get("namespace") ?? undefined,
+      includeExcluded: rawExcl === "true" || rawExcl === "1",
+      limit: parsePositiveInt(ctx.url.searchParams.get("limit")),
+    })
     .map(compactSearchHit);
   sendJson(ctx.res, 200, { hits, pinnedIds: ctx.indexDb.listPinnedIds() });
-}
-
-async function handleSearchCuration(
-  ctx: ServerRouteContext,
-  rawId: string,
-): Promise<void> {
-  const docId = decodeSegment(rawId);
-  const raw = await readJsonBody(ctx.req);
-  const parsed = CurationBodySchema.parse(raw);
-  const tier = ctx.indexDb.setCuration(docId, resolveCurationTier(parsed));
-  sendJson(ctx.res, 200, { ok: true, id: docId, tier });
 }
 
 const DISCOVERY_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET"],
     pattern: /^\/api\/threads$/,
-    handle: (ctx) => {
+    handle: (ctx) =>
       sendJson(ctx.res, 200, {
         threads: listCompactEnrichedThreads(ctx.store),
-      });
-    },
+      }),
   },
   {
     methods: ["GET"],
     pattern: /^(?:\/__pair)?\/api\/notifications$/,
-    handle: (ctx) => handleListNotifications(ctx),
+    handle: handleListNotifications,
   },
   {
     methods: ["POST"],
     pattern: /^(?:\/__pair)?\/api\/notifications\/([^/]+)\/read$/,
-    handle: (ctx, m) => handleMarkNotificationRead(ctx, m[1] ?? ""),
+    handle: async (ctx, m) => {
+      if (isExplicitPreviewRequest(ctx.req, ctx.url)) {
+        sendJson(ctx.res, 200, { ok: true, ignored: true });
+        return;
+      }
+      const id = decodeSegment(m[1] ?? "");
+      ctx.markedReadIds.add(id);
+      ctx.store.markNotificationRead(id);
+      ctx.indexDb.markRead(id);
+      await ctx.plugins.markProviderNotificationRead(id);
+      ctx.sse.broadcast("notification:read", { id });
+      sendJson(ctx.res, 200, { ok: true, id });
+    },
   },
   {
     methods: ["GET"],
     pattern: /^(?:\/__pair)?\/api\/search$/,
-    handle: (ctx) => handleSearchQuery(ctx),
+    handle: handleSearchQuery,
   },
   {
     methods: ["POST"],
     pattern: /^(?:\/__pair)?\/api\/search\/([^/]+)\/curation$/,
-    handle: (ctx, m) => handleSearchCuration(ctx, m[1] ?? ""),
+    handle: async (ctx, m) => {
+      const docId = decodeSegment(m[1] ?? "");
+      const body = CurationBodySchema.parse(await readJsonBody(ctx.req));
+      let nextTier: CurationTier | null = null;
+      if (body.tier !== undefined) nextTier = body.tier;
+      else if (body.action === "pin") nextTier = "pinned";
+      else if (body.action === "exclude") nextTier = "excluded";
+      sendJson(ctx.res, 200, {
+        ok: true,
+        id: docId,
+        tier: ctx.indexDb.setCuration(docId, nextTier),
+      });
+    },
   },
 ];
 
@@ -522,40 +487,16 @@ export function handleDiscoveryRoutes(
   return dispatchRouteRules(ctx, DISCOVERY_ROUTES);
 }
 
-function handleDownloadUpload(
-  ctx: ServerRouteContext,
-  rawTargetId: string,
-  rawAttachmentId: string,
-): Promise<void> {
-  const targetId = decodeSegment(rawTargetId);
-  const attachmentId = decodeSegment(rawAttachmentId);
-  const attachment = ctx.store.getAttachment(targetId, attachmentId);
-  if (!attachment) {
-    sendError(ctx.res, 404, "Attachment not found.");
-    return Promise.resolve();
-  }
-  return sendContainedFile(ctx.res, {
-    req: ctx.req,
-    rootDir: ctx.store.stateDir,
-    relPath: attachment.path,
-    mimeType: attachment.mimeType,
-    fileName: attachment.name,
-  });
-}
-
 async function handleExportArtifact(
   ctx: ServerRouteContext,
   rawId: string,
 ): Promise<void> {
   const id = decodeSegment(rawId);
   const rawRev = ctx.url.searchParams.get("rev");
-  let revisionNum: number | undefined;
-  if (rawRev !== null) {
-    revisionNum = parsePositiveInt(rawRev);
-    if (revisionNum === undefined) {
-      sendError(ctx.res, 400, "Invalid rev parameter.");
-      return;
-    }
+  const revisionNum = rawRev === null ? undefined : parsePositiveInt(rawRev);
+  if (rawRev !== null && revisionNum === undefined) {
+    sendError(ctx.res, 400, "Invalid rev parameter.");
+    return;
   }
   const current = ctx.store.readRevision(id, revisionNum);
   if (!current) {
@@ -563,9 +504,11 @@ async function handleExportArtifact(
     return;
   }
   const exportContent = buildArtifactExportContent({
+    id: current.artifact.id,
     kind: current.revision.kind,
     title: current.title,
     content: current.content,
+    data: current.data,
     upstreamUrl: current.artifact.upstreamUrl,
   });
   const tailwindCss =
@@ -573,21 +516,21 @@ async function handleExportArtifact(
       ? undefined
       : await compileTailwindCss(current.content);
   const html = renderArtifactHtml({
-    content: exportContent,
+    content: exportContent.body,
     title: current.title,
     overlayScriptTag: "",
     data: current.data,
     hasData: current.hasData,
     theme: ctx.getConfig().theme,
     tailwindCss,
+    extraHeadStyles: exportContent.extraHeadStyles,
   });
   const safeId = current.artifact.id.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const filename = `${safeId}-rev-${current.revision.number}.html`;
   const buf = Buffer.from(html, "utf8");
   ctx.res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
-    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Disposition": `attachment; filename="${safeId}-rev-${current.revision.number}.html"`,
     "Cache-Control": "no-store",
   });
   ctx.res.end(buf);
@@ -602,7 +545,23 @@ const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET", "HEAD"],
     pattern: /^(?:\/__pair)?\/api\/uploads\/([^/]+)\/([^/]+)$/,
-    handle: (ctx, m) => handleDownloadUpload(ctx, m[1] ?? "", m[2] ?? ""),
+    handle: async (ctx, m) => {
+      const att = ctx.store.getAttachment(
+        decodeSegment(m[1] ?? ""),
+        decodeSegment(m[2] ?? ""),
+      );
+      if (!att) {
+        sendError(ctx.res, 404, "Attachment not found.");
+        return;
+      }
+      await sendContainedFile(ctx.res, {
+        req: ctx.req,
+        rootDir: ctx.store.stateDir,
+        relPath: att.path,
+        mimeType: att.mimeType,
+        fileName: att.name,
+      });
+    },
   },
 ];
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import {
   getOverlayAssetHash,
@@ -16,7 +17,7 @@ import {
 } from "./compiler/reply-render.ts";
 import type { ReplyTheme } from "./compiler/reply-render.ts";
 import { VENDOR_IMPORT_ENTRIES } from "./compiler/tsx.ts";
-import { formatPageThemeCss } from "./html.ts";
+import { formatPageThemeCss } from "./document-shell.ts";
 import { escapeHtml, readJsonBody, sendError } from "./http-utils.ts";
 import {
   enhanceServedReplyHtml,
@@ -46,11 +47,6 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".map": "application/json; charset=utf-8",
 };
 
-function contentTypeForPath(relPath: string): string {
-  const ext = path.extname(relPath).toLowerCase();
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
-}
-
 const GZIP_MIN_BYTES = 2048;
 
 interface CachedAssetEncoding {
@@ -60,7 +56,7 @@ interface CachedAssetEncoding {
 
 const assetEncodingCache = new WeakMap<Buffer, CachedAssetEncoding>();
 
-function getAssetEncodingCache(buf: Buffer): CachedAssetEncoding {
+function getAssetEncoding(buf: Buffer): CachedAssetEncoding {
   let entry = assetEncodingCache.get(buf);
   if (!entry) {
     entry = {};
@@ -69,22 +65,18 @@ function getAssetEncodingCache(buf: Buffer): CachedAssetEncoding {
   return entry;
 }
 
-function getOrComputeBufferHash(buf: Buffer): string {
-  const entry = getAssetEncodingCache(buf);
-  entry.hash ??= createHash("sha256").update(buf).digest("hex").slice(0, 8);
-  return entry.hash;
-}
-
-function getOrComputeGzip(buf: Buffer): Buffer {
-  const entry = getAssetEncodingCache(buf);
-  entry.gzip ??= gzipSync(buf);
-  return entry.gzip;
+function contentTypeForPath(relPath: string): string {
+  return (
+    MIME_BY_EXT[path.extname(relPath).toLowerCase()] ??
+    "application/octet-stream"
+  );
 }
 
 function acceptsGzip(header: string | string[] | undefined): boolean {
   const raw = Array.isArray(header) ? header.join(",") : header;
-  if (!raw) return false;
-  return /\bgzip\b/i.test(raw) && !/\bgzip\s*;\s*q=0(?:\.0+)?\b/i.test(raw);
+  return Boolean(
+    raw && /\bgzip\b/i.test(raw) && !/\bgzip\s*;\s*q=0(?:\.0+)?\b/i.test(raw),
+  );
 }
 
 function matchesIfNoneMatch(
@@ -102,40 +94,41 @@ function matchesIfNoneMatch(
   });
 }
 
-function sendCachedAsset(options: {
-  readonly ctx: ServerRouteContext;
+function sendCachedBuffer(options: {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly url: URL;
   readonly buf: Buffer;
   readonly contentType: string;
   readonly manifestHash?: string;
 }): void {
-  const { ctx, buf, contentType, manifestHash } = options;
-  const assetHash = manifestHash ?? getOrComputeBufferHash(buf);
+  const { req, res, url, buf, contentType, manifestHash } = options;
+  const enc = getAssetEncoding(buf);
+  const assetHash =
+    manifestHash ??
+    (enc.hash ??= createHash("sha256").update(buf).digest("hex").slice(0, 8));
   const etag = `W/"${assetHash}"`;
-  const requestedVersion = ctx.url.searchParams.get("v");
-  const isImmutable = Boolean(
-    requestedVersion && requestedVersion === assetHash,
-  );
+  const isImmutable = url.searchParams.get("v") === assetHash;
   const cacheControl = isImmutable
     ? "public, max-age=31536000, immutable"
     : "no-cache";
   const compressible = buf.length > GZIP_MIN_BYTES;
   const varyHeader = compressible ? { Vary: "Accept-Encoding" } : {};
 
-  if (matchesIfNoneMatch(ctx.req.headers["if-none-match"], etag)) {
-    ctx.res.writeHead(304, {
+  if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+    res.writeHead(304, {
       ...CORS_HEADERS,
       ETag: etag,
       "Cache-Control": cacheControl,
       ...varyHeader,
     });
-    ctx.res.end();
+    res.end();
     return;
   }
 
-  const useGzip =
-    compressible && acceptsGzip(ctx.req.headers["accept-encoding"]);
-  const body = useGzip ? getOrComputeGzip(buf) : buf;
-  ctx.res.writeHead(200, {
+  const useGzip = compressible && acceptsGzip(req.headers["accept-encoding"]);
+  const body = useGzip ? (enc.gzip ??= gzipSync(buf)) : buf;
+  res.writeHead(200, {
     ...CORS_HEADERS,
     "Content-Type": contentType,
     "Content-Length": body.length,
@@ -144,8 +137,136 @@ function sendCachedAsset(options: {
     ...varyHeader,
     ...(useGzip ? { "Content-Encoding": "gzip" } : {}),
   });
-  ctx.res.end(body);
+  res.end(body);
 }
+
+export interface StaticAssetHandlerOptions {
+  readonly dir?: string;
+  readonly manifestFile?: string;
+  readonly urlPrefix: string;
+  readonly allowedFiles?: ReadonlySet<string>;
+  readonly notFoundMessage?: string;
+  readonly readAsset?: (relPath: string) => Buffer | null;
+  readonly getAssetHash?: (relPath: string) => string | undefined;
+}
+
+interface StaticAssetHandler {
+  readonly getManifest: () => Readonly<Record<string, string>>;
+  readonly getHash: (relPath: string) => string | undefined;
+  readonly handle: (ctx: {
+    readonly req: IncomingMessage;
+    readonly res: ServerResponse;
+    readonly url: URL;
+    readonly pathname: string;
+    readonly method: string;
+  }) => boolean;
+}
+
+function readContainedAsset(rootDir: string, relPath: string): Buffer | null {
+  if (!relPath || relPath.includes("\0")) return null;
+  const abs = path.resolve(rootDir, relPath);
+  if (!abs.startsWith(`${path.resolve(rootDir)}${path.sep}`)) return null;
+  try {
+    return readFileSync(abs);
+  } catch {
+    return null;
+  }
+}
+
+function loadManifestRecord(
+  rootDir: string,
+  manifestFile: string,
+): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(path.join(rootDir, manifestFile), "utf8"),
+    );
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Generic static asset handler with in-memory buffer + gzip cache, ETag/304,
+ * immutable `?v=<hash>` caching, and optional manifest support.
+ */
+export function createStaticAssetHandler(
+  options: StaticAssetHandlerOptions,
+): StaticAssetHandler {
+  const prefix = options.urlPrefix.endsWith("/")
+    ? options.urlPrefix
+    : `${options.urlPrefix}/`;
+  const fileCache = new Map<string, Buffer>();
+  let manifestCache: Record<string, string> | null = null;
+
+  const getManifest = (): Readonly<Record<string, string>> => {
+    if (!options.dir || !options.manifestFile) return {};
+    manifestCache ??= loadManifestRecord(options.dir, options.manifestFile);
+    return manifestCache;
+  };
+
+  const getHash = (relPath: string): string | undefined =>
+    options.getAssetHash?.(relPath) ?? getManifest()[relPath];
+
+  const readFile = (relPath: string): Buffer | null => {
+    if (options.allowedFiles && !options.allowedFiles.has(relPath)) return null;
+    if (options.readAsset) return options.readAsset(relPath);
+    const cached = fileCache.get(relPath);
+    if (cached) return cached;
+    const loaded = options.dir
+      ? readContainedAsset(options.dir, relPath)
+      : null;
+    if (loaded) fileCache.set(relPath, loaded);
+    return loaded;
+  };
+
+  return {
+    getManifest,
+    getHash,
+    handle(ctx): boolean {
+      if (ctx.method !== "GET" || !ctx.pathname.startsWith(prefix)) {
+        return false;
+      }
+      const relPath = decodeSegment(ctx.pathname.slice(prefix.length));
+      const buf = readFile(relPath);
+      if (!buf) {
+        sendError(ctx.res, 404, options.notFoundMessage ?? "Asset not found.");
+        return true;
+      }
+      sendCachedBuffer({
+        req: ctx.req,
+        res: ctx.res,
+        url: ctx.url,
+        buf,
+        contentType: contentTypeForPath(relPath),
+        manifestHash: getHash(relPath),
+      });
+      return true;
+    },
+  };
+}
+
+const overlayAssets = createStaticAssetHandler({
+  urlPrefix: "/__pair/overlay/",
+  notFoundMessage: "Overlay asset not found.",
+  readAsset: readOverlayDistFile,
+  getAssetHash: getOverlayAssetHash,
+});
+
+const vendorAssets = createStaticAssetHandler({
+  urlPrefix: "/__pair/vendor/",
+  notFoundMessage: "Vendor asset not found.",
+  readAsset: readUiVendorFile,
+  getAssetHash: (relPath) => getOverlayAssetHash(`vendor/${relPath}`),
+});
 
 function sendJsonWithCors(
   res: ServerResponse,
@@ -168,86 +289,15 @@ function sendHtmlWithCors(res: ServerResponse, html: string): void {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
     "Cache-Control": "no-store",
-    // Reply links open hub pages in new tabs, which must leave the sandbox to
-    // keep the hub's origin for their posts.
     "Content-Security-Policy":
       "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
   });
   res.end(buf);
 }
 
-function serveOverlayAsset(ctx: ServerRouteContext, relPath: string): boolean {
-  if (relPath === "overlay.js" && ctx.overlayBundle !== undefined) {
-    sendCachedAsset({
-      ctx,
-      buf: Buffer.from(ctx.overlayBundle, "utf8"),
-      contentType: "application/javascript; charset=utf-8",
-    });
-    return true;
-  }
-  const buf = readOverlayDistFile(relPath);
-  if (!buf) {
-    sendError(ctx.res, 404, "Overlay asset not found.");
-    return true;
-  }
-  sendCachedAsset({
-    ctx,
-    buf,
-    contentType: contentTypeForPath(relPath),
-    manifestHash: getOverlayAssetHash(relPath),
-  });
-  return true;
-}
-
-function serveVendorAsset(ctx: ServerRouteContext, relPath: string): boolean {
-  const buf = readUiVendorFile(relPath);
-  if (!buf) {
-    sendError(ctx.res, 404, "Vendor asset not found.");
-    return true;
-  }
-  sendCachedAsset({
-    ctx,
-    buf,
-    contentType: contentTypeForPath(relPath),
-    manifestHash: getOverlayAssetHash(`vendor/${relPath}`),
-  });
-  return true;
-}
-
-function isCorsStaticOrComputePath(pathname: string): boolean {
-  return (
-    pathname.startsWith("/__pair/overlay/") ||
-    pathname.startsWith("/__pair/vendor/") ||
-    pathname === "/__pair/api/highlight-batch" ||
-    pathname.startsWith("/__pair/reply/")
-  );
-}
-
-async function handleHighlightRoutes(
-  ctx: ServerRouteContext,
-): Promise<boolean> {
-  if (ctx.method !== "POST") return false;
-  if (ctx.pathname === "/__pair/api/highlight-batch") {
-    const raw = await readJsonBody(ctx.req);
-    const input = HighlightBatchRequestSchema.parse(raw);
-    const results = await ctx.highlighter.highlightBatch(input.items);
-    sendJsonWithCors(ctx.res, 200, { results });
-    return true;
-  }
-  return false;
-}
-
 const REPLY_MODULE_RE =
   /^\/__pair\/reply\/([^/]+)\/([^/]+)\/([^/]+)\/module\.js$/;
 const REPLY_VIEW_RE = /^\/__pair\/reply\/([^/]+)\/([^/]+)\/([^/]+)$/;
-
-function resolveReplyKind(
-  requested: string | null,
-  message: ThreadMessage,
-): "html" | "tsx" {
-  if (requested === "tsx" || requested === "html") return requested;
-  return message.tsx ? "tsx" : "html";
-}
 
 async function serveTsxReplyView(options: {
   ctx: ServerRouteContext;
@@ -271,69 +321,104 @@ async function serveTsxReplyView(options: {
     );
   } catch (error) {
     const errText = error instanceof Error ? error.message : String(error);
-    const html = buildHtmlReplyShellHtml({
-      html: `<section class="pk-callout" data-tone="danger"><pre class="pk-error-pre">${escapeHtml(errText)}</pre></section>`,
+    sendHtmlWithCors(
+      ctx.res,
+      buildHtmlReplyShellHtml({
+        html: `<section class="pk-callout" data-tone="danger"><pre class="pk-error-pre">${escapeHtml(errText)}</pre></section>`,
+        theme,
+        frameId,
+        getAssetHash: getOverlayAssetHash,
+        userKitCss,
+      }),
+    );
+    return;
+  }
+  const moduleUrl = `/__pair/reply/${encodeURIComponent(targetId)}/${encodeURIComponent(threadId)}/${encodeURIComponent(message.id)}/module.js`;
+  sendHtmlWithCors(
+    ctx.res,
+    buildTsxReplyShellHtml({
+      moduleUrl,
+      vendorEntries: VENDOR_IMPORT_ENTRIES,
       theme,
       frameId,
       getAssetHash: getOverlayAssetHash,
       userKitCss,
-    });
-    sendHtmlWithCors(ctx.res, html);
-    return;
-  }
-  const moduleUrl = `/__pair/reply/${encodeURIComponent(targetId)}/${encodeURIComponent(threadId)}/${encodeURIComponent(message.id)}/module.js`;
-  const html = buildTsxReplyShellHtml({
-    moduleUrl,
-    vendorEntries: VENDOR_IMPORT_ENTRIES,
-    theme,
-    frameId,
-    getAssetHash: getOverlayAssetHash,
-    userKitCss,
-  });
-  sendHtmlWithCors(ctx.res, html);
+    }),
+  );
+}
+
+function resolveReplyKind(
+  requested: string | null,
+  hasTsx: boolean,
+): "html" | "tsx" {
+  if (requested === "tsx" || requested === "html") return requested;
+  return hasTsx ? "tsx" : "html";
+}
+
+function lookupReplyMessage(
+  ctx: ServerRouteContext,
+  match: RegExpExecArray,
+): {
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly message: ThreadMessage | undefined;
+} {
+  const targetId = decodeSegment(match[1] ?? "");
+  const threadId = decodeSegment(match[2] ?? "");
+  const messageId = decodeSegment(match[3] ?? "");
+  const message = ctx.store
+    .getThread(targetId, threadId)
+    ?.messages.find((item) => item.id === messageId);
+  return { targetId, threadId, messageId, message };
 }
 
 async function handleReplyModule(
   ctx: ServerRouteContext,
   match: RegExpExecArray,
-): Promise<void> {
-  const targetId = decodeSegment(match[1] ?? "");
-  const threadId = decodeSegment(match[2] ?? "");
-  const messageId = decodeSegment(match[3] ?? "");
-  const thread = ctx.store.getThread(targetId, threadId);
-  const message = thread?.messages.find((item) => item.id === messageId);
+): Promise<boolean> {
+  const { targetId, threadId, messageId, message } = lookupReplyMessage(
+    ctx,
+    match,
+  );
   if (!message?.tsx) {
     sendError(ctx.res, 404, "TSX reply message not found.");
-    return;
+    return true;
   }
   const code = await ctx.tsxCompiler.compileModule(
     message.tsx,
     `reply:${targetId}:${threadId}:${messageId}`,
     { kind: "reply" },
   );
-  sendCachedAsset({
-    ctx,
+  sendCachedBuffer({
+    req: ctx.req,
+    res: ctx.res,
+    url: ctx.url,
     buf: Buffer.from(code, "utf8"),
     contentType: "application/javascript; charset=utf-8",
   });
+  return true;
 }
 
-async function serveReplyView(
+async function handleReplyView(
   ctx: ServerRouteContext,
-  params: { targetId: string; threadId: string; messageId: string },
-): Promise<void> {
-  const { targetId, threadId, messageId } = params;
-  const thread = ctx.store.getThread(targetId, threadId);
-  const message = thread?.messages.find((item) => item.id === messageId);
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const { targetId, threadId, messageId, message } = lookupReplyMessage(
+    ctx,
+    match,
+  );
   if (!message) {
     sendError(ctx.res, 404, "Reply message not found.");
-    return;
+    return true;
   }
-  const kind = resolveReplyKind(ctx.url.searchParams.get("kind"), message);
+  const kind = resolveReplyKind(
+    ctx.url.searchParams.get("kind"),
+    Boolean(message.tsx),
+  );
   const theme = normalizeReplyTheme(ctx.url.searchParams.get("theme"));
   const frameId =
     ctx.url.searchParams.get("frameId") ?? `${threadId}:${messageId}:${kind}`;
-
   if (kind === "tsx") {
     await serveTsxReplyView({
       ctx,
@@ -343,11 +428,11 @@ async function serveReplyView(
       theme,
       frameId,
     });
-    return;
+    return true;
   }
   if (!message.html) {
     sendError(ctx.res, 404, "HTML reply content not found.");
-    return;
+    return true;
   }
   const externalized =
     externalizeInlineReplyMedia(ctx.store, targetId, message.html) ??
@@ -365,52 +450,27 @@ async function serveReplyView(
       userKitCss: formatPageThemeCss(ctx.getConfig().theme),
     }),
   );
+  return true;
 }
 
-async function handleReplyView(
-  ctx: ServerRouteContext,
-  match: RegExpExecArray,
-): Promise<void> {
-  await serveReplyView(ctx, {
-    targetId: decodeSegment(match[1] ?? ""),
-    threadId: decodeSegment(match[2] ?? ""),
-    messageId: decodeSegment(match[3] ?? ""),
-  });
-}
-
-function handleStaticAssetGet(ctx: ServerRouteContext): boolean {
-  if (ctx.method !== "GET") return false;
-  if (ctx.pathname.startsWith("/__pair/overlay/")) {
-    const relPath = decodeSegment(
-      ctx.pathname.slice("/__pair/overlay/".length),
-    );
-    return serveOverlayAsset(ctx, relPath);
-  }
-  if (ctx.pathname.startsWith("/__pair/vendor/")) {
-    const relPath = decodeSegment(ctx.pathname.slice("/__pair/vendor/".length));
-    return serveVendorAsset(ctx, relPath);
-  }
-  return false;
-}
-
-async function handleReplyGet(ctx: ServerRouteContext): Promise<boolean> {
-  if (ctx.method !== "GET") return false;
+function handleReplyRoute(ctx: ServerRouteContext): Promise<boolean> {
+  if (ctx.method !== "GET") return Promise.resolve(false);
   const modMatch = REPLY_MODULE_RE.exec(ctx.pathname);
-  if (modMatch) {
-    await handleReplyModule(ctx, modMatch);
-    return true;
-  }
+  if (modMatch) return handleReplyModule(ctx, modMatch);
   const viewMatch = REPLY_VIEW_RE.exec(ctx.pathname);
-  if (viewMatch) {
-    await handleReplyView(ctx, viewMatch);
-    return true;
-  }
-  return false;
+  return viewMatch ? handleReplyView(ctx, viewMatch) : Promise.resolve(false);
 }
 
-export async function handleAssetAndComputeRoutes(
-  ctx: ServerRouteContext,
-): Promise<boolean> {
+function isCorsAssetPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/__pair/overlay/") ||
+    pathname.startsWith("/__pair/vendor/") ||
+    pathname === "/__pair/api/highlight-batch" ||
+    pathname.startsWith("/__pair/reply/")
+  );
+}
+
+function handleDirectAssetShortcuts(ctx: ServerRouteContext): boolean {
   if (
     (ctx.method === "GET" || ctx.method === "HEAD") &&
     ctx.pathname === "/favicon.ico"
@@ -419,12 +479,40 @@ export async function handleAssetAndComputeRoutes(
     ctx.res.end();
     return true;
   }
-  if (ctx.method === "OPTIONS" && isCorsStaticOrComputePath(ctx.pathname)) {
+  if (ctx.method === "OPTIONS" && isCorsAssetPath(ctx.pathname)) {
     ctx.res.writeHead(204, CORS_HEADERS);
     ctx.res.end();
     return true;
   }
-  if (handleStaticAssetGet(ctx)) return true;
-  if (await handleHighlightRoutes(ctx)) return true;
-  return handleReplyGet(ctx);
+  if (
+    ctx.method === "GET" &&
+    ctx.pathname === "/__pair/overlay/overlay.js" &&
+    ctx.overlayBundle !== undefined
+  ) {
+    sendCachedBuffer({
+      req: ctx.req,
+      res: ctx.res,
+      url: ctx.url,
+      buf: Buffer.from(ctx.overlayBundle, "utf8"),
+      contentType: "application/javascript; charset=utf-8",
+    });
+    return true;
+  }
+  return overlayAssets.handle(ctx) || vendorAssets.handle(ctx);
+}
+
+export async function handleAssetAndComputeRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  if (handleDirectAssetShortcuts(ctx)) return true;
+  if (ctx.method === "POST" && ctx.pathname === "/__pair/api/highlight-batch") {
+    const input = HighlightBatchRequestSchema.parse(
+      await readJsonBody(ctx.req),
+    );
+    sendJsonWithCors(ctx.res, 200, {
+      results: await ctx.highlighter.highlightBatch(input.items),
+    });
+    return true;
+  }
+  return handleReplyRoute(ctx);
 }

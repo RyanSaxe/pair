@@ -16,12 +16,10 @@ import type { PairStore } from "./storage.ts";
 const WIDE_HTML_RE = /<(?:table|pre)\b/i;
 const MAX_NOTIFICATION_SUMMARY_CHARS = 240;
 const MAX_HTTP_SEARCH_BODY_CHARS = 300;
+const THREAD_INITIAL_TAIL_LIMIT = 12;
 
-function truncateWireText(text: string, maxChars: number): string {
-  return text.length <= maxChars
-    ? text
-    : `${text.slice(0, maxChars - 1).trimEnd()}…`;
-}
+const truncateWireText = (text: string, maxChars: number): string =>
+  text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trimEnd()}…`;
 
 export function capNotificationSummary(
   item: NotificationItem,
@@ -50,9 +48,8 @@ export function toWireHtmlMarker(html: string | undefined): string | undefined {
   return WIDE_HTML_RE.test(html) ? "<table>" : "1";
 }
 
-export function toWireTsxMarker(tsx: string | undefined): string | undefined {
-  return tsx?.trim() ? "1" : undefined;
-}
+export const toWireTsxMarker = (tsx: string | undefined): string | undefined =>
+  tsx?.trim() ? "1" : undefined;
 
 export function stripAttachmentScenes(
   attachments: readonly OverlayAttachment[],
@@ -60,19 +57,14 @@ export function stripAttachmentScenes(
   if (!attachments.some((att) => att.scene !== undefined)) {
     return [...attachments];
   }
-  const out: OverlayAttachment[] = [];
-  for (const att of attachments) {
-    if (att.scene === undefined) {
-      out.push(att);
-    } else {
-      const { scene: _dropped, ...rest } = att;
-      out.push(rest);
-    }
-  }
-  return out;
+  return attachments.map((att) => {
+    if (att.scene === undefined) return att;
+    const { scene: _dropped, ...rest } = att;
+    return rest;
+  });
 }
 
-function resolveWireAttachmentDims(
+function resolveAttachmentDims(
   att: ProtocolAttachment,
   meta: AssetMeta | undefined,
   options?: {
@@ -85,8 +77,7 @@ function resolveWireAttachmentDims(
     (options?.stateDir
       ? resolveAttachmentImageDims(options.stateDir, att, meta)
       : null);
-  if (detected) return detected;
-  return { width: meta?.width ?? 0, height: meta?.height ?? 0 };
+  return detected ?? { width: meta?.width ?? 0, height: meta?.height ?? 0 };
 }
 
 export function protocolAttachmentToOverlay(
@@ -98,10 +89,8 @@ export function protocolAttachmentToOverlay(
     readonly dims?: ImageDimensions | null;
   },
 ): OverlayAttachment {
+  const dims = resolveAttachmentDims(att, meta, options);
   const includeScene = options?.includeScene ?? true;
-  const dims = resolveWireAttachmentDims(att, meta, options);
-  const scene =
-    includeScene && meta?.scene !== undefined ? { scene: meta.scene } : {};
   return {
     id: att.id,
     kind: meta ? meta.kind : att.kind,
@@ -111,11 +100,9 @@ export function protocolAttachmentToOverlay(
     bytes: att.bytes,
     width: dims.width,
     height: dims.height,
-    ...scene,
+    ...(includeScene && meta?.scene !== undefined ? { scene: meta.scene } : {}),
   };
 }
-
-const THREAD_INITIAL_TAIL_LIMIT = 12;
 
 export function windowThreadMessages<T>(
   messages: readonly T[],
@@ -125,9 +112,7 @@ export function windowThreadMessages<T>(
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
 } {
-  if (messages.length <= tailLimit + 1) {
-    return { messages: [...messages] };
-  }
+  if (messages.length <= tailLimit + 1) return { messages: [...messages] };
   const opening = messages[0];
   const tail = messages.slice(-tailLimit);
   return {
@@ -141,10 +126,9 @@ function resolveOverlayHtmlWire(
   html: string | undefined,
   options?: { readonly store?: PairStore; readonly targetId?: string },
 ): string | undefined {
-  if (options?.store && options.targetId) {
-    return prepareOverlayReplyHtml(options.store, options.targetId, html);
-  }
-  return toWireHtmlMarker(html);
+  return options?.store && options.targetId
+    ? prepareOverlayReplyHtml(options.store, options.targetId, html)
+    : toWireHtmlMarker(html);
 }
 
 export function protocolMessageToOverlay(

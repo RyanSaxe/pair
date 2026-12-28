@@ -1,21 +1,19 @@
 /**
- * SSR-safe React hook tracking a CSS media query via window.matchMedia
- * backed by useSyncExternalStore.
+ * SSR-safe media query helpers backed by window.matchMedia.
  */
 import { useCallback, useSyncExternalStore } from "react";
 
 function getMediaQueryList(query: string): MediaQueryList | null {
-  if (
-    typeof window === "undefined" ||
-    typeof window.matchMedia !== "function"
-  ) {
-    return null;
-  }
-  return window.matchMedia(query);
+  return typeof window !== "undefined" &&
+    typeof window.matchMedia === "function"
+    ? window.matchMedia(query)
+    : null;
 }
 
-function getServerSnapshot(): boolean {
-  return false;
+export function prefersReducedMotion(): boolean {
+  return (
+    getMediaQueryList("(prefers-reduced-motion: reduce)")?.matches ?? false
+  );
 }
 
 export function useCompactMedia(query = "(max-width: 640px)"): boolean {
@@ -24,17 +22,13 @@ export function useCompactMedia(query = "(max-width: 640px)"): boolean {
       const mql = getMediaQueryList(query);
       if (!mql) return (): void => undefined;
       mql.addEventListener("change", onStoreChange);
-      return (): void => {
-        mql.removeEventListener("change", onStoreChange);
-      };
+      return (): void => mql.removeEventListener("change", onStoreChange);
     },
     [query],
   );
-
   const getSnapshot = useCallback(
     (): boolean => getMediaQueryList(query)?.matches ?? false,
     [query],
   );
-
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }

@@ -54,8 +54,7 @@ import {
   markThreadActiveForReview,
   normalizeOverlayAnchor,
   overlayAnchorToProtocol,
-  readOverlaySidecar,
-  writeOverlaySidecar,
+  updateOverlaySidecar,
 } from "./target-state.ts";
 import {
   dispatchThreadWakeWithFastWait,
@@ -114,19 +113,20 @@ async function handleCreateOverlayThread(
   const cached = lookupClientRequest(reqKey);
   if (cached && ctx.store.getThread(targetId, cached.threadId)) {
     const feedback = buildFeedbackState(ctx.store, targetId);
-    const thread = feedback.threads.find((t) => t.id === cached.threadId);
-    sendJson(ctx.res, 200, { thread, feedback });
+    sendJson(ctx.res, 200, {
+      thread: feedback.threads.find((t) => t.id === cached.threadId),
+      feedback,
+    });
     return;
   }
   const text = input.markdown || input.text || "";
-  const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
+  const anchor = normalizeOverlayAnchor(input.anchor);
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const thread = ctx.store.createThread(targetId, {
-    ...(normalizedAnchor.pageId ? { pageId: normalizedAnchor.pageId } : {}),
+    ...(anchor.pageId ? { pageId: anchor.pageId } : {}),
     revision:
-      input.revision ??
-      resolveRevisionNumber(ctx, targetId, normalizedAnchor.pageId),
-    anchor: overlayAnchorToProtocol(normalizedAnchor),
+      input.revision ?? resolveRevisionNumber(ctx, targetId, anchor.pageId),
+    anchor: overlayAnchorToProtocol(anchor),
     author: "reviewer",
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -137,9 +137,9 @@ async function handleCreateOverlayThread(
     thread,
     message: formatNewThreadWakeMessage({ targetId, thread, text }),
     messageId: firstMsgId,
-    onBackgroundSettled: (settled) =>
+    onBackgroundSettled: (s) =>
       recordWakeMilestoneIfLive(ctx, targetId, {
-        woke: settled.woke,
+        woke: s.woke,
         threadId: thread.id,
       }),
   });
@@ -147,16 +147,12 @@ async function handleCreateOverlayThread(
     targetId,
     threadId: thread.id,
     includeInReview: input.includeInReview,
-    anchor: normalizedAnchor,
+    anchor,
     firstMsgId,
     delivery: immediateReceipt,
   });
-  recordWakeMilestoneIfLive(ctx, targetId, {
-    woke,
-    threadId: thread.id,
-  });
+  recordWakeMilestoneIfLive(ctx, targetId, { woke, threadId: thread.id });
   const feedback = buildFeedbackState(ctx.store, targetId);
-  const overlayThread = feedback.threads.find((t) => t.id === thread.id);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   await notifyThreadCreated(ctx, {
     targetId,
@@ -164,7 +160,10 @@ async function handleCreateOverlayThread(
     message: thread.messages[0],
   });
   rememberClientRequest(reqKey, { threadId: thread.id });
-  sendJson(ctx.res, 201, { thread: overlayThread, feedback });
+  sendJson(ctx.res, 201, {
+    thread: feedback.threads.find((t) => t.id === thread.id),
+    feedback,
+  });
 }
 
 function sendReplyResponse(
@@ -191,57 +190,6 @@ function sendReplyResponse(
     thread: overlayThread,
     message: overlayThread?.messages.at(-1),
     feedback,
-  });
-}
-
-async function finalizeReviewerThreadReply(options: {
-  readonly ctx: ServerRouteContext;
-  readonly targetId: string;
-  readonly threadId: string;
-  readonly updated: Thread;
-  readonly text: string;
-  readonly selectedOptionId?: string;
-  readonly reqKey: string | null;
-  readonly enriched?: boolean;
-}): Promise<void> {
-  const { ctx, targetId, threadId, updated, text, selectedOptionId } = options;
-  const latestMsg = updated.messages.at(-1);
-  const messageId = latestMsg?.id;
-  indexAndMarkReplyRead(ctx, { targetId, thread: updated });
-  const { immediateReceipt, woke } = await dispatchThreadWakeWithFastWait(ctx, {
-    targetId,
-    thread: updated,
-    message: formatThreadReplyWakeMessage({
-      targetId,
-      thread: updated,
-      text,
-      selectedOptionId,
-    }),
-    messageId,
-    onBackgroundSettled: (s) =>
-      recordWakeMilestoneIfLive(ctx, targetId, { woke: s.woke, threadId }),
-  });
-  persistThreadMessageDelivery(ctx.store, targetId, {
-    threadId,
-    thread: updated,
-    messageId,
-    receipt: immediateReceipt,
-  });
-  markThreadActiveForReview(ctx.store, targetId, updated);
-  recordWakeMilestoneIfLive(ctx, targetId, { woke, threadId });
-  ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
-  await notifyThreadReplied(ctx, {
-    targetId,
-    thread: updated,
-    message: latestMsg,
-  });
-  rememberClientRequest(options.reqKey, { threadId, messageId });
-  sendReplyResponse(ctx, {
-    targetId,
-    threadId,
-    thread: updated,
-    message: latestMsg,
-    enriched: options.enriched,
   });
 }
 
@@ -292,14 +240,42 @@ async function handleAddOverlayThreadMessage(options: {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
-  await finalizeReviewerThreadReply({
-    ctx,
+  const latestMsg = updated.messages.at(-1);
+  const messageId = latestMsg?.id;
+  indexAndMarkReplyRead(ctx, { targetId, thread: updated });
+  const { immediateReceipt, woke } = await dispatchThreadWakeWithFastWait(ctx, {
+    targetId,
+    thread: updated,
+    message: formatThreadReplyWakeMessage({
+      targetId,
+      thread: updated,
+      text,
+      selectedOptionId: input.selectedOptionId,
+    }),
+    messageId,
+    onBackgroundSettled: (s) =>
+      recordWakeMilestoneIfLive(ctx, targetId, { woke: s.woke, threadId }),
+  });
+  persistThreadMessageDelivery(ctx.store, targetId, {
+    threadId,
+    thread: updated,
+    messageId,
+    receipt: immediateReceipt,
+  });
+  markThreadActiveForReview(ctx.store, targetId, updated);
+  recordWakeMilestoneIfLive(ctx, targetId, { woke, threadId });
+  ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
+  await notifyThreadReplied(ctx, {
+    targetId,
+    thread: updated,
+    message: latestMsg,
+  });
+  rememberClientRequest(reqKey, { threadId, messageId });
+  sendReplyResponse(ctx, {
     targetId,
     threadId,
-    updated,
-    text,
-    selectedOptionId: input.selectedOptionId,
-    reqKey,
+    thread: updated,
+    message: latestMsg,
     enriched,
   });
 }
@@ -331,32 +307,32 @@ function applyThreadStatePatch(options: {
   return true;
 }
 
-function applyReaction(
+const hasThreadPatchMutation = (input: UpdateOverlayThreadInput): boolean =>
+  input.includeInReview !== undefined ||
+  input.resolved !== undefined ||
+  input.unread !== undefined ||
+  input.toggleReaction !== undefined ||
+  input.pinOffset !== undefined;
+
+function applyReactionPatch(
   ctx: ServerRouteContext,
   targetId: string,
-  options: {
-    threadId: string;
-    toggleReaction: { messageId: string; emoji: string };
+  opts: {
+    readonly threadId: string;
+    readonly toggleReaction: { messageId: string; emoji: string };
   },
 ): boolean {
-  const { threadId, toggleReaction } = options;
-  const updated = ctx.store.toggleReaction(targetId, threadId, toggleReaction);
-  if (!updated) return false;
-  const last = updated.messages.at(-1);
-  if (last?.author === "agent" && last.id === toggleReaction.messageId) {
-    markThreadNotificationsRead(ctx, targetId, threadId);
+  const toggled = ctx.store.toggleReaction(
+    targetId,
+    opts.threadId,
+    opts.toggleReaction,
+  );
+  if (!toggled) return false;
+  const last = toggled.messages.at(-1);
+  if (last?.author === "agent" && last.id === opts.toggleReaction.messageId) {
+    markThreadNotificationsRead(ctx, targetId, opts.threadId);
   }
   return true;
-}
-
-function hasThreadPatchMutation(input: UpdateOverlayThreadInput): boolean {
-  return (
-    input.includeInReview !== undefined ||
-    input.resolved !== undefined ||
-    input.unread !== undefined ||
-    input.toggleReaction !== undefined ||
-    input.pinOffset !== undefined
-  );
 }
 
 function sendPreviewThreadSnapshot(
@@ -377,42 +353,6 @@ function sendPreviewThreadSnapshot(
   });
 }
 
-function persistUpdatedThreadSidecar(options: {
-  readonly ctx: ServerRouteContext;
-  readonly targetId: string;
-  readonly threadId: string;
-  readonly input: UpdateOverlayThreadInput;
-  readonly isResolvedNow: boolean;
-}): void {
-  const { ctx, targetId, threadId, input, isResolvedNow } = options;
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const prevExtra = sidecar.threadExtras[threadId] ?? {};
-  const nextAnchor =
-    input.pinOffset && prevExtra.anchor
-      ? applyPinOffsetToAnchor(prevExtra.anchor, input.pinOffset)
-      : prevExtra.anchor;
-  const reviewPatch = buildThreadReviewPatch({
-    prev: prevExtra,
-    resolved: input.resolved,
-    toggleReaction: Boolean(input.toggleReaction),
-    includeInReview: input.includeInReview,
-    nowIso: new Date().toISOString(),
-    isResolvedNow,
-  });
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    threadExtras: {
-      ...sidecar.threadExtras,
-      [threadId]: {
-        ...prevExtra,
-        ...reviewPatch,
-        ...(nextAnchor ? { anchor: nextAnchor } : {}),
-      },
-    },
-  });
-}
-
 async function finalizeUpdatedOverlayThread(options: {
   readonly ctx: ServerRouteContext;
   readonly targetId: string;
@@ -423,12 +363,32 @@ async function finalizeUpdatedOverlayThread(options: {
   const { ctx, targetId, threadId, input, wasResolved } = options;
   const thread = ctx.store.getThread(targetId, threadId);
   const isResolvedNow = thread?.state === "resolved";
-  persistUpdatedThreadSidecar({
-    ctx,
-    targetId,
-    threadId,
-    input,
-    isResolvedNow,
+  updateOverlaySidecar(ctx.store, targetId, (sidecar) => {
+    const prev = sidecar.threadExtras[threadId] ?? {};
+    const nextAnchor =
+      input.pinOffset && prev.anchor
+        ? applyPinOffsetToAnchor(prev.anchor, input.pinOffset)
+        : prev.anchor;
+    const reviewPatch = buildThreadReviewPatch({
+      prev,
+      resolved: input.resolved,
+      toggleReaction: Boolean(input.toggleReaction),
+      includeInReview: input.includeInReview,
+      nowIso: new Date().toISOString(),
+      isResolvedNow,
+    });
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      threadExtras: {
+        ...sidecar.threadExtras,
+        [threadId]: {
+          ...prev,
+          ...reviewPatch,
+          ...(nextAnchor ? { anchor: nextAnchor } : {}),
+        },
+      },
+    };
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
@@ -462,7 +422,7 @@ async function handleUpdateOverlayThread(
   }
   if (
     input.toggleReaction &&
-    !applyReaction(ctx, targetId, {
+    !applyReactionPatch(ctx, targetId, {
       threadId,
       toggleReaction: input.toggleReaction,
     })
@@ -496,12 +456,13 @@ function handleDeleteOverlayThread(
   }
   markThreadNotificationsRead(ctx, targetId, threadId);
   ctx.store.deleteThread(targetId, threadId);
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const { [threadId]: _dropped, ...restExtras } = sidecar.threadExtras;
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    threadExtras: restExtras,
+  updateOverlaySidecar(ctx.store, targetId, (sidecar) => {
+    const { [threadId]: _dropped, ...restExtras } = sidecar.threadExtras;
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      threadExtras: restExtras,
+    };
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, deletedThreadId: threadId });
@@ -516,29 +477,13 @@ const CROSS_TARGET_REPLY_RE =
   /^\/__pair\/api\/threads\/([^/]+)\/([^/]+)\/reply$/;
 const ASSET_ID_RE = /^\/assets\/([^/]+)$/;
 
-function parseOverlayTargetPath(
-  pathname: string,
-): { targetId: string; subPath: string } | null {
-  if (!pathname.startsWith(TARGET_ARTIFACTS_PREFIX)) {
-    return null;
-  }
-  const rest = pathname.slice(TARGET_ARTIFACTS_PREFIX.length);
-  const slash = rest.indexOf("/");
-  if (slash <= 0) return null;
-  const targetId = decodeSegment(rest.slice(0, slash));
-  const subPath = rest.slice(slash);
-  return { targetId, subPath };
-}
-
 const OVERLAY_GET_HANDLERS: Readonly<
   Record<string, (ctx: ServerRouteContext, targetId: string) => void>
 > = {
-  "/state": (ctx, targetId) => {
-    sendJson(ctx.res, 200, buildArtifactSnapshot(ctx.store, targetId));
-  },
-  "/feedback": (ctx, targetId) => {
-    sendJson(ctx.res, 200, buildFeedbackState(ctx.store, targetId));
-  },
+  "/state": (ctx, targetId) =>
+    sendJson(ctx.res, 200, buildArtifactSnapshot(ctx.store, targetId)),
+  "/feedback": (ctx, targetId) =>
+    sendJson(ctx.res, 200, buildFeedbackState(ctx.store, targetId)),
   "/snapshots": (ctx, targetId) => {
     const pageId = ctx.url.searchParams.get("pageId") ?? undefined;
     const route = ctx.url.searchParams.get("route") ?? undefined;
@@ -553,9 +498,24 @@ const OVERLAY_GET_HANDLERS: Readonly<
       }),
     });
   },
-  "/events": (ctx, targetId) => {
-    sendOverlaySse(ctx, targetId);
-  },
+  "/events": sendOverlaySse,
+};
+
+const OVERLAY_POST_HANDLERS: Readonly<
+  Record<
+    string,
+    (ctx: ServerRouteContext, targetId: string) => Promise<void> | void
+  >
+> = {
+  "/notes": handleCreateNote,
+  "/threads": handleCreateOverlayThread,
+  "/inputs": handleMergeInputs,
+  "/assets": handleUploadAsset,
+  "/submissions": handleCreateSubmission,
+  "/wake-retry": handleWakeRetry,
+  "/ping-run": handlePingRun,
+  "/archive": handleArchiveTarget,
+  "/seen": handleMarkTargetSeen,
 };
 
 async function handleOverlayGet(
@@ -580,23 +540,6 @@ async function handleOverlayGet(
   }
   return false;
 }
-
-const OVERLAY_POST_HANDLERS: Readonly<
-  Record<
-    string,
-    (ctx: ServerRouteContext, targetId: string) => Promise<void> | void
-  >
-> = {
-  "/notes": handleCreateNote,
-  "/threads": handleCreateOverlayThread,
-  "/inputs": handleMergeInputs,
-  "/assets": handleUploadAsset,
-  "/submissions": handleCreateSubmission,
-  "/wake-retry": handleWakeRetry,
-  "/ping-run": handlePingRun,
-  "/archive": handleArchiveTarget,
-  "/seen": handleMarkTargetSeen,
-};
 
 async function handleOverlayPost(
   ctx: ServerRouteContext,
@@ -628,26 +571,19 @@ async function handleOverlayPatchOrDelete(
   const noteMatch = NOTE_ID_RE.exec(subPath);
   if (noteMatch) {
     const noteId = decodeSegment(noteMatch[1] ?? "");
-    if (ctx.method === "PATCH") {
-      await handleUpdateNote(ctx, targetId, noteId);
-      return true;
-    }
-    if (ctx.method === "DELETE") {
-      handleDeleteNote(ctx, targetId, noteId);
-      return true;
-    }
+    if (ctx.method === "PATCH") await handleUpdateNote(ctx, targetId, noteId);
+    else handleDeleteNote(ctx, targetId, noteId);
+    return true;
   }
   const threadMatch = THREAD_ID_RE.exec(subPath);
   if (threadMatch) {
     const threadId = decodeSegment(threadMatch[1] ?? "");
     if (ctx.method === "PATCH") {
       await handleUpdateOverlayThread(ctx, targetId, threadId);
-      return true;
-    }
-    if (ctx.method === "DELETE") {
+    } else {
       handleDeleteOverlayThread(ctx, targetId, threadId);
-      return true;
     }
+    return true;
   }
   return false;
 }
@@ -656,21 +592,20 @@ async function handleGlobalOverlayRoute(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   if (handleGlobalOverlayGet(ctx)) return true;
-  if (ctx.method === "POST") {
-    if (ctx.pathname === "/__pair/api/targets/archive-batch") {
-      await handleArchiveBatch(ctx);
-      return true;
-    }
-    const crossMatch = CROSS_TARGET_REPLY_RE.exec(ctx.pathname);
-    if (crossMatch) {
-      await handleAddOverlayThreadMessage({
-        ctx,
-        targetId: decodeSegment(crossMatch[1] ?? ""),
-        threadId: decodeSegment(crossMatch[2] ?? ""),
-        enriched: true,
-      });
-      return true;
-    }
+  if (ctx.method !== "POST") return false;
+  if (ctx.pathname === "/__pair/api/targets/archive-batch") {
+    await handleArchiveBatch(ctx);
+    return true;
+  }
+  const crossMatch = CROSS_TARGET_REPLY_RE.exec(ctx.pathname);
+  if (crossMatch) {
+    await handleAddOverlayThreadMessage({
+      ctx,
+      targetId: decodeSegment(crossMatch[1] ?? ""),
+      threadId: decodeSegment(crossMatch[2] ?? ""),
+      enriched: true,
+    });
+    return true;
   }
   return false;
 }
@@ -679,16 +614,16 @@ export async function handleOverlayBridgeRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   if (await handleGlobalOverlayRoute(ctx)) return true;
-  const parsed = parseOverlayTargetPath(ctx.pathname);
-  if (!parsed) return false;
-  if (ctx.method === "GET") {
-    return handleOverlayGet(ctx, parsed.targetId, parsed.subPath);
-  }
-  if (ctx.method === "POST") {
-    return handleOverlayPost(ctx, parsed.targetId, parsed.subPath);
-  }
+  if (!ctx.pathname.startsWith(TARGET_ARTIFACTS_PREFIX)) return false;
+  const rest = ctx.pathname.slice(TARGET_ARTIFACTS_PREFIX.length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return false;
+  const targetId = decodeSegment(rest.slice(0, slash));
+  const subPath = rest.slice(slash);
+  if (ctx.method === "GET") return handleOverlayGet(ctx, targetId, subPath);
+  if (ctx.method === "POST") return handleOverlayPost(ctx, targetId, subPath);
   if (ctx.method === "PATCH" || ctx.method === "DELETE") {
-    return handleOverlayPatchOrDelete(ctx, parsed.targetId, parsed.subPath);
+    return handleOverlayPatchOrDelete(ctx, targetId, subPath);
   }
   return false;
 }

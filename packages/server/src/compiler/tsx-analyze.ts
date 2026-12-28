@@ -1,24 +1,23 @@
 /**
  * Single-pass TSX source analyzer (UI prop errors, unmapped Tailwind token
- * errors, stacked <Badge> errors, contrast warnings, and static <Diagram>
- * extraction) + top-level compile validation entry point.
+ * errors, stacked <Badge> errors, contrast warnings, static object-array &
+ * <Diagram> validation) + top-level compile validation entry point.
  */
 import {
+  decodeJsStringLiteral,
+  extractExprStringLiterals,
+  findMatchingBracket,
   isIdentChar,
+  readJsxAttrQuotedSpan,
   readQuotedSpan,
   scanTemplateLiteral,
   skipBracedSpan,
   skipJsComment,
   skipSpaces,
-  validateCompiledBundle,
-} from "./tsx-bundle-validate.ts";
-import {
-  extractConstStringBindings,
-  parseStaticObjectArray,
-  resolveAttrStaticString,
-  validateStaticDiagrams,
-} from "./tsx-static.ts";
-import type { StaticObjectItem } from "./tsx-static.ts";
+  splitTopLevelCommas,
+  stripLeadingJsComments,
+} from "./js-scan.ts";
+import { validateCompiledBundle } from "./tsx-bundle-validate.ts";
 import {
   RADIX_VALUE_EXPORTS,
   UI_PROP_RULES,
@@ -29,15 +28,165 @@ import {
 import type { AddFinding, ParsedAttr, ParsedTag } from "./tsx-ui-manifest.ts";
 
 export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS };
-export {
-  isIdentChar,
-  readQuotedSpan,
-  skipJsComment,
-  skipSpaces,
-} from "./tsx-bundle-validate.ts";
+
+interface StaticPropValue {
+  readonly staticString: string | null;
+  readonly isExplicitlyEmpty: boolean;
+}
+interface StaticObjectItem {
+  readonly props: ReadonlyMap<string, StaticPropValue>;
+  readonly hasSpread: boolean;
+}
 
 const FORMULA_PART_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const MAX_FORMULA_PARTS = 6;
+const UI_IMPORT_RE =
+  /import\s*\{([^}]+)\}\s*from\s*["'](?:@\/ui(?:\/radix)?|@ryansaxe\/pair-ui(?:\/radix)?|@pair-mcp\/sdk)["']/g;
+const CLASS_ATTR_NAMES = new Set(["className", "wrapperClassName"]);
+
+function readObjectKey(entry: string) {
+  const ident = /^([A-Za-z_$][\w$]*)\s*([\s\S]*)$/.exec(entry);
+  if (ident?.[1]) return { key: ident[1], rest: ident[2] ?? "" };
+  if (entry[0] === '"' || entry[0] === "'") {
+    const end = readQuotedSpan(entry, 0, entry[0]).end;
+    const key = decodeJsStringLiteral(entry.slice(0, end));
+    if (key) return { key, rest: entry.slice(end).trimStart() };
+  }
+  return null;
+}
+
+function parseObjectProp(
+  rawPart: string,
+  props: Map<string, StaticPropValue>,
+): boolean {
+  const entry = stripLeadingJsComments(rawPart).trim();
+  if (!entry) return false;
+  if (entry.startsWith("...")) return true;
+  const parsedKey = readObjectKey(entry);
+  if (!parsedKey) return false;
+  if (!parsedKey.rest) {
+    props.set(parsedKey.key, { staticString: null, isExplicitlyEmpty: false });
+    return false;
+  }
+  if (!parsedKey.rest.startsWith(":")) return false;
+  const valRaw = stripLeadingJsComments(parsedKey.rest.slice(1)).trim();
+  const staticString = decodeJsStringLiteral(valRaw);
+  const isExplicitlyEmpty =
+    (staticString !== null && staticString.trim().length === 0) ||
+    valRaw === "undefined" ||
+    valRaw === "null";
+  props.set(parsedKey.key, { staticString, isExplicitlyEmpty });
+  return false;
+}
+
+function parseStaticObjectItem(rawEntry: string): StaticObjectItem | null {
+  const cleaned = stripLeadingJsComments(rawEntry).trim();
+  if (
+    !cleaned.startsWith("{") ||
+    !cleaned.endsWith("}") ||
+    findMatchingBracket(cleaned, 0) !== cleaned.length - 1
+  ) {
+    return null;
+  }
+  const props = new Map<string, StaticPropValue>();
+  let hasSpread = false;
+  for (const part of splitTopLevelCommas(cleaned.slice(1, -1))) {
+    if (parseObjectProp(part, props)) hasSpread = true;
+  }
+  return { props, hasSpread };
+}
+
+function parseStaticObjectArray(expr: string) {
+  const trimmed = stripLeadingJsComments(expr).trim();
+  if (
+    !trimmed.startsWith("[") ||
+    !trimmed.endsWith("]") ||
+    findMatchingBracket(trimmed, 0) !== trimmed.length - 1
+  ) {
+    return null;
+  }
+  const items: Array<StaticObjectItem | null> = [];
+  let hasSpread = false;
+  for (const raw of splitTopLevelCommas(trimmed.slice(1, -1))) {
+    const cleaned = stripLeadingJsComments(raw).trim();
+    if (!cleaned) continue;
+    if (cleaned.startsWith("...")) hasSpread = true;
+    else items.push(parseStaticObjectItem(cleaned));
+  }
+  return { items, hasSpread };
+}
+
+function readStaticStringAt(source: string, pos: number): string | null {
+  const start = source.startsWith("String.raw`", pos)
+    ? pos + "String.raw".length
+    : pos;
+  const ch = source[start];
+  let end: number | null = null;
+  if (ch === '"' || ch === "'") end = readQuotedSpan(source, start, ch).end;
+  else if (ch === "`") end = scanTemplateLiteral(source, start);
+  return end === null ? null : decodeJsStringLiteral(source.slice(pos, end));
+}
+
+function extractConstStringBindings(source: string): Map<string, string> {
+  const bindings = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  const re =
+    /(?<![A-Za-z0-9_$.])const\s+([A-Za-z_$][\w$]*)(?:\s*:\s*string)?\s*=\s*/g;
+  for (const m of source.matchAll(re)) {
+    const name = m[1];
+    if (!name) continue;
+    const decoded = readStaticStringAt(
+      source,
+      skipSpaces(source, m.index + m[0].length),
+    );
+    if (decoded === null || bindings.has(name) || ambiguous.has(name)) {
+      ambiguous.add(name);
+      bindings.delete(name);
+    } else {
+      bindings.set(name, decoded);
+    }
+  }
+  return bindings;
+}
+
+function resolveAttrStaticString(
+  attr: ParsedAttr | undefined,
+  constStrings?: ReadonlyMap<string, string>,
+): string | null {
+  if (!attr) return null;
+  if (attr.exprText === null) return attr.stringValue;
+  const decoded = decodeJsStringLiteral(attr.exprText);
+  if (decoded !== null) return decoded;
+  const trimmed = attr.exprText.trim();
+  return /^[A-Za-z_$][\w$]*$/.test(trimmed)
+    ? (constStrings?.get(trimmed) ?? null)
+    : null;
+}
+
+let pelePromise: Promise<typeof import("pele")> | null = null;
+
+async function validateStaticDiagrams(
+  sources: readonly string[],
+): Promise<string[]> {
+  if (sources.length === 0) return [];
+  const errors: string[] = [];
+  let pele: typeof import("pele") | null = null;
+  for (const src of sources) {
+    if (src.trim().length === 0) {
+      errors.push('<Diagram> requires a non-empty Mermaid "source" string.');
+      continue;
+    }
+    pele ??= await (pelePromise ??= import("pele"));
+    try {
+      pele.parse(src);
+    } catch (err: unknown) {
+      errors.push(
+        `Invalid <Diagram> Mermaid syntax: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return errors;
+}
 
 function checkDecisionOptionItem(
   item: StaticObjectItem,
@@ -45,9 +194,12 @@ function checkDecisionOptionItem(
 ): void {
   const valProp = item.props.get("value");
   const idProp = item.props.get("id");
-  const hasVal = valProp !== undefined && !valProp.isExplicitlyEmpty;
-  const hasId = idProp !== undefined && !idProp.isExplicitlyEmpty;
-  if (hasVal || hasId) return;
+  if (
+    (valProp && !valProp.isExplicitlyEmpty) ||
+    (idProp && !idProp.isExplicitlyEmpty)
+  ) {
+    return;
+  }
   if (!valProp && !idProp) {
     if (!item.hasSpread) {
       add(
@@ -57,10 +209,9 @@ function checkDecisionOptionItem(
     }
     return;
   }
-  const keyName = valProp ? "value" : "id";
   add(
     "ui-decision-option-empty",
-    `<Decision> option "${keyName}" must be a non-empty string.`,
+    `<Decision> option "${valProp ? "value" : "id"}" must be a non-empty string.`,
   );
 }
 
@@ -70,20 +221,14 @@ function checkChecklistItemEntry(
 ): void {
   const idProp = item.props.get("id");
   if (!idProp && !item.hasSpread) {
-    if (item.props.has("value")) {
-      add(
-        "ui-checklist-item-value",
-        '<Checklist> items require "id" (non-empty string), not "value".',
-      );
-    } else {
-      add(
-        "ui-checklist-item-id",
-        '<Checklist> every item must include a non-empty "id" string.',
-      );
-    }
-    return;
-  }
-  if (idProp?.isExplicitlyEmpty) {
+    const hasVal = item.props.has("value");
+    add(
+      hasVal ? "ui-checklist-item-value" : "ui-checklist-item-id",
+      hasVal
+        ? '<Checklist> items require "id" (non-empty string), not "value".'
+        : '<Checklist> every item must include a non-empty "id" string.',
+    );
+  } else if (idProp?.isExplicitlyEmpty) {
     add(
       "ui-checklist-item-empty",
       '<Checklist> item "id" must be a non-empty string.',
@@ -99,61 +244,57 @@ function collectFormulaPartIds(
   let allStatic = true;
   for (let idx = 0; idx < items.length; idx += 1) {
     const item = items[idx];
+    const idProp = item?.props.get("id");
     if (!item) {
       allStatic = false;
-      continue;
-    }
-    const idProp = item.props.get("id");
-    if (!idProp) {
+    } else if (!idProp) {
       if (item.hasSpread) allStatic = false;
       else seenIds.add(`part-${idx}`);
-      continue;
-    }
-    if (idProp.isExplicitlyEmpty) {
+    } else if (idProp.isExplicitlyEmpty) {
       add(
         "ui-formula-part-id-empty",
         '<Formula> part "id" must be a non-empty string matching ^[a-zA-Z0-9_-]+$.',
       );
       allStatic = false;
-      continue;
-    }
-    if (idProp.staticString === null) {
+    } else if (idProp.staticString === null) {
       allStatic = false;
-      continue;
-    }
-    const trimmed = idProp.staticString.trim();
-    if (!FORMULA_PART_ID_RE.test(trimmed)) {
-      add(
-        `ui-formula-part-id-invalid:${trimmed}`,
-        `<Formula> part id "${idProp.staticString}" is invalid (expected ^[a-zA-Z0-9_-]+$).`,
-      );
-    } else if (seenIds.has(trimmed)) {
-      add(
-        `ui-formula-part-id-dup:${trimmed}`,
-        `<Formula> duplicate part id "${trimmed}".`,
-      );
     } else {
-      seenIds.add(trimmed);
+      const trimmed = idProp.staticString.trim();
+      if (!FORMULA_PART_ID_RE.test(trimmed)) {
+        add(
+          `ui-formula-part-id-invalid:${trimmed}`,
+          `<Formula> part id "${idProp.staticString}" is invalid (expected ^[a-zA-Z0-9_-]+$).`,
+        );
+      } else if (seenIds.has(trimmed)) {
+        add(
+          `ui-formula-part-id-dup:${trimmed}`,
+          `<Formula> duplicate part id "${trimmed}".`,
+        );
+      } else {
+        seenIds.add(trimmed);
+      }
     }
   }
   return { seenIds, allStatic };
 }
 
-function checkFormulaTexPartLinks(opts: {
-  readonly staticTex: string;
-  readonly hasPartsProp: boolean;
-  readonly knownIds: ReadonlySet<string> | null;
-  readonly add: AddFinding;
-}): void {
-  for (const match of opts.staticTex.matchAll(/\\part\{([^}]*)\}/g)) {
-    const id = match[1] ?? "";
-    if (!opts.hasPartsProp) {
-      opts.add(
+function checkFormulaTexLinks(
+  staticTex: string,
+  parts: {
+    readonly hasProp: boolean;
+    readonly knownIds: ReadonlySet<string> | null;
+  },
+  add: AddFinding,
+): void {
+  for (const m of staticTex.matchAll(/\\part\{([^}]*)\}/g)) {
+    const id = m[1] ?? "";
+    if (!parts.hasProp) {
+      add(
         `ui-formula-part-missing-prop:${id}`,
         `<Formula> uses \\part{${id}} in "tex" without a "parts" prop.`,
       );
-    } else if (opts.knownIds !== null && !opts.knownIds.has(id)) {
-      opts.add(
+    } else if (parts.knownIds !== null && !parts.knownIds.has(id)) {
+      add(
         `ui-formula-part-unmatched:${id}`,
         `<Formula> \\part{${id}} in "tex" has no matching entry in "parts".`,
       );
@@ -184,13 +325,13 @@ function checkFormulaPartsAndTex(
     }
   }
   const staticTex = resolveAttrStaticString(tag.attrs.get("tex"), constStrings);
-  if (staticTex === null) return;
-  checkFormulaTexPartLinks({
-    staticTex,
-    hasPartsProp: partsAttr !== undefined,
-    knownIds,
-    add,
-  });
+  if (staticTex !== null) {
+    checkFormulaTexLinks(
+      staticTex,
+      { hasProp: Boolean(partsAttr), knownIds },
+      add,
+    );
+  }
 }
 
 const SPECIAL_CHECKS: Readonly<
@@ -204,11 +345,11 @@ const SPECIAL_CHECKS: Readonly<
   >
 > = {
   DataTable(tag, add) {
-    const colsExpr = tag.attrs.get("columns")?.exprText ?? "";
+    const cols = tag.attrs.get("columns")?.exprText ?? "";
     if (
-      colsExpr.startsWith("[") &&
-      /\b(?:label|title|accessorKey|field)\s*:/.test(colsExpr) &&
-      !/\bheader\s*:/.test(colsExpr)
+      cols.startsWith("[") &&
+      /\b(?:label|title|accessorKey|field)\s*:/.test(cols) &&
+      !/\bheader\s*:/.test(cols)
     ) {
       add(
         "ui-datatable-col-header",
@@ -217,20 +358,16 @@ const SPECIAL_CHECKS: Readonly<
     }
   },
   Decision(tag, add) {
-    const optsExpr = tag.attrs.get("options")?.exprText;
-    if (!optsExpr) return;
-    const parsed = parseStaticObjectArray(optsExpr);
-    if (!parsed) return;
-    for (const item of parsed.items) {
+    const expr = tag.attrs.get("options")?.exprText;
+    for (const item of (expr ? parseStaticObjectArray(expr) : null)?.items ??
+      []) {
       if (item) checkDecisionOptionItem(item, add);
     }
   },
   Checklist(tag, add) {
-    const itemsExpr = tag.attrs.get("items")?.exprText;
-    if (!itemsExpr) return;
-    const parsed = parseStaticObjectArray(itemsExpr);
-    if (!parsed) return;
-    for (const item of parsed.items) {
+    const expr = tag.attrs.get("items")?.exprText;
+    for (const item of (expr ? parseStaticObjectArray(expr) : null)?.items ??
+      []) {
       if (item) checkChecklistItemEntry(item, add);
     }
   },
@@ -277,8 +414,7 @@ const SPECIAL_CHECKS: Readonly<
     }
   },
   Select(tag, add) {
-    const optsExpr = tag.attrs.get("options")?.exprText ?? "";
-    if (/value\s*:\s*["']["']/.test(optsExpr)) {
+    if (/value\s*:\s*["']["']/.test(tag.attrs.get("options")?.exprText ?? "")) {
       add(
         "ui-select-empty-value",
         '<Select> option values must be non-empty strings (Radix Select throws on value="").',
@@ -287,23 +423,21 @@ const SPECIAL_CHECKS: Readonly<
   },
 };
 
-function checkEnumProp(opts: {
-  readonly tag: ParsedTag;
-  readonly prop: string;
-  readonly allowed: ReadonlySet<string> | undefined;
-  readonly add: AddFinding;
-}): void {
-  const { tag, prop, allowed, add } = opts;
-  const val = allowed ? tag.attrs.get(prop)?.stringValue : undefined;
-  if (!val || allowed?.has(val)) return;
-  const list = [...(allowed ?? [])].map((v) => `"${v}"`).join(" | ");
+function checkEnumProp(
+  tag: ParsedTag,
+  spec: { readonly prop: string; readonly allowed?: ReadonlySet<string> },
+  add: AddFinding,
+): void {
+  const val = spec.allowed ? tag.attrs.get(spec.prop)?.stringValue : undefined;
+  if (!val || spec.allowed?.has(val)) return;
+  const list = [...(spec.allowed ?? [])].map((v) => `"${v}"`).join(" | ");
   const hint =
-    tag.canonical === "Button" && prop === "variant" && val === "danger"
+    tag.canonical === "Button" && spec.prop === "variant" && val === "danger"
       ? ' Use variant="destructive" instead.'
       : "";
   add(
-    `ui-enum:${tag.canonical}:${prop}:${val}`,
-    `<${tag.canonical}> ${prop}="${val}" is not a valid value (expected ${list}).${hint}`,
+    `ui-enum:${tag.canonical}:${spec.prop}:${val}`,
+    `<${tag.canonical}> ${spec.prop}="${val}" is not a valid value (expected ${list}).${hint}`,
   );
 }
 
@@ -330,42 +464,10 @@ function checkUiTagErrors(
   ) {
     add(`ui-children:${tag.canonical}`, rule.childrenHint.msg);
   }
-  checkEnumProp({ tag, prop: "tone", allowed: rule.allowedTones, add });
-  checkEnumProp({ tag, prop: "variant", allowed: rule.allowedVariants, add });
-  checkEnumProp({ tag, prop: "size", allowed: rule.allowedSizes, add });
+  checkEnumProp(tag, { prop: "tone", allowed: rule.allowedTones }, add);
+  checkEnumProp(tag, { prop: "variant", allowed: rule.allowedVariants }, add);
+  checkEnumProp(tag, { prop: "size", allowed: rule.allowedSizes }, add);
   SPECIAL_CHECKS[tag.canonical]?.(tag, add, constStrings);
-}
-
-const UI_IMPORT_RE =
-  /import\s*\{([^}]+)\}\s*from\s*["'](?:@\/ui(?:\/radix)?|@ryansaxe\/pair-ui(?:\/radix)?|@pair-mcp\/sdk)["']/g;
-const CLASS_ATTR_NAMES = new Set(["className", "wrapperClassName"]);
-
-function extractExprStringLiterals(expr: string): string[] {
-  const literals: string[] = [];
-  let i = 0;
-  while (i < expr.length) {
-    const commentEnd = skipJsComment(expr, i);
-    if (commentEnd !== null) {
-      i = commentEnd;
-      continue;
-    }
-    const ch = expr[i];
-    if (ch === '"' || ch === "'") {
-      const q = readQuotedSpan(expr, i, ch);
-      literals.push(q.text);
-      i = q.end;
-      continue;
-    }
-    if (ch === "`") {
-      i = scanTemplateLiteral(expr, i, {
-        onText: (text) => literals.push(text),
-        onExpr: (inner) => literals.push(...extractExprStringLiterals(inner)),
-      });
-      continue;
-    }
-    i += 1;
-  }
-  return literals;
 }
 
 function parseUiComponentImports(source: string): Map<string, string> {
@@ -383,18 +485,6 @@ function parseUiComponentImports(source: string): Map<string, string> {
     }
   }
   return map;
-}
-
-function readJsxAttrQuotedSpan(
-  source: string,
-  start: number,
-  quote: string,
-): { readonly text: string; readonly end: number } {
-  const close = source.indexOf(quote, start + 1);
-  if (close === -1) {
-    return { text: source.slice(start + 1), end: source.length };
-  }
-  return { text: source.slice(start + 1, close), end: close + 1 };
 }
 
 function readAttrValue(
@@ -419,9 +509,8 @@ function readAttrValue(
   if (ch === "{") {
     const end = skipBracedSpan(source, pos);
     const expr = source.slice(pos + 1, end - 1).trim();
-    const quoted = /^["']([^"'\\]*)["']$/.exec(expr);
     return {
-      stringValue: quoted ? (quoted[1] ?? null) : null,
+      stringValue: /^["']([^"'\\]*)["']$/.exec(expr)?.[1] ?? null,
       exprText: expr,
       classLiterals: extractExprStringLiterals(expr),
       end,
@@ -430,18 +519,9 @@ function readAttrValue(
   return { stringValue: null, exprText: null, classLiterals: [], end: pos };
 }
 
-function readTagAttrs(
-  source: string,
-  start: number,
-  classGroups: string[][],
-): {
-  readonly attrs: Map<string, ParsedAttr>;
-  readonly selfClosing: boolean;
-  readonly end: number;
-} | null {
+function readTagAttrs(source: string, start: number, classGroups: string[][]) {
   const attrs = new Map<string, ParsedAttr>();
-  let i = start;
-  while (i < source.length) {
+  for (let i = start; i < source.length;) {
     i = skipSpaces(source, i);
     if (source.startsWith("/>", i)) {
       return { attrs, selfClosing: true, end: i + 2 };
@@ -470,25 +550,6 @@ function readTagAttrs(
     i = val.end;
   }
   return null;
-}
-
-function matchClassAttrName(source: string, pos: number): string | null {
-  if (isIdentChar(source[pos - 1])) return null;
-  if (source.startsWith("wrapperClassName", pos)) return "wrapperClassName";
-  if (source.startsWith("className", pos)) return "className";
-  return null;
-}
-
-function tryReadClassNameAttr(
-  source: string,
-  pos: number,
-): { readonly literals: string[]; readonly end: number } | null {
-  const attrName = matchClassAttrName(source, pos);
-  if (!attrName) return null;
-  const eqPos = skipSpaces(source, pos + attrName.length);
-  if (source[eqPos] !== "=") return null;
-  const val = readAttrValue(source, skipSpaces(source, eqPos + 1));
-  return val.end > eqPos ? { literals: val.classLiterals, end: val.end } : null;
 }
 
 function tryReadUiTag(opts: {
@@ -521,15 +582,22 @@ function tryReadUiTag(opts: {
   };
 }
 
-function scanSourceOnce(
-  source: string,
-  imports: ReadonlyMap<string, string>,
-): { readonly tags: ParsedTag[]; readonly classGroups: string[][] } {
+function tryReadClassNameAttr(source: string, pos: number) {
+  if (isIdentChar(source[pos - 1])) return null;
+  let attrName: string | null = null;
+  if (source.startsWith("wrapperClassName", pos)) attrName = "wrapperClassName";
+  else if (source.startsWith("className", pos)) attrName = "className";
+  if (!attrName) return null;
+  const eqPos = skipSpaces(source, pos + attrName.length);
+  if (source[eqPos] !== "=") return null;
+  const val = readAttrValue(source, skipSpaces(source, eqPos + 1));
+  return val.end > eqPos ? { literals: val.classLiterals, end: val.end } : null;
+}
+
+function scanSourceOnce(source: string, imports: ReadonlyMap<string, string>) {
   const tags: ParsedTag[] = [];
   const classGroups: string[][] = [];
-  let i = 0;
-
-  while (i < source.length) {
+  for (let i = 0; i < source.length;) {
     const commentEnd = skipJsComment(source, i);
     if (commentEnd !== null) {
       i = commentEnd;
@@ -557,17 +625,18 @@ function scanSourceOnce(
   return { tags, classGroups };
 }
 
-function analyzeTsxSource(source: string): {
-  readonly errors: string[];
-  readonly warnings: string[];
-  readonly diagramSources: string[];
-} {
-  const imports = parseUiComponentImports(source);
-  const { tags, classGroups } = scanSourceOnce(source, imports);
-  const constStrings = extractConstStringBindings(source);
-
+export async function validateAndAnalyzeTsx(input: {
+  readonly source: string;
+  readonly code: string;
+  readonly exports: readonly string[];
+  readonly kind: "artifact" | "reply";
+}): Promise<string[]> {
+  validateCompiledBundle(input);
+  const imports = parseUiComponentImports(input.source);
+  const { tags, classGroups } = scanSourceOnce(input.source, imports);
+  const constStrings = extractConstStringBindings(input.source);
   const errorMap = new Map<string, string>();
-  const addError = (key: string, msg: string): void => {
+  const addError: AddFinding = (key, msg) => {
     if (!errorMap.has(key)) errorMap.set(key, msg);
   };
   const diagramSources: string[] = [];
@@ -581,41 +650,23 @@ function analyzeTsxSource(source: string): {
       if (staticSource !== null) diagramSources.push(staticSource);
     }
   }
-
-  checkStackedBadgeErrors({ source, tags, imports, add: addError });
-  const classFindings = collectClassNameFindings(classGroups);
-
-  return {
-    errors: [...errorMap.values(), ...classFindings.errors],
-    warnings: classFindings.warnings,
-    diagramSources,
-  };
-}
-
-export function collectTsxAuthoringWarnings(source: string): string[] {
-  return analyzeTsxSource(source).warnings;
-}
-
-export async function validateAndAnalyzeTsx(input: {
-  readonly source: string;
-  readonly code: string;
-  readonly exports: readonly string[];
-  readonly kind: "artifact" | "reply";
-}): Promise<string[]> {
-  validateCompiledBundle({
-    code: input.code,
-    exports: input.exports,
-    kind: input.kind,
+  checkStackedBadgeErrors({
+    source: input.source,
+    tags,
+    imports,
+    add: addError,
   });
-
-  const { errors, warnings, diagramSources } = analyzeTsxSource(input.source);
-  const diagramErrors = await validateStaticDiagrams(diagramSources);
-  const allErrors = [...errors, ...diagramErrors];
+  const classFindings = collectClassNameFindings(classGroups);
+  const allErrors = [
+    ...errorMap.values(),
+    ...classFindings.errors,
+    ...(await validateStaticDiagrams(diagramSources)),
+  ];
   if (allErrors.length === 1) {
     throw new Error(`TSX validation error: ${allErrors[0]}`);
   }
   if (allErrors.length > 1) {
     throw new Error(`TSX validation errors:\n- ${allErrors.join("\n- ")}`);
   }
-  return warnings;
+  return classFindings.warnings;
 }

@@ -15,13 +15,13 @@ import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
 import { resolveThreadMeta } from "./thread-meta.ts";
 
-export interface TargetNotificationHub {
+interface TargetNotificationHub {
   readonly store: PairStore;
   readonly indexDb: PairIndexDb;
   readonly sse: SseBroker;
 }
 
-export interface CreateTargetNotificationOptions {
+interface CreateTargetNotificationOptions {
   readonly targetId: string;
   readonly title: string;
   readonly summary: string;
@@ -39,14 +39,7 @@ export interface CreateTargetNotificationOptions {
   readonly providerId?: string;
 }
 
-function resolveTargetMeta(
-  hub: TargetNotificationHub,
-  targetId: string,
-): {
-  readonly baseHref: string;
-  readonly providerId: string;
-  readonly namespace: string;
-} {
+function resolveTargetDefaults(hub: TargetNotificationHub, targetId: string) {
   const artifact = hub.store.getArtifact(targetId);
   if (artifact) {
     return {
@@ -70,25 +63,12 @@ function resolveTargetMeta(
   };
 }
 
-function resolveTargetNotificationDefaults(
+function resolveNotificationDefaults(
   hub: TargetNotificationHub,
   options: CreateTargetNotificationOptions,
-): {
-  readonly href: string;
-  readonly fallbackHref: string;
-  readonly providerId: string;
-  readonly namespace: string;
-} {
-  if (options.thread) {
-    const meta = resolveThreadMeta(hub.store, options.thread);
-    return {
-      href: meta.href,
-      fallbackHref: meta.fallbackHref,
-      providerId: meta.providerId,
-      namespace: meta.namespace,
-    };
-  }
-  const meta = resolveTargetMeta(hub, options.targetId);
+) {
+  if (options.thread) return resolveThreadMeta(hub.store, options.thread);
+  const meta = resolveTargetDefaults(hub, options.targetId);
   return {
     href: options.fragment
       ? `${meta.baseHref}#${options.fragment}`
@@ -103,7 +83,7 @@ export function createTargetNotification(
   hub: TargetNotificationHub,
   options: CreateTargetNotificationOptions,
 ): NotificationItem {
-  const defaults = resolveTargetNotificationDefaults(hub, options);
+  const defaults = resolveNotificationDefaults(hub, options);
   const item = NotificationItemSchema.parse({
     id: `notif-${randomUUID().slice(0, 12)}`,
     providerId: options.providerId ?? defaults.providerId,
@@ -129,16 +109,6 @@ export function createTargetNotification(
 
 const STOPPED_RUN_CATEGORY = "stopped-run";
 
-export function formatRunGroupKey(runId: string): string {
-  return `run:${runId}`;
-}
-
-function extractRunThreadId(runId: string): string | undefined {
-  if (!runId.startsWith("thread:")) return undefined;
-  const tail = runId.slice("thread:".length).trim();
-  return tail || undefined;
-}
-
 function settleStoppedRun(options: {
   readonly hub: TargetNotificationHub;
   readonly targetId: string;
@@ -146,16 +116,15 @@ function settleStoppedRun(options: {
   readonly statusLabel: string;
 }): void {
   const { hub, targetId, groupKey, statusLabel } = options;
-  const open = hub.store
-    .listNotifications()
-    .filter(
-      (item) =>
-        item.category === STOPPED_RUN_CATEGORY &&
-        item.targetId === targetId &&
-        item.groupKey === groupKey &&
-        (item.attention === "review" || item.unread),
-    );
-  for (const item of open) {
+  for (const item of hub.store.listNotifications()) {
+    if (
+      item.category !== STOPPED_RUN_CATEGORY ||
+      item.targetId !== targetId ||
+      item.groupKey !== groupKey ||
+      (item.attention !== "review" && !item.unread)
+    ) {
+      continue;
+    }
     const settled: NotificationItem = {
       ...item,
       attention: "quiet",
@@ -175,9 +144,11 @@ function notifyStoppedRun(options: {
   readonly run: LiveRun;
 }): void {
   const { hub, targetId, runId, run } = options;
-  const groupKey = formatRunGroupKey(runId);
+  const groupKey = `run:${runId}`;
   settleStoppedRun({ hub, targetId, groupKey, statusLabel: "Replaced" });
-  const threadId = extractRunThreadId(runId);
+  const threadId = runId.startsWith("thread:")
+    ? runId.slice("thread:".length).trim() || undefined
+    : undefined;
   createTargetNotification(hub, {
     targetId,
     title: `Stopped: ${run.label}`,
@@ -191,10 +162,7 @@ function notifyStoppedRun(options: {
   });
 }
 
-/**
- * Surfaces a review-attention notification when a run enters error/stopped
- * state, and settles it once that run resumes, completes, or is cleared.
- */
+/** Surfaces a review-attention notification when a run enters error/stopped state, and settles it once resumed/completed/cleared. */
 export function syncStoppedRunNotifications(
   hub: TargetNotificationHub,
   targetId: string,
@@ -218,7 +186,7 @@ export function syncStoppedRunNotifications(
       settleStoppedRun({
         hub,
         targetId,
-        groupKey: formatRunGroupKey(runId),
+        groupKey: `run:${runId}`,
         statusLabel: afterRun?.state === "done" ? "Done" : "Cleared",
       });
     }

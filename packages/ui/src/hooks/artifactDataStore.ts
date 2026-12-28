@@ -1,8 +1,8 @@
 /**
  * Module-level external store backing `useArtifactData({ live: true })`.
- * Listens for `pair:hub-event` updates, coalesces `data.json` fetches, updates
- * embedded JSON script tags, and notifies React subscribers via
- * `useSyncExternalStore` without component effects or page reloads.
+ * Listens for `pair:hub-event` and `pair:hub-reconnected`, coalesces
+ * `data.json` fetches, updates embedded script tags, and notifies React
+ * subscribers via `useSyncExternalStore`.
  */
 
 interface LiveArtifactDataStoreOptions {
@@ -16,9 +16,9 @@ interface LiveArtifactDataStore {
   readonly getServerSnapshot: () => Record<string, unknown>;
 }
 
-const EMPTY_ARTIFACT_DATA: Record<string, unknown> = Object.freeze({});
+const EMPTY_DATA: Record<string, unknown> = Object.freeze({});
 const DATA_SCRIPT_IDS = ["__pair_data__", "pair-revision-data"] as const;
-const DATA_URL_SCRIPT_IDS = ["pair-revision-data", "__pair_data__"] as const;
+const URL_SCRIPT_IDS = ["pair-revision-data", "__pair_data__"] as const;
 
 export function isPlainObject(
   value: unknown,
@@ -43,19 +43,19 @@ function readEmbeddedDataRaw(): string | null {
   return null;
 }
 
-function parseEmbeddedDataRaw(raw: string | null): Record<string, unknown> {
-  if (!raw) return EMPTY_ARTIFACT_DATA;
+function parseEmbeddedData(raw: string | null): Record<string, unknown> {
+  if (!raw) return EMPTY_DATA;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return isPlainObject(parsed) ? { ...parsed } : EMPTY_ARTIFACT_DATA;
+    return isPlainObject(parsed) ? { ...parsed } : EMPTY_DATA;
   } catch {
-    return EMPTY_ARTIFACT_DATA;
+    return EMPTY_DATA;
   }
 }
 
-function resolveArtifactDataUrl(): string | null {
+function resolveDataUrl(): string | null {
   if (typeof document !== "undefined") {
-    for (const id of DATA_URL_SCRIPT_IDS) {
+    for (const id of URL_SCRIPT_IDS) {
       const attr = document
         .getElementById(id)
         ?.getAttribute("data-url")
@@ -63,59 +63,43 @@ function resolveArtifactDataUrl(): string | null {
       if (attr) return attr;
     }
   }
-  if (typeof window === "undefined") return null;
-  const pathname = window.location?.pathname;
-  if (typeof pathname !== "string" || pathname.length === 0) return null;
-  return `${pathname.replace(/\/+$/, "")}/data.json`;
-}
-
-function writeEmbeddedDataScripts(serialized: string): void {
-  if (typeof document === "undefined") return;
-  for (const id of DATA_URL_SCRIPT_IDS) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = serialized;
-  }
-}
-
-function readOptionalString(
-  record: Record<string, unknown>,
-  key: string,
-): string | undefined {
-  const val = record[key];
-  return typeof val === "string" && val.trim().length > 0
-    ? val.trim()
-    : undefined;
+  const pathname =
+    typeof window === "undefined" ? null : window.location?.pathname;
+  return typeof pathname === "string" && pathname.length > 0
+    ? `${pathname.replace(/\/+$/, "")}/data.json`
+    : null;
 }
 
 function readEventPageId(detail: Record<string, unknown>): string | undefined {
-  const direct = readOptionalString(detail, "pageId");
-  if (direct) return direct;
-  const payload = detail.payload;
-  return isPlainObject(payload)
-    ? readOptionalString(payload, "pageId")
+  const raw =
+    detail.pageId ??
+    (isPlainObject(detail.payload) ? detail.payload.pageId : undefined);
+  return typeof raw === "string" && raw.trim().length > 0
+    ? raw.trim()
     : undefined;
 }
 
 export function createLiveArtifactDataStore(
   options: LiveArtifactDataStoreOptions,
 ): LiveArtifactDataStore {
-  let snapshot: Record<string, unknown> = EMPTY_ARTIFACT_DATA;
+  let snapshot: Record<string, unknown> = EMPTY_DATA;
   let snapshotJson = "{}";
-  let lastDomRaw: string | null | undefined = undefined;
+  let lastDomRaw: string | null | undefined;
   const listeners = new Set<() => void>();
   let listening = false;
   let inFlight = false;
   let queued = false;
   let generation = 0;
 
-  const getServerSnapshot = (): Record<string, unknown> => EMPTY_ARTIFACT_DATA;
+  const isActive = (gen: number): boolean =>
+    gen === generation && listeners.size > 0 && !options.isReadOnly();
 
   const getSnapshot = (): Record<string, unknown> => {
-    if (typeof document === "undefined") return EMPTY_ARTIFACT_DATA;
+    if (typeof document === "undefined") return EMPTY_DATA;
     const raw = readEmbeddedDataRaw();
     if (raw !== lastDomRaw) {
       lastDomRaw = raw;
-      const parsed = parseEmbeddedDataRaw(raw);
+      const parsed = parseEmbeddedData(raw);
       const nextJson = JSON.stringify(parsed);
       if (nextJson !== snapshotJson) {
         snapshot = parsed;
@@ -125,12 +109,17 @@ export function createLiveArtifactDataStore(
     return snapshot;
   };
 
-  const applyFetchedData = (parsed: unknown): void => {
+  const applyFetched = (parsed: unknown): void => {
     if (!isPlainObject(parsed)) return;
     const nextObj = { ...parsed };
     const nextJson = JSON.stringify(nextObj);
     if (nextJson === snapshotJson) return;
-    writeEmbeddedDataScripts(nextJson);
+    if (typeof document !== "undefined") {
+      for (const id of URL_SCRIPT_IDS) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = nextJson;
+      }
+    }
     lastDomRaw = readEmbeddedDataRaw();
     snapshot = nextObj;
     snapshotJson = nextJson;
@@ -145,7 +134,7 @@ export function createLiveArtifactDataStore(
     ) {
       return;
     }
-    const dataUrl = resolveArtifactDataUrl();
+    const dataUrl = resolveDataUrl();
     if (!dataUrl) return;
     if (inFlight) {
       queued = true;
@@ -157,23 +146,12 @@ export function createLiveArtifactDataStore(
     void fetch(dataUrl, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : undefined))
       .then((parsed: unknown) => {
-        if (
-          activeGen === generation &&
-          listeners.size > 0 &&
-          !options.isReadOnly()
-        ) {
-          applyFetchedData(parsed);
-        }
+        if (isActive(activeGen)) applyFetched(parsed);
       })
       .catch(() => undefined)
       .finally(() => {
         inFlight = false;
-        if (
-          queued &&
-          activeGen === generation &&
-          listeners.size > 0 &&
-          !options.isReadOnly()
-        ) {
+        if (queued && isActive(activeGen)) {
           queued = false;
           runFetch();
         }
@@ -185,8 +163,12 @@ export function createLiveArtifactDataStore(
     const detail: unknown =
       "detail" in event ? Reflect.get(event, "detail") : null;
     if (!isPlainObject(detail)) return;
-    const type = detail.type;
-    if (type !== "artifact:data-updated" && type !== "artifact:updated") return;
+    if (
+      detail.type !== "artifact:data-updated" &&
+      detail.type !== "artifact:updated"
+    ) {
+      return;
+    }
     const eventPageId = readEventPageId(detail);
     const currentPageId = options.readPageId();
     if (eventPageId && currentPageId && eventPageId !== currentPageId) return;
@@ -195,7 +177,7 @@ export function createLiveArtifactDataStore(
 
   const subscribe = (listener: () => void): (() => void) => {
     if (typeof window === "undefined" || options.isReadOnly()) {
-      return (): void => undefined;
+      return noopSubscribe();
     }
     getSnapshot();
     listeners.add(listener);
@@ -203,6 +185,7 @@ export function createLiveArtifactDataStore(
       listening = true;
       generation += 1;
       window.addEventListener("pair:hub-event", onHubEvent);
+      window.addEventListener("pair:hub-reconnected", runFetch);
     }
     return (): void => {
       listeners.delete(listener);
@@ -211,9 +194,10 @@ export function createLiveArtifactDataStore(
         queued = false;
         generation += 1;
         window.removeEventListener("pair:hub-event", onHubEvent);
+        window.removeEventListener("pair:hub-reconnected", runFetch);
       }
     };
   };
 
-  return { subscribe, getSnapshot, getServerSnapshot };
+  return { subscribe, getSnapshot, getServerSnapshot: () => EMPTY_DATA };
 }

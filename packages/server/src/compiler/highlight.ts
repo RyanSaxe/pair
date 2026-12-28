@@ -1,7 +1,6 @@
 /**
  * Lazy-loaded server-side syntax highlighting powered by Shiki with a bounded
- * 256-entry LRU cache, in-flight language/theme load deduplication, mtime-
- * validated config.json caching, and batched highlight support.
+ * 256-entry LRU cache, single-flight language/theme loads, and batch support.
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -17,6 +16,7 @@ import {
   resolveConfigDir,
   resolveConfigFilePath,
 } from "../config.ts";
+import { singleFlight } from "./js-scan.ts";
 import { LruCache } from "./lru.ts";
 
 const DEFAULT_LIGHT_THEME = "catppuccin-latte";
@@ -31,13 +31,13 @@ interface ShikiRuntime {
   highlighter: Highlighter;
 }
 
-export interface HighlightToken {
+interface HighlightToken {
   content: string;
   color?: string;
   fontStyle?: number;
 }
 
-export interface HighlightResult {
+interface HighlightResult {
   lines: HighlightToken[][];
   bg?: string;
   fg?: string;
@@ -45,14 +45,14 @@ export interface HighlightResult {
   diffOverrides?: Record<string, string>;
 }
 
-export const HighlightRequestSchema = z.object({
+const HighlightRequestSchema = z.object({
   code: z.string().max(400_000),
   language: z.string().max(64).optional(),
   lang: z.string().max(64).optional(),
   theme: z.enum(["light", "dark"]).optional(),
 });
 
-export type HighlightRequest = z.infer<typeof HighlightRequestSchema>;
+type HighlightRequest = z.infer<typeof HighlightRequestSchema>;
 
 export const HighlightBatchRequestSchema = z.object({
   items: z.array(HighlightRequestSchema).max(MAX_HIGHLIGHT_BATCH),
@@ -89,19 +89,13 @@ function isThemeRegistration(value: unknown): value is ThemeRegistrationRaw {
   );
 }
 
-function normalizeLanguageName(language: string | undefined): string {
-  const raw = (language ?? "text").trim().toLowerCase();
-  return LANG_ALIASES[raw] ?? raw;
-}
-
 export class ShikiHighlightService {
   private readonly configDir: string;
   private runtimePromise: Promise<ShikiRuntime> | null = null;
   private readonly resultCache = new LruCache<string, HighlightResult>(
     RESULT_CACHE_MAX,
   );
-  private readonly inFlightLanguages = new Map<string, Promise<void>>();
-  private readonly inFlightThemes = new Map<string, Promise<void>>();
+  private readonly inFlightLoads = new Map<string, Promise<void>>();
   private readonly customThemeNames = new Map<string, string>();
 
   constructor(configDir: string = resolveConfigDir()) {
@@ -109,74 +103,26 @@ export class ShikiHighlightService {
   }
 
   private getRuntime(): Promise<ShikiRuntime> {
-    if (!this.runtimePromise) {
-      this.runtimePromise = this.initRuntime().catch((err: unknown) => {
-        this.runtimePromise = null;
-        throw err;
+    this.runtimePromise ??= (async () => {
+      const shiki = await import("shiki");
+      const highlighter = await shiki.createHighlighter({
+        themes: [DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME],
+        langs: [
+          "typescript",
+          "tsx",
+          "javascript",
+          "json",
+          "css",
+          "html",
+          "bash",
+        ],
       });
-    }
-    return this.runtimePromise;
-  }
-
-  private async initRuntime(): Promise<ShikiRuntime> {
-    const shiki = await import("shiki");
-    const highlighter = await shiki.createHighlighter({
-      themes: [DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME],
-      langs: ["typescript", "tsx", "javascript", "json", "css", "html", "bash"],
+      return { shiki, highlighter };
+    })().catch((err: unknown) => {
+      this.runtimePromise = null;
+      throw err;
     });
-    return { shiki, highlighter };
-  }
-
-  private async ensureLanguageLoaded(
-    highlighter: Highlighter,
-    lang: BundledLanguage,
-  ): Promise<void> {
-    if (highlighter.getLoadedLanguages().includes(lang)) return;
-    let pending = this.inFlightLanguages.get(lang);
-    if (!pending) {
-      pending = highlighter.loadLanguage(lang).finally(() => {
-        this.inFlightLanguages.delete(lang);
-      });
-      this.inFlightLanguages.set(lang, pending);
-    }
-    await pending;
-  }
-
-  private async ensureBundledThemeLoaded(
-    highlighter: Highlighter,
-    theme: BundledTheme,
-  ): Promise<void> {
-    if (highlighter.getLoadedThemes().includes(theme)) return;
-    let pending = this.inFlightThemes.get(theme);
-    if (!pending) {
-      pending = highlighter.loadTheme(theme).finally(() => {
-        this.inFlightThemes.delete(theme);
-      });
-      this.inFlightThemes.set(theme, pending);
-    }
-    await pending;
-  }
-
-  private async loadCustomThemeFile(
-    highlighter: Highlighter,
-    spec: string,
-  ): Promise<string | null> {
-    const cachedName = this.customThemeNames.get(spec);
-    if (cachedName && highlighter.getLoadedThemes().includes(cachedName)) {
-      return cachedName;
-    }
-    const loadKey = `custom:${spec}`;
-    let pending = this.inFlightThemes.get(loadKey);
-    if (!pending) {
-      pending = this.readAndRegisterCustomTheme(highlighter, spec).finally(
-        () => {
-          this.inFlightThemes.delete(loadKey);
-        },
-      );
-      this.inFlightThemes.set(loadKey, pending);
-    }
-    await pending;
-    return this.customThemeNames.get(spec) ?? null;
+    return this.runtimePromise;
   }
 
   private async readAndRegisterCustomTheme(
@@ -185,8 +131,7 @@ export class ShikiHighlightService {
   ): Promise<void> {
     const filePath = resolveConfigFilePath(this.configDir, spec);
     try {
-      const raw = await readFile(filePath, "utf8");
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(await readFile(filePath, "utf8"));
       if (!isThemeRegistration(parsed)) {
         console.error(
           `[pair-mcp] Custom codeTheme file ${filePath} is not a valid Shiki theme (missing tokenColors); falling back to default theme.`,
@@ -219,13 +164,20 @@ export class ShikiHighlightService {
     if (runtime.highlighter.getLoadedThemes().includes(spec)) return spec;
 
     if (/[\\/]|(?:\.json|\.tmTheme)$/i.test(spec)) {
-      return (
-        (await this.loadCustomThemeFile(runtime.highlighter, spec)) ?? fallback
+      const cached = this.customThemeNames.get(spec);
+      if (cached && runtime.highlighter.getLoadedThemes().includes(cached)) {
+        return cached;
+      }
+      await singleFlight(this.inFlightLoads, `custom:${spec}`, () =>
+        this.readAndRegisterCustomTheme(runtime.highlighter, spec),
       );
+      return this.customThemeNames.get(spec) ?? fallback;
     }
 
     if (isKnownTheme(runtime.shiki, spec)) {
-      await this.ensureBundledThemeLoaded(runtime.highlighter, spec);
+      await singleFlight(this.inFlightLoads, `theme:${spec}`, () =>
+        runtime.highlighter.loadTheme(spec),
+      );
       return spec;
     }
     return fallback;
@@ -235,12 +187,17 @@ export class ShikiHighlightService {
     runtime: ShikiRuntime,
     language: string | undefined,
   ): Promise<BundledLanguage | "text"> {
-    const normalized = normalizeLanguageName(language);
+    const raw = (language ?? "text").trim().toLowerCase();
+    const normalized = LANG_ALIASES[raw] ?? raw;
     if (!normalized || normalized === "text" || normalized === "plaintext") {
       return "text";
     }
     if (!isKnownLanguage(runtime.shiki, normalized)) return "text";
-    await this.ensureLanguageLoaded(runtime.highlighter, normalized);
+    if (!runtime.highlighter.getLoadedLanguages().includes(normalized)) {
+      await singleFlight(this.inFlightLoads, `lang:${normalized}`, () =>
+        runtime.highlighter.loadLanguage(normalized),
+      );
+    }
     return normalized;
   }
 
@@ -294,19 +251,23 @@ export class ShikiHighlightService {
       this.resolveThemeName(runtime, requestedTheme, fallback),
       this.resolveLanguage(runtime, req.language ?? req.lang),
     ]);
-    const result = this.tokenizeCached(runtime.highlighter, req.code, {
-      lang,
-      themeName,
-    });
-    return { ...result, diffOverrides };
+    return {
+      ...this.tokenizeCached(runtime.highlighter, req.code, {
+        lang,
+        themeName,
+      }),
+      diffOverrides,
+    };
   }
 
-  async highlightBatch(
+  highlightBatch(
     items: ReadonlyArray<HighlightRequest>,
   ): Promise<HighlightResult[]> {
     if (items.length > MAX_HIGHLIGHT_BATCH) {
-      throw new Error(
-        `Highlight batch exceeds maximum of ${MAX_HIGHLIGHT_BATCH} items`,
+      return Promise.reject(
+        new Error(
+          `Highlight batch exceeds maximum of ${MAX_HIGHLIGHT_BATCH} items`,
+        ),
       );
     }
     const dedup = new Map<string, Promise<HighlightResult>>();
@@ -314,12 +275,7 @@ export class ShikiHighlightService {
       items.map((item) => {
         const digest = createHash("sha256").update(item.code).digest("hex");
         const key = `${item.theme ?? "light"}:${item.language ?? item.lang ?? ""}:${digest}`;
-        let pending = dedup.get(key);
-        if (!pending) {
-          pending = this.highlight(item);
-          dedup.set(key, pending);
-        }
-        return pending;
+        return singleFlight(dedup, key, () => this.highlight(item));
       }),
     );
   }

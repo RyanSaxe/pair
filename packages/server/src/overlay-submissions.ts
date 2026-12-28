@@ -24,6 +24,11 @@ import {
   sendError,
   sendJson,
 } from "./http-utils.ts";
+import {
+  readImageDimensions,
+  rememberImageDimensions,
+  resolveAttachmentImageDims,
+} from "./image-dims.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import {
   notifyCollectionFeedbackSubmitted,
@@ -39,18 +44,13 @@ import {
   protocolAttachmentToOverlay,
   readOverlaySidecar,
   stripAttachmentScenes,
-  writeOverlaySidecar,
+  updateOverlaySidecar,
 } from "./target-state.ts";
 import {
   formatSubmissionWakeMessage,
   wakeResultToDeliveryReceipt,
   wakeTargetWithMessage,
 } from "./thread-wake.ts";
-import {
-  readImageDimensions,
-  rememberImageDimensions,
-  resolveAttachmentImageDims,
-} from "./image-dims.ts";
 import { handleBinaryUpload, sanitizeFilename } from "./uploads.ts";
 
 const CreateNoteBodySchema = z.object({
@@ -111,6 +111,12 @@ const INPUT_KIND_MAP: Readonly<
   question: "question",
 };
 
+const readOwnString = (
+  record: Readonly<Record<string, string>> | undefined,
+  key: string,
+): string | undefined =>
+  record && Object.hasOwn(record, key) ? record[key] : undefined;
+
 function resolveInputKind(
   rawValue: string | readonly string[],
   structuredKind: StructuredInputValue["kind"],
@@ -119,27 +125,20 @@ function resolveInputKind(
   const explicit = structuredKind ?? meta?.kind;
   if (explicit && INPUT_KIND_MAP[explicit]) return INPUT_KIND_MAP[explicit];
   if (Array.isArray(rawValue)) return "checklist";
-  if (meta && !meta.options) return "question";
-  return "decision";
+  return meta && !meta.options ? "question" : "decision";
 }
 
-function readOwnString(
-  record: Readonly<Record<string, string>> | undefined,
-  key: string,
-): string | undefined {
-  if (!record || !Object.hasOwn(record, key)) return undefined;
-  return record[key];
-}
-
-function resolveStringHumanValue(
+function formatStringHumanValue(
   rawValue: string,
   valueLabel: string | undefined,
   options: Readonly<Record<string, string>> | undefined,
 ): { readonly value: string; readonly text: string } {
   const label = valueLabel ?? readOwnString(options, rawValue);
   const display = label?.trim() ? label : rawValue;
-  const text = label && label !== rawValue ? `${label} (${rawValue})` : display;
-  return { value: rawValue, text };
+  return {
+    value: rawValue,
+    text: label && label !== rawValue ? `${label} (${rawValue})` : display,
+  };
 }
 
 function resolveHumanValue(
@@ -148,15 +147,14 @@ function resolveHumanValue(
   meta?: InputDescriptor,
 ): { readonly value: string | string[]; readonly text: string } {
   if (typeof rawValue === "string") {
-    return resolveStringHumanValue(
+    return formatStringHumanValue(
       rawValue,
       structuredValueLabel,
       meta?.options,
     );
   }
-  const options = meta?.options;
-  const mapped = options
-    ? rawValue.map((entry) => readOwnString(options, entry) ?? entry)
+  const mapped = meta?.options
+    ? rawValue.map((entry) => readOwnString(meta.options, entry) ?? entry)
     : [...rawValue];
   return {
     value: [...rawValue],
@@ -168,15 +166,14 @@ function parseRawInputValue(raw: unknown): {
   readonly rawValue: string | readonly string[];
   readonly structured: StructuredInputValue | null;
 } | null {
-  if (typeof raw === "string") {
-    return { rawValue: raw, structured: null };
-  }
+  if (typeof raw === "string") return { rawValue: raw, structured: null };
   if (Array.isArray(raw) && raw.every((x) => typeof x === "string")) {
     return { rawValue: raw, structured: null };
   }
   const parsed = StructuredInputValueSchema.safeParse(raw);
-  if (!parsed.success) return null;
-  return { rawValue: parsed.data.value, structured: parsed.data };
+  return parsed.success
+    ? { rawValue: parsed.data.value, structured: parsed.data }
+    : null;
 }
 
 function resolveInputLabel(
@@ -184,10 +181,7 @@ function resolveInputLabel(
   structured: StructuredInputValue | null,
   meta?: InputDescriptor,
 ): string {
-  const fromStructured = structured?.label?.trim();
-  if (fromStructured) return fromStructured;
-  const fromMeta = meta?.label.trim();
-  return fromMeta || key;
+  return structured?.label?.trim() || meta?.label.trim() || key;
 }
 
 function normalizeInputEntry(
@@ -198,23 +192,20 @@ function normalizeInputEntry(
   const parsed = parseRawInputValue(raw);
   if (!parsed) return null;
   const { rawValue, structured } = parsed;
-  const label = resolveInputLabel(key, structured, meta);
   const pageId = structured?.pageId ?? meta?.pageId;
-  const kind = resolveInputKind(rawValue, structured?.kind, meta);
   const { value, text } = resolveHumanValue(
     rawValue,
     structured?.valueLabel,
     meta,
   );
-  const item: FeedbackItem = {
+  return {
     id: `input-${key}`,
-    kind,
-    label,
+    kind: resolveInputKind(rawValue, structured?.kind, meta),
+    label: resolveInputLabel(key, structured, meta),
     value,
     text,
+    ...(pageId ? { pageId } : {}),
   };
-  if (pageId) item.pageId = pageId;
-  return item;
 }
 
 function buildSubmissionFeedbackItems(options: {
@@ -229,16 +220,15 @@ function buildSubmissionFeedbackItems(options: {
   const items: FeedbackItem[] = [];
   for (const note of notes) {
     const attachments = resolveAttachments(note.attachments);
-    const item: FeedbackItem = {
+    items.push({
       id: note.id,
       kind: "note",
       text: note.text,
       anchor: overlayAnchorToProtocol(note.anchor),
-    };
-    if (note.anchor.pageId) item.pageId = note.anchor.pageId;
-    if (typeof note.revision === "number") item.revision = note.revision;
-    if (attachments.length > 0) item.attachments = attachments;
-    items.push(item);
+      ...(note.anchor.pageId ? { pageId: note.anchor.pageId } : {}),
+      ...(typeof note.revision === "number" ? { revision: note.revision } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
   }
   for (const [key, val] of Object.entries(inputs)) {
     const meta = Object.hasOwn(inputMeta, key) ? inputMeta[key] : undefined;
@@ -285,15 +275,15 @@ export async function handleCreateNote(
   targetId: string,
 ): Promise<void> {
   const input = CreateNoteBodySchema.parse(await readJsonBody(ctx.req));
-  const sidecar = ensureOverlayItemSeqs(ctx.store, targetId);
-  const now = new Date().toISOString();
   const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
   const revision =
     input.revision ??
     resolveRevisionNumber(ctx, targetId, normalizedAnchor.pageId);
+  const now = new Date().toISOString();
+  const baseSidecar = ensureOverlayItemSeqs(ctx.store, targetId);
   const note: OverlayNote = {
     id: `note-${randomUUID().slice(0, 12)}`,
-    seq: sidecar.nextSeq,
+    seq: baseSidecar.nextSeq,
     revision,
     anchor: normalizedAnchor,
     text: input.text,
@@ -302,12 +292,12 @@ export async function handleCreateNote(
     createdAt: now,
     updatedAt: now,
   };
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    nextSeq: sidecar.nextSeq + 1,
-    notes: [...sidecar.notes, note],
-  });
+  updateOverlaySidecar(ctx.store, targetId, (s) => ({
+    ...s,
+    lastEventId: s.lastEventId + 1,
+    nextSeq: s.nextSeq + 1,
+    notes: [...s.notes, note],
+  }));
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("feedback:created", { targetId, note });
   sendJson(ctx.res, 201, { note, feedback });
@@ -319,29 +309,33 @@ export async function handleUpdateNote(
   noteId: string,
 ): Promise<void> {
   const input = UpdateNoteBodySchema.parse(await readJsonBody(ctx.req));
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const existing = sidecar.notes.find((n) => n.id === noteId);
-  if (!existing) {
+  let updated: OverlayNote | undefined;
+  updateOverlaySidecar(ctx.store, targetId, (sidecar) => {
+    const existing = sidecar.notes.find((n) => n.id === noteId);
+    if (!existing) return null;
+    updated = {
+      ...existing,
+      ...(input.text === undefined ? {} : { text: input.text }),
+      ...(input.draft === undefined ? {} : { draft: input.draft }),
+      ...(input.attachments === undefined
+        ? {}
+        : { attachments: input.attachments }),
+      ...(input.pinOffset === undefined
+        ? {}
+        : { anchor: applyPinOffsetToAnchor(existing.anchor, input.pinOffset) }),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextNote = updated;
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      notes: sidecar.notes.map((n) => (n.id === noteId ? nextNote : n)),
+    };
+  });
+  if (!updated) {
     sendError(ctx.res, 404, "Note not found.");
     return;
   }
-  const updated: OverlayNote = {
-    ...existing,
-    ...(input.text === undefined ? {} : { text: input.text }),
-    ...(input.draft === undefined ? {} : { draft: input.draft }),
-    ...(input.attachments === undefined
-      ? {}
-      : { attachments: input.attachments }),
-    ...(input.pinOffset === undefined
-      ? {}
-      : { anchor: applyPinOffsetToAnchor(existing.anchor, input.pinOffset) }),
-    updatedAt: new Date().toISOString(),
-  };
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    notes: sidecar.notes.map((n) => (n.id === noteId ? updated : n)),
-  });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("feedback:created", { targetId, note: updated });
   sendJson(ctx.res, 200, { note: updated, feedback });
@@ -352,17 +346,21 @@ export function handleDeleteNote(
   targetId: string,
   noteId: string,
 ): void {
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const nextNotes = sidecar.notes.filter((n) => n.id !== noteId);
-  if (nextNotes.length === sidecar.notes.length) {
+  let deleted = false;
+  updateOverlaySidecar(ctx.store, targetId, (sidecar) => {
+    const nextNotes = sidecar.notes.filter((n) => n.id !== noteId);
+    if (nextNotes.length === sidecar.notes.length) return null;
+    deleted = true;
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      notes: nextNotes,
+    };
+  });
+  if (!deleted) {
     sendError(ctx.res, 404, "Note not found.");
     return;
   }
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    notes: nextNotes,
-  });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("feedback:created", { targetId, deletedNoteId: noteId });
   sendJson(ctx.res, 200, { ok: true, noteId, feedback });
@@ -373,28 +371,25 @@ export async function handleMergeInputs(
   targetId: string,
 ): Promise<void> {
   const input = MergeInputsBodySchema.parse(await readJsonBody(ctx.req));
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  const nextInputs = { ...sidecar.inputs, ...input.inputs };
-  const nextInputMeta = input.inputMeta
-    ? { ...sidecar.inputMeta, ...input.inputMeta }
-    : sidecar.inputMeta;
-  writeOverlaySidecar(ctx.store, targetId, {
+  const saved = updateOverlaySidecar(ctx.store, targetId, (sidecar) => ({
     ...sidecar,
     lastEventId: sidecar.lastEventId + 1,
-    inputs: nextInputs,
-    inputMeta: nextInputMeta,
-  });
+    inputs: { ...sidecar.inputs, ...input.inputs },
+    inputMeta: input.inputMeta
+      ? { ...sidecar.inputMeta, ...input.inputMeta }
+      : sidecar.inputMeta,
+  }));
   const feedback = buildFeedbackState(ctx.store, targetId);
-  ctx.sse.broadcast("feedback:created", { targetId, inputs: nextInputs });
+  ctx.sse.broadcast("feedback:created", { targetId, inputs: saved.inputs });
   sendJson(ctx.res, 200, {
-    inputs: nextInputs,
-    inputMeta: nextInputMeta,
+    inputs: saved.inputs,
+    inputMeta: saved.inputMeta,
     feedback,
   });
 }
 
 function buildUploadedAssetMeta(opts: {
-  readonly input: ReturnType<typeof JsonAssetUploadBodySchema.parse>;
+  readonly input: z.output<typeof JsonAssetUploadBodySchema>;
   readonly fileName: string;
   readonly absPath: string;
   readonly buf: Buffer;
@@ -444,11 +439,10 @@ async function handleJsonAssetUpload(
     createdAt: new Date().toISOString(),
   });
   const meta = buildUploadedAssetMeta({ input, fileName, absPath, buf });
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    assetMeta: { ...sidecar.assetMeta, [id]: meta },
-  });
+  updateOverlaySidecar(ctx.store, targetId, (s) => ({
+    ...s,
+    assetMeta: { ...s.assetMeta, [id]: meta },
+  }));
   sendJson(ctx.res, 201, protocolAttachmentToOverlay(canonical, meta));
 }
 
@@ -456,36 +450,37 @@ export async function handleUploadAsset(
   ctx: ServerRouteContext,
   targetId: string,
 ): Promise<void> {
-  const ct = (ctx.req.headers["content-type"] ?? "").toLowerCase();
-  if (ct.includes("application/json")) {
+  if (
+    (ctx.req.headers["content-type"] ?? "")
+      .toLowerCase()
+      .includes("application/json")
+  ) {
     await handleJsonAssetUpload(ctx, targetId);
     return;
   }
-  const queryName =
-    ctx.url.searchParams.get("filename") ??
-    ctx.url.searchParams.get("name") ??
-    undefined;
   const canonical = await handleBinaryUpload({
     req: ctx.req,
     stateDir: ctx.store.stateDir,
     targetId,
-    filename: queryName,
+    filename:
+      ctx.url.searchParams.get("filename") ??
+      ctx.url.searchParams.get("name") ??
+      undefined,
     maxBytes: ctx.maxUploadBytes,
   });
   const saved = ctx.store.saveAttachment(targetId, canonical);
   const dims = resolveAttachmentImageDims(ctx.store.stateDir, saved);
   if (dims) {
-    const sidecar = readOverlaySidecar(ctx.store, targetId);
     const meta: AssetMeta = {
       kind: saved.kind,
       fileName: saved.name,
       width: dims.width,
       height: dims.height,
     };
-    writeOverlaySidecar(ctx.store, targetId, {
-      ...sidecar,
-      assetMeta: { ...sidecar.assetMeta, [saved.id]: meta },
-    });
+    updateOverlaySidecar(ctx.store, targetId, (s) => ({
+      ...s,
+      assetMeta: { ...s.assetMeta, [saved.id]: meta },
+    }));
   }
   sendJson(ctx.res, 201, {
     ...protocolAttachmentToOverlay(saved, undefined, { dims }),
@@ -539,27 +534,25 @@ export async function handleCreateSubmission(
   });
   if (!allowed) return;
   const noteIds = chosenNotes.map((n) => n.id);
-  const threads = ctx.store.listThreads(targetId);
   const { activeThreadIds, newlyResolvedIds, batchThreads } =
     collectSubmissionThreads({
-      threads,
+      threads: ctx.store.listThreads(targetId),
       sidecar,
       batches: ctx.store.listFeedback(targetId),
       requestedThreadIds: input.threadIds,
     });
   const threadIds = [...activeThreadIds, ...newlyResolvedIds];
-  const items = buildSubmissionFeedbackItems({
-    notes: chosenNotes,
-    inputs: sidecar.inputs,
-    inputMeta: sidecar.inputMeta,
-    resolveAttachments: (atts) => toProtocolAttachments(ctx, targetId, atts),
-  });
   const batch = ctx.store.createFeedback(targetId, {
     revision: resolveRevisionNumber(ctx, targetId),
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
     ...(batchThreads.length ? { threads: batchThreads } : {}),
-    items,
+    items: buildSubmissionFeedbackItems({
+      notes: chosenNotes,
+      inputs: sidecar.inputs,
+      inputMeta: sidecar.inputMeta,
+      resolveAttachments: (atts) => toProtocolAttachments(ctx, targetId, atts),
+    }),
     attachments,
   });
   const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
@@ -567,45 +560,52 @@ export async function handleCreateSubmission(
     message: formatSubmissionWakeMessage({ targetId, batch }),
   });
   const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
-  const freshSidecar = readOverlaySidecar(ctx.store, targetId);
-  const nextEventId = freshSidecar.lastEventId + 1;
   const chosenSet = new Set(noteIds);
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...freshSidecar,
-    lastEventId: nextEventId,
-    notes: freshSidecar.notes.map((n) =>
-      chosenSet.has(n.id)
-        ? {
-            ...n,
-            draft: false,
-            submittedIn: batch.id,
-            attachments: stripAttachmentScenes(n.attachments),
-          }
-        : n,
-    ),
-    threadExtras: buildSubmissionThreadExtras(
-      freshSidecar.threadExtras,
-      threadIds,
-      batch.createdAt,
-    ),
-    submissionExtras: {
-      ...freshSidecar.submissionExtras,
-      [batch.id]: {
-        eventId: String(nextEventId),
-        noteIds,
+  updateOverlaySidecar(ctx.store, targetId, (fresh) => {
+    const nextEventId = fresh.lastEventId + 1;
+    const nextNotes: OverlayNote[] = [];
+    for (const n of fresh.notes) {
+      nextNotes.push(
+        chosenSet.has(n.id)
+          ? {
+              ...n,
+              draft: false,
+              submittedIn: batch.id,
+              attachments: stripAttachmentScenes(n.attachments),
+            }
+          : n,
+      );
+    }
+    return {
+      ...fresh,
+      lastEventId: nextEventId,
+      notes: nextNotes,
+      threadExtras: buildSubmissionThreadExtras(
+        fresh.threadExtras,
         threadIds,
-        inputs: { ...sidecar.inputs },
-        delivery,
+        batch.createdAt,
+      ),
+      submissionExtras: {
+        ...fresh.submissionExtras,
+        [batch.id]: {
+          eventId: String(nextEventId),
+          noteIds,
+          threadIds,
+          inputs: { ...sidecar.inputs },
+          delivery,
+        },
       },
-    },
+    };
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,
     pruneCompleted: true,
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
-  const submission = feedback.submissions.find((s) => s.id === batch.id);
   ctx.sse.broadcast("feedback:created", { targetId, feedback: batch });
   await notifyCollectionFeedbackSubmitted(ctx, targetId, batch);
-  sendJson(ctx.res, 201, { submission, feedback });
+  sendJson(ctx.res, 201, {
+    submission: feedback.submissions.find((s) => s.id === batch.id),
+    feedback,
+  });
 }

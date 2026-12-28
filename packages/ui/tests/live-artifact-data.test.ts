@@ -233,6 +233,18 @@ void test("live artifact data store reacts to pair:hub-event, respects pageId/da
     assert.deepEqual(store.getSnapshot(), { count: 3, label: "rev-updated" });
     assert.equal(notifications, 2);
 
+    // SSE reconnect (`pair:hub-reconnected`) refetches data missed while disconnected
+    payloads.push({ count: 4, label: "reconnected" });
+    env.windowTarget.dispatchEvent(new CustomEvent("pair:hub-reconnected"));
+    await flushMicrotasks();
+    assert.equal(requests.length, 4);
+    assert.deepEqual(store.getSnapshot(), { count: 4, label: "reconnected" });
+    assert.equal(
+      pairDataEl.textContent,
+      JSON.stringify({ count: 4, label: "reconnected" }),
+    );
+    assert.equal(notifications, 3);
+
     unsubscribe();
   } finally {
     env.restore();

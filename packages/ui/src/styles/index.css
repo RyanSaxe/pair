@@ -1,16 +1,45 @@
 /**
  * Entry stylesheet for the optional @/ui kit, bundled into dist/vendor/kit.css.
- * Declares Tailwind v4-compatible cascade layers so server-side `@layer utilities`
- * cleanly overrides `@layer components` without `!important`.
+ * Declares Tailwind v4-compatible cascade layers so `@layer utilities` cleanly
+ * overrides `@layer components` without `!important`.
  */
 @layer theme, base, components, utilities;
 
 @import "./tokens.css";
-@import "./primitives.css";
-@import "./form-and-data.css";
-@import "./radix.css";
-@import "./blocks.css";
-@import "./code.css";
-@import "./visuals.css";
-@import "./formula.css";
 @import "./shared.css";
+@import "./components.css";
+@import "./blocks-and-visuals.css";
+@import "./radix.css";
+@import "./code-and-formula.css";
+
+/* Cascade-tail touch sizing (>=16px prevents iOS Safari zoom) and reduced-motion. */
+@layer components {
+  @media (pointer: coarse), (max-width: 768px) {
+    .pk-input,
+    .pk-textarea,
+    .pk-table-search {
+      font-size: 16px;
+    }
+  }
+  @media (pointer: coarse) {
+    .pk-select-trigger,
+    .pk-select-item {
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(
+        #__pair_tsx_root__,
+        .pk-page,
+        .pk-dialog-content,
+        .pk-popover-content,
+        .pk-select-content
+      )
+      *,
+    .pk-progress-bar::-webkit-progress-value {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}

@@ -5,7 +5,7 @@ import path from "node:path";
 import { AttachmentSchema } from "@ryansaxe/pair-protocol";
 import type { Attachment } from "@ryansaxe/pair-protocol";
 import { assertSafeId, ensureDir } from "./fs-utils.ts";
-import { HttpError } from "./http-utils.ts";
+import { HttpError, readStreamBuffer } from "./http-utils.ts";
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -21,7 +21,7 @@ export class PayloadTooLargeError extends Error {
   }
 }
 
-export interface BinaryUploadOptions {
+interface BinaryUploadOptions {
   readonly req: IncomingMessage;
   readonly stateDir: string;
   readonly targetId: string;
@@ -46,37 +46,32 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".jpeg": "image/jpeg",
 };
 
-function extensionFromMime(mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  return (
-    MIME_EXT_PAIRS.find(([prefix]) => lower.startsWith(prefix))?.[1] ?? "bin"
-  );
-}
-
-function safeDecodeHeader(value: string): string {
-  try {
-    return decodeURIComponent(value.trim());
-  } catch {
-    return value.trim();
-  }
-}
-
 export function sanitizeFilename(
   rawName: string | undefined,
   mimeType: string,
 ): string {
-  const decoded = rawName ? safeDecodeHeader(rawName) : "";
-  const base = path.basename(decoded).replace(/^\.+/, "");
-  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96);
+  let decoded = "";
+  if (rawName) {
+    try {
+      decoded = decodeURIComponent(rawName.trim());
+    } catch {
+      decoded = rawName.trim();
+    }
+  }
+  const cleaned = path
+    .basename(decoded)
+    .replace(/^\.+/, "")
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .slice(0, 96);
   if (cleaned.length > 0 && cleaned !== "_" && cleaned !== ".") return cleaned;
-  return `upload.${extensionFromMime(mimeType)}`;
+  const lower = mimeType.toLowerCase();
+  const ext = MIME_EXT_PAIRS.find(([prefix]) => lower.startsWith(prefix))?.[1];
+  return `upload.${ext ?? "bin"}`;
 }
 
 function normalizeMimeType(raw: string | undefined): string {
-  if (!raw) return "application/octet-stream";
-  const semi = raw.indexOf(";");
-  const cleaned = (semi === -1 ? raw : raw.slice(0, semi)).trim().toLowerCase();
-  return cleaned.length > 0 ? cleaned : "application/octet-stream";
+  const cleaned = (raw?.split(";", 1)[0] ?? "").trim().toLowerCase();
+  return cleaned || "application/octet-stream";
 }
 
 function parseContentLength(raw: string | undefined): number | null {
@@ -88,22 +83,6 @@ function parseContentLength(raw: string | undefined): number | null {
 function extractFilenameHeader(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-filename"];
   return typeof raw === "string" && raw.trim().length > 0 ? raw : undefined;
-}
-
-function inferMimeFromFilename(filename: string | undefined): string {
-  if (!filename) return "application/octet-stream";
-  return (
-    MIME_BY_EXT[path.extname(filename).toLowerCase()] ??
-    "application/octet-stream"
-  );
-}
-
-function unlinkQuietly(filePath: string): void {
-  try {
-    rmSync(filePath, { force: true });
-  } catch {
-    // Ignore cleanup errors.
-  }
 }
 
 function streamRequestToFile(options: {
@@ -126,7 +105,11 @@ function streamRequestToFile(options: {
       req.removeListener("error", onReqError);
       req.removeListener("aborted", onAborted);
       out.once("close", () => {
-        unlinkQuietly(filePath);
+        try {
+          rmSync(filePath, { force: true });
+        } catch {
+          // Ignore cleanup errors.
+        }
         reject(err);
       });
       out.destroy();
@@ -169,55 +152,6 @@ function streamRequestToFile(options: {
   });
 }
 
-function readRequestToBuffer(options: {
-  req: IncomingMessage;
-  maxBodyBytes: number;
-  limitForError: number;
-}): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const { req, maxBodyBytes, limitForError } = options;
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-
-    const fail = (err: Error): void => {
-      if (settled) return;
-      settled = true;
-      req.pause();
-      req.removeListener("data", onData);
-      req.removeListener("end", onEnd);
-      req.removeListener("error", onReqError);
-      req.removeListener("aborted", onAborted);
-      reject(err);
-    };
-
-    const onData = (chunk: Buffer | string): void => {
-      if (settled) return;
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-      total += buf.length;
-      if (total > maxBodyBytes) {
-        fail(new PayloadTooLargeError(limitForError));
-        return;
-      }
-      chunks.push(buf);
-    };
-
-    const onEnd = (): void => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks, total));
-    };
-    const onReqError = (err: Error): void => fail(err);
-    const onAborted = (): void =>
-      fail(new Error("Upload stream aborted by client."));
-
-    req.on("data", onData);
-    req.on("end", onEnd);
-    req.on("error", onReqError);
-    req.on("aborted", onAborted);
-  });
-}
-
 function prepareAttachmentTarget(options: {
   stateDir: string;
   safeTarget: string;
@@ -252,7 +186,7 @@ function buildAttachmentRecord(options: {
   });
 }
 
-async function extractFirstMultipartFile(
+async function extractMultipartFile(
   rawBody: Buffer,
   contentType: string,
 ): Promise<File> {
@@ -270,6 +204,16 @@ async function extractFirstMultipartFile(
   throw new HttpError(400, "Multipart upload contained no file field.");
 }
 
+function inferMultipartMime(file: File, rawName: string | undefined): string {
+  if (file.type && file.type !== "application/octet-stream") {
+    return normalizeMimeType(file.type);
+  }
+  return (
+    (rawName && MIME_BY_EXT[path.extname(rawName).toLowerCase()]) ||
+    "application/octet-stream"
+  );
+}
+
 async function handleMultipartUpload(options: {
   req: IncomingMessage;
   stateDir: string;
@@ -285,22 +229,19 @@ async function handleMultipartUpload(options: {
   if (declaredLen !== null && declaredLen > maxBodyBytes) {
     throw new PayloadTooLargeError(maxBytes);
   }
-  const rawBody = await readRequestToBuffer({
-    req,
-    maxBodyBytes,
-    limitForError: maxBytes,
+  const rawBody = await readStreamBuffer(req, {
+    maxBytes: maxBodyBytes,
+    onTooLarge: () => new PayloadTooLargeError(maxBytes),
+    abortMessage: "Upload stream aborted by client.",
   });
-  const file = await extractFirstMultipartFile(rawBody, contentType);
+  const file = await extractMultipartFile(rawBody, contentType);
   if (file.size > maxBytes) throw new PayloadTooLargeError(maxBytes);
   const fileBytes = Buffer.from(await file.arrayBuffer());
   if (fileBytes.length > maxBytes) throw new PayloadTooLargeError(maxBytes);
 
   const rawName =
     filename ?? (file.name.trim() || undefined) ?? extractFilenameHeader(req);
-  const mimeType =
-    file.type && file.type !== "application/octet-stream"
-      ? normalizeMimeType(file.type)
-      : inferMimeFromFilename(rawName);
+  const mimeType = inferMultipartMime(file, rawName);
   const safeName = sanitizeFilename(rawName, mimeType);
   const target = prepareAttachmentTarget({ stateDir, safeTarget, safeName });
   writeFileSync(target.absPath, fileBytes, { flag: "wx" });

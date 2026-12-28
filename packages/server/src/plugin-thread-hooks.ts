@@ -1,8 +1,12 @@
-import type { Thread, ThreadMessage } from "@ryansaxe/pair-protocol";
+import type {
+  PairPlugin,
+  Thread,
+  ThreadMessage,
+} from "@ryansaxe/pair-protocol";
 import type { PluginHost } from "./plugins.ts";
 import type { PairStore } from "./storage.ts";
 
-export interface ThreadHookContext {
+interface ThreadHookContext {
   readonly store: PairStore;
   readonly plugins: PluginHost;
 }
@@ -15,20 +19,38 @@ function resolveThreadHookOwner(ctx: ThreadHookContext, targetId: string) {
   return { collection, artifact, plugin };
 }
 
-async function invokeThreadHookSafely(
-  pluginId: string,
-  hookName: string,
-  fn: () => Promise<void> | void,
-): Promise<void> {
+async function dispatchThreadHook(options: {
+  readonly ctx: ThreadHookContext;
+  readonly targetId: string;
+  readonly hookName: string;
+  readonly invoke: (
+    plugin: PairPlugin,
+    base: {
+      readonly targetId: string;
+      readonly collection?: ReturnType<PairStore["getCollection"]> & object;
+      readonly artifact?: ReturnType<PairStore["getArtifact"]> & object;
+    },
+  ) => Promise<void> | void | undefined;
+}): Promise<void> {
+  const { ctx, targetId, hookName, invoke } = options;
+  const { collection, artifact, plugin } = resolveThreadHookOwner(
+    ctx,
+    targetId,
+  );
+  if (!plugin) return;
   try {
-    await fn();
+    await invoke(plugin, {
+      targetId,
+      ...(collection ? { collection } : {}),
+      ...(artifact ? { artifact } : {}),
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[pair] plugin "${pluginId}" ${hookName} failed: ${message}`);
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn(`[pair] plugin "${plugin.id}" ${hookName} failed: ${msg}`);
   }
 }
 
-export async function notifyThreadCreated(
+export function notifyThreadCreated(
   ctx: ThreadHookContext,
   options: {
     readonly targetId: string;
@@ -37,25 +59,17 @@ export async function notifyThreadCreated(
   },
 ): Promise<void> {
   const message = options.message ?? options.thread.messages[0];
-  if (!message) return;
-  const { collection, artifact, plugin } = resolveThreadHookOwner(
+  if (!message) return Promise.resolve();
+  return dispatchThreadHook({
     ctx,
-    options.targetId,
-  );
-  if (!plugin?.onThreadCreated) return;
-  const onThreadCreated = plugin.onThreadCreated.bind(plugin);
-  await invokeThreadHookSafely(plugin.id, "onThreadCreated", () =>
-    onThreadCreated({
-      targetId: options.targetId,
-      ...(collection ? { collection } : {}),
-      ...(artifact ? { artifact } : {}),
-      thread: options.thread,
-      message,
-    }),
-  );
+    targetId: options.targetId,
+    hookName: "onThreadCreated",
+    invoke: (plugin, base) =>
+      plugin.onThreadCreated?.({ ...base, thread: options.thread, message }),
+  });
 }
 
-export async function notifyThreadReplied(
+export function notifyThreadReplied(
   ctx: ThreadHookContext,
   options: {
     readonly targetId: string;
@@ -64,25 +78,17 @@ export async function notifyThreadReplied(
   },
 ): Promise<void> {
   const message = options.message ?? options.thread.messages.at(-1);
-  if (!message) return;
-  const { collection, artifact, plugin } = resolveThreadHookOwner(
+  if (!message) return Promise.resolve();
+  return dispatchThreadHook({
     ctx,
-    options.targetId,
-  );
-  if (!plugin?.onThreadReplied) return;
-  const onThreadReplied = plugin.onThreadReplied.bind(plugin);
-  await invokeThreadHookSafely(plugin.id, "onThreadReplied", () =>
-    onThreadReplied({
-      targetId: options.targetId,
-      ...(collection ? { collection } : {}),
-      ...(artifact ? { artifact } : {}),
-      thread: options.thread,
-      message,
-    }),
-  );
+    targetId: options.targetId,
+    hookName: "onThreadReplied",
+    invoke: (plugin, base) =>
+      plugin.onThreadReplied?.({ ...base, thread: options.thread, message }),
+  });
 }
 
-export async function notifyThreadResolved(
+export function notifyThreadResolved(
   ctx: ThreadHookContext,
   options: {
     readonly targetId: string;
@@ -90,19 +96,15 @@ export async function notifyThreadResolved(
     readonly resolved: boolean;
   },
 ): Promise<void> {
-  const { collection, artifact, plugin } = resolveThreadHookOwner(
+  return dispatchThreadHook({
     ctx,
-    options.targetId,
-  );
-  if (!plugin?.onThreadResolved) return;
-  const onThreadResolved = plugin.onThreadResolved.bind(plugin);
-  await invokeThreadHookSafely(plugin.id, "onThreadResolved", () =>
-    onThreadResolved({
-      targetId: options.targetId,
-      ...(collection ? { collection } : {}),
-      ...(artifact ? { artifact } : {}),
-      thread: options.thread,
-      resolved: options.resolved,
-    }),
-  );
+    targetId: options.targetId,
+    hookName: "onThreadResolved",
+    invoke: (plugin, base) =>
+      plugin.onThreadResolved?.({
+        ...base,
+        thread: options.thread,
+        resolved: options.resolved,
+      }),
+  });
 }

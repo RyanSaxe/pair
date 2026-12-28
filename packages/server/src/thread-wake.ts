@@ -14,13 +14,14 @@ import {
   wakeAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
+import { LruCache } from "./compiler/lru.ts";
 import type { PairIndexDb } from "./index-db.ts";
-import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
+import { readOverlaySidecar, updateOverlaySidecar } from "./target-state.ts";
 import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
 
-export interface TargetWakeContext {
+interface TargetWakeContext {
   readonly store: PairStore;
   readonly configDir: string;
   readonly env: NodeJS.ProcessEnv;
@@ -36,13 +37,12 @@ function notificationMatchesThread(href: string, threadId: string): boolean {
   try {
     const parsed = new URL(href, "http://127.0.0.1");
     if (parsed.searchParams.get("thread") === threadId) return true;
-    const hash = parsed.hash;
-    const encoded = encodeURIComponent(threadId);
+    const enc = encodeURIComponent(threadId);
     return (
-      hash === `#${threadId}` ||
-      hash === `#${encoded}` ||
-      hash === `#thread=${threadId}` ||
-      hash === `#thread=${encoded}`
+      parsed.hash === `#${threadId}` ||
+      parsed.hash === `#${enc}` ||
+      parsed.hash === `#thread=${threadId}` ||
+      parsed.hash === `#thread=${enc}`
     );
   } catch {
     return false;
@@ -54,8 +54,7 @@ export function markThreadNotificationsRead(
   targetId: string,
   threadId: string,
 ): void {
-  const notifications = ctx.store.listNotifications();
-  for (const item of notifications) {
+  for (const item of ctx.store.listNotifications()) {
     if (!item.unread || item.targetId !== targetId) continue;
     if (!notificationMatchesThread(item.href, threadId)) continue;
     ctx.markedReadIds.add(item.id);
@@ -65,22 +64,20 @@ export function markThreadNotificationsRead(
   }
 }
 
-function isLiveLease(
-  lease: AgentLease | null | undefined,
-): lease is AgentLease {
-  return Boolean(lease && deriveLiveness({ lease }) === "live");
-}
-
-export function resolveTargetWakeLease(
+function resolveTargetWakeLease(
   store: PairStore,
   targetId: string,
   thread?: Thread,
 ): AgentLease | null {
-  if (isLiveLease(thread?.lease)) return thread.lease;
-  const artifact = store.getArtifact(targetId);
-  if (artifact?.lease) return artifact.lease;
-  const collection = store.getCollection(targetId);
-  return collection?.lease ?? thread?.lease ?? null;
+  if (thread?.lease && deriveLiveness({ lease: thread.lease }) === "live") {
+    return thread.lease;
+  }
+  return (
+    store.getArtifact(targetId)?.lease ??
+    store.getCollection(targetId)?.lease ??
+    thread?.lease ??
+    null
+  );
 }
 
 export function resolveReplyText(options: {
@@ -89,10 +86,11 @@ export function resolveReplyText(options: {
   readonly selectedOptionId?: string;
 }): string {
   const { thread, rawText, selectedOptionId } = options;
-  if (rawText.trim().length > 0) return rawText;
-  if (!selectedOptionId) return rawText;
-  const matched = thread.options?.find((opt) => opt.id === selectedOptionId);
-  return matched?.label ?? selectedOptionId;
+  if (rawText.trim().length > 0 || !selectedOptionId) return rawText;
+  return (
+    thread.options?.find((opt) => opt.id === selectedOptionId)?.label ??
+    selectedOptionId
+  );
 }
 
 function formatStatusReminder(targetId: string, threadId?: string): string {
@@ -151,13 +149,12 @@ export function formatSubmissionWakeMessage(options: {
 
 function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
   const parsedCli = AgentCliSchema.safeParse(lease.cli);
-  const cli = parsedCli.success ? parsedCli.data : "generic";
   const prefix = `${lease.cli}:`;
   const id = lease.holderId.startsWith(prefix)
     ? lease.holderId.slice(prefix.length)
     : lease.holderId;
   return {
-    cli,
+    cli: parsedCli.success ? parsedCli.data : "generic",
     id: id || lease.holderId,
     ...(lease.pid === undefined ? {} : { pid: lease.pid }),
   };
@@ -183,9 +180,7 @@ export function wakeResultToDeliveryReceipt(
     };
   }
   const base = result.cli ? { harness: result.cli, updatedAt } : { updatedAt };
-  if (result.ok) {
-    return { state: "delivered", ...base };
-  }
+  if (result.ok) return { state: "delivered", ...base };
   if (result.mode === "unavailable") {
     return {
       state: "wake_unavailable",
@@ -206,11 +201,10 @@ function matchCurrentEnvIdentity(
 ): AgentIdentity | null {
   const detected = detectCurrentAgent(env);
   if (!detected || detected.cli !== lease.cli) return null;
-  const prefixed = `${detected.cli}:${detected.id}`;
-  if (lease.holderId === detected.id || lease.holderId === prefixed) {
-    return detected;
-  }
-  return null;
+  return lease.holderId === detected.id ||
+    lease.holderId === `${detected.cli}:${detected.id}`
+    ? detected
+    : null;
 }
 
 function isDefaultAgentsFallbackEnabled(env: NodeJS.ProcessEnv): boolean {
@@ -227,8 +221,9 @@ async function lookupAgentWithBareId(
   const direct = await lookup(lease.holderId);
   if (direct) return direct;
   const prefix = `${lease.cli}:`;
-  if (!lease.holderId.startsWith(prefix)) return null;
-  return lookup(lease.holderId.slice(prefix.length));
+  return lease.holderId.startsWith(prefix)
+    ? lookup(lease.holderId.slice(prefix.length))
+    : null;
 }
 
 async function resolveWakeTarget(
@@ -240,13 +235,13 @@ async function resolveWakeTarget(
   },
 ): Promise<AgentIdentity | NonNullable<Awaited<ReturnType<typeof findAgent>>>> {
   try {
-    const primary = await lookupAgentWithBareId(lease, (query) =>
-      findAgent(query, wakeOpts),
+    const primary = await lookupAgentWithBareId(lease, (q) =>
+      findAgent(q, wakeOpts),
     );
     if (primary) return primary;
     if (isDefaultAgentsFallbackEnabled(wakeOpts.env)) {
-      const fallback = await lookupAgentWithBareId(lease, (query) =>
-        findAgentInDefaultDirReadOnly(query, wakeOpts),
+      const fallback = await lookupAgentWithBareId(lease, (q) =>
+        findAgentInDefaultDirReadOnly(q, wakeOpts),
       );
       if (fallback) return fallback;
     }
@@ -272,7 +267,6 @@ export async function wakeTargetWithMessage(
     options.lease ??
     resolveTargetWakeLease(ctx.store, options.targetId, options.thread);
   if (!lease) return { result: null, hasLease: false };
-
   const wakeOpts = {
     stateDir: ctx.store.stateDir,
     configDir: ctx.configDir,
@@ -280,8 +274,10 @@ export async function wakeTargetWithMessage(
   };
   const resolvedTarget = await resolveWakeTarget(lease, wakeOpts);
   try {
-    const result = await wakeAgent(resolvedTarget, options.message, wakeOpts);
-    return { result, hasLease: true };
+    return {
+      result: await wakeAgent(resolvedTarget, options.message, wakeOpts),
+      hasLease: true,
+    };
   } catch {
     return { result: null, hasLease: true };
   }
@@ -294,8 +290,9 @@ function findThreadDeliveryMessageId(
   if (requestedId) return requestedId;
   if (!thread) return undefined;
   for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
-    const msg = thread.messages[i];
-    if (msg?.author === "reviewer") return msg.id;
+    if (thread.messages[i]?.author === "reviewer") {
+      return thread.messages[i]?.id;
+    }
   }
   return thread.messages.at(-1)?.id;
 }
@@ -315,29 +312,30 @@ export function persistCreatedThreadExtra(
 ): void {
   const { targetId, threadId, includeInReview, anchor, firstMsgId, delivery } =
     options;
-  const sidecar = readOverlaySidecar(store, targetId);
-  const prevExtra = sidecar.threadExtras[threadId] ?? {};
-  const seq = prevExtra.seq ?? sidecar.nextSeq;
-  const nextSeq =
-    prevExtra.seq === undefined
-      ? Math.max(sidecar.nextSeq, seq + 1)
-      : sidecar.nextSeq;
-  writeOverlaySidecar(store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    nextSeq,
-    threadExtras: {
-      ...sidecar.threadExtras,
-      [threadId]: {
-        ...prevExtra,
-        seq,
-        includeInReview,
-        anchor,
-        ...(firstMsgId
-          ? { messageDeliveries: { [firstMsgId]: delivery } }
-          : {}),
+  updateOverlaySidecar(store, targetId, (sidecar) => {
+    const prev = sidecar.threadExtras[threadId] ?? {};
+    const seq = prev.seq ?? sidecar.nextSeq;
+    const nextSeq =
+      prev.seq === undefined
+        ? Math.max(sidecar.nextSeq, seq + 1)
+        : sidecar.nextSeq;
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      nextSeq,
+      threadExtras: {
+        ...sidecar.threadExtras,
+        [threadId]: {
+          ...prev,
+          seq,
+          includeInReview,
+          anchor,
+          ...(firstMsgId
+            ? { messageDeliveries: { [firstMsgId]: delivery } }
+            : {}),
+        },
       },
-    },
+    };
   });
 }
 
@@ -355,24 +353,24 @@ export function persistThreadMessageDelivery(
     options.thread,
     options.messageId,
   );
-  const sidecar = readOverlaySidecar(store, targetId);
-  const prevExtra = sidecar.threadExtras[options.threadId] ?? {};
-  const nextExtras = messageId
-    ? {
-        ...sidecar.threadExtras,
-        [options.threadId]: {
-          ...prevExtra,
-          messageDeliveries: {
-            ...prevExtra.messageDeliveries,
-            [messageId]: options.receipt,
-          },
-        },
-      }
-    : sidecar.threadExtras;
-  writeOverlaySidecar(store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    threadExtras: nextExtras,
+  updateOverlaySidecar(store, targetId, (sidecar) => {
+    const prev = sidecar.threadExtras[options.threadId] ?? {};
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      threadExtras: messageId
+        ? {
+            ...sidecar.threadExtras,
+            [options.threadId]: {
+              ...prev,
+              messageDeliveries: {
+                ...prev.messageDeliveries,
+                [messageId]: options.receipt,
+              },
+            },
+          }
+        : sidecar.threadExtras,
+    };
   });
 }
 
@@ -381,36 +379,25 @@ export function persistSubmissionDelivery(
   targetId: string,
   options: { readonly submissionId: string; readonly receipt: DeliveryReceipt },
 ): void {
-  const sidecar = readOverlaySidecar(store, targetId);
-  const prev = sidecar.submissionExtras[options.submissionId];
-  if (!prev) return;
-  writeOverlaySidecar(store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    submissionExtras: {
-      ...sidecar.submissionExtras,
-      [options.submissionId]: { ...prev, delivery: options.receipt },
-    },
+  updateOverlaySidecar(store, targetId, (sidecar) => {
+    const prev = sidecar.submissionExtras[options.submissionId];
+    if (!prev) return null;
+    return {
+      ...sidecar,
+      lastEventId: sidecar.lastEventId + 1,
+      submissionExtras: {
+        ...sidecar.submissionExtras,
+        [options.submissionId]: { ...prev, delivery: options.receipt },
+      },
+    };
   });
 }
 
 const FAST_WAKE_WAIT_MS = 500;
 const FAST_WAKE_PENDING = Symbol("fast-wake-pending");
+const wasWakeDelivered = (result: WakeResult | null): boolean =>
+  result?.ok === true && result.mode === "delivered";
 
-function wasWakeResultDelivered(result: WakeResult | null): boolean {
-  return result?.ok === true && result.mode === "delivered";
-}
-
-interface FastWakeDispatchResult {
-  readonly immediateReceipt: DeliveryReceipt;
-  readonly woke: boolean;
-}
-
-/**
- * Waits up to 500ms for fast transports (such as local sockets) so responses
- * carry the final receipt immediately. Slower wakes (such as CLI subprocesses
- * under CPU load) return `waking` promptly and settle via SSE in the background.
- */
 export async function dispatchThreadWakeWithFastWait(
   ctx: ThreadWakeContext,
   options: {
@@ -423,7 +410,10 @@ export async function dispatchThreadWakeWithFastWait(
       readonly receipt: DeliveryReceipt;
     }) => void;
   },
-): Promise<FastWakeDispatchResult> {
+): Promise<{
+  readonly immediateReceipt: DeliveryReceipt;
+  readonly woke: boolean;
+}> {
   const lease = resolveTargetWakeLease(
     ctx.store,
     options.targetId,
@@ -455,7 +445,7 @@ export async function dispatchThreadWakeWithFastWait(
         raced.result,
         raced.hasLease,
       ),
-      woke: wasWakeResultDelivered(raced.result),
+      woke: wasWakeDelivered(raced.result),
     };
   }
   void wakePromise.then(({ result, hasLease }) => {
@@ -467,10 +457,7 @@ export async function dispatchThreadWakeWithFastWait(
       receipt,
     });
     const latest = ctx.store.getThread(options.targetId, options.thread.id);
-    options.onBackgroundSettled?.({
-      woke: wasWakeResultDelivered(result),
-      receipt,
-    });
+    options.onBackgroundSettled?.({ woke: wasWakeDelivered(result), receipt });
     if (latest) {
       ctx.sse?.broadcast("thread:updated", {
         targetId: options.targetId,
@@ -479,10 +466,7 @@ export async function dispatchThreadWakeWithFastWait(
     }
   });
   return {
-    immediateReceipt: {
-      state: "waking",
-      updatedAt: new Date().toISOString(),
-    },
+    immediateReceipt: { state: "waking", updatedAt: new Date().toISOString() },
     woke: false,
   };
 }
@@ -499,25 +483,13 @@ export function indexAndMarkReplyRead(
   markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
 }
 
-const MAX_CLIENT_REQUEST_KEYS = 500;
-const clientRequestIds = new Map<
+const clientRequestIds = new LruCache<
   string,
   { readonly threadId: string; readonly messageId?: string }
->();
+>(500);
 
 const QUIET_NUDGE_INTERVAL_MS = 60_000;
 const QUIET_NUDGE_THRESHOLD_MS = 4 * 60_000;
-
-function listLiveTargetIds(store: PairStore): string[] {
-  const ids = new Set<string>();
-  for (const col of store.listCollections()) {
-    if (store.getTargetLiveness(col.id) === "live") ids.add(col.id);
-  }
-  for (const art of store.listArtifacts()) {
-    if (store.getTargetLiveness(art.id) === "live") ids.add(art.id);
-  }
-  return [...ids];
-}
 
 function sendQuietRunNudge(
   ctx: TargetWakeContext,
@@ -561,12 +533,18 @@ function nudgeQuietRunsForTarget(
   }
 }
 
-/** Sends at most one silent progress-update nudge per quiet live run. */
 export function startQuietRunNudgeLoop(ctx: TargetWakeContext): () => void {
   if (isWakeOff(ctx.env)) return () => undefined;
   const nudgedAtByRun = new Map<string, string>();
   const timer = setInterval(() => {
-    for (const targetId of listLiveTargetIds(ctx.store)) {
+    const ids = new Set<string>();
+    for (const col of ctx.store.listCollections()) {
+      if (ctx.store.getTargetLiveness(col.id) === "live") ids.add(col.id);
+    }
+    for (const art of ctx.store.listArtifacts()) {
+      if (ctx.store.getTargetLiveness(art.id) === "live") ids.add(art.id);
+    }
+    for (const targetId of ids) {
       nudgeQuietRunsForTarget(ctx, targetId, nudgedAtByRun);
     }
   }, QUIET_NUDGE_INTERVAL_MS);
@@ -592,11 +570,5 @@ export function rememberClientRequest(
   key: string | null,
   entry: { readonly threadId: string; readonly messageId?: string },
 ): void {
-  if (!key) return;
-  clientRequestIds.delete(key);
-  clientRequestIds.set(key, entry);
-  if (clientRequestIds.size > MAX_CLIENT_REQUEST_KEYS) {
-    const oldest = clientRequestIds.keys().next().value;
-    if (typeof oldest === "string") clientRequestIds.delete(oldest);
-  }
+  if (key) clientRequestIds.set(key, entry);
 }

@@ -9,6 +9,7 @@ import {
   SearchTierSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
+  NotificationAttention,
   NotificationItem,
   SearchDocument,
   SearchHit,
@@ -22,43 +23,6 @@ export type CurationTier = "pinned" | "excluded";
 
 const CurationTierSchema = z.enum(["pinned", "excluded"]);
 const CurationFileSchema = z.record(z.string().min(1), CurationTierSchema);
-
-const SearchRowSchema = z.object({
-  id: z.string(),
-  provider_id: z.string(),
-  namespace: z.string(),
-  target_id: z.string(),
-  title: z.string(),
-  subtitle: z.string().nullable(),
-  body: z.string(),
-  href: z.string(),
-  effective_tier: SearchTierSchema,
-  tags_json: z.string(),
-  updated_at: z.string(),
-  tier_rank: z.number(),
-  title_rank: z.number().optional(),
-  snippet: z.string().nullable().optional(),
-  bm25_score: z.number().nullable().optional(),
-});
-
-const NotificationRowSchema = z.object({
-  id: z.string(),
-  provider_id: z.string(),
-  namespace: z.string(),
-  target_id: z.string(),
-  title: z.string(),
-  summary: z.string(),
-  category: z.string(),
-  attention: z.string().nullable(),
-  group_key: z.string().nullable(),
-  thread_id: z.string().nullable(),
-  status_label: z.string().nullable(),
-  href: z.string(),
-  fallback_href: z.string(),
-  unread: z.number(),
-  created_at: z.string(),
-});
-
 const NOTIFICATION_MIGRATION_COLUMNS = [
   "attention",
   "group_key",
@@ -66,103 +30,61 @@ const NOTIFICATION_MIGRATION_COLUMNS = [
   "status_label",
 ] as const;
 
-const TagsArraySchema = z.array(z.string());
-const CountRowSchema = z.object({ cnt: z.number() });
-
-export interface NotificationListOptions {
+interface NotificationListOptions {
   readonly currentTargetId?: string;
   readonly currentNamespace?: string;
   readonly unreadOnly?: boolean;
   readonly limit?: number;
 }
+interface NotificationListResult {
+  readonly items: NotificationItem[];
+  readonly here: NotificationItem[];
+  readonly elsewhere: NotificationItem[];
+  readonly unreadCount: number;
+}
+interface RebuildIndexInput {
+  readonly documents: readonly SearchDocument[];
+  readonly notifications: readonly NotificationItem[];
+}
+type RebuildSource = () => RebuildIndexInput;
 
 const SCHEMA_SQL = `
 PRAGMA busy_timeout = 5000;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
-
 CREATE TABLE IF NOT EXISTS search_docs (
-  id TEXT PRIMARY KEY,
-  provider_id TEXT NOT NULL,
-  namespace TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  subtitle TEXT,
-  body TEXT NOT NULL,
-  href TEXT NOT NULL,
-  tier TEXT NOT NULL,
-  tags_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, namespace TEXT NOT NULL,
+  target_id TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT, body TEXT NOT NULL,
+  href TEXT NOT NULL, tier TEXT NOT NULL, tags_json TEXT NOT NULL, updated_at TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS idx_search_docs_namespace
-  ON search_docs (namespace);
-
+CREATE INDEX IF NOT EXISTS idx_search_docs_namespace ON search_docs (namespace);
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
-  id UNINDEXED,
-  title,
-  subtitle,
-  body,
-  tags,
-  tokenize = 'unicode61'
+  id UNINDEXED, title, subtitle, body, tags, tokenize = 'unicode61'
 );
-
 CREATE TABLE IF NOT EXISTS search_curation (
-  id TEXT PRIMARY KEY,
-  tier TEXT NOT NULL CHECK (tier IN ('pinned', 'excluded')),
-  updated_at TEXT NOT NULL
+  id TEXT PRIMARY KEY, tier TEXT NOT NULL CHECK (tier IN ('pinned', 'excluded')), updated_at TEXT NOT NULL
 );
-
 CREATE TABLE IF NOT EXISTS notifications (
-  id TEXT PRIMARY KEY,
-  provider_id TEXT NOT NULL,
-  namespace TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  category TEXT NOT NULL,
-  attention TEXT,
-  group_key TEXT,
-  thread_id TEXT,
-  status_label TEXT,
-  href TEXT NOT NULL,
-  fallback_href TEXT NOT NULL,
-  unread INTEGER NOT NULL,
-  created_at TEXT NOT NULL
+  id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, namespace TEXT NOT NULL,
+  target_id TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
+  category TEXT NOT NULL, attention TEXT, group_key TEXT, thread_id TEXT,
+  status_label TEXT, href TEXT NOT NULL, fallback_href TEXT NOT NULL,
+  unread INTEGER NOT NULL, created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_notifications_order ON notifications (unread DESC, created_at DESC);`;
 
-CREATE INDEX IF NOT EXISTS idx_notifications_order
-  ON notifications (unread DESC, created_at DESC);
-`;
-
-const TIER_RANK_EXPR = `
-  CASE COALESCE(c.tier, d.tier)
-    WHEN 'pinned' THEN 0
-    WHEN 'live' THEN 1
-    WHEN 'recent' THEN 2
-    WHEN 'archived' THEN 3
-    ELSE 4
-  END AS tier_rank`;
+const TIER_RANK_EXPR = `CASE COALESCE(c.tier, d.tier) WHEN 'pinned' THEN 0 WHEN 'live' THEN 1 WHEN 'recent' THEN 2 WHEN 'archived' THEN 3 ELSE 4 END AS tier_rank`;
 
 const BROWSE_SEARCH_SQL = `
-  SELECT
-    d.id, d.provider_id, d.namespace, d.target_id, d.title,
-    d.subtitle, d.body, d.href, d.tags_json, d.updated_at,
-    COALESCE(c.tier, d.tier) AS effective_tier,
-    ${TIER_RANK_EXPR}
-  FROM search_docs d
-  LEFT JOIN search_curation c ON c.id = d.id
-  WHERE (? = 1 OR COALESCE(c.tier, d.tier) != 'excluded')
-    AND (? IS NULL OR d.namespace = ?)
-  ORDER BY tier_rank ASC, d.updated_at DESC
-  LIMIT ?`;
+  SELECT d.id, d.provider_id, d.namespace, d.target_id, d.title, d.subtitle, d.body,
+    d.href, d.tags_json, d.updated_at, COALESCE(c.tier, d.tier) AS effective_tier, ${TIER_RANK_EXPR}
+  FROM search_docs d LEFT JOIN search_curation c ON c.id = d.id
+  WHERE (? = 1 OR COALESCE(c.tier, d.tier) != 'excluded') AND (? IS NULL OR d.namespace = ?)
+  ORDER BY tier_rank ASC, d.updated_at DESC LIMIT ?`;
 
 const FTS_SEARCH_SQL = `
-  SELECT
-    d.id, d.provider_id, d.namespace, d.target_id, d.title,
-    d.subtitle, d.body, d.href, d.tags_json, d.updated_at,
-    COALESCE(c.tier, d.tier) AS effective_tier,
-    ${TIER_RANK_EXPR},
+  SELECT d.id, d.provider_id, d.namespace, d.target_id, d.title, d.subtitle, d.body,
+    d.href, d.tags_json, d.updated_at, COALESCE(c.tier, d.tier) AS effective_tier, ${TIER_RANK_EXPR},
     CASE
       WHEN LOWER(TRIM(d.title)) = ? THEN 0
       WHEN LOWER(TRIM(d.title)) LIKE ? ESCAPE '\\' THEN 1
@@ -173,103 +95,109 @@ const FTS_SEARCH_SQL = `
     END AS title_rank,
     snippet(search_fts, 3, '${SEARCH_SNIPPET_MARK_OPEN}', '${SEARCH_SNIPPET_MARK_CLOSE}', '...', 16) AS snippet,
     bm25(search_fts, 0.0, 10.0, 3.0, 1.0, 1.0) AS bm25_score
-  FROM search_fts
-  JOIN search_docs d ON d.id = search_fts.id
-  LEFT JOIN search_curation c ON c.id = d.id
-  WHERE search_fts MATCH ?
-    AND (? = 1 OR COALESCE(c.tier, d.tier) != 'excluded')
-    AND (? IS NULL OR d.namespace = ?)
-  ORDER BY tier_rank ASC, title_rank ASC, bm25_score ASC, d.updated_at DESC
-  LIMIT ?`;
+  FROM search_fts JOIN search_docs d ON d.id = search_fts.id LEFT JOIN search_curation c ON c.id = d.id
+  WHERE search_fts MATCH ? AND (? = 1 OR COALESCE(c.tier, d.tier) != 'excluded') AND (? IS NULL OR d.namespace = ?)
+  ORDER BY tier_rank ASC, title_rank ASC, bm25_score ASC, d.updated_at DESC LIMIT ?`;
 
-function stripSearchSentinels(text: string): string {
-  return text
+const stripSearchSentinels = (text: string): string =>
+  text
     .replaceAll(SEARCH_SNIPPET_MARK_OPEN, "")
     .replaceAll(SEARCH_SNIPPET_MARK_CLOSE, "");
-}
+const escapeSqlLike = (v: string): string =>
+  v.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+const colStr = (row: Record<string, unknown>, k: string): string =>
+  typeof row[k] === "string" ? row[k] : "";
+const colOptStr = (
+  row: Record<string, unknown>,
+  k: string,
+): string | undefined => (typeof row[k] === "string" ? row[k] : undefined);
+const colNum = (
+  row: Record<string, unknown>,
+  k: string,
+  fallback = 0,
+): number => (typeof row[k] === "number" ? row[k] : fallback);
 
-function extractQueryTokens(text: string): string[] {
-  return text
-    .trim()
-    .split(/[^\p{L}\p{N}_]+/u)
-    .filter((token) => token.length > 0);
-}
+const VALID_TIERS: Readonly<Record<string, SearchTier>> = {
+  pinned: "pinned",
+  live: "live",
+  recent: "recent",
+  archived: "archived",
+  excluded: "excluded",
+};
+const VALID_ATTENTIONS: Readonly<Record<string, NotificationAttention>> = {
+  review: "review",
+  quiet: "quiet",
+};
 
-function buildFtsMatchQuery(tokens: readonly string[]): string | null {
-  if (tokens.length === 0) return null;
-  return tokens.map((token) => `"${token}"*`).join(" ");
-}
-
-function buildFtsTitleAllQuery(tokens: readonly string[]): string {
-  return tokens.map((token) => `title:"${token}"*`).join(" ");
-}
-
-function buildFtsTitleAnyQuery(tokens: readonly string[]): string {
-  return `title:(${tokens.map((token) => `"${token}"*`).join(" OR ")})`;
-}
-
-function escapeSqlLike(value: string): string {
-  return value
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_");
-}
-
-function makeFallbackSnippet(
-  subtitle: string | null,
-  body: string,
-  title: string,
-): string {
-  const source = (body.trim() || subtitle?.trim() || title).trim();
-  if (source.length <= 160) return source;
-  return `${source.slice(0, 157)}...`;
-}
-
-function parseTags(tagsJson: string): string[] {
+function parseTagsFast(tagsJson: string): string[] {
   try {
-    return TagsArraySchema.parse(JSON.parse(tagsJson));
+    const parsed: unknown = JSON.parse(tagsJson);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
   } catch {
     return [];
   }
 }
 
-function rowToSearchHit(rawRow: unknown): SearchHit {
-  const row = SearchRowSchema.parse(rawRow);
-  const document = SearchDocumentSchema.parse({
-    id: row.id,
-    providerId: row.provider_id,
-    namespace: row.namespace,
-    targetId: row.target_id,
-    title: row.title,
-    ...(row.subtitle === null ? {} : { subtitle: row.subtitle }),
-    body: row.body,
-    href: row.href,
-    tier: row.effective_tier,
-    tags: parseTags(row.tags_json),
-    updatedAt: row.updated_at,
-  });
-  const rawSnippet = row.snippet?.trim() ?? "";
-  const snippet =
-    rawSnippet.length > 0
-      ? rawSnippet
-      : makeFallbackSnippet(row.subtitle, row.body, row.title);
-  const tierBonus = (5 - row.tier_rank) * 1000;
-  const titleBonus = (5 - (row.title_rank ?? 5)) * 100;
-  const bm25 = row.bm25_score ?? 0;
+function rowToSearchHit(row: Record<string, unknown>): SearchHit {
+  const subtitle = colOptStr(row, "subtitle");
+  const title = colStr(row, "title");
+  const body = colStr(row, "body");
+  const document: SearchDocument = {
+    id: colStr(row, "id"),
+    providerId: colStr(row, "provider_id"),
+    namespace: colStr(row, "namespace"),
+    targetId: colStr(row, "target_id"),
+    title,
+    ...(subtitle === undefined ? {} : { subtitle }),
+    body,
+    href: colStr(row, "href"),
+    tier: VALID_TIERS[colStr(row, "effective_tier")] ?? "recent",
+    tags: parseTagsFast(colStr(row, "tags_json")),
+    updatedAt: colStr(row, "updated_at"),
+  };
+  let snippet = colOptStr(row, "snippet")?.trim() ?? "";
+  if (!snippet) {
+    const src = (body.trim() || subtitle?.trim() || title).trim();
+    snippet = src.length <= 160 ? src : `${src.slice(0, 157)}...`;
+  }
+  const score =
+    (5 - colNum(row, "tier_rank", 4)) * 1000 +
+    (5 - colNum(row, "title_rank", 5)) * 100 -
+    colNum(row, "bm25_score", 0);
+  return { document, snippet, score };
+}
+
+function rowToNotification(row: Record<string, unknown>): NotificationItem {
+  const attention = VALID_ATTENTIONS[colStr(row, "attention")];
+  const groupKey = colOptStr(row, "group_key");
+  const threadId = colOptStr(row, "thread_id");
+  const statusLabel = colOptStr(row, "status_label");
   return {
-    document,
-    snippet,
-    score: tierBonus + titleBonus - bm25,
+    id: colStr(row, "id"),
+    providerId: colStr(row, "provider_id"),
+    namespace: colStr(row, "namespace"),
+    targetId: colStr(row, "target_id"),
+    title: colStr(row, "title"),
+    summary: colStr(row, "summary"),
+    category: colStr(row, "category") || "info",
+    ...(attention ? { attention } : {}),
+    ...(groupKey ? { groupKey } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(statusLabel ? { statusLabel } : {}),
+    href: colStr(row, "href"),
+    fallbackHref: colStr(row, "fallback_href"),
+    unread: colNum(row, "unread") !== 0,
+    createdAt: colStr(row, "created_at"),
   };
 }
 
 function ensureNotificationColumns(db: DatabaseSync): void {
   const existing = new Set<string>();
   for (const row of db.prepare("PRAGMA table_info(notifications)").all()) {
-    if (typeof row === "object" && row !== null) {
-      const name: unknown = Reflect.get(row, "name");
-      if (typeof name === "string") existing.add(name);
-    }
+    const name = colOptStr(row, "name");
+    if (name) existing.add(name);
   }
   for (const col of NOTIFICATION_MIGRATION_COLUMNS) {
     if (!existing.has(col)) {
@@ -277,54 +205,6 @@ function ensureNotificationColumns(db: DatabaseSync): void {
     }
   }
 }
-
-function rowToNotification(rawRow: unknown): NotificationItem {
-  const row = NotificationRowSchema.parse(rawRow);
-  return NotificationItemSchema.parse({
-    id: row.id,
-    providerId: row.provider_id,
-    namespace: row.namespace,
-    targetId: row.target_id,
-    title: row.title,
-    summary: row.summary,
-    category: row.category,
-    ...(row.attention === null ? {} : { attention: row.attention }),
-    ...(row.group_key === null ? {} : { groupKey: row.group_key }),
-    ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
-    ...(row.status_label === null ? {} : { statusLabel: row.status_label }),
-    href: row.href,
-    fallbackHref: row.fallback_href,
-    unread: row.unread !== 0,
-    createdAt: row.created_at,
-  });
-}
-
-function isNotificationHere(
-  item: NotificationItem,
-  options: NotificationListOptions,
-): boolean {
-  if (options.currentTargetId) {
-    return item.targetId === options.currentTargetId;
-  }
-  if (options.currentNamespace) {
-    return item.namespace === options.currentNamespace;
-  }
-  return false;
-}
-
-export interface NotificationListResult {
-  readonly items: NotificationItem[];
-  readonly here: NotificationItem[];
-  readonly elsewhere: NotificationItem[];
-  readonly unreadCount: number;
-}
-
-export interface RebuildIndexInput {
-  readonly documents: readonly SearchDocument[];
-  readonly notifications: readonly NotificationItem[];
-}
-
-export type RebuildSource = () => RebuildIndexInput;
 
 export class PairIndexDb {
   readonly stateDir: string;
@@ -379,32 +259,26 @@ export class PairIndexDb {
 
   loadCurationMap(): Record<string, CurationTier> {
     const raw = readJsonIfExists(this.curationPath);
-    if (raw === null) return {};
-    return CurationFileSchema.parse(raw);
+    return raw === null ? {} : CurationFileSchema.parse(raw);
   }
 
   listPinnedIds(): string[] {
-    const rows = this.db
-      .prepare("SELECT id FROM search_curation WHERE tier = 'pinned'")
-      .all();
     const out: string[] = [];
-    for (const row of rows) {
-      if (typeof row === "object" && row !== null) {
-        const id: unknown = Reflect.get(row, "id");
-        if (typeof id === "string" && id.length > 0) out.push(id);
-      }
+    for (const row of this.db
+      .prepare("SELECT id FROM search_curation WHERE tier = 'pinned'")
+      .all()) {
+      const id = colStr(row, "id");
+      if (id.length > 0) out.push(id);
     }
     return out;
   }
 
   private syncCurationFromDisk(): void {
-    const map = this.loadCurationMap();
     const now = new Date().toISOString();
     const stmt = this.db.prepare(
-      `INSERT OR REPLACE INTO search_curation (id, tier, updated_at)
-       VALUES (?, ?, ?)`,
+      "INSERT OR REPLACE INTO search_curation (id, tier, updated_at) VALUES (?, ?, ?)",
     );
-    for (const [id, tier] of Object.entries(map)) {
+    for (const [id, tier] of Object.entries(this.loadCurationMap())) {
       stmt.run(id, tier, now);
     }
   }
@@ -422,8 +296,7 @@ export class PairIndexDb {
     writeJsonAtomic(this.curationPath, map);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO search_curation (id, tier, updated_at)
-         VALUES (?, ?, ?)`,
+        "INSERT OR REPLACE INTO search_curation (id, tier, updated_at) VALUES (?, ?, ?)",
       )
       .run(docId, validTier, new Date().toISOString());
     return validTier;
@@ -443,9 +316,7 @@ export class PairIndexDb {
   upsertDocuments(docs: readonly SearchDocument[]): void {
     if (docs.length === 0) return;
     this.runInTransaction(() => {
-      for (const doc of docs) {
-        this.upsertDocument(doc);
-      }
+      for (const doc of docs) this.upsertDocument(doc);
     });
   }
 
@@ -453,10 +324,7 @@ export class PairIndexDb {
     const doc = SearchDocumentSchema.parse(rawDoc);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO search_docs (
-          id, provider_id, namespace, target_id, title, subtitle,
-          body, href, tier, tags_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO search_docs (id, provider_id, namespace, target_id, title, subtitle, body, href, tier, tags_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         doc.id,
@@ -474,8 +342,7 @@ export class PairIndexDb {
     this.db.prepare("DELETE FROM search_fts WHERE id = ?").run(doc.id);
     this.db
       .prepare(
-        `INSERT INTO search_fts (id, title, subtitle, body, tags)
-         VALUES (?, ?, ?, ?, ?)`,
+        "INSERT INTO search_fts (id, title, subtitle, body, tags) VALUES (?, ?, ?, ?, ?)",
       )
       .run(
         doc.id,
@@ -493,54 +360,54 @@ export class PairIndexDb {
   }
 
   updateDocumentTier(id: string, tier: SearchTier): void {
-    const validTier = SearchTierSchema.parse(tier);
     this.db
       .prepare("UPDATE search_docs SET tier = ? WHERE id = ?")
-      .run(validTier, id);
+      .run(SearchTierSchema.parse(tier), id);
   }
 
   search(query: SearchQuery): SearchHit[] {
-    const tokens = extractQueryTokens(query.text);
-    const ftsQuery = buildFtsMatchQuery(tokens);
+    const tokens = query.text
+      .trim()
+      .split(/[^\p{L}\p{N}_]+/u)
+      .filter((t) => t.length > 0);
     const includeExcluded = query.includeExcluded ? 1 : 0;
     const namespace = query.namespace ?? null;
     const limit = query.limit ?? 50;
-
-    if (ftsQuery === null) {
-      const rows = this.db
+    if (tokens.length === 0) {
+      return this.db
         .prepare(BROWSE_SEARCH_SQL)
-        .all(includeExcluded, namespace, namespace, limit);
-      return rows.map((row) => rowToSearchHit(row));
+        .all(includeExcluded, namespace, namespace, limit)
+        .map(rowToSearchHit);
     }
-
     const normalizedLower = query.text
       .trim()
       .replace(/\s+/g, " ")
       .toLowerCase();
     const escapedLike = escapeSqlLike(normalizedLower);
-    const rows = this.db
+    const ftsQuery = tokens.map((t) => `"${t}"*`).join(" ");
+    const titleAll = tokens.map((t) => `title:"${t}"*`).join(" ");
+    const titleAny = `title:(${tokens.map((t) => `"${t}"*`).join(" OR ")})`;
+    return this.db
       .prepare(FTS_SEARCH_SQL)
       .all(
         normalizedLower,
         `${escapedLike}%`,
         `%${escapedLike}%`,
-        buildFtsTitleAllQuery(tokens),
-        buildFtsTitleAnyQuery(tokens),
+        titleAll,
+        titleAny,
         ftsQuery,
         includeExcluded,
         namespace,
         namespace,
         limit,
-      );
-    return rows.map((row) => rowToSearchHit(row));
+      )
+      .map(rowToSearchHit);
   }
 
   upsertNotifications(items: readonly NotificationItem[]): void {
     if (items.length === 0) return;
     this.runInTransaction(() => {
-      for (const item of items) {
-        this.upsertNotification(item);
-      }
+      for (const item of items) this.upsertNotification(item);
     });
   }
 
@@ -548,11 +415,7 @@ export class PairIndexDb {
     const item = NotificationItemSchema.parse(rawItem);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO notifications (
-          id, provider_id, namespace, target_id, title, summary,
-          category, attention, group_key, thread_id, status_label,
-          href, fallback_href, unread, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO notifications (id, provider_id, namespace, target_id, title, summary, category, attention, group_key, thread_id, status_label, href, fallback_href, unread, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
@@ -575,94 +438,84 @@ export class PairIndexDb {
   }
 
   markRead(id: string): boolean {
-    const res = this.db
-      .prepare("UPDATE notifications SET unread = 0 WHERE id = ?")
-      .run(id);
-    return Number(res.changes) > 0;
+    return (
+      Number(
+        this.db
+          .prepare("UPDATE notifications SET unread = 0 WHERE id = ?")
+          .run(id).changes,
+      ) > 0
+    );
   }
 
   listNotifications(
     options: NotificationListOptions = {},
   ): NotificationListResult {
-    const unreadOnly = options.unreadOnly ? 1 : 0;
-    const limit = options.limit ?? 100;
-    const rows = this.db
+    const items = this.db
       .prepare(
-        `SELECT
-          id, provider_id, namespace, target_id, title, summary,
-          category, attention, group_key, thread_id, status_label,
-          href, fallback_href, unread, created_at
+        `SELECT id, provider_id, namespace, target_id, title, summary, category, attention, group_key, thread_id, status_label, href, fallback_href, unread, created_at
         FROM notifications
         WHERE (? = 0 OR (unread = 1 AND COALESCE(attention, '') != 'quiet'))
-        ORDER BY unread DESC, created_at DESC
-        LIMIT ?`,
+        ORDER BY unread DESC, created_at DESC LIMIT ?`,
       )
-      .all(unreadOnly, limit);
-    const items = rows.map((row) => rowToNotification(row));
+      .all(options.unreadOnly ? 1 : 0, options.limit ?? 100)
+      .map(rowToNotification);
     const here: NotificationItem[] = [];
     const elsewhere: NotificationItem[] = [];
     for (const item of items) {
-      if (isNotificationHere(item, options)) {
-        here.push(item);
-      } else {
-        elsewhere.push(item);
-      }
+      const isHere = options.currentTargetId
+        ? item.targetId === options.currentTargetId
+        : Boolean(
+            options.currentNamespace &&
+            item.namespace === options.currentNamespace,
+          );
+      (isHere ? here : elsewhere).push(item);
     }
-    const countRow = CountRowSchema.parse(
-      this.db
-        .prepare(
-          "SELECT COUNT(*) AS cnt FROM notifications WHERE unread = 1 AND COALESCE(attention, '') != 'quiet'",
-        )
-        .get(),
-    );
-    return { items, here, elsewhere, unreadCount: countRow.cnt };
+    const countRow = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM notifications WHERE unread = 1 AND COALESCE(attention, '') != 'quiet'",
+      )
+      .get();
+    return {
+      items,
+      here,
+      elsewhere,
+      unreadCount: countRow ? colNum(countRow, "cnt") : 0,
+    };
   }
 
   private tryRemoveDbFiles(): boolean {
     try {
-      rmSync(this.dbPath, { force: true });
-      rmSync(`${this.dbPath}-wal`, { force: true });
-      rmSync(`${this.dbPath}-shm`, { force: true });
+      for (const suffix of ["", "-wal", "-shm"]) {
+        rmSync(`${this.dbPath}${suffix}`, { force: true });
+      }
       return true;
     } catch (error) {
       const code =
         typeof error === "object" && error !== null
           ? Reflect.get(error, "code")
           : undefined;
-      if (code === "EPERM" || code === "EBUSY") {
-        return false;
-      }
+      if (code === "EPERM" || code === "EBUSY") return false;
       throw error;
     }
   }
 
   rebuild(input?: RebuildIndexInput): void {
     const resolved = input ??
-      this.rebuildSource?.() ?? {
-        documents: [],
-        notifications: [],
-      };
+      this.rebuildSource?.() ?? { documents: [], notifications: [] };
     this.close();
     const removed = this.tryRemoveDbFiles();
     this.db = this.openFreshConnection();
-    this.db.exec("BEGIN");
-    try {
+    this.runInTransaction(() => {
       if (!removed) {
         this.db.exec(
           "DELETE FROM search_docs; DELETE FROM search_fts; DELETE FROM notifications;",
         );
       }
       this.syncCurationFromDisk();
-      for (const doc of resolved.documents) {
-        this.upsertDocument(doc);
-      }
+      for (const doc of resolved.documents) this.upsertDocument(doc);
       for (const notif of resolved.notifications) {
         this.upsertNotification(notif);
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 }

@@ -18,7 +18,7 @@ import { readOverlaySidecar } from "./target-state.ts";
 
 const MAX_ARCHIVE_BATCH_BYTES = 64 * 1024;
 
-export interface ArchiveTargetHub {
+interface ArchiveTargetHub {
   readonly store: PairStore;
   readonly indexDb: PairIndexDb;
   readonly sse: SseBroker;
@@ -26,53 +26,47 @@ export interface ArchiveTargetHub {
   readonly upstreamTimeoutMs?: number;
 }
 
-/** True when unread threads/replies or unsent drafts keep a target active. */
 export function hasTargetActiveReviewerState(
   store: PairStore,
   targetId: string,
 ): boolean {
-  const threads = store.listThreads(targetId);
-  if (threads.some((t) => t.state === "unread" || t.state === "replying")) {
-    return true;
-  }
-  const sidecar = readOverlaySidecar(store, targetId);
-  return sidecar.notes.some((note) => !note.submittedIn);
+  return (
+    store
+      .listThreads(targetId)
+      .some((t) => t.state === "unread" || t.state === "replying") ||
+    readOverlaySidecar(store, targetId).notes.some((note) => !note.submittedIn)
+  );
 }
 
-/** Derives target liveness with computed scratch auto-archive awareness. */
 export function deriveTargetLiveness(
   store: PairStore,
   target: Pick<Artifact | Collection, "id" | "archived" | "scratch" | "lease">,
   options?: { readonly upstreamReachable?: boolean; readonly nowMs?: number },
 ): LivenessState {
-  const active =
-    Boolean(target.scratch) && !target.archived
-      ? hasTargetActiveReviewerState(store, target.id)
-      : false;
   return deriveLiveness({
     archived: target.archived,
     scratch: target.scratch,
-    hasActiveReviewerState: active,
+    hasActiveReviewerState:
+      Boolean(target.scratch) && !target.archived
+        ? hasTargetActiveReviewerState(store, target.id)
+        : false,
     lease: target.lease,
     upstreamReachable: options?.upstreamReachable,
     nowMs: options?.nowMs,
   });
 }
 
-/** Restoring an unheld scratch target clears scratch so it stays visible. */
 export function buildArchivePatch(
   target: Pick<Artifact | Collection, "scratch" | "lease">,
   archived: boolean,
 ): { readonly archived: boolean; readonly scratch?: false } {
-  const { scratch, lease } = target;
   const clearsScratch =
     !archived &&
-    Boolean(scratch) &&
-    deriveLiveness({ scratch: true, lease }) === "archived";
+    Boolean(target.scratch) &&
+    deriveLiveness({ scratch: true, lease: target.lease }) === "archived";
   return clearsScratch ? { archived, scratch: false } : { archived };
 }
 
-/** Finds all attached descendant target IDs (cycle-safe) for a parent target. */
 export function findAttachedChildIds(
   store: PairStore,
   parentId: string,
@@ -84,15 +78,11 @@ export function findAttachedChildIds(
     list.push(id);
     childrenByParent.set(parent, list);
   };
-  for (const artifact of store.listArtifacts()) {
-    register(artifact.id, artifact.parentTargetId);
-  }
-  for (const collection of store.listCollections()) {
-    register(collection.id, collection.parentTargetId);
-  }
+  for (const a of store.listArtifacts()) register(a.id, a.parentTargetId);
+  for (const c of store.listCollections()) register(c.id, c.parentTargetId);
   const out: string[] = [];
   const visited = new Set<string>([parentId]);
-  const queue: string[] = [parentId];
+  const queue = [parentId];
   while (queue.length > 0) {
     const current = queue.shift();
     if (!current) continue;
@@ -106,31 +96,6 @@ export function findAttachedChildIds(
   return out;
 }
 
-async function setSingleArtifactArchived(
-  hub: ArchiveTargetHub,
-  artifact: Artifact,
-  archived: boolean,
-): Promise<boolean> {
-  const updated = hub.store.updateArtifact(
-    artifact.id,
-    buildArchivePatch(artifact, archived),
-  );
-  if (!updated) return false;
-  hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
-  const liveness = await computeArtifactLiveness(
-    updated,
-    hub.upstreamTimeoutMs,
-    {
-      hasActiveReviewerState: updated.scratch
-        ? hasTargetActiveReviewerState(hub.store, updated.id)
-        : false,
-    },
-  );
-  hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
-  return true;
-}
-
-/** Syncs archived state onto every backing page artifact owned by a collection. */
 export function syncCollectionBackingArtifactsArchived(
   hub: Pick<ArchiveTargetHub, "store" | "indexDb">,
   collection: Collection,
@@ -143,9 +108,12 @@ export function syncCollectionBackingArtifactsArchived(
     backingIds.add(`${prefix}${page.id}`);
   }
   for (const artifact of hub.store.listArtifacts()) {
-    const isBacking =
-      backingIds.has(artifact.id) || artifact.id.startsWith(prefix);
-    if (!isBacking || artifact.archived === archived) continue;
+    if (
+      artifact.archived === archived ||
+      (!backingIds.has(artifact.id) && !artifact.id.startsWith(prefix))
+    ) {
+      continue;
+    }
     const updated = hub.store.updateArtifact(artifact.id, { archived });
     if (updated) {
       hub.indexDb.upsertDocument(
@@ -155,36 +123,6 @@ export function syncCollectionBackingArtifactsArchived(
   }
 }
 
-async function setSingleCollectionArchived(
-  hub: ArchiveTargetHub,
-  collection: Collection,
-  archived: boolean,
-): Promise<boolean> {
-  const plugin = hub.plugins.getPlugin(collection.providerId);
-  const patch = buildArchivePatch(collection, archived);
-  if (plugin?.onUpdateCollection) {
-    await plugin.onUpdateCollection({
-      collectionId: collection.id,
-      archived: patch.archived,
-      ...(patch.scratch === undefined ? {} : { scratch: patch.scratch }),
-    });
-  }
-  hub.store.updateCollection(collection.id, patch);
-  const refreshed = hub.store.getCollection(collection.id);
-  if (!refreshed) return false;
-  syncCollectionBackingArtifactsArchived(hub, refreshed, patch.archived);
-  hub.indexDb.upsertDocument(
-    hub.store.buildCollectionSearchDocument(refreshed),
-  );
-  const liveness = deriveTargetLiveness(hub.store, refreshed);
-  hub.sse.broadcast("collection:updated", {
-    collectionId: refreshed.id,
-    collection: refreshed,
-    liveness,
-  });
-  return true;
-}
-
 async function setSingleTargetArchived(
   hub: ArchiveTargetHub,
   targetId: string,
@@ -192,35 +130,63 @@ async function setSingleTargetArchived(
 ): Promise<boolean> {
   const artifact = hub.store.getArtifact(targetId);
   if (artifact) {
-    return setSingleArtifactArchived(hub, artifact, archived);
+    const updated = hub.store.updateArtifact(
+      artifact.id,
+      buildArchivePatch(artifact, archived),
+    );
+    if (!updated) return false;
+    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
+    const liveness = await computeArtifactLiveness(
+      updated,
+      hub.upstreamTimeoutMs,
+      {
+        hasActiveReviewerState: updated.scratch
+          ? hasTargetActiveReviewerState(hub.store, updated.id)
+          : false,
+      },
+    );
+    hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
+    return true;
   }
   const collection = hub.store.getCollection(targetId);
-  if (collection) {
-    return setSingleCollectionArchived(hub, collection, archived);
-  }
-  return false;
-}
-
-export interface ArchiveCascadeResult {
-  readonly found: boolean;
-  readonly updatedIds: readonly string[];
-  readonly cascadedIds: readonly string[];
+  if (!collection) return false;
+  const patch = buildArchivePatch(collection, archived);
+  await hub.plugins.getPlugin(collection.providerId)?.onUpdateCollection?.({
+    collectionId: collection.id,
+    archived: patch.archived,
+    ...(patch.scratch === undefined ? {} : { scratch: patch.scratch }),
+  });
+  hub.store.updateCollection(collection.id, patch);
+  const refreshed = hub.store.getCollection(collection.id);
+  if (!refreshed) return false;
+  syncCollectionBackingArtifactsArchived(hub, refreshed, patch.archived);
+  hub.indexDb.upsertDocument(
+    hub.store.buildCollectionSearchDocument(refreshed),
+  );
+  hub.sse.broadcast("collection:updated", {
+    collectionId: refreshed.id,
+    collection: refreshed,
+    liveness: deriveTargetLiveness(hub.store, refreshed),
+  });
+  return true;
 }
 
 export async function archiveTargetWithCascade(
   hub: ArchiveTargetHub,
   targetId: string,
   archived: boolean,
-): Promise<ArchiveCascadeResult> {
-  const applied = await setSingleTargetArchived(hub, targetId, archived);
-  if (!applied) {
+): Promise<{
+  readonly found: boolean;
+  readonly updatedIds: readonly string[];
+  readonly cascadedIds: readonly string[];
+}> {
+  if (!(await setSingleTargetArchived(hub, targetId, archived))) {
     return { found: false, updatedIds: [], cascadedIds: [] };
   }
-  const updatedIds: string[] = [targetId];
+  const updatedIds = [targetId];
   const cascadedIds: string[] = [];
   for (const childId of findAttachedChildIds(hub.store, targetId)) {
-    const childOk = await setSingleTargetArchived(hub, childId, archived);
-    if (childOk) {
+    if (await setSingleTargetArchived(hub, childId, archived)) {
       updatedIds.push(childId);
       cascadedIds.push(childId);
     }
@@ -256,7 +222,6 @@ export async function handleArchiveBatch(
     for (const id of res.updatedIds) updatedSet.add(id);
     for (const id of res.cascadedIds) cascadedSet.add(id);
   }
-
   sendJson(ctx.res, 200, {
     ok: true,
     archived: body.archived,

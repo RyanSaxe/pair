@@ -13,7 +13,7 @@ import type {
 } from "react";
 import { useId, useMemo, useState } from "react";
 import { isReadOnlyDocument } from "../hooks/useArtifactBridge.ts";
-import { cx } from "./classNames.ts";
+import { cx, FieldFrame } from "./shared.tsx";
 
 export type ButtonVariant =
   | "default"
@@ -22,23 +22,19 @@ export type ButtonVariant =
   | "outline"
   | "ghost"
   | "destructive";
-
 export type ButtonSize = "sm" | "md" | "lg";
-
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }
 
-export function Button(props: ButtonProps): ReactElement {
-  const {
-    variant = "default",
-    size = "md",
-    type = "button",
-    className,
-    children,
-    ...rest
-  } = props;
+export function Button({
+  variant = "default",
+  size = "md",
+  type = "button",
+  className,
+  ...rest
+}: ButtonProps): ReactElement {
   return (
     <button
       {...rest}
@@ -46,21 +42,8 @@ export function Button(props: ButtonProps): ReactElement {
       className={cx("pk-btn", className)}
       data-variant={variant}
       data-size={size}
-    >
-      {children}
-    </button>
+    />
   );
-}
-
-interface FieldMeta {
-  fieldId: string;
-  label?: string;
-  error?: string;
-  hint?: string;
-  wrapperClassName?: string;
-  errorId?: string;
-  hintId?: string;
-  describedBy?: string;
 }
 
 interface FieldWrapperProps {
@@ -72,152 +55,82 @@ interface FieldWrapperProps {
   "aria-describedby"?: string;
 }
 
-function useFieldMeta(props: FieldWrapperProps): FieldMeta {
-  const generatedId = useId();
-  const fieldId = props.id ?? generatedId;
-  const errorId = props.error ? `${fieldId}-error` : undefined;
-  const hintId = props.hint ? `${fieldId}-hint` : undefined;
-  const describedBy =
-    [props["aria-describedby"], errorId, hintId].filter(Boolean).join(" ") ||
-    undefined;
-  return {
-    fieldId,
-    label: props.label,
-    error: props.error,
-    hint: props.hint,
-    wrapperClassName: props.wrapperClassName,
-    errorId,
-    hintId,
-    describedBy,
-  };
+interface SharedFieldControl extends FieldWrapperProps {
+  className?: string;
+  disabled?: boolean;
+  readOnly?: boolean;
+  "aria-invalid"?: boolean | "false" | "true" | "grammar" | "spelling";
 }
 
-function FieldFrame(props: {
-  meta: FieldMeta;
-  control: ReactElement;
-}): ReactElement {
-  const { meta, control } = props;
-  if (!meta.label && !meta.error && !meta.hint) return control;
-  return (
-    <div className={cx("pk-field", meta.wrapperClassName)}>
-      {meta.label && (
-        <label className="pk-field-label" htmlFor={meta.fieldId}>
-          {meta.label}
-        </label>
-      )}
-      {control}
-      {meta.hint && (
-        <p id={meta.hintId} className="pk-field-hint">
-          {meta.hint}
-        </p>
-      )}
-      {meta.error && (
-        <p id={meta.errorId} className="pk-field-error" role="alert">
-          {meta.error}
-        </p>
-      )}
-    </div>
-  );
+function useTextField<P extends SharedFieldControl>(
+  baseClass: string,
+  props: P,
+) {
+  const {
+    label,
+    error,
+    hint,
+    wrapperClassName,
+    id,
+    className,
+    disabled,
+    readOnly,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+    ...rest
+  } = props;
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
+  const docReadOnly = isReadOnlyDocument();
+  const isReadOnly = Boolean(docReadOnly || readOnly);
+  const describedBy =
+    [
+      ariaDescribedBy,
+      error ? `${fieldId}-error` : "",
+      hint ? `${fieldId}-hint` : "",
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
+
+  return {
+    frame: { fieldId, label, hint, error, wrapperClassName },
+    elProps: {
+      ...rest,
+      id: fieldId,
+      className: cx(baseClass, className),
+      disabled: disabled || docReadOnly,
+      readOnly: isReadOnly,
+      "data-readonly": isReadOnly ? ("true" as const) : undefined,
+      "aria-invalid": ariaInvalid ?? (error ? true : undefined),
+      "aria-describedby": describedBy,
+    },
+  };
 }
 
 export interface InputProps
   extends InputHTMLAttributes<HTMLInputElement>, FieldWrapperProps {}
-
-export function Input(props: InputProps): ReactElement {
-  const {
-    label,
-    error,
-    hint,
-    wrapperClassName,
-    id,
-    className,
-    disabled,
-    readOnly,
-    "aria-describedby": ariaDescribedBy,
-    "aria-invalid": ariaInvalid,
-    ...rest
-  } = props;
-  const docReadOnly = isReadOnlyDocument();
-  const isReadOnly = Boolean(docReadOnly || readOnly);
-  const isDisabled = Boolean(disabled || docReadOnly);
-  const meta = useFieldMeta({
-    id,
-    label,
-    error,
-    hint,
-    wrapperClassName,
-    "aria-describedby": ariaDescribedBy,
-  });
-
-  return (
-    <FieldFrame
-      meta={meta}
-      control={
-        <input
-          {...rest}
-          id={meta.fieldId}
-          className={cx("pk-input", className)}
-          disabled={isDisabled}
-          readOnly={isReadOnly}
-          data-readonly={isReadOnly ? "true" : undefined}
-          aria-invalid={ariaInvalid ?? (error ? true : undefined)}
-          aria-describedby={meta.describedBy}
-        />
-      }
-    />
-  );
-}
-
 export interface TextareaProps
   extends TextareaHTMLAttributes<HTMLTextAreaElement>, FieldWrapperProps {}
 
-export function Textarea(props: TextareaProps): ReactElement {
-  const {
-    label,
-    error,
-    hint,
-    wrapperClassName,
-    id,
-    className,
-    disabled,
-    readOnly,
-    "aria-describedby": ariaDescribedBy,
-    "aria-invalid": ariaInvalid,
-    ...rest
-  } = props;
-  const docReadOnly = isReadOnlyDocument();
-  const isReadOnly = Boolean(docReadOnly || readOnly);
-  const isDisabled = Boolean(disabled || docReadOnly);
-  const meta = useFieldMeta({
-    id,
-    label,
-    error,
-    hint,
-    wrapperClassName,
-    "aria-describedby": ariaDescribedBy,
-  });
-
+export function Input(props: InputProps): ReactElement {
+  const { frame, elProps } = useTextField("pk-input", props);
   return (
-    <FieldFrame
-      meta={meta}
-      control={
-        <textarea
-          {...rest}
-          id={meta.fieldId}
-          className={cx("pk-textarea", className)}
-          disabled={isDisabled}
-          readOnly={isReadOnly}
-          data-readonly={isReadOnly ? "true" : undefined}
-          aria-invalid={ariaInvalid ?? (error ? true : undefined)}
-          aria-describedby={meta.describedBy}
-        />
-      }
-    />
+    <FieldFrame {...frame}>
+      <input {...elProps} />
+    </FieldFrame>
+  );
+}
+
+export function Textarea(props: TextareaProps): ReactElement {
+  const { frame, elProps } = useTextField("pk-textarea", props);
+  return (
+    <FieldFrame {...frame}>
+      <textarea {...elProps} />
+    </FieldFrame>
   );
 }
 
 export type ProgressTone = "accent" | "ok" | "warn" | "danger";
-
 export interface ProgressProps {
   id?: string;
   value: number;
@@ -232,31 +145,27 @@ export interface ProgressProps {
   "aria-valuetext"?: string;
 }
 
-function computeProgressMetrics(props: ProgressProps): {
-  readonly safeMax: number;
-  readonly clamped: number;
-  readonly pct: number;
-  readonly showValue: boolean;
-  readonly ariaLabel: string | undefined;
-} {
-  const safeMax = props.max && props.max > 0 ? props.max : 100;
-  const rawValue = Number.isFinite(props.value) ? props.value : 0;
-  const clamped = Math.min(safeMax, Math.max(0, rawValue));
-  return {
-    safeMax,
-    clamped,
-    pct: Math.round((clamped / safeMax) * 100),
-    showValue: props.showValue ?? Boolean(props.label),
-    ariaLabel:
-      props["aria-label"] ??
-      (props["aria-labelledby"] ? undefined : props.label),
-  };
+function ProgressHead(props: {
+  label?: string;
+  show: boolean;
+  pct: number;
+}): ReactElement | null {
+  if (!props.label && !props.show) return null;
+  return (
+    <div className="pk-progress-head">
+      {props.label && <span className="pk-progress-label">{props.label}</span>}
+      {props.show && <span className="pk-progress-val">{props.pct}%</span>}
+    </div>
+  );
 }
 
 export function Progress(props: ProgressProps): ReactElement {
-  const { safeMax, clamped, pct, showValue, ariaLabel } =
-    computeProgressMetrics(props);
-
+  const safeMax = props.max && props.max > 0 ? props.max : 100;
+  const clamped = Math.min(
+    safeMax,
+    Math.max(0, Number.isFinite(props.value) ? props.value : 0),
+  );
+  const showValue = props.showValue ?? Boolean(props.label);
   return (
     <div
       id={props.id}
@@ -264,19 +173,19 @@ export function Progress(props: ProgressProps): ReactElement {
       data-tone={props.tone ?? "accent"}
       style={props.style}
     >
-      {(props.label || showValue) && (
-        <div className="pk-progress-head">
-          {props.label && (
-            <span className="pk-progress-label">{props.label}</span>
-          )}
-          {showValue && <span className="pk-progress-val">{pct}%</span>}
-        </div>
-      )}
+      <ProgressHead
+        label={props.label}
+        show={showValue}
+        pct={Math.round((clamped / safeMax) * 100)}
+      />
       <progress
         className="pk-progress-bar"
         value={clamped}
         max={safeMax}
-        aria-label={ariaLabel}
+        aria-label={
+          props["aria-label"] ??
+          (props["aria-labelledby"] ? undefined : props.label)
+        }
         aria-labelledby={props["aria-labelledby"]}
         aria-valuetext={props["aria-valuetext"]}
       />
@@ -291,16 +200,19 @@ export interface SeparatorProps {
   style?: CSSProperties;
 }
 
-export function Separator(props: SeparatorProps): ReactElement {
-  const orientation = props.orientation ?? "horizontal";
-  const decorative = props.decorative ?? false;
+export function Separator({
+  orientation = "horizontal",
+  decorative = false,
+  className,
+  style,
+}: SeparatorProps): ReactElement {
   return (
     <div
       role={decorative ? "none" : "separator"}
       aria-orientation={decorative ? undefined : orientation}
       data-orientation={orientation}
-      className={cx("pk-separator", props.className)}
-      style={props.style}
+      className={cx("pk-separator", className)}
+      style={style}
     />
   );
 }
@@ -310,43 +222,44 @@ export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
   wrapperClassName?: string;
 }
 
-export function Table(props: TableProps): ReactElement {
-  const { caption, wrapperClassName, className, children, ...rest } = props;
+export function Table({
+  caption,
+  wrapperClassName,
+  className,
+  children,
+  ...rest
+}: TableProps): ReactElement {
   const captionId = useId();
-  if (!caption) {
-    return (
-      <div className={cx("pk-table-wrap", wrapperClassName)}>
-        <table {...rest} className={cx("pk-table", className)}>
-          {children}
-        </table>
-      </div>
-    );
-  }
-  const existingDescribedBy = rest["aria-describedby"];
-  const describedBy = existingDescribedBy
-    ? `${existingDescribedBy} ${captionId}`
-    : captionId;
+  const describedBy =
+    [rest["aria-describedby"], caption ? captionId : ""]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  const wrap = (
+    <div className={cx("pk-table-wrap", wrapperClassName)}>
+      <table
+        {...rest}
+        className={cx("pk-table", className)}
+        aria-label={
+          caption ? (rest["aria-label"] ?? caption) : rest["aria-label"]
+        }
+        aria-describedby={describedBy}
+      >
+        {children}
+      </table>
+    </div>
+  );
+  if (!caption) return wrap;
   return (
     <div className="pk-table-block">
       <div id={captionId} className="pk-dt-caption">
         {caption}
       </div>
-      <div className={cx("pk-table-wrap", wrapperClassName)}>
-        <table
-          {...rest}
-          className={cx("pk-table", className)}
-          aria-label={rest["aria-label"] ?? caption}
-          aria-describedby={describedBy}
-        >
-          {children}
-        </table>
-      </div>
+      {wrap}
     </div>
   );
 }
 
 export type CellScalar = string | number | boolean | null | undefined;
-
 export interface DataTableColumn<Row> {
   key: string;
   header: ReactNode;
@@ -355,7 +268,6 @@ export interface DataTableColumn<Row> {
   accessor?: (row: Row) => CellScalar;
   render?: (row: Row, index: number) => ReactNode;
 }
-
 export interface DataTableProps<Row extends object> {
   id?: string;
   columns: readonly DataTableColumn<Row>[];
@@ -370,10 +282,21 @@ export interface DataTableProps<Row extends object> {
   style?: CSSProperties;
 }
 
+interface SortState {
+  key: string;
+  dir: "asc" | "desc";
+}
+
+const SORT_INFO = {
+  asc: { glyph: "↑", ariaSort: "ascending" as const },
+  desc: { glyph: "↓", ariaSort: "descending" as const },
+  none: { glyph: "↕", ariaSort: "none" as const },
+};
+
 function resolveRowKey<Row extends object>(
   row: Row,
   index: number,
-  rowKey?: string | ((row: Row, index: number) => string | number),
+  rowKey?: DataTableProps<Row>["rowKey"],
 ): string | number {
   if (typeof rowKey === "function") return rowKey(row, index);
   if (typeof rowKey === "string") {
@@ -390,15 +313,8 @@ function resolveRowKey<Row extends object>(
   return index;
 }
 
-interface SortState {
-  key: string;
-  dir: "asc" | "desc";
-}
-
-function serializeComplexCell(raw: unknown): string {
-  if (typeof raw === "bigint" || typeof raw === "symbol") {
-    return raw.toString();
-  }
+function serializeComplex(raw: unknown): string {
+  if (typeof raw === "bigint" || typeof raw === "symbol") return raw.toString();
   try {
     return JSON.stringify(raw) ?? "";
   } catch {
@@ -413,37 +329,30 @@ function readRowValue<Row extends object>(
   if (col.accessor) return col.accessor(row);
   const raw: unknown = Reflect.get(row, col.key);
   if (
+    raw === null ||
+    raw === undefined ||
     typeof raw === "string" ||
     typeof raw === "number" ||
-    typeof raw === "boolean" ||
-    raw === null ||
-    raw === undefined
+    typeof raw === "boolean"
   ) {
     return raw;
   }
-  return serializeComplexCell(raw);
+  return serializeComplex(raw);
 }
 
-function compareMissingScalars(a: CellScalar, b: CellScalar): number | null {
-  const aMissing = a === null || a === undefined;
-  const bMissing = b === null || b === undefined;
-  if (!aMissing && !bMissing) return null;
-  if (aMissing && bMissing) return 0;
-  return aMissing ? 1 : -1;
-}
+const isNullish = (v: CellScalar): boolean => v === null || v === undefined;
 
 function compareScalars(
   a: CellScalar,
   b: CellScalar,
   dir: "asc" | "desc",
 ): number {
-  const missingOrder = compareMissingScalars(a, b);
-  if (missingOrder !== null) return missingOrder;
+  if (isNullish(a) && isNullish(b)) return 0;
+  if (isNullish(a)) return 1;
+  if (isNullish(b)) return -1;
   if (a === b) return 0;
   const factor = dir === "asc" ? 1 : -1;
-  if (typeof a === "number" && typeof b === "number") {
-    return (a - b) * factor;
-  }
+  if (typeof a === "number" && typeof b === "number") return (a - b) * factor;
   return (
     String(a).localeCompare(String(b), undefined, {
       numeric: true,
@@ -452,25 +361,11 @@ function compareScalars(
   );
 }
 
-function nextSortState(prev: SortState | null, key: string): SortState | null {
+const formatScalar = (v: CellScalar): string => (isNullish(v) ? "" : String(v));
+
+function nextSort(prev: SortState | null, key: string): SortState | null {
   if (!prev || prev.key !== key) return { key, dir: "asc" };
-  if (prev.dir === "asc") return { key, dir: "desc" };
-  return null;
-}
-
-function sortIndicator(
-  sort: SortState | null,
-  key: string,
-): { glyph: string; ariaSort: "ascending" | "descending" | "none" } {
-  if (!sort || sort.key !== key) return { glyph: "↕", ariaSort: "none" };
-  return sort.dir === "asc"
-    ? { glyph: "↑", ariaSort: "ascending" }
-    : { glyph: "↓", ariaSort: "descending" };
-}
-
-function formatScalarText(value: CellScalar): string {
-  if (value === null || value === undefined) return "";
-  return String(value);
+  return prev.dir === "asc" ? { key, dir: "desc" } : null;
 }
 
 export function DataTable<Row extends object>(
@@ -488,33 +383,29 @@ export function DataTable<Row extends object>(
     className,
     style,
   } = props;
-
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortState | null>(null);
   const captionId = useId();
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered =
-      q.length === 0
-        ? [...rows]
-        : rows.filter((row) =>
-            columns.some((col) =>
-              formatScalarText(readRowValue(row, col))
-                .toLowerCase()
-                .includes(q),
-            ),
-          );
-    if (!sort) return filtered;
-    const sortCol = columns.find((c) => c.key === sort.key);
-    if (!sortCol) return filtered;
-    return filtered.toSorted((a, b) =>
-      compareScalars(
-        readRowValue(a, sortCol),
-        readRowValue(b, sortCol),
-        sort.dir,
-      ),
-    );
+    const filtered = q
+      ? rows.filter((r) =>
+          columns.some((c) =>
+            formatScalar(readRowValue(r, c)).toLowerCase().includes(q),
+          ),
+        )
+      : [...rows];
+    const sortCol = sort ? columns.find((c) => c.key === sort.key) : undefined;
+    return sort && sortCol
+      ? filtered.toSorted((a, b) =>
+          compareScalars(
+            readRowValue(a, sortCol),
+            readRowValue(b, sortCol),
+            sort.dir,
+          ),
+        )
+      : filtered;
   }, [columns, query, rows, sort]);
 
   return (
@@ -547,26 +438,23 @@ export function DataTable<Row extends object>(
           <tr>
             {columns.map((col) => {
               const canSort = col.sortable ?? sortable;
-              const indicator = sortIndicator(sort, col.key);
-              const alignStyle = col.align
-                ? { textAlign: col.align }
-                : undefined;
+              const info = SORT_INFO[sort?.key === col.key ? sort.dir : "none"];
               return (
                 <th
                   key={col.key}
                   scope="col"
-                  style={alignStyle}
-                  aria-sort={canSort ? indicator.ariaSort : undefined}
+                  style={col.align ? { textAlign: col.align } : undefined}
+                  aria-sort={canSort ? info.ariaSort : undefined}
                 >
                   {canSort ? (
                     <button
                       type="button"
                       className="pk-table-sort-btn"
-                      onClick={() => setSort((p) => nextSortState(p, col.key))}
+                      onClick={() => setSort((p) => nextSort(p, col.key))}
                     >
                       <span>{col.header}</span>
                       <span className="pk-table-sort-icon" aria-hidden="true">
-                        {indicator.glyph}
+                        {info.glyph}
                       </span>
                     </button>
                   ) : (
@@ -597,7 +485,7 @@ export function DataTable<Row extends object>(
                   >
                     {col.render
                       ? col.render(row, idx)
-                      : formatScalarText(readRowValue(row, col))}
+                      : formatScalar(readRowValue(row, col))}
                   </td>
                 ))}
               </tr>

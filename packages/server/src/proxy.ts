@@ -7,35 +7,25 @@ import type {
 } from "node:http";
 import https from "node:https";
 import {
+  composeHtmlDocument,
+  injectOverlayBeforeBodyClose,
+} from "./document-shell.ts";
+import {
   escapeHtml,
   escapeJsonForScript,
-  renderHtmlDocument,
+  readStreamBuffer,
 } from "./http-utils.ts";
 
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 5000;
 const DEFAULT_PROBE_TIMEOUT_MS = 1500;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const OFFLINE_PAGE_CSS = `:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:Canvas;color:CanvasText}main{max-width:420px;padding:20px 22px;border-radius:12px;border:1px solid color-mix(in srgb,CanvasText 14%,transparent)}h1{margin:0 0 8px;font-size:16px;font-weight:600}p{margin:0;opacity:.78}`;
-
 const STRIPPED_PROXY_QUERY_PARAMS = new Set([
   "__pair_preview",
   "pair_preview",
   "__pair_theme",
 ]);
-
 const CORE_PROXY_BYPASS_PREFIXES: readonly string[] = ["/__pair/"];
-
-export function injectOverlayBeforeBodyClose(
-  html: string,
-  scriptTag: string,
-): string {
-  const match = /<\/body>/i.exec(html);
-  if (!match) {
-    return `${html}\n${scriptTag}`;
-  }
-  const idx = match.index;
-  return `${html.slice(0, idx)}${scriptTag}\n${html.slice(idx)}`;
-}
 
 function stripPairProxyQueryParams(rawSearch: string): string {
   const raw = rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch;
@@ -46,7 +36,9 @@ function stripPairProxyQueryParams(rawSearch: string): string {
     let decodedKey = rawKey;
     try {
       decodedKey = decodeURIComponent(rawKey);
-    } catch {}
+    } catch {
+      // Keep raw key when malformed percent-encoding appears.
+    }
     return !STRIPPED_PROXY_QUERY_PARAMS.has(decodedKey);
   });
   return kept.length > 0 ? `?${kept.join("&")}` : "";
@@ -89,10 +81,10 @@ function rewriteHtmlRootRelativeUrls(
 ): string {
   return html.replace(
     /(\b(?:href|src|action)=["'])(\/[^"']*)/gi,
-    (full, prefix: string, val: string) => {
-      if (shouldSkipMountPrefix(val, mountPrefix)) return full;
-      return `${prefix}${mountPrefix}${val}`;
-    },
+    (full, prefix: string, val: string) =>
+      shouldSkipMountPrefix(val, mountPrefix)
+        ? full
+        : `${prefix}${mountPrefix}${val}`,
   );
 }
 
@@ -100,9 +92,7 @@ function collectBypassPrefixes(extra?: readonly string[]): string[] {
   const set = new Set<string>(CORE_PROXY_BYPASS_PREFIXES);
   for (const raw of extra ?? []) {
     const trimmed = raw.trim().replace(/\/+$/, "");
-    if (trimmed.startsWith("/") && trimmed.length > 1) {
-      set.add(trimmed);
-    }
+    if (trimmed.startsWith("/") && trimmed.length > 1) set.add(trimmed);
   }
   return [...set];
 }
@@ -118,37 +108,33 @@ function buildProxyRuntimeShim(
 
 function injectHeadShim(html: string, shim: string): string {
   const headMatch = /<head(?:\s[^>]*)?>/i.exec(html);
-  if (headMatch) {
-    const idx = headMatch.index + headMatch[0].length;
-    return `${html.slice(0, idx)}${shim}${html.slice(idx)}`;
-  }
-  return `${shim}${html}`;
+  if (!headMatch) return `${shim}${html}`;
+  const idx = headMatch.index + headMatch[0].length;
+  return `${html.slice(0, idx)}${shim}${html.slice(idx)}`;
 }
 
 function rewriteCssRootRelativeUrls(css: string, mountPrefix: string): string {
   return css.replace(
     /url\(\s*(["']?)(\/[^)"'\s]+)\1\s*\)/gi,
-    (full, quote: string, val: string) => {
-      if (shouldSkipMountPrefix(val, mountPrefix)) return full;
-      return `url(${quote}${mountPrefix}${val}${quote})`;
-    },
+    (full, quote: string, val: string) =>
+      shouldSkipMountPrefix(val, mountPrefix)
+        ? full
+        : `url(${quote}${mountPrefix}${val}${quote})`,
   );
 }
+
+const STRIPPED_REQ_HEADERS = new Set(["host", "connection", "accept-encoding"]);
+const CSP_HEADERS = new Set([
+  "content-security-policy",
+  "content-security-policy-report-only",
+]);
 
 function filterRequestHeaders(
   headers: IncomingHttpHeaders,
 ): OutgoingHttpHeaders {
   const out: OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(headers)) {
-    const lower = key.toLowerCase();
-    if (
-      lower === "host" ||
-      lower === "connection" ||
-      lower === "accept-encoding"
-    ) {
-      continue;
-    }
-    if (value !== undefined) {
+    if (value !== undefined && !STRIPPED_REQ_HEADERS.has(key.toLowerCase())) {
       out[key] = value;
     }
   }
@@ -162,23 +148,12 @@ function filterResponseHeaders(
 ): OutgoingHttpHeaders {
   const out: OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (lower === "connection" || lower === "transfer-encoding") {
-      continue;
-    }
-    if (options.stripLength && lower === "content-length") {
-      continue;
-    }
-    if (
-      options.stripCsp &&
-      (lower === "content-security-policy" ||
-        lower === "content-security-policy-report-only")
-    ) {
-      continue;
-    }
-    if (value !== undefined) {
-      out[key] = value;
-    }
+    if (lower === "connection" || lower === "transfer-encoding") continue;
+    if (options.stripLength && lower === "content-length") continue;
+    if (options.stripCsp && CSP_HEADERS.has(lower)) continue;
+    out[key] = value;
   }
   return out;
 }
@@ -190,9 +165,7 @@ function applyLocationRewrite(opts: {
   readonly upstreamOrigin?: string;
 }): void {
   const { headers, status, mountPrefix, upstreamOrigin } = opts;
-  if (!mountPrefix || !upstreamOrigin || status < 300 || status >= 400) {
-    return;
-  }
+  if (!mountPrefix || !upstreamOrigin || status < 300 || status >= 400) return;
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() !== "location") continue;
     const raw = headers[key];
@@ -202,7 +175,7 @@ function applyLocationRewrite(opts: {
   }
 }
 
-export interface ProxyUpstreamOptions {
+interface ProxyUpstreamOptions {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly upstreamUrl: string;
@@ -218,10 +191,10 @@ export interface ProxyUpstreamOptions {
 export function isLoopbackUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return false;
-    }
-    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+    );
   } catch {
     return false;
   }
@@ -229,14 +202,12 @@ export function isLoopbackUrl(rawUrl: string): boolean {
 
 function buildTargetUrl(options: ProxyUpstreamOptions): URL {
   const base = new URL(options.upstreamUrl);
-  if (options.subPath && options.subPath.length > 0) {
+  if (options.subPath) {
     base.pathname = options.subPath.startsWith("/")
       ? options.subPath
       : `/${options.subPath}`;
   }
-  if (options.search && options.search.length > 0) {
-    base.search = stripPairProxyQueryParams(options.search);
-  }
+  if (options.search) base.search = stripPairProxyQueryParams(options.search);
   return base;
 }
 
@@ -256,19 +227,6 @@ function isStreamingContentType(headers: IncomingHttpHeaders): boolean {
   );
 }
 
-function readStreamBuffer(stream: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    stream.on("data", (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-    });
-    stream.on("end", () => {
-      resolve(Buffer.concat(chunks));
-    });
-    stream.on("error", reject);
-  });
-}
-
 function sendBadGateway(
   req: IncomingMessage,
   res: ServerResponse,
@@ -281,7 +239,7 @@ function sendBadGateway(
   const accept =
     typeof req.headers.accept === "string" ? req.headers.accept : "";
   if (accept.toLowerCase().includes("text/html")) {
-    const html = renderHtmlDocument({
+    const html = composeHtmlDocument({
       title: "App unreachable",
       head: [`<style>${OFFLINE_PAGE_CSS}</style>`],
       body: [
@@ -303,7 +261,7 @@ function sendBadGateway(
   res.end(body);
 }
 
-function handleUpstreamResponse(options: {
+async function handleUpstreamResponse(options: {
   upstreamRes: IncomingMessage;
   res: ServerResponse;
   overlayScriptTag: string | (() => Promise<string> | string);
@@ -321,45 +279,41 @@ function handleUpstreamResponse(options: {
   } = options;
   const status = upstreamRes.statusCode ?? 200;
   if (hasContentType(upstreamRes.headers, "text/html")) {
-    return readStreamBuffer(upstreamRes).then(async (rawBuf) => {
-      let html = rawBuf.toString("utf8");
-      if (mountPrefix) {
-        html = rewriteHtmlRootRelativeUrls(html, mountPrefix);
-        html = injectHeadShim(
-          html,
-          buildProxyRuntimeShim(mountPrefix, bypassPrefixes),
-        );
-      }
-      const tag =
-        typeof overlayScriptTag === "function"
-          ? await overlayScriptTag()
-          : overlayScriptTag;
-      const injected = injectOverlayBeforeBodyClose(html, tag);
-      const outBuf = Buffer.from(injected, "utf8");
-      const headers = filterResponseHeaders(upstreamRes.headers, {
-        stripLength: true,
-        stripCsp: true,
-      });
-      applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
-      headers["content-length"] = outBuf.length;
-      res.writeHead(status, headers);
-      res.end(outBuf);
+    let html = (await readStreamBuffer(upstreamRes)).toString("utf8");
+    if (mountPrefix) {
+      html = injectHeadShim(
+        rewriteHtmlRootRelativeUrls(html, mountPrefix),
+        buildProxyRuntimeShim(mountPrefix, bypassPrefixes),
+      );
+    }
+    const tag =
+      typeof overlayScriptTag === "function"
+        ? await overlayScriptTag()
+        : overlayScriptTag;
+    const outBuf = Buffer.from(injectOverlayBeforeBodyClose(html, tag), "utf8");
+    const headers = filterResponseHeaders(upstreamRes.headers, {
+      stripLength: true,
+      stripCsp: true,
     });
+    applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
+    headers["content-length"] = outBuf.length;
+    res.writeHead(status, headers);
+    res.end(outBuf);
+    return;
   }
   if (mountPrefix && hasContentType(upstreamRes.headers, "text/css")) {
-    return readStreamBuffer(upstreamRes).then((rawBuf) => {
-      const rewritten = rewriteCssRootRelativeUrls(
-        rawBuf.toString("utf8"),
-        mountPrefix,
-      );
-      const outBuf = Buffer.from(rewritten, "utf8");
-      const headers = filterResponseHeaders(upstreamRes.headers, {
-        stripLength: true,
-      });
-      headers["content-length"] = outBuf.length;
-      res.writeHead(status, headers);
-      res.end(outBuf);
+    const rewritten = rewriteCssRootRelativeUrls(
+      (await readStreamBuffer(upstreamRes)).toString("utf8"),
+      mountPrefix,
+    );
+    const outBuf = Buffer.from(rewritten, "utf8");
+    const headers = filterResponseHeaders(upstreamRes.headers, {
+      stripLength: true,
     });
+    headers["content-length"] = outBuf.length;
+    res.writeHead(status, headers);
+    res.end(outBuf);
+    return;
   }
   const headers = filterResponseHeaders(upstreamRes.headers, {
     stripLength: false,
@@ -400,24 +354,17 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
       options.res.off("close", onResClose);
       resolve();
     };
-
     const abortUpstream = (): void => {
       clientClosed = true;
       activeUpstreamRes?.destroy();
       proxyReq.destroy();
       finish();
     };
-
     const onReqClose = (): void => {
-      if (!options.req.complete && !options.res.writableEnded) {
-        abortUpstream();
-      }
+      if (!options.req.complete && !options.res.writableEnded) abortUpstream();
     };
-
     const onResClose = (): void => {
-      if (!options.res.writableEnded) {
-        abortUpstream();
-      }
+      if (!options.res.writableEnded) abortUpstream();
     };
 
     const proxyReq = transport.request(
@@ -456,7 +403,6 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
 
     options.req.on("close", onReqClose);
     options.res.on("close", onResClose);
-
     proxyReq.on("timeout", () => {
       proxyReq.destroy(new Error("Upstream request timed out."));
     });
@@ -470,7 +416,6 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
       }
       finish();
     });
-
     if (method === "GET" || method === "HEAD") {
       proxyReq.end();
       return;
@@ -483,9 +428,7 @@ export function checkUpstreamReachable(
   rawUrl: string,
   timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS,
 ): Promise<boolean> {
-  if (!isLoopbackUrl(rawUrl)) {
-    return Promise.resolve(false);
-  }
+  if (!isLoopbackUrl(rawUrl)) return Promise.resolve(false);
   const target = new URL(rawUrl);
   const transport = target.protocol === "https:" ? https : http;
   return new Promise((resolve) => {
@@ -507,9 +450,7 @@ export function checkUpstreamReachable(
       req.destroy();
       done(false);
     });
-    req.on("error", () => {
-      done(false);
-    });
+    req.on("error", () => done(false));
     req.end();
   });
 }
