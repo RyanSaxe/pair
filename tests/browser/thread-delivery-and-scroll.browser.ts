@@ -148,7 +148,8 @@ void test("long thread wheel scrollback in Inbox loads all history without block
           requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
-        window.setTimeout(() => {
+        const finish = (): void => {
+          if (done) return;
           done = true;
           el.removeEventListener("wheel", onWheel);
           resolve({
@@ -158,14 +159,28 @@ void test("long thread wheel scrollback in Inbox loads all history without block
             count: el.querySelectorAll("[data-msg-id]").length,
             scrollTop: el.scrollTop,
           });
-        }, 2100);
+        };
+        Reflect.set(window, "__finishScrollAudit", finish);
+        window.setTimeout(finish, 10_000);
       }),
   );
 
-  for (let i = 0; i < 65; i += 1) {
+  for (let i = 0; i < 90; i += 1) {
     await page.mouse.wheel(0, -180);
     await page.waitForTimeout(20);
+    if (i >= 20 && i % 5 === 0) {
+      const loaded = await overlay(
+        page,
+        ".cw-scroll.is-thread [data-msg-id]",
+      ).count();
+      if (loaded >= 50) break;
+    }
   }
+  await page.waitForTimeout(150);
+  await page.evaluate(() => {
+    const finish: unknown = Reflect.get(window, "__finishScrollAudit");
+    if (typeof finish === "function") Reflect.apply(finish, undefined, []);
+  });
 
   const summary = await audit;
 
