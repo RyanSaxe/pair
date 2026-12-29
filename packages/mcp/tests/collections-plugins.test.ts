@@ -588,6 +588,27 @@ void test("collection partial updates preserve unchanged pages with round revisi
     env.hub.store.getCollection("rate-rfc")?.pages.map((p) => p.id),
     ["proposal"],
   );
+
+  // Removed page slug redirects browser navigation to the collection's first page
+  const missingPageRes = await fetch(
+    `${env.url}/s/rate-rfc/p/benchmarks?rev=1&foo=bar`,
+    { redirect: "manual" },
+  );
+  assert.equal(missingPageRes.status, 302);
+  assert.equal(
+    missingPageRes.headers.get("location"),
+    "/s/rate-rfc/p/proposal?foo=bar",
+  );
+  const missingJsonRes = await fetch(`${env.url}/s/rate-rfc/p/benchmarks`, {
+    redirect: "manual",
+    headers: { Accept: "application/json" },
+  });
+  assert.equal(missingJsonRes.status, 404);
+  const missingSubRes = await fetch(
+    `${env.url}/s/rate-rfc/p/benchmarks/data.json`,
+    { redirect: "manual" },
+  );
+  assert.equal(missingSubRes.status, 404);
 });
 
 void test("create_artifact auto-registers Antigravity wake identity, reclaims dead PID, and preserves live sibling PID", async (t) => {

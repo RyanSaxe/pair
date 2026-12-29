@@ -25,9 +25,12 @@ import {
 import {
   buildOverlayInjectionHtml,
   escapeHtml,
+  isBrowserPageGet,
   parsePositiveInt,
   sendError,
   sendHtml,
+  sendRedirect,
+  stripQueryParam,
 } from "./http-utils.ts";
 import { proxyToUpstream } from "./proxy.ts";
 import {
@@ -65,18 +68,6 @@ const tryOrigin = (rawUrl: string | undefined): string | undefined => {
     return undefined;
   }
 };
-
-function sendRedirect(
-  ctx: ServerRouteContext,
-  location: string,
-  status = 302,
-): void {
-  ctx.res.writeHead(status, {
-    Location: location,
-    "Cache-Control": "no-store",
-  });
-  ctx.res.end();
-}
 
 function wrapOverlayTag(
   ctx: ServerRouteContext,
@@ -373,7 +364,7 @@ async function serveUrlArtifact(opts: {
   const { ctx, result, mountBase, subPath, overlayConfig } = opts;
   const base = mountBase ?? `/a/${encodeURIComponent(result.artifact.id)}`;
   if (!subPath && (ctx.method === "GET" || ctx.method === "HEAD")) {
-    sendRedirect(ctx, `${base.replace(/\/+$/, "")}/${ctx.url.search}`, 307);
+    sendRedirect(ctx.res, `${base.replace(/\/+$/, "")}/${ctx.url.search}`, 307);
     return true;
   }
   await proxyToUpstream({
@@ -492,7 +483,7 @@ const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
       else params.set("rev", String(rev));
       const qs = params.toString();
       const base = `/a/${encodeURIComponent(id)}`;
-      sendRedirect(ctx, qs ? `${base}?${qs}` : base);
+      sendRedirect(ctx.res, qs ? `${base}?${qs}` : base);
     },
   },
   {
@@ -604,6 +595,12 @@ async function handleNonUrlPageSubAsset(
     : "not_found";
 }
 
+function collectionDefaultPath(col: Collection, search: string): string {
+  const cid = encodeURIComponent(col.id);
+  const firstId = col.pages[0]?.id;
+  return `${firstId ? `/s/${cid}/p/${encodeURIComponent(firstId)}` : `/s/${cid}`}${search}`;
+}
+
 async function handleGenericCollectionPage(opts: {
   readonly ctx: ServerRouteContext;
   readonly collectionId: string;
@@ -612,8 +609,14 @@ async function handleGenericCollectionPage(opts: {
 }): Promise<boolean> {
   const { ctx, collectionId, pageId, subPath } = opts;
   const collection = ctx.store.getCollection(collectionId);
-  const page = collection?.pages.find((entry) => entry.id === pageId);
-  if (!collection || !page) return false;
+  if (!collection) return false;
+  const page = collection.pages.find((entry) => entry.id === pageId);
+  if (!page) {
+    if (!isBrowserPageGet(ctx.req, ctx.method, subPath)) return false;
+    const qs = stripQueryParam(ctx.url.search, "rev");
+    sendRedirect(ctx.res, collectionDefaultPath(collection, qs));
+    return true;
+  }
   if (ctx.store.getArtifact(page.artifactId)?.kind !== "url") {
     const outcome = await handleNonUrlPageSubAsset(
       ctx,
@@ -657,10 +660,7 @@ async function handleGenericCollectionRoot(
   const collection = ctx.store.getCollection(id);
   if (!collection) return false;
   if (collection.pages[0]) {
-    sendRedirect(
-      ctx,
-      `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(collection.pages[0].id)}${ctx.url.search}`,
-    );
+    sendRedirect(ctx.res, collectionDefaultPath(collection, ctx.url.search));
     return true;
   }
   const overlayConfig = await buildCollectionOverlayConfig({ ctx, collection });
@@ -678,7 +678,7 @@ async function handleGenericCollectionRoot(
   return true;
 }
 
-export function handleGenericCollectionFallback(
+export async function handleGenericCollectionFallback(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   const pageMatch = GENERIC_COLLECTION_PAGE_RE.exec(ctx.pathname);
@@ -690,11 +690,11 @@ export function handleGenericCollectionFallback(
           pageId: decodeSegment(pageMatch[2] ?? ""),
           subPath: pageMatch[3] || undefined,
         })
-      : Promise.resolve(false);
+      : false;
   }
-  if (ctx.method !== "GET") return Promise.resolve(false);
-  const match = GENERIC_COLLECTION_RE.exec(ctx.pathname);
+  const match =
+    ctx.method === "GET" ? GENERIC_COLLECTION_RE.exec(ctx.pathname) : null;
   return match
     ? handleGenericCollectionRoot(ctx, decodeSegment(match[1] ?? ""))
-    : Promise.resolve(false);
+    : false;
 }

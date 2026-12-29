@@ -34,6 +34,30 @@ export function parsePositiveInt(raw: string | null): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+export function prefersJsonResponse(req: IncomingMessage): boolean {
+  const accept = req.headers.accept ?? "";
+  return accept.includes("application/json") && !accept.includes("text/html");
+}
+
+export function isBrowserPageGet(
+  req: IncomingMessage,
+  method: string,
+  subPath?: string,
+): boolean {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    (!subPath || subPath === "/") &&
+    !prefersJsonResponse(req)
+  );
+}
+
+export function stripQueryParam(search: string, name: string): string {
+  const params = new URLSearchParams(search);
+  params.delete(name);
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
 const INLINE_SAFE_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -287,6 +311,18 @@ export function sendError(
   message: string,
 ): void {
   sendJson(res, statusCode, { error: message });
+}
+
+export function sendRedirect(
+  res: ServerResponse,
+  location: string,
+  status = 302,
+): void {
+  res.writeHead(status, {
+    Location: location,
+    "Cache-Control": "no-store",
+  });
+  res.end();
 }
 
 /** Unified bounded stream-to-Buffer reader shared by JSON bodies, uploads, and proxy. */

@@ -60,8 +60,10 @@ export {
   escapeJsonForScript,
   formatHostForUrl,
   isPreviewOrAutomationRequest,
+  prefersJsonResponse,
   readJsonBody,
   sendJson,
+  sendRedirect,
 } from "./http-utils.ts";
 
 export {
