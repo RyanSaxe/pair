@@ -17,3 +17,6 @@ screenshots-failure/
 .byor/commands/personal/packages/**/*.yml
 .byor/commands/personal/packages/**/*.yaml
 # <<< Managed by BYOR <<<
+
+# Built browser and npm distribution artifacts
+packages/*/dist/

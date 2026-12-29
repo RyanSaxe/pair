@@ -1,0 +1,58 @@
+id: overlay.single-hub-connection
+language: TypeScript
+severity: error
+message: Only `packages/overlay/src/hub/hubConnection.ts` may open `EventSource` or register `visibilitychange`, `pageshow`, `online`, or `offline` listeners.
+files:
+  - "packages/overlay/src/**/*.ts"
+ignores:
+  - "packages/overlay/src/hub/hubConnection.ts"
+  - "packages/overlay/src/viewport.ts"
+rule:
+  any:
+    - pattern: new EventSource($$$ARGS)
+    - pattern: $TARGET.addEventListener("visibilitychange", $$$ARGS)
+    - pattern: $TARGET.addEventListener("pageshow", $$$ARGS)
+    - pattern: $TARGET.addEventListener("online", $$$ARGS)
+    - pattern: $TARGET.addEventListener("offline", $$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Competing EventSource instances and scattered visibilitychange, pageshow,
+      online, or offline listeners race on wake and reconnect, causing duplicate
+      fetches and stale UI flashes.
+    agent_prompt: >
+      Subscribe through `packages/overlay/src/hub/hubConnection.ts`
+      (`subscribeHubConnection`, `onVisibilityChange`, `onUserEngaged`, or
+      `onBeforeUnload`) instead of creating an `EventSource` or registering
+      browser wake/network listeners directly.
+    tags:
+      - overlay
+      - lifecycle
+---
+id: overlay.single-hub-connection-tsx
+language: Tsx
+severity: error
+message: Only `packages/overlay/src/hub/hubConnection.ts` may open `EventSource` or register `visibilitychange`, `pageshow`, `online`, or `offline` listeners.
+files:
+  - "packages/overlay/src/**/*.tsx"
+rule:
+  any:
+    - pattern: new EventSource($$$ARGS)
+    - pattern: $TARGET.addEventListener("visibilitychange", $$$ARGS)
+    - pattern: $TARGET.addEventListener("pageshow", $$$ARGS)
+    - pattern: $TARGET.addEventListener("online", $$$ARGS)
+    - pattern: $TARGET.addEventListener("offline", $$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      Competing EventSource instances and scattered visibilitychange, pageshow,
+      online, or offline listeners race on wake and reconnect, causing duplicate
+      fetches and stale UI flashes.
+    agent_prompt: >
+      Subscribe through `packages/overlay/src/hub/hubConnection.ts`
+      (`subscribeHubConnection`, `onVisibilityChange`, `onUserEngaged`, or
+      `onBeforeUnload`) instead of creating an `EventSource` or registering
+      browser wake/network listeners directly.
+    tags:
+      - overlay
+      - lifecycle

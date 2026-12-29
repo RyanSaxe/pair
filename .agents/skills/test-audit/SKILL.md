@@ -48,26 +48,26 @@ the bug, so do not replay the same scenario at every layer it crosses.
 Both modes share this checklist. A new test that matches one fails the authoring
 gate, and an audit looks for existing tests that match one.
 
-- assertion-free coverage probes;
-- self-comparisons and identity copiers;
-- copied fixtures, inventories, manifests, or export lists;
-- exact source, import, or string greps;
-- private predicate or call-shape tests duplicated at real boundaries;
-- duplicate invocations of the same contract;
-- provider-local replays of shared helpers;
-- tests whose only purpose is preserving test-only exports, globals, or
-  wrappers;
-- dead production code whose only callers are tests;
-- expected values produced by the helper or renderer under test;
-- mocks that implement the asserted behavior, or one identical mock standing in
-  for different APIs;
-- fixtures that supply the receipt, admission, or callback ordering the owner
-  should produce, or persistence asserted against a store the path never writes;
-- capability tests that restate declared flags instead of exercising the
-  delivery or acknowledgement the flag declares;
-- negative controls that pass for an unrelated reason, such as a denial from a
-  different guard or a rejection the production path never reaches;
-- test names or fixtures that describe more than the input exercises, such as a
+- Assertion-free coverage probes.
+- Self-comparisons and identity copiers.
+- Copied fixtures, inventories, manifests, or export lists.
+- Exact source, import, or string greps.
+- Private predicate or call-shape tests duplicated at real boundaries.
+- Duplicate invocations of the same contract.
+- Provider-local replays of shared helpers.
+- Tests whose only purpose is preserving test-only exports, globals, or
+  wrappers.
+- Dead production code whose only callers are tests.
+- Expected values produced by the helper or renderer under test.
+- Mocks that implement the asserted behavior, or one identical mock standing in
+  for different APIs.
+- Fixtures that supply the receipt, admission, or callback ordering the owner
+  should produce, or persistence asserted against a store the path never writes.
+- Capability tests that restate declared flags instead of exercising the
+  delivery or acknowledgement the flag declares.
+- Negative controls that pass for an unrelated reason, such as a denial from a
+  different guard or a rejection the production path never reaches.
+- Test names or fixtures that describe more than the input exercises, such as a
   "retires the window" test asserting the window was not cleared.
 
 ## Value bar
@@ -79,20 +79,21 @@ reorganization is suspect, but not automatically deletable. A new test like that
 fails the authoring gate.
 
 Before judging a candidate, read the complete test and production owner, its
-entry point, callers, callees, sibling implementations, overlapping tests and
+entry point, callers, callees, sibling implementations, overlapping tests, and
 relevant history. Read `AGENTS.md` first. When the test asserts behavior of git,
-Node or a browser library, read that program's documentation or source directly.
+Node, or a browser library, read that program's documentation or source
+directly.
 
 ## Discovery
 
 Keep discovery read-only and report evidence before editing. For broad scope,
 run parallel discovery lanes when available:
 
-- the hub and commands (`src/hub/`, `src/cli/`, `src/shared/`);
-- the frame (`src/frame/`);
-- the builder and components (`src/build/`, `src/components/`);
-- the adapters (`adapters/`);
-- a cross-cutting pattern sweep.
+- protocol and wake (`packages/protocol/`, `packages/wake/`)
+- server, compilers, and MCP (`packages/server/`, `packages/mcp/`)
+- overlay and UI kit (`packages/overlay/`, `packages/ui/`)
+- pair plugin and CLI (`packages/pair/`)
+- cross-package integration and browser tests (`tests/`)
 
 Prefer a few high-confidence candidates over a large speculative inventory. Look
 for the [junk patterns](#junk-patterns).
@@ -101,24 +102,24 @@ for the [junk patterns](#junk-patterns).
 
 Keep a test when it independently enforces one of pair's contracts:
 
-- the `pair` command's arguments, output and exit status;
-- the hub's HTTP routes;
-- page sources, and what `pair build` accepts and refuses;
-- the files the hub writes to a session directory;
-- the wake line, and each adapter's `detect`, `identity` and `wake`;
-- the guide's links and the paths `pair guide` prints;
-- security rules, such as the escaping of plan data embedded in a page;
-- the files npm packs.
+- the `pair` and `pair-mcp` CLI arguments, output, and exit status
+- the hub's HTTP and SSE routes, `/health` fingerprinting, and plugin hooks
+- TSX compilation, Tailwind v4 JIT output, and validation errors
+- durable state written under `$PAIR_STATE_DIR` and rebuildable FTS5 indexing
+- wake delivery, `wake.provider` protocol v1, and each adapter's detection
+- MCP tool contracts, resource URIs, and native image feedback payloads
+- security rules, such as loopback proxy restrictions and script escaping
+- the files `npm pack --workspaces` publishes
 
 Also keep:
 
-- call ordering when order is observable behavior;
-- regressions with a credible failure mode;
+- call ordering when order is observable behavior
+- regressions with a credible failure mode
 - source inspection when it is the cheapest independent guard: it fails when the
   contract changes (the user-facing key, byte, or path) and survives an
-  identifier-only refactor;
+  identifier-only refactor
 - a retained test that fails on the baseline: treat it as a possible product
-  bug, reproduce it, and repair the owner rather than deleting it.
+  bug, reproduce it, and repair the owner rather than deleting it
 
 Static or slow is not a deletion reason. A test that resembles implementation
 may still be the independent contract, so prove otherwise before removing it.
@@ -128,13 +129,13 @@ may still be the independent contract, so prove otherwise before removing it.
 Record every field below before editing. A missing field means the candidate is
 not ready for deletion:
 
-- exact test name and location;
-- what failure it can actually detect;
-- non-test callers of the covered production or support seam;
-- stronger remaining owner-boundary proof, or why no proof is needed;
-- relevant history and the reason the test or seam exists;
-- production or test-support deletion unlocked;
-- risk and the focused validation command.
+- exact test name and location
+- what failure it can actually detect
+- non-test callers of the covered production or support seam
+- stronger remaining owner-boundary proof, or why no proof is needed
+- relevant history and the reason the test or seam exists
+- production or test-support deletion unlocked
+- risk and the focused validation command
 
 ## Edit shape
 
@@ -150,11 +151,12 @@ increase deletion counts.
 ## Validation
 
 1. Run the owner and sibling test files with `node --test <path>`.
-2. For removed source greps or copied inventories, run the command whose output
-   is the real contract, such as `node src/cli.mjs build` or
-   `node tests/fixture/build.mjs`.
-3. Run `prek run --all-files`, then `git diff --check`.
-4. Run `node --test` and, when browser behavior changed, `npm run test:browser`.
+2. Rebuild bundles and compiled packages with `npm run build` whenever source or
+   build scripts changed.
+3. Run `npm run typecheck`, `npm run lint`, `prek run --all-files`, and
+   `git diff --check`.
+4. Run `npm test` and, when browser or overlay behavior changed,
+   `npm run test:browser`.
 5. Inspect `git diff --numstat`, and report production and tooling separately
    from tests and test support.
 
@@ -162,10 +164,10 @@ increase deletion counts.
 
 Report:
 
-- root cause and removed low-value categories;
-- production owner simplifications;
-- retained false positives and why they remain valuable;
-- focused and full proof actually run;
-- production versus test LOC;
-- PR and merge state;
-- named follow-ups.
+- root cause and removed low-value categories
+- production owner simplifications
+- retained false positives and why they remain valuable
+- focused and full proof actually run
+- production versus test LOC
+- PR and merge state
+- named follow-ups

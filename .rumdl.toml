@@ -35,11 +35,6 @@ fixable = [
   "MD085",
 ]
 
-[per-file-ignores]
-# Moment snippets are short prompt fragments printed after CLI commands, not
-# standalone documents with a top-level heading.
-"guide/moments/*.md" = ["MD041"]
-
 [MD013]
 line-length = 80
 reflow = true

@@ -21,31 +21,42 @@ repos:
   - repo: local
     hooks:
       - id: max-file-lines
-        name: max-file-lines
-        # Hard 1,000-line cap on source files; skips lockfiles, generated,
-        # minified, SVG, JSON, data and Markdown files.
-        entry: >-
-          python3 -c 'import pathlib, re, sys;
-          skip_ext = {".lock", ".svg", ".json", ".jsonc", ".csv", ".tsv", ".jsonl", ".ndjson", ".sql", ".xml", ".md", ".mdx", ".markdown", ".map", ".snap", ".po", ".pot"};
-          skip_re = re.compile(r"(^|/)([^/]+-lock\.[^/]+|[^/]+\.(min|generated|gen)\.[^/]+|[^/]+_pb2\.py|[^/]+\.pb\.go)$");
-          bad = [];
-          [bad.append((p, n)) for p in sys.argv[1:]
-           if pathlib.Path(p).suffix.lower() not in skip_ext and not skip_re.search(p)
-           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > 1000];
-          [print(f"{p}: {n} lines (limit 1000) - split this file along a domain boundary.", file=sys.stderr) for p, n in bad];
-          sys.exit(1 if bad else 0)'
-        language: python
+        name: max-file-lines (700L package src, 1000L other text)
+        # Hard 700-line cap on package sources (ts, tsx, css) and 1,000 lines on
+        # other non-skipped text files via scripts/check-file-size.mjs.
+        entry: node scripts/check-file-size.mjs --files
+        language: system
         types: [text]
 
-      # Web: oxfmt and oxlint run from node_modules, at the versions in
-      # package-lock.json.
+      # Web: invoke node_modules/.bin directly (skips npx wrapper overhead).
       - id: oxfmt
         name: oxfmt
-        entry: npx --no-install oxfmt --no-error-on-unmatched-pattern
+        entry: ./node_modules/.bin/oxfmt --no-error-on-unmatched-pattern
         language: system
         files: \.([cm]?[jt]sx?|css|html|json|ya?ml|toml)$
       - id: oxlint
         name: oxlint
-        entry: npx --no-install oxlint --deny-warnings
+        entry: ./node_modules/.bin/oxlint --deny-warnings
         language: system
         files: \.[cm]?[jt]sx?$
+      - id: pair-checks
+        name: pair-checks (all 13 UI & architecture guards)
+        entry: node .byor/scripts/run-pair-checks.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.(css|html|[cm]?[jt]sx?)$
+      - id: no-round-named-tests
+        name: no-round-named-tests
+        entry: >-
+          python3 -c 'import pathlib, re, sys;
+          pat = re.compile(r"^(?:round|wave)\d+", re.I);
+          bad = [p for p in sys.argv[1:] if pat.match(pathlib.Path(p).name)];
+          [print(f"{p}: name tests after behavior, not a round or wave number.", file=sys.stderr) for p in bad];
+          sys.exit(1 if bad else 0)'
+        language: python
+        files: ^(?:tests|packages/[^/]+/tests)/.*\.[cm]?[jt]sx?$
+      - id: unused-exports
+        name: unused-exports
+        entry: node scripts/check-unused-exports.mjs
+        language: system
+        pass_filenames: false
+        files: ^packages/[^/]+/src/.*\.tsx?$

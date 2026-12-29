@@ -1,0 +1,52 @@
+id: overlay.single-surface-stack
+language: TypeScript
+severity: error
+message: Route document scroll locks and top-level Escape/dismiss layers through `packages/overlay/src/state/surfaceStack.ts` (and `useModalFocus.ts` for the low-level overflow lock primitive).
+files:
+  - "packages/overlay/src/**/*.ts"
+ignores:
+  - "packages/overlay/src/state/surfaceStack.ts"
+  - "packages/overlay/src/hooks/useModalFocus.ts"
+  - "packages/overlay/src/hooks/surfaceMotion.ts"
+  - "packages/overlay/src/hooks/threadMotion.ts"
+rule:
+  any:
+    - pattern: document.documentElement.style.overflow = $VAL
+    - pattern: document.body.style.overflow = $VAL
+    - pattern: $DOC.style.overflow = "hidden"
+metadata:
+  byor:
+    rationale: >
+      Competing document scroll-lock writers clobber saved overflow styles and
+      fight over host scroll position across overlay surfaces and host drawers.
+    agent_prompt: >
+      Use `pushSurfaceLayer` / `pushHostLayer` in
+      `packages/overlay/src/state/surfaceStack.ts` or `useModalFocus` instead of
+      mutating `.style.overflow = "hidden"` directly.
+    tags:
+      - overlay
+      - lifecycle
+---
+id: overlay.single-surface-stack-tsx
+language: Tsx
+severity: error
+message: Route document scroll locks and top-level Escape/dismiss layers through `packages/overlay/src/state/surfaceStack.ts` (and `useModalFocus.ts` for the low-level overflow lock primitive).
+files:
+  - "packages/overlay/src/**/*.tsx"
+rule:
+  any:
+    - pattern: document.documentElement.style.overflow = $VAL
+    - pattern: document.body.style.overflow = $VAL
+    - pattern: $DOC.style.overflow = "hidden"
+metadata:
+  byor:
+    rationale: >
+      Competing document scroll-lock writers clobber saved overflow styles and
+      fight over host scroll position across overlay surfaces and host drawers.
+    agent_prompt: >
+      Use `pushSurfaceLayer` / `pushHostLayer` in
+      `packages/overlay/src/state/surfaceStack.ts` or `useModalFocus` instead of
+      mutating `.style.overflow = "hidden"` directly.
+    tags:
+      - overlay
+      - lifecycle

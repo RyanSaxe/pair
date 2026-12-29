@@ -1,0 +1,46 @@
+id: react.no-set-state-in-effect-ts
+language: TypeScript
+severity: error
+message: Do not call React state setters synchronously inside `useEffect` or `useLayoutEffect`.
+rule:
+  all:
+    - pattern: $SETTER($ARG)
+    - has:
+        field: function
+        kind: identifier
+        regex: "^set[A-Z]"
+        not:
+          regex: "^(setTimeout|setInterval|setImmediate)$"
+    - inside:
+        any:
+          - kind: arrow_function
+          - kind: function_expression
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              any:
+                - regex: "^(useEffect|useLayoutEffect)$"
+                - pattern: React.useEffect
+                - pattern: React.useLayoutEffect
+        stopBy:
+          any:
+            - kind: arrow_function
+            - kind: function_expression
+            - kind: function_declaration
+metadata:
+  byor:
+    rationale: >
+      Calling a React state setter synchronously inside `useEffect` or
+      `useLayoutEffect` triggers cascading render passes and hides state
+      derivation or event-driven updates behind fragile effect dependencies.
+    agent_prompt: >
+      Remove the synchronous `setState` call from the effect body. Derive the
+      value during render, update state inside the triggering event handler or
+      external subscription callback, or read from an explicit store via
+      `useSyncExternalStore`.
+    tags:
+      - react
+      - web

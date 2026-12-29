@@ -1,11 +1,9 @@
 name: release
 
-# A merge into main publishes the next version to npm. Work lands on
-# develop, and a pull request from develop into main is a release. The
-# merged pull request's label picks the version: major or minor, patch by
-# default, and skip-release publishes nothing. npm keeps the versions, so
-# package.json in the repository stays at 0.0.0-development and main never
-# needs a commit from this workflow.
+# A merge into main publishes the next version of all 7 workspace packages to
+# npm. Work lands on develop, and a pull request from develop into main is a
+# release. The merged pull request's label picks the version: major or minor,
+# patch by default, and skip-release publishes nothing.
 on:
   push:
     branches: [main]
@@ -23,21 +21,26 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           check-latest: true
           registry-url: https://registry.npmjs.org
-      - run: node --test
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run typecheck
       - id: next
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/next-version.mjs "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - if: steps.next.outputs.version
-        run: npm version "${{ steps.next.outputs.version }}" --no-git-tag-version
-      - if: steps.next.outputs.version
-        run: npm publish
+        run: |
+          node .github/scripts/set-workspace-version.mjs "${{ steps.next.outputs.version }}"
+          for pkg in protocol wake overlay ui server mcp pair; do
+            npm publish -w "packages/$pkg"
+          done
       - if: steps.next.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}

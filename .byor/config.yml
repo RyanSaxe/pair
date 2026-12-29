@@ -8,4 +8,11 @@ paths:
   personal_global_rules: .byor/rules/personal/global
   personal_packages_rules: .byor/rules/personal/packages
   command_rules: .byor/commands
-checks: []
+checks:
+  - name: pair-checks
+    extensions: [ts, tsx, js, jsx, mjs, cjs, css, html]
+    run: .byor/scripts/run-pair-checks.mjs
+    tags:
+      - lint
+      - ui
+      - architecture

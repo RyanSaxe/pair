@@ -1,0 +1,42 @@
+@layer components {
+  @supports not selector(::-webkit-scrollbar) {
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--fg) 22%, transparent)
+        var(--page);
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    html {
+      overflow-y: scroll;
+      scrollbar-gutter: stable;
+    }
+    html::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    html::-webkit-scrollbar-track,
+    html::-webkit-scrollbar-corner {
+      background: var(--page);
+      border-left: 1px solid var(--line);
+    }
+    html::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--fg) 22%, transparent);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    html::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--fg) 36%, transparent);
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+  }
+  @media (pointer: fine) {
+    .pair-nav,
+    .pair-pop {
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-2) transparent;
+    }
+  }
+}

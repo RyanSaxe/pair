@@ -1,0 +1,25 @@
+id: server.single-config-reader
+language: TypeScript
+severity: error
+message: Only `packages/server/src/config.ts` may read or reference `"config.json"`. Use `loadConfig` or `getConfigSnapshot` from `./config.ts` instead.
+files:
+  - "packages/server/src/**/*.ts"
+ignores:
+  - "packages/server/src/config.ts"
+rule:
+  any:
+    - pattern: '"config.json"'
+    - pattern: "'config.json'"
+    - pattern: "`config.json`"
+metadata:
+  byor:
+    rationale: >
+      Multiple config.json readers drift on schema defaults, cache invalidation,
+      and mtime checks. Centralizing config.json access in packages/server/src/config.ts
+      ensures one JsonFileCache-backed source of truth.
+    agent_prompt: >
+      Import `loadConfig`, `getConfigSnapshot`, or `saveConfig` from
+      `packages/server/src/config.ts` instead of reading `config.json` directly.
+    tags:
+      - server
+      - config

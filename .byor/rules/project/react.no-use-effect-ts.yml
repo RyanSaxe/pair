@@ -1,0 +1,42 @@
+id: react.no-use-effect-ts
+language: TypeScript
+severity: error
+message: Avoid `useEffect` and `useLayoutEffect` outside the explicit external DOM/browser primitive allowlist.
+ignores:
+  - "packages/ui/src/hooks/useArtifactBridge.ts"
+  - "packages/ui/src/hooks/useCopyFeedback.ts"
+  - "packages/ui/src/hooks/useTabs.ts"
+  - "packages/ui/src/hooks/useVisualMounts.ts"
+  - "packages/overlay/src/hooks/listMotion.ts"
+  - "packages/overlay/src/hooks/surfaceDragResize.ts"
+  - "packages/overlay/src/hooks/surfaceMotion.ts"
+  - "packages/overlay/src/hooks/threadScroll.ts"
+  - "packages/overlay/src/hooks/useDockLifecycle.ts"
+  - "packages/overlay/src/hooks/useDomPrimitives.ts"
+  - "packages/overlay/src/hooks/useLivePagePreview.ts"
+  - "packages/overlay/src/hooks/useModalFocus.ts"
+  - "packages/overlay/src/hooks/useOverlayEffects.ts"
+  - "packages/overlay/src/hooks/usePinLifecycle.ts"
+  - "packages/overlay/src/hooks/usePointerLifecycle.ts"
+  - "packages/overlay/src/hooks/useSwipeRow.ts"
+rule:
+  any:
+    - pattern: useEffect($$$ARGS)
+    - pattern: useLayoutEffect($$$ARGS)
+    - pattern: React.useEffect($$$ARGS)
+    - pattern: React.useLayoutEffect($$$ARGS)
+metadata:
+  byor:
+    rationale: >
+      A blanket `**/hooks/**` ignore lets new effect-driven state machines slip
+      into the codebase unchecked. Only explicitly allowlisted low-level
+      DOM/browser primitive modules may call `useEffect` or `useLayoutEffect`.
+    agent_prompt: >
+      Remove the `useEffect` / `useLayoutEffect` call: derive state during
+      render, run side effects in event handlers, or subscribe to an explicit
+      store with `useSyncExternalStore`. Do not add new files to the allowlist
+      for stateful logic; reuse an existing DOM primitive helper under
+      `useDomPrimitives.ts` when interacting with browser APIs.
+    tags:
+      - react
+      - web

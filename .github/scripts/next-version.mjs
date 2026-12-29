@@ -41,7 +41,9 @@ function labels(sha) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { name } = JSON.parse(readFileSync("package.json", "utf8"));
+  const { name } = JSON.parse(
+    readFileSync("packages/pair/package.json", "utf8"),
+  );
   const version = nextVersion(published(name), labels(process.argv[2]));
   if (version) console.log(`version=${version}`);
 }
