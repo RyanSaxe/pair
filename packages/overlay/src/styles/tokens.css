@@ -129,6 +129,7 @@
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
   --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
+  --ok-fg: color-mix(in srgb, var(--ok) 72%, var(--fg));
   --pop-ring: color-mix(in srgb, var(--fg) 22%, transparent);
   --sel-pill-ring: color-mix(in srgb, var(--fg) 26%, transparent);
   --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
@@ -150,6 +151,7 @@
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --note-fg: var(--note);
   --warn-fg: var(--warn);
+  --ok-fg: var(--ok);
   --pop-ring: color-mix(in srgb, var(--fg) 32%, transparent);
   --sel-pill-ring: color-mix(in srgb, var(--fg) 34%, transparent);
   --scrim: rgba(10, 10, 16, 0.55);

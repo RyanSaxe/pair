@@ -448,6 +448,7 @@ export interface RemoteEnrichedThread {
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
+  readonly includeInReview?: boolean;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
   readonly totalMessageCount?: number;
@@ -484,6 +485,7 @@ export interface WorkbenchThreadItem extends WorkbenchItemBase {
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
   readonly resolved: boolean;
+  readonly includeInReview?: boolean;
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;

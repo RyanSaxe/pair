@@ -22,7 +22,6 @@ import {
 import { useTextareaAutosize } from "../hooks/useDomPrimitives.ts";
 import { isCoarsePointer, lockTapGeometry } from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
-import { OverlayCheckbox } from "./OverlayControls.tsx";
 
 interface ComposerProps {
   variant?: "default" | "embedded";
@@ -44,7 +43,6 @@ interface ComposerProps {
   disabled?: boolean;
   focusOnOpen?: boolean;
   fill?: boolean;
-  includeInReview?: boolean;
   onModeChange?: (mode: "note" | "ask") => void;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -54,7 +52,6 @@ interface ComposerProps {
   onPreviewAttachment?: (attachment: Attachment) => void;
   onEditDrawing?: (attachment: Attachment) => void;
   onOpenDraw?: () => void;
-  onToggleIncludeInReview?: () => void;
   rightSlot?: ReactNode;
 }
 
@@ -350,10 +347,7 @@ function ComposerSubmitButton(props: {
   readonly canSubmit: boolean;
 }): ReactElement {
   const { p, canSubmit } = props;
-  const useCheckIcon =
-    (p.mode ?? "note") === "note" &&
-    !p.onModeChange &&
-    !p.onToggleIncludeInReview;
+  const useCheckIcon = (p.mode ?? "note") === "note" && !p.onModeChange;
   const label = p.submitLabel ?? "Send";
   return (
     <button
@@ -446,25 +440,14 @@ function ComposerMetaRow(props: {
   readonly onRestoreFocus: () => void;
 }): ReactElement | null {
   const { p, mode } = props;
-  if (p.onModeChange) {
-    return (
-      <div className="composer-meta ov-row">
-        <ModeToggle
-          mode={mode}
-          onModeChange={p.onModeChange}
-          onCaptureFocus={props.onCaptureFocus}
-          onRestoreFocus={props.onRestoreFocus}
-        />
-      </div>
-    );
-  }
-  if (!p.onToggleIncludeInReview) return null;
+  if (!p.onModeChange) return null;
   return (
     <div className="composer-meta ov-row">
-      <OverlayCheckbox
-        label="Include in review"
-        checked={p.includeInReview === true}
-        onChange={() => p.onToggleIncludeInReview?.()}
+      <ModeToggle
+        mode={mode}
+        onModeChange={p.onModeChange}
+        onCaptureFocus={props.onCaptureFocus}
+        onRestoreFocus={props.onRestoreFocus}
       />
     </div>
   );

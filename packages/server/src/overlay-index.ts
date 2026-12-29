@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   deriveLiveness,
   resolveAckMessageId,
+  resolveThreadIncludeInReview,
   type Artifact,
   type Collection,
   type DeliveryReceipt,
@@ -305,6 +306,7 @@ type OverlayEnrichedThread = EnrichedThread & {
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
+  readonly includeInReview?: boolean;
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
 };
@@ -398,18 +400,23 @@ function resolveOverlayThreadExtras(
   sidecar: OverlaySidecar,
 ): Pick<
   OverlayEnrichedThread,
-  "activeStatusText" | "activeRunSteps" | "acknowledgedMessageId"
+  | "activeStatusText"
+  | "activeRunSteps"
+  | "acknowledgedMessageId"
+  | "includeInReview"
 > {
   const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
   const run =
     sidecar.runs?.[`thread:${thread.id}`] ?? sidecar.runs?.[thread.id];
   const activeRunSteps =
     run?.state === "running" && run.steps.length > 0 ? run.steps : undefined;
-  const ackId = resolveAckMessageId(thread, sidecar.threadExtras[thread.id]);
+  const extra = sidecar.threadExtras[thread.id];
+  const ackId = resolveAckMessageId(thread, extra);
   return {
     ...(activeStatusText ? { activeStatusText } : {}),
     ...(activeRunSteps ? { activeRunSteps } : {}),
     ...(ackId ? { acknowledgedMessageId: ackId } : {}),
+    includeInReview: resolveThreadIncludeInReview(thread, extra),
   };
 }
 

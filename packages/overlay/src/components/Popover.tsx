@@ -17,6 +17,7 @@ import {
   activeThreadError,
   activeThreadStatus,
   isWakeDeliveryFailed,
+  OPTIMISTIC_ID_PREFIX,
 } from "../state/runStatus.ts";
 import {
   buildHiddenOrigin,
@@ -30,11 +31,9 @@ import {
 } from "../store/anchorReveal.ts";
 import { type MouseEvent, type ReactElement, useRef, useState } from "react";
 import {
-  Check,
   ChevronLeft,
   EyeOff,
   MessageSquare,
-  RotateCcw,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -56,6 +55,7 @@ import {
   useSurfacePresence,
 } from "./OverlaySurface.tsx";
 import { SubmittedNoteView } from "./SendQueue.tsx";
+import { ThreadActionBar } from "./ThreadActionBar.tsx";
 import { ThreadConversation } from "./ThreadConversation.tsx";
 import {
   captureExternalFocus,
@@ -239,28 +239,14 @@ function summarizeReturnLabel(p: PopoverModel, fallback: string): string {
 }
 
 function PopoverHeaderActions({ p }: { p: PopoverModel }): ReactElement {
-  const { runtime } = useOverlayContext();
-  const { thread } = p;
   return (
-    <>
-      {thread && (
-        <IconButton
-          tip
-          label={thread.resolved ? "Reopen" : "Resolve"}
-          icon={thread.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
-          onClick={() => runtime.resolveThread(thread.id, !thread.resolved)}
-        />
-      )}
-      {p.isEditableNote && (
-        <IconButton
-          tip
-          className="icon-btn danger"
-          label="Delete note"
-          icon={<Trash2 size={14} />}
-          onClick={p.deleteNote}
-        />
-      )}
-    </>
+    <IconButton
+      tip
+      className="icon-btn danger"
+      label="Delete note"
+      icon={<Trash2 size={14} />}
+      onClick={p.deleteNote}
+    />
   );
 }
 
@@ -288,7 +274,7 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
     <SurfaceHeader
       className="pop-whisper-hd"
       actionsClassName="pop-whisper-actions ov-gap-2"
-      actions={<PopoverHeaderActions p={p} />}
+      actions={p.isEditableNote ? <PopoverHeaderActions p={p} /> : undefined}
       closeLabel="Close"
       onClose={p.close}
     >
@@ -325,16 +311,6 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
         )}
         <q>{titleLabel}</q>
       </span>
-      <Fold
-        className="pop-resolved-badge-wrap ov-fixed"
-        innerClassName="pop-resolved-badge-inner"
-        open={Boolean(thread?.resolved)}
-        exitMs={180}
-      >
-        <span className="pop-resolved-badge ov-inline ov-fixed ov-nowrap">
-          Resolved
-        </span>
-      </Fold>
     </SurfaceHeader>
   );
 }
@@ -344,8 +320,7 @@ function PopoverComposer(props: {
   readonly fill: boolean;
 }): ReactElement {
   const { p } = props;
-  const { runtime } = useOverlayContext();
-  const { thread, meta, draft } = p;
+  const { meta, draft } = p;
   const canSwitchMode = p.target.kind === "new" && !p.readOnlyNotes;
   const emptyDraft =
     draft.text.trim().length === 0 && draft.attachments.length === 0;
@@ -360,7 +335,6 @@ function PopoverComposer(props: {
       disabled={p.submitting}
       focusOnOpen={shouldAutoFocusPopoverComposer(p.popover.autoFocusComposer)}
       fill={props.fill}
-      includeInReview={thread?.includeInReview}
       onModeChange={
         canSwitchMode
           ? (mode): void => p.edit({ kind: "set_mode", mode })
@@ -373,16 +347,6 @@ function PopoverComposer(props: {
       onPreviewAttachment={(att) => p.previewAttachment(att, true)}
       onEditDrawing={p.editDrawing}
       onOpenDraw={p.openDraw}
-      onToggleIncludeInReview={
-        thread && !p.readOnlyNotes
-          ? (): void =>
-              runtime.toggleThreadInclude(
-                thread.id,
-                !thread.includeInReview,
-                true,
-              )
-          : undefined
-      }
       rightSlot={
         p.isEditableNote ? (
           <button
@@ -478,7 +442,10 @@ function PopoverBody(props: {
         )}
       </Fold>
       {thread ? (
-        <>
+        <div
+          className="pop-thread-footer thread-footer ov-col ov-fixed"
+          data-resolved={thread.resolved ? "true" : undefined}
+        >
           <Fold
             className="pop-composer-fold"
             innerClassName="pop-composer-fold-inner"
@@ -487,28 +454,25 @@ function PopoverBody(props: {
           >
             <PopoverComposer p={p} fill={false} />
           </Fold>
-          <Fold
-            className="pop-composer-fold"
-            innerClassName="pop-composer-fold-inner"
-            open={thread.resolved}
-            exitMs={190}
-          >
-            <div className="pop-resolved-footer ov-split ov-fixed ov-gap-8">
-              <span className="cw-resolved">
-                <Check size={14} aria-hidden="true" />
-                Resolved
-              </span>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => runtime.resolveThread(thread.id, false)}
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-                <span>Reopen</span>
-              </button>
-            </div>
-          </Fold>
-        </>
+          <ThreadActionBar
+            resolved={thread.resolved}
+            resolveDisabled={thread.id.startsWith(OPTIMISTIC_ID_PREFIX)}
+            includeInReview={thread.includeInReview}
+            onToggleResolve={() =>
+              runtime.resolveThread(thread.id, !thread.resolved)
+            }
+            onToggleIncludeInReview={
+              p.readOnlyNotes
+                ? undefined
+                : (): void =>
+                    runtime.toggleThreadInclude(
+                      thread.id,
+                      !thread.includeInReview,
+                      true,
+                    )
+            }
+          />
+        </div>
       ) : (
         !submittedNote && <PopoverComposer p={p} fill={props.fillComposer} />
       )}

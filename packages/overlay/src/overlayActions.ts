@@ -101,7 +101,7 @@ async function sendReview(
   );
   const sentThreadUpdatedAt = new Map(
     preSend.threads
-      .filter((t) => !t.resolved && t.includeInReview)
+      .filter((t) => t.includeInReview)
       .map((t) => [t.id, t.updatedAt] as const),
   );
   try {

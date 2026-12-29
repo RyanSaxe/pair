@@ -412,7 +412,12 @@ void test("Chrome for Testing: Bell opens Inbox, option descriptions render, rea
     await header.getByRole("button", { name: "More actions" }).count(),
     0,
   );
-  await header.getByRole("button", { name: "Resolve" }).waitFor();
+  assert.equal(
+    await header.getByRole("button", { name: "Resolve" }).count(),
+    0,
+  );
+  const footer = pane.locator(".thread-footer");
+  await footer.getByRole("button", { name: "Resolve" }).waitFor();
 
   const trigger = pane.getByRole("button", { name: "Add reaction" });
   const search = pane.getByPlaceholder("Search emoji...");
@@ -448,10 +453,12 @@ void test("Chrome for Testing: Bell opens Inbox, option descriptions render, rea
     .click();
   await header.getByRole("button", { name: /^Open / }).waitFor();
   assert.equal(await header.locator('[aria-haspopup="menu"]').count(), 0);
-  await header.getByRole("button", { name: "Resolve" }).click();
-  await header.getByRole("button", { name: "Reopen" }).waitFor();
+  await footer.getByRole("button", { name: "Resolve" }).click();
+  await footer
+    .getByRole("button", { name: "Resolved", pressed: true })
+    .waitFor();
   await pane.locator("textarea").waitFor({ state: "detached" });
-  await header.getByRole("button", { name: "Reopen" }).click();
+  await footer.getByRole("button", { name: "Resolved", pressed: true }).click();
   await pane.locator("textarea").waitFor();
 
   // Filter dropdowns dismiss on empty filter-bar click and Escape without closing modal

@@ -101,19 +101,24 @@ function resolveRemoteSource(remote: RemoteEnrichedThread) {
   };
 }
 
+const pickThreadCore = (t: Thread | RemoteEnrichedThread) => ({
+  messages: t.messages,
+  totalMessageCount: t.totalMessageCount,
+  hasOlderMessages: t.hasOlderMessages,
+  acknowledgedMessageId: t.acknowledgedMessageId,
+  includeInReview: t.includeInReview,
+  updatedAt: t.updatedAt,
+});
+
 function describeRemoteThread(remote: RemoteEnrichedThread) {
   const { targetTitle, anchorLabel, anchorQuote } = remote;
   return {
+    ...pickThreadCore(remote),
     targetTitle,
     namespace: remote.namespace,
     options: remote.options,
-    messages: remote.messages,
-    totalMessageCount: remote.totalMessageCount,
-    hasOlderMessages: remote.hasOlderMessages,
     activeStatusText: remote.activeStatusText,
     activeRunSteps: remote.activeRunSteps,
-    acknowledgedMessageId: remote.acknowledgedMessageId,
-    updatedAt: remote.updatedAt,
     title: summarizeThread(remote, anchorQuote || anchorLabel || targetTitle),
     anchorRoute: remote.anchorRoute || null,
     anchorQuote: anchorQuote || null,
@@ -126,44 +131,39 @@ function mergeLocalThread(
   details: ReturnType<typeof describeRemoteThread>,
   local: Thread,
 ) {
-  const { anchor, messages, acknowledgedMessageId } = local;
-  const preferLocal = messages.length >= details.messages.length;
+  const preferLocal = local.messages.length >= details.messages.length;
   return {
     ...details,
-    anchorRoute: anchor.route ?? details.anchorRoute,
-    messages: preferLocal ? messages : details.messages,
+    anchorRoute: local.anchor.route ?? details.anchorRoute,
+    messages: preferLocal ? local.messages : details.messages,
     totalMessageCount: preferLocal
       ? (local.totalMessageCount ?? details.totalMessageCount)
       : details.totalMessageCount,
-    hasOlderMessages: preferLocal
-      ? Boolean(local.hasOlderMessages)
-      : Boolean(details.hasOlderMessages),
+    hasOlderMessages: Boolean(
+      preferLocal ? local.hasOlderMessages : details.hasOlderMessages,
+    ),
     acknowledgedMessageId:
-      acknowledgedMessageId ?? details.acknowledgedMessageId,
+      local.acknowledgedMessageId ?? details.acknowledgedMessageId,
+    includeInReview: local.includeInReview,
   };
 }
 
 function describeLocalThread(local: Thread, input: DeriveWorkbenchInput) {
-  const { artifactId, namespace } = input;
-  const { anchor } = local;
   const targetTitle = input.artifactTitle || "Current page";
-  const anchorRoute = resolveAnchorRoute(anchor, artifactId) ?? null;
+  const anchorRoute =
+    resolveAnchorRoute(local.anchor, input.artifactId) ?? null;
   return {
+    ...pickThreadCore(local),
     targetTitle,
-    namespace,
+    namespace: input.namespace,
     anchorRoute,
     options: local.options ?? [],
-    messages: local.messages,
-    totalMessageCount: local.totalMessageCount,
-    hasOlderMessages: local.hasOlderMessages,
-    acknowledgedMessageId: local.acknowledgedMessageId,
-    updatedAt: local.updatedAt,
-    title: summarizeThread(local, plainAnchorLabel(anchor)),
-    anchorQuote: anchor.kind === "text" ? anchor.quote : null,
+    title: summarizeThread(local, plainAnchorLabel(local.anchor)),
+    anchorQuote: local.anchor.kind === "text" ? local.anchor.quote : null,
     ...(anchorRoute
       ? {
           sourceLabel: targetTitle,
-          sourceHref: `${buildArtifactRouteUrl(artifactId, anchorRoute)}#thread=${encodeURIComponent(local.id)}`,
+          sourceHref: `${buildArtifactRouteUrl(input.artifactId, anchorRoute)}#thread=${encodeURIComponent(local.id)}`,
           contextHref: null,
         }
       : NO_SOURCE),
