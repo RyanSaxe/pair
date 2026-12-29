@@ -137,12 +137,14 @@
     border-radius: 8px;
     box-sizing: border-box;
   }
-  .pair-ses-btn:hover,
-  .pair-round-btn:hover,
-  .pair-nav-item:hover,
-  a.pair-pop-row:hover,
-  button.pair-pop-row:hover {
-    background: var(--wash);
+  @media (hover: hover) {
+    .pair-ses-btn:hover,
+    .pair-round-btn:hover,
+    .pair-nav-item:hover,
+    a.pair-pop-row:hover,
+    button.pair-pop-row:hover {
+      background: var(--wash);
+    }
   }
   .pair-ses-btn {
     flex: 1;
