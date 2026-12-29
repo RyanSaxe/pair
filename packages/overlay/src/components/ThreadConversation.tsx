@@ -216,6 +216,45 @@ function resolveMessageRowClass(
   return author === "reviewer" ? "msg ov-msg you" : "msg ov-msg agent";
 }
 
+function MessageRowFooter(props: {
+  readonly variant: "popover" | "workbench";
+  readonly threadId?: string;
+  readonly msg: ThreadStoreMessage;
+  readonly acknowledged?: boolean;
+  readonly showDeliveryWarning?: boolean;
+  readonly onRetryWake?: RetryWake;
+  readonly onRetrySend?: () => void;
+}): ReactElement {
+  return (
+    <>
+      {props.variant === "popover" && props.threadId && (
+        <PopoverMessageFooter
+          threadId={props.threadId}
+          msg={props.msg}
+          acknowledged={Boolean(props.acknowledged)}
+          showDeliveryWarning={Boolean(props.showDeliveryWarning)}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+      {props.variant === "workbench" && props.acknowledged && (
+        <MessageAckBadge />
+      )}
+      {props.onRetrySend && (
+        <span className="cw-msg-err">
+          Not delivered ·{" "}
+          <button
+            type="button"
+            className="cw-retry-btn"
+            onClick={props.onRetrySend}
+          >
+            Retry
+          </button>
+        </span>
+      )}
+    </>
+  );
+}
+
 const ThreadMessageRow = memo(function ThreadMessageRow(props: {
   readonly variant: "popover" | "workbench";
   readonly threadId?: string;
@@ -253,27 +292,15 @@ const ThreadMessageRow = memo(function ThreadMessageRow(props: {
           onReaction={props.onReaction}
         />
       )}
-      {variant === "popover" && props.threadId && (
-        <PopoverMessageFooter
-          threadId={props.threadId}
-          msg={msg}
-          acknowledged={Boolean(props.acknowledged)}
-          showDeliveryWarning={Boolean(props.showDeliveryWarning)}
-          onRetryWake={props.onRetryWake}
-        />
-      )}
-      {props.onRetrySend && (
-        <span className="cw-msg-err">
-          Not delivered ·{" "}
-          <button
-            type="button"
-            className="cw-retry-btn"
-            onClick={props.onRetrySend}
-          >
-            Retry
-          </button>
-        </span>
-      )}
+      <MessageRowFooter
+        variant={variant}
+        threadId={props.threadId}
+        msg={msg}
+        acknowledged={props.acknowledged}
+        showDeliveryWarning={props.showDeliveryWarning}
+        onRetryWake={props.onRetryWake}
+        onRetrySend={props.onRetrySend}
+      />
     </div>
   );
 });
@@ -415,14 +442,12 @@ function ConversationRows(props: {
       {displayed.map((msg, idx) => {
         const key = stableItemKey(msg.id);
         if (isPureAckMessage(msg)) return <MessageAckBadge key={key} />;
-        const flags = isPopover
-          ? resolveReviewerDeliveryFlags({
-              msg,
-              isLast: idx === displayed.length - 1,
-              acknowledgedMessageId: conv.acknowledgedMessageId,
-              visibleStatusText,
-            })
-          : { acknowledged: false, showDeliveryWarning: false };
+        const flags = resolveReviewerDeliveryFlags({
+          msg,
+          isLast: idx === displayed.length - 1 && unsent.length === 0,
+          acknowledgedMessageId: conv.acknowledgedMessageId,
+          visibleStatusText,
+        });
         return (
           <ThreadMessageRow
             key={key}
@@ -430,7 +455,7 @@ function ConversationRows(props: {
             threadId={conv.threadId}
             msg={msg}
             acknowledged={flags.acknowledged}
-            showDeliveryWarning={flags.showDeliveryWarning}
+            showDeliveryWarning={isPopover && flags.showDeliveryWarning}
             apiBase={conv.apiBase}
             theme={conv.theme}
             onReaction={conv.onReaction}
@@ -489,11 +514,22 @@ function PopoverThreadScrollContainer(props: {
   const { conv, displayed, history, visibleStatusText, body } = props;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const highlightQuery = conv.highlightQuery?.trim() ?? "";
+  const unsent = conv.unsentReplies ?? [];
+  const motionMessages =
+    unsent.length > 0
+      ? [
+          ...displayed,
+          ...unsent.map((entry) => ({
+            id: entry.id,
+            author: "reviewer" as const,
+          })),
+        ]
+      : displayed;
   const threadMotion = useThreadLiveMotion({
     scrollRef,
     threadKey: conv.threadId,
-    messages: displayed,
-    pendingCount: 0,
+    messages: motionMessages,
+    pendingCount: unsent.length,
     statusText: visibleStatusText,
     scrollToBottomOnOpen: highlightQuery.length === 0,
     hasOlder: history.hasOlder,

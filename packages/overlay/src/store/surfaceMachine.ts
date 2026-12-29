@@ -128,8 +128,7 @@ export type PopoverEdit =
   | { kind: "set_text"; text: string }
   | { kind: "add_attachment"; attachment: Attachment }
   | { kind: "remove_attachment"; id: string }
-  | { kind: "clear_draft" }
-  | { kind: "restore_draft"; draft: PopoverDraft };
+  | { kind: "clear_draft" };
 
 export type StageEdit =
   | { kind: "switch_mode"; mode: StageMode }
@@ -302,8 +301,6 @@ function reducePopoverDraft(
       };
     case "clear_draft":
       return EMPTY_DRAFT;
-    case "restore_draft":
-      return hasDraftContent(draft) ? draft : edit.draft;
     default:
       return draft;
   }
@@ -574,6 +571,12 @@ export const draftKeyForSelection = (sel: ActiveSelection): string | null => {
     : null;
 };
 
+const samePopoverDraft = (a: PopoverDraft | undefined, b: PopoverDraft) =>
+  a?.text === b.text &&
+  (a.attachments === b.attachments ||
+    (a.attachments.length === b.attachments.length &&
+      a.attachments.every((att, i) => att.id === b.attachments[i]?.id)));
+
 export function updatePopoverDraftMap(
   prev: ReadonlyMap<string, PopoverDraft>,
   key: string,
@@ -585,11 +588,9 @@ export function updatePopoverDraftMap(
     next.delete(key);
     return next;
   }
-  const cur = prev.get(key);
-  if (cur?.text === draft.text && cur.attachments === draft.attachments) {
-    return prev;
-  }
-  return new Map(prev).set(key, draft);
+  return samePopoverDraft(prev.get(key), draft)
+    ? prev
+    : new Map(prev).set(key, draft);
 }
 
 function hydratePopoverDraft(

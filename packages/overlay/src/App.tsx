@@ -69,6 +69,7 @@ import {
 import { useNoteDeleteUndoToast } from "./state/undoStore.ts";
 import { scrollAnchorIfOffscreen } from "./store/anchorReveal.ts";
 import { createOverlayCommands } from "./store/commands.ts";
+import { bindBidirectionalThreadDraftSync } from "./store/draftSync.ts";
 import {
   shouldShowOutlineTrigger,
   createOverlaySyncRuntime,
@@ -89,7 +90,7 @@ import {
 } from "./store/presentation.ts";
 import { createPointerStore } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
-import { createFileUploader } from "./state/threadActions.ts";
+import { createFileUploader } from "./state/fileUpload.ts";
 import {
   createWorkbenchStore,
   sheetOpenKey,
@@ -147,13 +148,24 @@ function createOverlayKernel({ config, transport }: OverlayAppProps) {
       pendingReplyDraft: surface.pendingReplyDraft,
     });
   };
+  bindBidirectionalThreadDraftSync({
+    artifactId: config.artifactId,
+    overlayStore: store,
+    workbenchStore,
+  });
   syncOverlayDerived();
   store.subscribe(syncOverlayDerived);
   return {
     store,
     surfaceTransitionStore,
     runtime,
-    commands: createOverlayCommands({ store, runtime, config, transport }),
+    commands: createOverlayCommands({
+      store,
+      runtime,
+      config,
+      transport,
+      workbenchStore,
+    }),
     dockStore: createDockStore(config.artifactId),
     consoleStore: createConsoleStore(),
     workbenchStore,

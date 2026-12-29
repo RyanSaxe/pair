@@ -16,7 +16,7 @@ import {
 import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import { useLiveClock } from "../state/liveClock.ts";
 import { useOverlayPrefsLive } from "../state/overlayPrefs.ts";
-import { OPTIMISTIC_ID_PREFIX } from "../state/runStatus.ts";
+import { needsThreadOfflineNotice } from "../state/runStatus.ts";
 import { formatShortAge } from "../state/storeUtils.ts";
 import {
   type ThreadHistoryView,
@@ -24,6 +24,7 @@ import {
 } from "../state/threadStore.ts";
 import { useDocumentThemeState } from "../store/overlayTheme.ts";
 import { resolveTargetApiBase } from "../transport.ts";
+import { resolveHubLiveness } from "./hubModel.ts";
 import {
   useWorkbenchContext,
   type WorkbenchContextValue,
@@ -378,6 +379,18 @@ function PaneContent(props: {
   return body ? <div key={item.key}>{body}</div> : null;
 }
 
+function resolveThreadTargetLiveness(
+  thread: WorkbenchThreadItem,
+  sheet: WorkbenchContextValue["props"],
+  hubs: WorkbenchContextValue["model"]["hubs"]["all"],
+): "live" | "offline" | "archived" | undefined {
+  const hub = hubs.find((entry) => entry.artifactId === thread.targetId);
+  const hubLiveness = hub ? resolveHubLiveness(hub) : undefined;
+  return thread.targetId === sheet.artifactId
+    ? (sheet.liveness ?? hubLiveness)
+    : hubLiveness;
+}
+
 function ThreadFooterRegion(props: {
   readonly thread: WorkbenchThreadItem;
   readonly apiBase: string;
@@ -389,6 +402,12 @@ function ThreadFooterRegion(props: {
   const { draft, attachments } = model.active;
   const { dispatch } = sheet.workbenchStore;
   const key = thread.key;
+  const targetLiveness = resolveThreadTargetLiveness(
+    thread,
+    sheet,
+    model.hubs.all,
+  );
+  const offlineAskNotice = needsThreadOfflineNotice(thread, targetLiveness);
   return (
     <div
       className="cw-reply thread-footer ov-col ov-fixed"
@@ -400,17 +419,21 @@ function ThreadFooterRegion(props: {
         open={!thread.resolved}
       >
         <div className="cw-reply-composer ov-col ov-gap-6">
-          {(uploadingCount > 0 || uploadError) && (
-            <div
-              className={
-                uploadError
-                  ? "cw-reply-status ov-fg-3 is-err"
-                  : "cw-reply-status ov-fg-3"
-              }
+          <Fold
+            className="pop-notice-fold"
+            innerClassName="pop-notice-fold-inner"
+            open={offlineAskNotice}
+          >
+            <output
+              className="pop-offline-note ov-row ov-fg-2 ov-gap-6"
+              aria-live="polite"
             >
-              {uploadError ?? "Uploading…"}
-            </div>
-          )}
+              <span className="status-dot" aria-hidden="true" />
+              <span>
+                No agent connected · Your question will be saved locally
+              </span>
+            </output>
+          </Fold>
           <Composer
             key={key}
             mode="ask"
@@ -420,6 +443,8 @@ function ThreadFooterRegion(props: {
             attachments={attachments}
             apiBase={props.apiBase}
             textareaRef={props.composerRef}
+            uploading={uploadingCount > 0}
+            uploadError={uploadError}
             disabled={uploadingCount > 0}
             focusOnOpen={false}
             onChange={(text) => dispatch({ type: "set_draft", key, text })}
@@ -436,7 +461,6 @@ function ThreadFooterRegion(props: {
       </Fold>
       <ThreadActionBar
         resolved={thread.resolved}
-        resolveDisabled={thread.threadId.startsWith(OPTIMISTIC_ID_PREFIX)}
         includeInReview={thread.includeInReview}
         onToggleResolve={() => handlers.resolveThread(thread)}
         onToggleIncludeInReview={

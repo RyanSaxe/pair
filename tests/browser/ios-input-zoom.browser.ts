@@ -298,8 +298,8 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
     .waitFor();
   assert.equal(await overlay(page, '.cw-hd [aria-label*="mute"]').count(), 0);
   const listText = (await list.textContent()) ?? "";
-  assert.match(listText, /This session/);
-  assert.match(listText, /Elsewhere/);
+  assert.doesNotMatch(listText, /This session/);
+  assert.doesNotMatch(listText, /Elsewhere/);
   assert.match(listText, /Webhook retry policy/);
 
   await overlay(page, ".cw-row")

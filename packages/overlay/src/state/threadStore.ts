@@ -114,17 +114,6 @@ export function reconcileOptimisticAliases(
         sameAuthorText,
       ),
   );
-  const prevById = new Map(prev.threads.map((t) => [t.id, t]));
-  for (const nextThread of next.threads) {
-    reconcileOptimisticList(
-      {
-        prev: prevById.get(nextThread.id)?.messages ?? [],
-        next: nextThread.messages,
-        pending: pending.threadMessages.get(nextThread.id) ?? [],
-      },
-      sameAuthorText,
-    );
-  }
 }
 
 // ── Cross-target optimistic reply aliasing ──
@@ -207,7 +196,6 @@ export interface OptimisticFeedbackState {
   readonly notes: readonly Note[];
   readonly notePatches: ReadonlyMap<string, OptimisticNotePatch>;
   readonly threads: readonly Thread[];
-  readonly threadMessages: ReadonlyMap<string, readonly ThreadMessage[]>;
 }
 
 export interface OptimisticSentSnapshot {
@@ -222,7 +210,6 @@ export const EMPTY_OPTIMISTIC: OptimisticFeedbackState = {
   notes: [],
   notePatches: new Map(),
   threads: [],
-  threadMessages: new Map(),
 };
 
 function appendUnresolved<T extends { readonly id: string }>(
@@ -238,28 +225,46 @@ function appendUnresolved<T extends { readonly id: string }>(
   ];
 }
 
-function appendThreadPending(
-  thread: Thread,
-  threadMessages: ReadonlyMap<string, readonly ThreadMessage[]>,
-): Thread {
-  const pending = threadMessages.get(thread.id);
-  if (!pending?.length) return thread;
-  const messages = appendUnresolved(thread.messages, pending);
-  return messages.length > thread.messages.length
-    ? { ...thread, messages }
-    : thread;
+export function mergeResolvedOptimisticThread(
+  optThreads: readonly Thread[],
+  tempId: string,
+  saved: Thread | undefined,
+): Thread | undefined {
+  const existingOpt = optThreads.find((t) => t.id === tempId);
+  return saved && existingOpt
+    ? {
+        ...saved,
+        resolved: existingOpt.resolved,
+        includeInReview: existingOpt.includeInReview,
+      }
+    : saved;
+}
+
+export function remapPendingReplyThreadId(
+  replies: readonly PendingThreadReply[],
+  fromId: string,
+  toId: string,
+): readonly PendingThreadReply[] {
+  return replies.some((entry) => entry.threadId === fromId)
+    ? replies.map((entry) =>
+        entry.threadId === fromId ? { ...entry, threadId: toId } : entry,
+      )
+    : replies;
+}
+
+export function dropPendingRepliesForThread(
+  replies: readonly PendingThreadReply[],
+  threadId: string,
+): readonly PendingThreadReply[] {
+  const remaining = replies.filter((entry) => entry.threadId !== threadId);
+  return remaining.length === replies.length ? replies : remaining;
 }
 
 export function applyOptimisticFeedback(
   base: FeedbackState,
   opt: OptimisticFeedbackState,
 ): FeedbackState {
-  if (
-    !opt.notes.length &&
-    !opt.notePatches.size &&
-    !opt.threads.length &&
-    !opt.threadMessages.size
-  ) {
+  if (!opt.notes.length && !opt.notePatches.size && !opt.threads.length) {
     return base;
   }
   const patchedNotes = base.notes.map((note) => {
@@ -269,10 +274,7 @@ export function applyOptimisticFeedback(
   return {
     ...base,
     notes: appendUnresolved(patchedNotes, opt.notes),
-    threads: appendUnresolved(
-      base.threads.map((t) => appendThreadPending(t, opt.threadMessages)),
-      opt.threads.map((t) => appendThreadPending(t, opt.threadMessages)),
-    ),
+    threads: appendUnresolved(base.threads, opt.threads),
   };
 }
 

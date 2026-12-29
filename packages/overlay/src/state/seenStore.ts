@@ -21,6 +21,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { readPositiveInt, toRecord } from "../lib/decode.ts";
 import { anchorMatchesRoute, isExplicitPreviewUrl } from "../route.ts";
+import { isOptimisticId } from "./runStatus.ts";
 import type { OverlayTransport } from "../transport.ts";
 import {
   readStorageJson,
@@ -122,6 +123,7 @@ export function ackThreadRead(
   }
   if (
     isExplicitPreviewUrl() ||
+    isOptimisticId(threadId) ||
     !shouldSendThreadReadAck({ ...read, ackedByThread })
   ) {
     return;

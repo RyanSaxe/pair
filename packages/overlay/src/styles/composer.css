@@ -241,6 +241,9 @@
   min-height: 0;
   max-height: 100%;
 }
+.composer-wrap > .cw-reply-status {
+  margin-bottom: 6px;
+}
 .composer-wrap[data-fill],
 .composer-wrap[data-fill] .composer {
   flex: 1 1 auto;

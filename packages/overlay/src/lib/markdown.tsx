@@ -2,22 +2,11 @@ import { Fragment, type ReactElement, type ReactNode, useState } from "react";
 import { Lexer, type Token, type Tokens } from "marked";
 import { Check, Copy } from "lucide-react";
 import { useCopyFeedback } from "../components/OverlayControls.tsx";
+import { isSafeLinkHref } from "../route.ts";
+
+export { isSafeLinkHref };
 
 const GFM_LEXER_OPTS = { gfm: true, breaks: false } as const;
-
-export function isSafeLinkHref(raw: string): boolean {
-  try {
-    if (raw.startsWith("/")) {
-      return (
-        new URL(raw, "http://pair.invalid").origin === "http://pair.invalid"
-      );
-    }
-    const { protocol } = new URL(raw);
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function selectAll(el: HTMLTextAreaElement | null): void {
   if (!el) return;

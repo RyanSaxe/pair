@@ -21,9 +21,13 @@ import {
 import { readStorageString } from "../state/storeUtils.ts";
 import {
   applyOptimisticFeedback,
+  dropPendingRepliesForThread,
   EMPTY_OPTIMISTIC,
+  mergeResolvedOptimisticThread,
   type OptimisticFeedbackState,
   type OptimisticSentSnapshot,
+  type PendingThreadReply,
+  remapPendingReplyThreadId,
 } from "../state/threadStore.ts";
 import {
   resolveInitialOverlaySurface,
@@ -75,6 +79,7 @@ export interface OverlayState {
   readonly inputMeta: ReadonlyMap<string, InputDescriptor>;
   readonly optimistic: OptimisticFeedbackState;
   readonly optimisticSent: OptimisticSentSnapshot | null;
+  readonly pendingReplies: readonly PendingThreadReply[];
   readonly manualThreadIncludes: ReadonlySet<string>;
   readonly surface: OverlaySurface;
   readonly surfaceFlags: SurfaceFlags;
@@ -165,13 +170,14 @@ type OverlayStoreAction =
     }
   | { type: "opt_add_thread"; thread: Thread }
   | { type: "opt_resolve_thread"; tempId: string; saved?: Thread }
-  | { type: "opt_add_thread_message"; threadId: string; msg: ThreadMessage }
+  | { type: "enqueue_thread_reply"; entry: PendingThreadReply }
   | {
-      type: "opt_resolve_thread_message";
-      threadId: string;
-      tempId: string;
+      type: "set_thread_reply_status";
+      id: string;
+      status: PendingThreadReply["status"] | "done";
       saved?: ThreadMessage;
-    };
+    }
+  | { type: "drop_thread_replies"; threadId: string };
 
 function computeVisibleFeedback(
   prev: OverlayState | null,
@@ -276,13 +282,14 @@ function createInitialOverlayState(config: OverlayConfig): OverlayState {
     hubsSeq: 0,
     docVisible:
       typeof document === "undefined" || document.visibilityState === "visible",
-    theme: detectDocumentTheme(),
+    theme: typeof document === "undefined" ? "dark" : detectDocumentTheme(),
     summary:
       readStorageString("session", `pair-mcp:summary:${config.artifactId}`) ??
       "",
     inputMeta: new Map(),
     optimistic: EMPTY_OPTIMISTIC,
     optimisticSent: null,
+    pendingReplies: [],
     manualThreadIncludes: new Set(),
     surface,
     surfaceFlags: selectSurfaceFlags(surface),
@@ -318,16 +325,26 @@ const withOptimistic = (
   optimistic: { ...state.optimistic, ...optimistic },
 });
 
+const mapThread = (
+  threads: readonly Thread[],
+  threadId: string,
+  update: (thread: Thread) => Thread,
+): Thread[] | null =>
+  threads.some((t) => t.id === threadId)
+    ? threads.map((t) => (t.id === threadId ? update(t) : t))
+    : null;
+
 const patchThread = (
   state: OverlayState,
   threadId: string,
   update: (thread: Thread) => Thread,
-): OverlayState =>
-  withRaw(state, {
-    threads: state.rawFeedback.threads.map((t) =>
-      t.id === threadId ? update(t) : t,
-    ),
-  });
+): OverlayState => {
+  const rawThreads = mapThread(state.rawFeedback.threads, threadId, update);
+  const optThreads = mapThread(state.optimistic.threads, threadId, update);
+  let next = rawThreads ? withRaw(state, { threads: rawThreads }) : state;
+  if (optThreads) next = withOptimistic(next, { threads: optThreads });
+  return next;
+};
 
 const without = <T extends { readonly id: string }>(
   list: readonly T[],
@@ -441,19 +458,52 @@ function reduceQueueAction(
   }
 }
 
-function resolveOptimisticMessage(
+function setThreadReplyStatus(
   state: OverlayState,
-  { saved, threadId, tempId }: ActionOf<"opt_resolve_thread_message">,
+  { id, status, saved }: ActionOf<"set_thread_reply_status">,
 ): OverlayState {
-  const next = patchThread(state, threadId, (t) => ({
-    ...t,
-    messages: withSaved(t.messages, saved),
-  }));
-  const threadMessages = new Map(state.optimistic.threadMessages);
-  const remaining = without(threadMessages.get(threadId) ?? [], tempId);
-  if (remaining.length > 0) threadMessages.set(threadId, remaining);
-  else threadMessages.delete(threadId);
-  return withOptimistic(next, { threadMessages });
+  const target = state.pendingReplies.find((entry) => entry.id === id);
+  if (!target) return state;
+  if (status !== "done") {
+    return {
+      ...state,
+      pendingReplies: state.pendingReplies.map((entry) =>
+        entry.id === id ? { ...entry, status } : entry,
+      ),
+    };
+  }
+  const next = saved
+    ? patchThread(state, target.threadId, (t) => ({
+        ...t,
+        messages: withSaved(t.messages, saved),
+      }))
+    : state;
+  return {
+    ...next,
+    pendingReplies: next.pendingReplies.filter((entry) => entry.id !== id),
+  };
+}
+
+function resolveOptimisticThread(
+  state: OverlayState,
+  { tempId, saved }: ActionOf<"opt_resolve_thread">,
+): OverlayState {
+  const merged = mergeResolvedOptimisticThread(
+    state.optimistic.threads,
+    tempId,
+    saved,
+  );
+  const manualThreadIncludes = new Set(state.manualThreadIncludes);
+  if (manualThreadIncludes.delete(tempId) && merged) {
+    manualThreadIncludes.add(merged.id);
+  }
+  return {
+    ...withOptimistic(
+      withRaw(state, { threads: withSaved(state.rawFeedback.threads, merged) }),
+      { threads: without(state.optimistic.threads, tempId) },
+    ),
+    manualThreadIncludes,
+  };
 }
 
 function patchOptimisticNote(
@@ -495,21 +545,22 @@ function reduceOptimisticAction(
         threads: [...opt.threads, action.thread],
       });
     case "opt_resolve_thread":
-      return withOptimistic(
-        withRaw(state, { threads: withSaved(raw.threads, action.saved) }),
-        { threads: without(opt.threads, action.tempId) },
-      );
-    case "opt_add_thread_message": {
-      const pending = opt.threadMessages.get(action.threadId) ?? [];
-      return withOptimistic(state, {
-        threadMessages: new Map(opt.threadMessages).set(action.threadId, [
-          ...pending,
-          action.msg,
-        ]),
-      });
-    }
-    case "opt_resolve_thread_message":
-      return resolveOptimisticMessage(state, action);
+      return resolveOptimisticThread(state, action);
+    case "enqueue_thread_reply":
+      return {
+        ...state,
+        pendingReplies: [...state.pendingReplies, action.entry],
+      };
+    case "set_thread_reply_status":
+      return setThreadReplyStatus(state, action);
+    case "drop_thread_replies":
+      return {
+        ...state,
+        pendingReplies: dropPendingRepliesForThread(
+          state.pendingReplies,
+          action.threadId,
+        ),
+      };
     default:
       return null;
   }
@@ -562,9 +613,18 @@ function reduceSurfaceAction(
 ): OverlayState {
   const rawNext = reduceSurface(state.surface, action);
   const synced = syncSurfacePopoverDrafts(state.popoverDrafts, action, rawNext);
+  const pendingReplies =
+    action.type === "remap_thread_id"
+      ? remapPendingReplyThreadId(
+          state.pendingReplies,
+          action.fromId,
+          action.toId,
+        )
+      : state.pendingReplies;
   if (
     synced.surface === state.surface &&
-    synced.popoverDrafts === state.popoverDrafts
+    synced.popoverDrafts === state.popoverDrafts &&
+    pendingReplies === state.pendingReplies
   ) {
     return state;
   }
@@ -575,6 +635,7 @@ function reduceSurfaceAction(
   return deriveVisibleState(state, {
     ...state,
     ...synced,
+    pendingReplies,
     ...(shouldClearError ? { popoverError: null } : {}),
   });
 }

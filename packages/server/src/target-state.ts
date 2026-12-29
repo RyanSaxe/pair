@@ -404,7 +404,7 @@ export function collectSubmissionThreads(opts: {
     const reacted = thread.messages.filter((m) => m.reactions?.length);
     if (resolvedSet.has(thread.id)) {
       batchThreads.push({ id: thread.id, messages: reacted, resolved: true });
-    } else if (activeSet.has(thread.id) && reacted.length > 0) {
+    } else if (activeSet.has(thread.id)) {
       batchThreads.push({ id: thread.id, messages: reacted });
     }
   }

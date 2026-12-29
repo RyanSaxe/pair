@@ -5,12 +5,11 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
-import { isSafeLinkHref } from "../lib/markdown.tsx";
 import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
+  isSafeLinkHref,
   resolveAnchorRoute,
-  normalizeRoutePath,
 } from "../route.ts";
 import {
   coalesceActivity,
@@ -22,6 +21,7 @@ import { readLiveClock } from "../state/liveClock.ts";
 import {
   DEFAULT_STALE_WAIT_MINUTES,
   isQuietRunStale,
+  resolveWaitingThreadLastActivityMs,
 } from "../state/runStatus.ts";
 import { findNoteOutcome } from "../store/anchorReveal.ts";
 import { type SearchSnapshot, safeHref } from "./hubDataClient.ts";
@@ -50,7 +50,6 @@ type SheetInput = Pick<
   CommandSheetProps,
   | "artifactId"
   | "artifactTitle"
-  | "scopeLabel"
   | "currentRoute"
   | "feedback"
   | "unreadThreadIds"
@@ -406,26 +405,17 @@ function belongsInView(
   );
 }
 
-function parseTimestampMs(iso: string | undefined): number {
-  if (!iso) return 0;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : 0;
-}
-
 export function resolveWaitingLastActivityMs(
   item: WorkbenchThreadItem,
   feedback: DeriveWorkbenchInput["feedback"],
 ): number {
-  const run = feedback.runs?.[`thread:${item.threadId}`];
-  const localRunIso =
-    run?.state === "running" && item.targetId === feedback.artifactId
-      ? run.updatedAt
-      : undefined;
-  return Math.max(
-    parseTimestampMs(item.updatedAt),
-    parseTimestampMs(localRunIso),
-    parseTimestampMs(item.activeRunSteps?.at(-1)?.at),
-  );
+  return resolveWaitingThreadLastActivityMs({
+    threadId: item.threadId,
+    updatedAt: item.updatedAt,
+    runs: feedback.runs,
+    isLocalRun: item.targetId === feedback.artifactId,
+    fallbackSteps: item.activeRunSteps,
+  });
 }
 
 export function isStalledWaitingItem(
@@ -473,7 +463,8 @@ function rankItem(
   if (mode === "inbox") return rankForInbox(item, isSticky);
   if (mode === "waiting") return isStalledWaitingItem(item, input) ? 0 : 1;
   if (item.isPinned) return 0;
-  if (mode === "default" && isNeedsAnswerItem(item)) return 1;
+  // Empty Search (browse mode) sorts strictly reverse-chronologically below Pinned.
+  if (mode === "default") return 1;
   return item.unread || isSticky ? 2 : 3;
 }
 
@@ -495,31 +486,7 @@ function sortItems(
 
 // ── Group ──
 
-type SectionKey =
-  | "failed"
-  | "stalled"
-  | "in_progress"
-  | "unread"
-  | "waiting"
-  | "pinned"
-  | "here"
-  | "scope"
-  | "elsewhere";
-
-function isOnCurrentPage(
-  item: WorkbenchItem,
-  { artifactId, currentRoute }: DeriveWorkbenchInput,
-): boolean {
-  if (item.kind === "thread") return item.isOnCurrentRoute && !item.isExternal;
-  if (item.kind === "note") {
-    return anchorMatchesRoute(item.note.anchor, currentRoute, artifactId);
-  }
-  const href = item.kind === "page" ? item.href : item.notification.href;
-  return (
-    normalizeRoutePath(href, artifactId) ===
-    normalizeRoutePath(currentRoute, artifactId)
-  );
-}
+type SectionKey = "failed" | "stalled" | "in_progress" | "unread" | "waiting";
 
 function resolveInboxSectionKey(
   item: WorkbenchItem,
@@ -536,32 +503,36 @@ function resolveSectionKey(
   item: WorkbenchItem,
   input: DeriveWorkbenchInput,
 ): SectionKey {
-  if (input.view === "inbox") {
-    return resolveInboxSectionKey(item, input.stickyKeys);
-  }
   if (input.view === "waiting") {
     return isStalledWaitingItem(item, input) ? "stalled" : "in_progress";
   }
-  if (input.view === "search" && item.isPinned) return "pinned";
-  if (item.targetId !== input.artifactId) return "elsewhere";
-  return isOnCurrentPage(item, input) ? "here" : "scope";
+  return resolveInboxSectionKey(item, input.stickyKeys);
+}
+
+function groupSearchSections(
+  items: readonly WorkbenchItem[],
+): WorkbenchListSection[] {
+  const pinned = items.filter((item) => item.isPinned);
+  const recent = items.filter((item) => !item.isPinned);
+  if (pinned.length === 0) {
+    return recent.length > 0 ? [{ title: null, items: recent }] : [];
+  }
+  const sections: WorkbenchListSection[] = [{ title: "Pinned", items: pinned }];
+  if (recent.length > 0) sections.push({ title: "Recent", items: recent });
+  return sections;
 }
 
 function groupSections(
   items: readonly WorkbenchItem[],
   input: DeriveWorkbenchInput,
 ): WorkbenchListSection[] {
-  const scope = input.scopeLabel?.trim() || "page";
+  if (input.view === "search") return groupSearchSections(items);
   const titles: ReadonlyArray<readonly [SectionKey, string, "warn"?]> = [
     ["failed", "Needs retry", "warn"],
     ["stalled", "May be stalled", "warn"],
     ["in_progress", "In progress"],
     ["unread", "Unread"],
     ["waiting", "Waiting on you"],
-    ["pinned", "Pinned"],
-    ["here", "This page"],
-    ["scope", `This ${scope.toLowerCase() === "page" ? "target" : scope}`],
-    ["elsewhere", "Elsewhere"],
   ];
   const keyed = items.map((item) => ({
     item,

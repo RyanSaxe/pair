@@ -25,6 +25,8 @@ export const DEFAULT_STALE_WAIT_MINUTES = 5;
 export const PING_CONFIRM_MS = 2500;
 export const PING_ERROR_MS = 4500;
 export const OPTIMISTIC_ID_PREFIX = "opt-";
+export const isOptimisticId = (id: string): boolean =>
+  id.startsWith(OPTIMISTIC_ID_PREFIX);
 
 type RunActionKind = "ping" | "retry";
 export type RunActionPhase = "idle" | "sending" | "done" | "error";
@@ -233,7 +235,7 @@ interface DeliveryStageInput {
   readonly fallbackSteps?: LiveRun["steps"];
 }
 
-function findThreadRun(
+export function findThreadRun(
   runs: FeedbackState["runs"],
   threadId: string,
 ): NonNullable<FeedbackState["runs"]>[string] | undefined {
@@ -244,6 +246,76 @@ function findThreadRun(
   return Object.values(runs).find(
     (run) => run.runId.startsWith("thread:") && run.runId.endsWith(suffix),
   );
+}
+
+export function resolveWaitingThreadLastActivityMs(opts: {
+  readonly threadId: string;
+  readonly updatedAt: string;
+  readonly runs?: FeedbackState["runs"];
+  readonly isLocalRun?: boolean;
+  readonly fallbackSteps?: LiveRun["steps"];
+}): number {
+  const run =
+    opts.isLocalRun === false
+      ? undefined
+      : findThreadRun(opts.runs, opts.threadId);
+  const runIso = run?.state === "running" ? run.updatedAt : undefined;
+  return Math.max(
+    parseIsoMs(opts.updatedAt) ?? 0,
+    parseIsoMs(runIso) ?? 0,
+    parseIsoMs(opts.fallbackSteps?.at(-1)?.at) ?? 0,
+  );
+}
+
+export function resolveLocalThreadStalledSinceMs(opts: {
+  readonly thread: Thread;
+  readonly runs?: FeedbackState["runs"];
+  readonly fallbackSteps?: LiveRun["steps"];
+  readonly hasUnsent?: boolean;
+  readonly runError?: string;
+  readonly staleRunMinutes: number;
+  readonly clock: LiveClockSnapshot;
+}): number | undefined {
+  const { thread, clock } = opts;
+  if (
+    !clock.staleAllowed ||
+    thread.resolved ||
+    isOptimisticId(thread.id) ||
+    opts.hasUnsent ||
+    opts.runError
+  ) {
+    return undefined;
+  }
+  const last = thread.messages.at(-1);
+  if (last?.author !== "reviewer" || isWakeDeliveryFailed(last)) {
+    return undefined;
+  }
+  const lastActivityMs = resolveWaitingThreadLastActivityMs({
+    threadId: thread.id,
+    updatedAt: thread.updatedAt,
+    runs: opts.runs,
+    fallbackSteps: opts.fallbackSteps,
+  });
+  return isQuietRunStale({
+    lastActivityMs,
+    staleRunMinutes: resolveStaleRunMinutes(opts.staleRunMinutes, clock),
+    clock,
+  })
+    ? lastActivityMs
+    : undefined;
+}
+
+export function needsThreadOfflineNotice(
+  thread: {
+    readonly resolved: boolean;
+    readonly messages: readonly DeliveredMessage[];
+  },
+  liveness: string | undefined,
+): boolean {
+  if (liveness !== "offline" && liveness !== "archived") return false;
+  const last = thread.messages.at(-1);
+  if (isWakeDeliveryFailed(last)) return false;
+  return last?.author === "reviewer" || !thread.resolved;
 }
 
 function resolveRunningRunSteps(

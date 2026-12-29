@@ -9,7 +9,6 @@ import { OverlayCheckbox } from "./OverlayControls.tsx";
 
 interface ThreadActionBarProps {
   readonly resolved: boolean;
-  readonly resolveDisabled?: boolean;
   readonly includeInReview?: boolean;
   readonly onToggleResolve: () => void;
   readonly onToggleIncludeInReview?: () => void;
@@ -25,7 +24,7 @@ function handleResolvePointerDown(
 }
 
 export function ThreadActionBar(props: ThreadActionBarProps): ReactElement {
-  const { resolved, resolveDisabled, onToggleIncludeInReview } = props;
+  const { resolved, onToggleIncludeInReview } = props;
   return (
     <div className="thread-action-fold">
       <div className="thread-action-fold-inner">
@@ -36,7 +35,6 @@ export function ThreadActionBar(props: ThreadActionBarProps): ReactElement {
             aria-pressed={resolved}
             data-resolved={resolved ? "true" : undefined}
             title={resolved ? "Click to reopen" : undefined}
-            disabled={resolveDisabled}
             onPointerDown={handleResolvePointerDown}
             onMouseDown={props.onResolveMouseDown}
             onClick={props.onToggleResolve}

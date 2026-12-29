@@ -1,29 +1,12 @@
-import type { Attachment, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  launchEditStage,
-  launchPopoverDrawingStage,
-} from "../drawing/stageSession.ts";
 import { useOverlayContext } from "../OverlayContext.tsx";
 import {
   resolveLockedPopoverLayout,
   type LockedDesktopLayout,
 } from "../popoverLayout.ts";
-import {
-  IDLE_SURFACE,
-  type PopoverEdit,
-  type PopoverSurface,
-} from "../store/overlayStore.ts";
-import {
-  activeThreadError,
-  activeThreadStatus,
-  isWakeDeliveryFailed,
-  OPTIMISTIC_ID_PREFIX,
-} from "../state/runStatus.ts";
+import type { PopoverSurface } from "../store/overlayStore.ts";
 import {
   buildHiddenOrigin,
-  hasWideHtmlContent,
   isTargetAnchorHidden,
-  popoverMeta,
   resolvePinOriginVars,
   resolveSheetClear,
   resolveTargetLineRects,
@@ -54,6 +37,7 @@ import {
   OverlaySurface,
   useSurfacePresence,
 } from "./OverlaySurface.tsx";
+import { usePopoverModel, type PopoverModel } from "./popoverModel.ts";
 import { SubmittedNoteView } from "./SendQueue.tsx";
 import { ThreadActionBar } from "./ThreadActionBar.tsx";
 import { ThreadConversation } from "./ThreadConversation.tsx";
@@ -68,103 +52,6 @@ import { useBoxMorph } from "../hooks/surfaceMotion.ts";
 import { toDataFlag } from "../store/presentation.ts";
 import { isCoarsePointer, useSurfaceMode } from "../viewport.ts";
 import { resolveActiveThreadOptions } from "../workbench/workbenchSnippets.ts";
-
-type PopoverModel = ReturnType<typeof usePopoverModel>;
-
-function messageNeedsWideWidth(msg: Thread["messages"][number]): boolean {
-  return Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown);
-}
-
-const threadNeedsWideWidth = (thread: Thread | null): boolean =>
-  Boolean(thread?.messages.some((msg) => messageNeedsWideWidth(msg)));
-
-function needsOfflineAskNotice(
-  target: PopoverTarget,
-  liveness: string | undefined,
-): boolean {
-  if (liveness !== "offline" && liveness !== "archived") return false;
-  if (target.kind === "new") return target.mode === "ask";
-  if (target.kind === "note") return false;
-  const last = target.thread.messages.at(-1);
-  if (isWakeDeliveryFailed(last)) return false;
-  return last?.author === "reviewer" || !target.thread.resolved;
-}
-
-function usePopoverModel(popover: PopoverSurface, target: PopoverTarget) {
-  const ctx = useOverlayContext();
-  const { actions, commands, config, runtime, state, store } = ctx;
-  const { readOnlyNotes } = ctx.route;
-  const thread = target.kind === "thread" ? target.thread : null;
-  const note = target.kind === "note" ? target.note : null;
-  const isEditableNote = note !== null && !note.submittedIn && !readOnlyNotes;
-  const runOpts = { artifactId: config.artifactId, runs: state.feedback.runs };
-
-  return {
-    popover,
-    target,
-    thread,
-    note,
-    meta: popoverMeta(target),
-    draft: popover.draft,
-    wide: threadNeedsWideWidth(thread),
-    readOnlyNotes,
-    isEditableNote,
-    submittedNote: isEditableNote ? null : note,
-    submissions: state.feedback.submissions,
-    artifactId: config.artifactId,
-    apiBase: config.apiBase,
-    theme: state.theme,
-    currentRoute: ctx.currentRoute,
-    errorMessage: state.popoverError,
-    offlineAskNotice: needsOfflineAskNotice(target, state.liveness),
-    submitting: commands.isSubmitting(),
-    statusText: activeThreadStatus(target, state.feedback.status, runOpts),
-    runs: state.feedback.runs,
-    runError: activeThreadError(target, state.feedback.status, runOpts),
-    edit: (edit: PopoverEdit): void => {
-      if (state.popoverError) store.patch({ popoverError: null });
-      store.dispatch({ type: "popover_edit", edit });
-    },
-    submit: () => commands.submitPopover({ target, popover, readOnlyNotes }),
-    askNow: () => {
-      if (note) commands.convertNoteToAsk({ note, popover, readOnlyNotes });
-    },
-    close: (): void => {
-      store.patch({ popoverError: null });
-      if (commands.isSubmitting()) store.setSurface(IDLE_SURFACE);
-      else commands.closePopover(popover, readOnlyNotes);
-    },
-    deleteNote: (): void => {
-      store.patch({ popoverError: null });
-      if (note) runtime.deleteNote(note.id);
-      store.setSurface(IDLE_SURFACE);
-    },
-    uploadImage: (file: File): void => {
-      void actions
-        .uploadFile(file)
-        .then((attachment) => {
-          if (attachment) {
-            store.dispatch({
-              type: "popover_edit",
-              edit: { kind: "add_attachment", attachment },
-            });
-          }
-        })
-        .catch(() =>
-          runtime.reportError("Could not upload file. Check connection."),
-        );
-    },
-    previewAttachment: (attachment: Attachment, editable: boolean) =>
-      actions.openLightbox(attachment, { kind: "popover", popover, editable }),
-    editDrawing: (attachment: Attachment) =>
-      launchEditStage(
-        attachment,
-        { kind: "popover", popover },
-        actions.stageEnv(),
-      ),
-    openDraw: () => launchPopoverDrawingStage(popover, actions.stageEnv()),
-  };
-}
 
 function saveJumpState({ artifactId, target, draft }: PopoverModel): void {
   if (target.kind !== "new") {
@@ -315,6 +202,25 @@ function PopoverHeader(props: { p: PopoverModel }): ReactElement {
   );
 }
 
+function AskNowButton(props: {
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="pop-ask-now ov-inline ov-nowrap ov-gap-5"
+      disabled={props.disabled}
+      data-tip="Ask the agent now"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={props.onClick}
+    >
+      <Sparkles size={12} aria-hidden="true" />
+      <span>Ask now</span>
+    </button>
+  );
+}
+
 function PopoverComposer(props: {
   readonly p: PopoverModel;
   readonly fill: boolean;
@@ -322,6 +228,7 @@ function PopoverComposer(props: {
   const { p } = props;
   const { meta, draft } = p;
   const canSwitchMode = p.target.kind === "new" && !p.readOnlyNotes;
+  const busy = p.submitting || p.uploadingCount > 0;
   const emptyDraft =
     draft.text.trim().length === 0 && draft.attachments.length === 0;
   return (
@@ -332,7 +239,9 @@ function PopoverComposer(props: {
       submitLabel={meta.submitLabel}
       attachments={draft.attachments}
       apiBase={p.apiBase}
-      disabled={p.submitting}
+      uploading={p.uploadingCount > 0}
+      uploadError={p.uploadError}
+      disabled={busy}
       focusOnOpen={shouldAutoFocusPopoverComposer(p.popover.autoFocusComposer)}
       fill={props.fill}
       onModeChange={
@@ -342,24 +251,14 @@ function PopoverComposer(props: {
       }
       onChange={(text) => p.edit({ kind: "set_text", text })}
       onSubmit={p.submit}
-      onUploadImage={p.uploadImage}
+      onUploadFiles={p.uploadFiles}
       onRemoveAttachment={(id) => p.edit({ kind: "remove_attachment", id })}
       onPreviewAttachment={(att) => p.previewAttachment(att, true)}
       onEditDrawing={p.editDrawing}
       onOpenDraw={p.openDraw}
       rightSlot={
         p.isEditableNote ? (
-          <button
-            type="button"
-            className="pop-ask-now ov-inline ov-nowrap ov-gap-5"
-            disabled={p.submitting || emptyDraft}
-            data-tip="Ask the agent now"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={p.askNow}
-          >
-            <Sparkles size={12} aria-hidden="true" />
-            <span>Ask now</span>
-          </button>
+          <AskNowButton disabled={busy || emptyDraft} onClick={p.askNow} />
         ) : undefined
       }
     />
@@ -387,7 +286,10 @@ function PopoverBody(props: {
           acknowledgedMessageId={thread.acknowledgedMessageId}
           statusText={p.statusText}
           runs={p.runs}
+          fallbackSteps={p.fallbackSteps}
           runError={p.runError}
+          stalledSinceMs={p.stalledSinceMs}
+          unsentReplies={p.unsentReplies}
           highlightQuery={p.popover.highlightQuery}
           apiBase={p.apiBase}
           theme={p.theme}
@@ -397,6 +299,7 @@ function PopoverBody(props: {
           }
           onPreviewAttachment={(att) => p.previewAttachment(att, false)}
           onRetryWake={runtime.retryWake}
+          onRetrySend={commands.retryThreadReply}
           onPingRun={
             transport.pingRun
               ? (runId) => transport.pingRun?.(runId)
@@ -456,7 +359,6 @@ function PopoverBody(props: {
           </Fold>
           <ThreadActionBar
             resolved={thread.resolved}
-            resolveDisabled={thread.id.startsWith(OPTIMISTIC_ID_PREFIX)}
             includeInReview={thread.includeInReview}
             onToggleResolve={() =>
               runtime.resolveThread(thread.id, !thread.resolved)
@@ -531,9 +433,13 @@ function buildPopoverLiveRectKey(
     p.draft.text.length,
     p.draft.attachments.length,
     msgs.length,
+    p.unsentReplies.length,
     flag(p.thread?.resolved),
     flag(hasStatus),
+    flag(p.stalledSinceMs),
     flag(p.errorMessage),
+    flag(p.uploadingCount > 0),
+    flag(p.uploadError),
     flag(p.offlineAskNotice),
     size?.width ?? "",
     size?.height ?? "",

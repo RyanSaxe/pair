@@ -374,6 +374,9 @@ section.cw-pane:focus-visible {
   z-index: 2;
   padding: 10px 16px 12px;
 }
+.cw-reply .pop-offline-note {
+  margin: 0;
+}
 .cw-reply-status {
   font: 400 11.5px/16px var(--sans);
 }
