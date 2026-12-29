@@ -42,8 +42,19 @@ export function getHubPackageVersion(): string {
   return readPackageVersion(import.meta.url);
 }
 
-const isLoopbackRemoteAddress = (addr: string | undefined): boolean =>
-  Boolean(addr && LOOPBACK_ADDRS.has(addr.trim()));
+const normalizeIp = (addr: string | undefined): string =>
+  (addr ?? "").trim().replace(/^::ffff:/i, "");
+
+const isLocalRpcPeer = (
+  remoteAddr: string | undefined,
+  localAddr: string | undefined,
+): boolean => {
+  const remote = normalizeIp(remoteAddr);
+  if (!remote) return false;
+  if (LOOPBACK_ADDRS.has(remote)) return true;
+  const local = normalizeIp(localAddr);
+  return Boolean(local && remote === local);
+};
 
 function tokensEqual(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8");
@@ -52,7 +63,9 @@ function tokensEqual(provided: string, expected: string): boolean {
 }
 
 function authorizeSystemRpc(ctx: ServerRouteContext): boolean {
-  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
+  if (
+    !isLocalRpcPeer(ctx.req.socket.remoteAddress, ctx.req.socket.localAddress)
+  ) {
     sendError(ctx.res, 403, "System RPC is only permitted from loopback.");
     return false;
   }
@@ -108,7 +121,9 @@ function handleHealthRoute(ctx: ServerRouteContext): boolean {
 }
 
 function handleShutdownRoute(ctx: ServerRouteContext): boolean {
-  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
+  if (
+    !isLocalRpcPeer(ctx.req.socket.remoteAddress, ctx.req.socket.localAddress)
+  ) {
     sendError(ctx.res, 403, "Shutdown is only permitted from loopback.");
     return true;
   }

@@ -137,17 +137,18 @@ Environment variables:
 function resolveCliHubEndpoint(
   options: Pick<StartPairMcpCliOptions, "port" | "host">,
   env: NodeJS.ProcessEnv,
+  stateDir?: string,
 ) {
   const effectiveEnv = resolveEnvWithHubUrl(env);
-  const resolvedHost = resolveHubHost(effectiveEnv);
+  const { bindHost: envHost, publicHost } = resolveHubHost(effectiveEnv);
   const port = options.port ?? resolveHubPort(effectiveEnv);
-  const bindHost = options.host ?? resolvedHost.bindHost;
-  return {
-    port,
-    bindHost,
-    baseUrl: `http://${formatHostForUrl(bindHost)}:${port}`,
-    ...(resolvedHost.publicHost ? { publicHost: resolvedHost.publicHost } : {}),
-  };
+  const bindHost = options.host ?? envHost;
+  const running = stateDir ? readHubStateFile(stateDir) : null;
+  const baseUrl =
+    running?.port === port && running.url
+      ? running.url
+      : `http://${formatHostForUrl(bindHost)}:${port}`;
+  return { port, bindHost, baseUrl, ...(publicHost ? { publicHost } : {}) };
 }
 
 const resolveDefaultEntrypoint = (explicit: string | undefined): string =>
@@ -234,6 +235,7 @@ export async function startPairMcpCli(
   const { port, bindHost, publicHost, baseUrl } = resolveCliHubEndpoint(
     options,
     env,
+    stateDir,
   );
   const entrypoint = resolveDefaultEntrypoint(options.daemonEntrypoint);
   if (shouldUseDaemon(options, port, env)) {
@@ -457,11 +459,14 @@ async function runPluginSubcommand(
   return 1;
 }
 
-const resolveCliTarget = (io: ResolvedCliIo) => ({
-  ...resolveCliHubEndpoint({}, io.env),
-  stateDir: io.stateDir ?? resolveStateDir(io.env),
-  entrypoint: resolveDefaultEntrypoint(io.daemonEntrypoint),
-});
+const resolveCliTarget = (io: ResolvedCliIo) => {
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  return {
+    ...resolveCliHubEndpoint({}, io.env, stateDir),
+    stateDir,
+    entrypoint: resolveDefaultEntrypoint(io.daemonEntrypoint),
+  };
+};
 
 async function restartDaemonForIo(io: ResolvedCliIo, preflight: boolean) {
   const { baseUrl, stateDir, entrypoint } = resolveCliTarget(io);
