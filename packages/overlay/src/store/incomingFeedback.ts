@@ -359,7 +359,6 @@ export function createIncomingFeedback(deps: {
     reply,
   }: Extract<ServerEvent, { type: "reply_feedback" }>): void => {
     timers.clear("reply");
-    timers.clear("sent");
     clearUndoScope("note-delete");
     store.dispatch({ type: "patch_status", status: undefined });
     notifyBackgroundAgentReply({

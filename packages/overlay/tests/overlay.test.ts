@@ -16,7 +16,12 @@ import {
   partitionReviewQueue,
 } from "../src/store/presentation.ts";
 import { readOverlayDistFile } from "../src/index.ts";
-import { selectStatusPill } from "../src/console/statusModel.ts";
+import {
+  buildIdleStatusPill,
+  nextCalmClockDelayMs,
+  selectStatusPill,
+  UNDO_DELETE_DURATION_MS,
+} from "../src/console/statusModel.ts";
 import {
   DOCK_ICON_PRIORITIES,
   partitionByPriority,
@@ -518,6 +523,142 @@ void test("selectStatusPill preserves active running runs alongside wake_unavail
   assert.ok(
     errorWithRev.shelves?.some((s) => s.action?.kind === "reload_revision"),
   );
+});
+
+void test("selectStatusPill omits transient green Done pill when runs finish while keeping RunDrawer history and active/waiting/undo pills", () => {
+  const startedAt = "2026-12-24T12:00:00.000Z";
+  const doneAt = "2026-12-24T12:01:00.000Z";
+  const rightAfterDoneMs = Date.parse("2026-12-24T12:01:00.500Z");
+
+  const emptyFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+
+  const runningFeedback: FeedbackState = {
+    ...emptyFeedback,
+    runs: {
+      main: {
+        runId: "main",
+        label: "Builder",
+        state: "running",
+        startedAt,
+        updatedAt: startedAt,
+        steps: [{ text: "Building bundle", at: startedAt, status: "running" }],
+      },
+    },
+  };
+  const runningPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: runningFeedback,
+    nowMs: Date.parse("2026-12-24T12:00:10.000Z"),
+  });
+  assert.ok(runningPill);
+  assert.equal(runningPill.tone, "accent");
+  assert.equal(runningPill.busy, true);
+  assert.equal(
+    nextCalmClockDelayMs(
+      runningFeedback,
+      Date.parse("2026-12-24T12:00:10.000Z"),
+    ),
+    50_000,
+  );
+
+  // Transitioning running -> done must not show a green Done pill or schedule a calm clock wakeup
+  const doneFeedback: FeedbackState = {
+    ...emptyFeedback,
+    status: {
+      targetId: "art-1",
+      text: "Done",
+      startedAt,
+      updatedAt: doneAt,
+      state: "done",
+    },
+    runs: {
+      main: {
+        runId: "main",
+        label: "Builder",
+        state: "done",
+        startedAt,
+        updatedAt: doneAt,
+        steps: [
+          { text: "Building bundle", at: startedAt, status: "done" },
+          { text: "Done", at: doneAt, status: "done" },
+        ],
+      },
+    },
+  };
+  assert.equal(
+    selectStatusPill({
+      connectionState: "connected",
+      sending: false,
+      feedback: doneFeedback,
+      nowMs: rightAfterDoneMs,
+    }),
+    null,
+  );
+  assert.equal(nextCalmClockDelayMs(doneFeedback, rightAfterDoneMs), null);
+
+  // Single-status fallback with state:"done" also produces no Done pill
+  const doneStatusOnly: FeedbackState = {
+    ...emptyFeedback,
+    status: doneFeedback.status,
+  };
+  assert.equal(
+    selectStatusPill({
+      connectionState: "connected",
+      sending: false,
+      feedback: doneStatusOnly,
+      nowMs: rightAfterDoneMs,
+    }),
+    null,
+  );
+  assert.equal(nextCalmClockDelayMs(doneStatusOnly, rightAfterDoneMs), null);
+
+  // RunDrawer history on the idle pill still retains completed runs
+  const idlePill = buildIdleStatusPill(doneFeedback, "live", rightAfterDoneMs);
+  assert.ok(idlePill);
+  assert.equal(idlePill.idle, true);
+  assert.equal(idlePill.drawerEnabled, true);
+  assert.equal(idlePill.runs?.length, 1);
+  assert.equal(idlePill.runs?.[0]?.state, "done");
+  assert.equal(idlePill.runs?.[0]?.runId, "main");
+
+  // Waiting for you and undo delete (with drain rail) still work cleanly
+  const waitingPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: {
+      ...emptyFeedback,
+      status: {
+        targetId: "art-1",
+        text: "Waiting for you to review",
+        updatedAt: doneAt,
+      },
+    },
+    nowMs: rightAfterDoneMs,
+  });
+  assert.ok(waitingPill);
+  assert.equal(waitingPill.tone, "warn");
+  assert.equal(waitingPill.text, "Waiting for you");
+
+  const undoPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: doneFeedback,
+    undoDelete: { noteId: "n-1", noteNumber: 3 },
+    nowMs: rightAfterDoneMs,
+  });
+  assert.ok(undoPill);
+  assert.equal(undoPill.tone, "neutral");
+  assert.equal(undoPill.text, "Note 3 deleted");
+  assert.equal(undoPill.actionLabel, "Undo");
+  assert.equal(undoPill.drainDurationMs, UNDO_DELETE_DURATION_MS);
 });
 
 void test("HttpTransportError parses server JSON errors for pingRun and formatSubmissionError distinguishes HTTP 409 conflicts", async () => {
