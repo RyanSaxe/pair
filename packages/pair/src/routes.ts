@@ -4,9 +4,11 @@ import {
   compileTailwindCss,
   isPreviewOrAutomationRequest,
   loadUserThemeCss,
+  prefersJsonResponse,
   readJsonBody,
   readOverlaySidecar,
   sendJson,
+  sendRedirect,
 } from "@ryansaxe/pair-server";
 import type { PluginRouteContext } from "@ryansaxe/pair-server";
 import {
@@ -23,6 +25,7 @@ import {
   notifyAgentOfProposalDecision,
   requirePage,
   requireRound,
+  resolvePage,
 } from "./plugin-context.ts";
 import type { PairRoute, PluginState, ViewTarget } from "./plugin-context.ts";
 import { mergeSeenPagesAcrossRounds } from "./session-rules.ts";
@@ -33,7 +36,7 @@ import {
   ProposalActionInputSchema,
 } from "./session-types.ts";
 import type { PairSession } from "./session-types.ts";
-import { hasPreviewQueryParam } from "./shared/routes.ts";
+import { hasPreviewQueryParam, roundRoute } from "./shared/routes.ts";
 import {
   renderPairRoundExportHtml,
   renderPlanSnapshotHtml,
@@ -376,6 +379,32 @@ async function handleRoundAgreed(
   return true;
 }
 
+function hasValidRoundNumber(session: PairSession, raw: string): boolean {
+  if (!/^\d+$/.test(raw)) return false;
+  const num = Number(raw);
+  return session.rounds.some((r) => r.number === num);
+}
+
+function buildMissingPageRedirect(
+  session: PairSession,
+  rawRound: string,
+  search: string,
+): string {
+  const targetRound =
+    rawRound && hasValidRoundNumber(session, rawRound)
+      ? Number(rawRound)
+      : session.round;
+  const base = roundRoute(session, targetRound);
+  const params = new URLSearchParams(search);
+  params.delete("rev");
+  const rawQueryRound = params.get("r");
+  if (rawQueryRound !== null && !hasValidRoundNumber(session, rawQueryRound)) {
+    params.delete("r");
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
 async function handlePage(
   state: PluginState,
   ctx: PluginRouteContext,
@@ -386,8 +415,28 @@ async function handlePage(
     pageHydrationOptions(pageId, rawRound || null),
   );
   if (!session) return false;
-  const { round, page } = requirePage(session, pageId, rawRound || null);
-  await sendShell(state, ctx, { session, round, view: { kind: "page", page } });
+  if (prefersJsonResponse(ctx.req)) {
+    const { round, page } = requirePage(session, pageId, rawRound || null);
+    await sendShell(state, ctx, {
+      session,
+      round,
+      view: { kind: "page", page },
+    });
+    return true;
+  }
+  const resolved = resolvePage(session, pageId, rawRound || null);
+  if (!resolved) {
+    sendRedirect(
+      ctx.res,
+      buildMissingPageRedirect(session, rawRound, ctx.url.search),
+    );
+    return true;
+  }
+  await sendShell(state, ctx, {
+    session,
+    round: resolved.round,
+    view: { kind: "page", page: resolved.page },
+  });
   return true;
 }
 

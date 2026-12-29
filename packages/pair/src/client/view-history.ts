@@ -3,7 +3,19 @@ import {
   type ParsedSessionRoute,
 } from "../shared/routes.ts";
 import { getInnerScrollPane } from "./dom.ts";
-import { isRecord } from "./types.ts";
+import {
+  isRecord,
+  parseViewFragment,
+  type PairViewFragmentPayload,
+} from "./types.ts";
+
+function stripRevFromHref(href: string): string {
+  const parsed = new URL(href, window.location.origin);
+  if (!parsed.searchParams.has("rev")) return href;
+  parsed.searchParams.delete("rev");
+  const qs = parsed.searchParams.toString();
+  return `${parsed.pathname}${qs ? `?${qs}` : ""}${parsed.hash}`;
+}
 
 export function buildViewUrl(options: {
   readonly sessionId: string;
@@ -24,6 +36,81 @@ export function buildViewUrl(options: {
   if (route.round !== undefined) params.set("round", String(route.round));
   if (sessionSwitch) params.set("sessionSwitch", "1");
   return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
+}
+
+/** Fetches one view. `data` is null when the hub refused or sent nothing usable. */
+export async function fetchView(options: {
+  readonly sessionId: string;
+  readonly route: ParsedSessionRoute;
+  readonly search: string;
+  readonly sessionSwitch?: boolean;
+  readonly signal?: AbortSignal;
+}): Promise<{
+  readonly status: number;
+  readonly data: PairViewFragmentPayload | null;
+}> {
+  const res = await fetch(buildViewUrl(options), {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal: options.signal,
+  });
+  return {
+    status: res.status,
+    data: res.ok ? parseViewFragment(await res.json()) : null,
+  };
+}
+
+/** Fetches a view, falling back to Agreed when a page slug is no longer present. */
+export async function fetchViewOrAgreedFallback(options: {
+  readonly sessionId: string;
+  readonly route: ParsedSessionRoute;
+  readonly href: string;
+  readonly sessionSwitch: boolean;
+  readonly cachedData: PairViewFragmentPayload | null;
+  readonly signal: AbortSignal;
+  readonly isAlreadyAtFallback: (fallback: ParsedSessionRoute) => boolean;
+}): Promise<
+  | { readonly kind: "same-view"; readonly href: string }
+  | {
+      readonly kind: "view";
+      readonly data: PairViewFragmentPayload | null;
+      readonly href: string;
+    }
+> {
+  const { sessionId, route, href, sessionSwitch, cachedData, signal } = options;
+  if (cachedData) return { kind: "view", data: cachedData, href };
+  const { search } = new URL(href, window.location.origin);
+  const fetched = await fetchView({
+    sessionId,
+    route,
+    search,
+    sessionSwitch,
+    signal,
+  });
+  if (
+    signal.aborted ||
+    fetched.data ||
+    fetched.status !== 404 ||
+    route.view !== "page"
+  ) {
+    return { kind: "view", data: fetched.data, href };
+  }
+  const fallback: ParsedSessionRoute =
+    route.round === undefined
+      ? { view: "agreed" }
+      : { view: "agreed", round: route.round };
+  const cleanHref = stripRevFromHref(href);
+  if (options.isAlreadyAtFallback(fallback)) {
+    return { kind: "same-view", href: cleanHref };
+  }
+  const next = await fetchView({
+    sessionId,
+    route: fallback,
+    search: new URL(cleanHref, window.location.origin).search,
+    sessionSwitch,
+    signal,
+  });
+  return { kind: "view", data: next.data, href: cleanHref };
 }
 
 interface HistoryUpdateOptions {

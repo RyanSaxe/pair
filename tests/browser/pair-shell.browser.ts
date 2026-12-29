@@ -505,3 +505,131 @@ void test("pair session tab holds one shared SSE stream, pauses when hidden, and
   await setPageVisibility(first, "visible");
   await waitForSseCount(env.sseClientCount, 1, 6000);
 });
+
+void test("direct and in-app navigation to a removed Pair page redirects to Agreed and opens #thread cleanly in Chromium and WebKit", async (t) => {
+  const { hub } = await startTestHub({
+    prefix: "pair-missing-page-thread-",
+    withPairPlugin: true,
+    t,
+  });
+  const tools = createToolHandlers({ hub });
+  const sessionId = "interactive-artifacts-v1";
+  await tools.create_collection({
+    id: sessionId,
+    title: "Interactive Artifacts",
+    providerId: "pair",
+    lease: makeLiveLease("Claude Code"),
+    metadata: {
+      phase: "iterate",
+      agreed: {
+        task: { title: "Keep stale page links usable" },
+        items: [{ title: "Redirect removed page slugs to Agreed" }],
+      },
+    },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<main><h1>Overview</h1><p>Current page.</p></main>",
+      },
+      {
+        id: "p6-studio-audio",
+        title: "Studio Audio",
+        kind: "html",
+        content: "<main><h1>Studio Audio</h1><p>Original slug.</p></main>",
+      },
+    ],
+  });
+
+  const thread = hub.store.createThread(sessionId, {
+    revision: 1,
+    anchor: {
+      type: "element",
+      selector: "#waveform-card",
+      route: `/s/${sessionId}/p/p6-studio-audio`,
+      label: "Studio Audio Waveform",
+    },
+    author: "agent",
+    text: "Audio waveform scrubbing feedback from before the rename.",
+  });
+  hub.indexDb.rebuild();
+
+  // Rename/remove p6-studio-audio in place so the slug no longer exists in any round
+  await tools.update_collection({
+    collectionId: sessionId,
+    replacePages: true,
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "html",
+        content: "<main><h1>Overview</h1><p>Current page.</p></main>",
+      },
+      {
+        id: "studio-audio-v2",
+        title: "Studio Audio v2",
+        kind: "html",
+        content: "<main><h1>Studio Audio v2</h1><p>Renamed slug.</p></main>",
+      },
+    ],
+  });
+
+  const staleThreadUrl = `${hub.url}/s/${sessionId}/p/p6-studio-audio#thread=${encodeURIComponent(thread.id)}`;
+
+  for (const engine of [chromium, webkit] as const) {
+    const opened = await openOverlayPage(t, {
+      engine,
+      url: staleThreadUrl,
+      contextOptions: { viewport: { width: 1280, height: 800 } },
+    });
+    if (!opened) continue;
+    const { page, errors } = opened;
+
+    // Redirected to /s/:id/agreed (never raw JSON) and opened the thread popover
+    assert.equal(new URL(page.url()).pathname, `/s/${sessionId}/agreed`);
+    await overlay(page, 'dialog.popover[data-has-thread="true"]').waitFor({
+      state: "visible",
+      timeout: 10_000,
+    });
+    const threadText = await overlay(
+      page,
+      'dialog.popover[data-has-thread="true"]',
+    ).textContent();
+    assert.match(
+      threadText ?? "",
+      /Audio waveform scrubbing feedback from before the rename\./,
+    );
+
+    // Stay settled without looping back to the deleted slug
+    await waitForFrames(page, 6);
+    assert.equal(new URL(page.url()).pathname, `/s/${sessionId}/agreed`);
+
+    // In-app jump from another page to the stale page+thread falls back to Agreed in place
+    await page.goto(`${hub.url}/s/${sessionId}/p/overview`, {
+      waitUntil: "load",
+    });
+    await overlay(page, ".dock").waitFor({ state: "visible", timeout: 10_000 });
+    await page.evaluate(
+      (href) => {
+        window.dispatchEvent(
+          new CustomEvent("pair-overlay:navigate", {
+            detail: { href },
+            cancelable: true,
+          }),
+        );
+      },
+      `/s/${sessionId}/p/p6-studio-audio#thread=${encodeURIComponent(thread.id)}`,
+    );
+    await page.waitForFunction(
+      (expected) => window.location.pathname === expected,
+      `/s/${sessionId}/agreed`,
+      { timeout: 10_000 },
+    );
+    await overlay(page, 'dialog.popover[data-has-thread="true"]').waitFor({
+      state: "visible",
+      timeout: 10_000,
+    });
+    assert.deepEqual(errors, []);
+  }
+});

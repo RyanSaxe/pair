@@ -23,6 +23,7 @@ import { isOriginRelativeHref } from "../state/notifications.ts";
 import {
   createListenerSet,
   readStorageJson,
+  removeStorageKey,
   writeStorageJson,
 } from "../state/storeUtils.ts";
 import type {
@@ -113,6 +114,8 @@ export function useRoutePath(artifactId: string): string {
 
 // ── Hash deep-link helpers ──
 
+const ANCHORED_REDIRECT_STORAGE_KEY = "pair-overlay:anchored-redirect";
+const ANCHORED_REDIRECT_TTL_MS = 15_000;
 let lastAnchoredRedirectKey: string | null = null;
 
 interface AnchoredRedirectTarget {
@@ -127,10 +130,32 @@ function formatAnchoredRedirectKey(target: AnchoredRedirectTarget): string {
   return `${artifactId}|${kind}|${id}|${normalizeRoutePath(targetRoute, artifactId)}`;
 }
 
+function readRecentAnchoredRedirectKey(): string | null {
+  if (lastAnchoredRedirectKey) return lastAnchoredRedirectKey;
+  const stored = toRecord(
+    readStorageJson("session", ANCHORED_REDIRECT_STORAGE_KEY),
+  );
+  const key = stored ? readOptionalTrimmed(stored.key) : undefined;
+  const at = typeof stored?.at === "number" ? stored.at : 0;
+  if (!key || Date.now() - at > ANCHORED_REDIRECT_TTL_MS) return null;
+  return key;
+}
+
+function writeAnchoredRedirectKey(key: string | null): void {
+  lastAnchoredRedirectKey = key;
+  if (key === null) removeStorageKey("session", ANCHORED_REDIRECT_STORAGE_KEY);
+  else {
+    writeStorageJson("session", ANCHORED_REDIRECT_STORAGE_KEY, {
+      key,
+      at: Date.now(),
+    });
+  }
+}
+
 export function recordAnchoredRedirectAttempt(
   target: AnchoredRedirectTarget,
 ): void {
-  lastAnchoredRedirectKey = formatAnchoredRedirectKey(target);
+  writeAnchoredRedirectKey(formatAnchoredRedirectKey(target));
 }
 
 export function clearOverlayHash(): void {
@@ -163,14 +188,14 @@ export function openOrRedirectAnchoredItem(options: {
     targetRoute &&
     redirectKey &&
     !anchorMatchesRoute(anchor, currentRoute, artifactId) &&
-    lastAnchoredRedirectKey !== redirectKey
+    readRecentAnchoredRedirectKey() !== redirectKey
   ) {
-    lastAnchoredRedirectKey = redirectKey;
+    writeAnchoredRedirectKey(redirectKey);
     const dest = buildArtifactRouteUrl(artifactId, targetRoute);
     navigateHostOrAssign(`${dest}#${kind}=${encodeURIComponent(id)}`);
     return;
   }
-  lastAnchoredRedirectKey = null;
+  writeAnchoredRedirectKey(null);
   clearOverlayHash();
   onOpenItem(kind, id, anchor);
 }

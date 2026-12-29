@@ -26,6 +26,8 @@ import {
   createViewHistory,
   createViewPrefetchCache,
   currentHref,
+  fetchView,
+  fetchViewOrAgreedFallback,
   primeVideos,
 } from "./view-history.ts";
 import {
@@ -45,12 +47,7 @@ import type {
   NavigateModeOrOptions,
   PairViewFragmentPayload,
 } from "./types.ts";
-import {
-  isPastOutlineRevision,
-  isRecord,
-  optStr,
-  parseViewFragment,
-} from "./types.ts";
+import { isPastOutlineRevision, isRecord, optStr } from "./types.ts";
 import type { WorkController } from "./work.ts";
 
 const LIVE_ITEMS =
@@ -365,21 +362,34 @@ export function createNavigationController(deps: NavigationDeps) {
       mode !== "refresh" && !sessionSwitch
         ? buildViewUrl({ sessionId, route, search, sessionSwitch: false })
         : null;
-    const cached = cacheKey ? prefetchCache.get(cacheKey) : null;
-    const data = cached
-      ? await cached
-      : (
-          await fetchView({
-            sessionId,
-            route,
-            search,
-            sessionSwitch,
-            signal,
-          })
-        ).data;
-    if (!data || signal.aborted) return false;
-    return applyView(data, {
+    const cachedData = cacheKey ? await prefetchCache.get(cacheKey) : null;
+    const result = await fetchViewOrAgreedFallback({
+      sessionId,
+      route,
+      href: options.href,
+      sessionSwitch,
+      cachedData,
+      signal,
+      isAlreadyAtFallback: (fallback) =>
+        !sessionSwitch &&
+        isSameParsedSessionRoute(
+          fallback,
+          parseSameSessionRoute(window.location.pathname, boot.sessionId),
+        ),
+    });
+    if (signal.aborted) return false;
+    if (result.kind === "same-view") {
+      applySameViewHash(
+        new URL(result.href, window.location.origin),
+        window.location.pathname,
+        window.location.search,
+      );
+      return true;
+    }
+    if (!result.data) return false;
+    return applyView(result.data, {
       ...options,
+      href: result.href,
       sessionId,
       seq,
       history: mode === "push" ? "push" : "keep",
@@ -652,27 +662,5 @@ export function createNavigationController(deps: NavigationDeps) {
         isAlreadyOnWork ? "refresh" : "push",
       );
     },
-  };
-}
-
-/** Fetches one view. `data` is null when the hub refused or sent nothing usable. */
-async function fetchView(options: {
-  readonly sessionId: string;
-  readonly route: ParsedSessionRoute;
-  readonly search: string;
-  readonly sessionSwitch?: boolean;
-  readonly signal?: AbortSignal;
-}): Promise<{
-  readonly status: number;
-  readonly data: PairViewFragmentPayload | null;
-}> {
-  const res = await fetch(buildViewUrl(options), {
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-    signal: options.signal,
-  });
-  return {
-    status: res.status,
-    data: res.ok ? parseViewFragment(await res.json()) : null,
   };
 }

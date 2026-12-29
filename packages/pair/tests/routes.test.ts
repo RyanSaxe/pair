@@ -166,3 +166,112 @@ export default function Metrics() {
     /<pre[^>]*><code>import \{ Page, useArtifactData \}/,
   );
 });
+
+void test("missing Pair page routes redirect browser navigations to Agreed while preserving API 404s", async (t) => {
+  const h = await startPairHarness(t, "pair-routes-missing-page-");
+  await h.tools.create_collection({
+    id: "audio-ses",
+    title: "Interactive Artifacts",
+    providerId: "pair",
+    lease: makeLiveLease("codex"),
+    pages: [
+      {
+        id: "r1-only",
+        title: "Round 1 Only",
+        kind: "html",
+        content: "<h1>Kept in Round 1</h1>",
+      },
+      {
+        id: "p6-studio-audio",
+        title: "Studio Audio",
+        kind: "html",
+        content: "<h1>Old Audio Slug</h1>",
+      },
+    ],
+  });
+  // Rename p6-studio-audio in place in round 1, then advance to round 2.
+  await h.tools.update_collection({
+    collectionId: "audio-ses",
+    replacePages: true,
+    pages: [
+      {
+        id: "r1-only",
+        title: "Round 1 Only",
+        kind: "html",
+        content: "<h1>Kept in Round 1</h1>",
+      },
+      {
+        id: "studio-audio-v2",
+        title: "Studio Audio v2",
+        kind: "html",
+        content: "<h1>Renamed Audio</h1>",
+      },
+    ],
+  });
+  await h.tools.update_collection({
+    collectionId: "audio-ses",
+    round: 2,
+    replacePages: true,
+    metadata: { allowNewRound: true },
+    pages: [
+      {
+        id: "studio-audio-v2",
+        title: "Studio Audio v2",
+        kind: "html",
+        content: "<h1>Round 2 Audio</h1>",
+      },
+    ],
+  });
+
+  // Page removed in place across all rounds redirects browser GETs to /s/:id/agreed
+  const missingCases: ReadonlyArray<readonly [string, string]> = [
+    ["/s/audio-ses/p/p6-studio-audio", "/s/audio-ses/agreed"],
+    [
+      "/s/audio-ses/p/p6-studio-audio?r=1&__pair_preview=1&rev=2",
+      "/s/audio-ses/agreed?r=1&__pair_preview=1",
+    ],
+    ["/s/audio-ses/p/p6-studio-audio?r=99", "/s/audio-ses/agreed"],
+    ["/s/audio-ses/r/1/p/p6-studio-audio", "/s/audio-ses/r/1/agreed"],
+    ["/s/audio-ses/r/2/p/p6-studio-audio", "/s/audio-ses/agreed"],
+    ["/s/audio-ses/r/99/p/p6-studio-audio", "/s/audio-ses/agreed"],
+  ];
+  for (const [reqPath, expectedLocation] of missingCases) {
+    const res = await fetch(`${h.url}${reqPath}`, {
+      redirect: "manual",
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+    });
+    assert.equal(res.status, 302, reqPath);
+    assert.equal(res.headers.get("location"), expectedLocation, reqPath);
+    assert.equal(res.headers.get("cache-control"), "no-store", reqPath);
+    assert.equal(
+      (res.headers.get("content-type") ?? "").includes("application/json"),
+      false,
+      reqPath,
+    );
+  }
+
+  // Pages that still exist in an earlier round continue to render 200 HTML
+  const fallbackRes = await fetch(`${h.url}/s/audio-ses/p/r1-only`, {
+    redirect: "manual",
+  });
+  assert.equal(fallbackRes.status, 200);
+  assert.match(await fallbackRes.text(), /Kept in Round 1/);
+
+  // Explicit JSON clients, API endpoints, sub-assets, and unknown sessions still 404
+  for (const [reqPath, headers] of [
+    ["/s/audio-ses/p/p6-studio-audio", { Accept: "application/json" }],
+    ["/api/pair/sessions/audio-ses/view?view=page&page=p6-studio-audio", {}],
+    ["/s/audio-ses/p/p6-studio-audio/data.json", {}],
+    ["/s/audio-ses/p/p6-studio-audio/module.js", {}],
+    ["/s/does-not-exist/p/p6-studio-audio", {}],
+  ] as const) {
+    const res = await fetch(`${h.url}${reqPath}`, {
+      redirect: "manual",
+      headers,
+    });
+    assert.equal(res.status, 404, reqPath);
+  }
+});

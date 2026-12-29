@@ -219,18 +219,39 @@ export function requireRound(
   return found;
 }
 
+function findPinnedRound(
+  session: PairSession,
+  rawRound: string | null,
+): PairRound | null {
+  if (!rawRound) return findLatestRound(session);
+  if (!/^\d+$/.test(rawRound)) return null;
+  const number = Number(rawRound);
+  return session.rounds.find((r) => r.number === number) ?? null;
+}
+
+export function resolvePage(
+  session: PairSession,
+  pageId: string,
+  rawRound: string | null,
+): { readonly round: PairRound; readonly page: PairPage } | null {
+  const pinned = findPinnedRound(session, rawRound);
+  if (!pinned) return null;
+  const inPinned = pinned.pages.some((p) => p.id === pageId);
+  const round =
+    inPinned || rawRound ? pinned : findFallbackRoundForPage(session, pageId);
+  const page = round?.pages.find((p) => p.id === pageId);
+  return round && page ? { round, page } : null;
+}
+
 export function requirePage(
   session: PairSession,
   pageId: string,
   rawRound: string | null,
 ): { readonly round: PairRound; readonly page: PairPage } {
-  const pinned = requireRound(session, rawRound);
-  const inPinned = pinned.pages.some((p) => p.id === pageId);
-  const round =
-    inPinned || rawRound ? pinned : findFallbackRoundForPage(session, pageId);
-  const page = round?.pages.find((p) => p.id === pageId);
-  if (!round || !page) throw new HttpError(404, "Page not found.");
-  return { round, page };
+  requireRound(session, rawRound);
+  const found = resolvePage(session, pageId, rawRound);
+  if (!found) throw new HttpError(404, "Page not found.");
+  return found;
 }
 
 function readSessionLiveContext(
