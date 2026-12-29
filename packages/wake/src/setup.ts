@@ -8,6 +8,10 @@ import {
   resolveHomeDir,
 } from "./process.ts";
 import { registerAgent } from "./registry.ts";
+import {
+  parseHookPayload,
+  resolveAntigravityHookMessage,
+} from "./setup-hook.ts";
 import type { InstallCodexRulesOptions } from "./setup-codex.ts";
 import {
   CLI_SETUP_SPECS,
@@ -522,26 +526,6 @@ async function readStdinRaw(stdinText?: string): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function parseHookPayload(raw: string): { id?: string; cwd?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== "object" || parsed === null) return {};
-    const id = ["session_id", "sessionId", "conversation_id", "conversationId"]
-      .map((k) => Reflect.get(parsed, k))
-      .find((v): v is string => typeof v === "string" && v.trim().length > 0);
-    const rawCwd: unknown = Reflect.get(parsed, "cwd");
-    const cwd =
-      typeof rawCwd === "string" && rawCwd.trim().length > 0
-        ? rawCwd
-        : undefined;
-    return { ...(id ? { id } : {}), ...(cwd ? { cwd } : {}) };
-  } catch {
-    return {};
-  }
-}
-
 function parseOptionalPidFlag(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined;
   const pid = parsePositivePid(raw);
@@ -549,10 +533,41 @@ function parseOptionalPidFlag(raw: string | undefined): number | undefined {
   return pid;
 }
 
+async function tryUnwakeableHookFallback(input: {
+  readonly cliOptions: RegisterCliOptions;
+  readonly hookInput: ReturnType<typeof parseHookPayload>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly directory: string;
+  readonly io: RegisterCliIo;
+}): Promise<{
+  readonly handled: boolean;
+  readonly output: string | null;
+  readonly emitOnHook?: boolean;
+}> {
+  const { cliOptions, hookInput, env, directory, io } = input;
+  if (
+    cliOptions.hook !== true ||
+    cliOptions.cli !== undefined ||
+    detectCurrentAgent(env, { cwd: directory }) !== null
+  ) {
+    return { handled: false, output: null };
+  }
+  const message = await resolveAntigravityHookMessage({
+    name: cliOptions.name,
+    programName: io.programName,
+    hookInput,
+    env,
+    hasExplicitEnv: io.env !== undefined,
+    stateDir: io.stateDir,
+    isPidAlive: io.isPidAlive,
+  });
+  return { handled: true, output: message, emitOnHook: message !== null };
+}
+
 async function performCliRegistration(
   cliOptions: RegisterCliOptions,
   io: RegisterCliIo,
-): Promise<string> {
+): Promise<{ readonly output: string | null; readonly emitOnHook?: boolean }> {
   const env = io.env ?? process.env;
   const cwd = io.cwd ?? process.cwd();
   const hookInput =
@@ -562,6 +577,14 @@ async function performCliRegistration(
   const explicitPid = parseOptionalPidFlag(cliOptions.pid);
   const dirFlag = cliOptions.dir ?? hookInput.cwd;
   const directory = dirFlag ? path.resolve(cwd, dirFlag) : cwd;
+  const hookFallback = await tryUnwakeableHookFallback({
+    cliOptions,
+    hookInput,
+    env,
+    directory,
+    io,
+  });
+  if (hookFallback.handled) return hookFallback;
   const identity = resolveRegisterIdentity({
     cliOptions,
     hookId: hookInput.id,
@@ -579,7 +602,7 @@ async function performCliRegistration(
     env,
     isPidAlive: io.isPidAlive,
   });
-  return `registered: ${entry.name} (${entry.id})`;
+  return { output: `registered: ${entry.name} (${entry.id})` };
 }
 
 export async function registerFromCliOptions(
@@ -590,8 +613,8 @@ export async function registerFromCliOptions(
     io.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
   const isHook = cliOptions.hook === true;
   try {
-    const line = await performCliRegistration(cliOptions, io);
-    if (!isHook) out(line);
+    const result = await performCliRegistration(cliOptions, io);
+    if (result.output && (!isHook || result.emitOnHook)) out(result.output);
     return 0;
   } catch (error) {
     if (isHook) return 0;

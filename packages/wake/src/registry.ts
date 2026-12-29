@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   extractLiveSocketPid,
+  findCliAncestorPid,
   getAncestorPids,
   getErrorCode,
   isProcessAlive,
@@ -248,6 +249,10 @@ function scoreDirectoryMatch(
     : { dirRank: 1, dirDistance: distance };
 }
 
+function isWakeableAgentEntry(entry: RegisteredAgent): boolean {
+  return entry.cli !== "generic" || Boolean(entry.identity.socket);
+}
+
 function isBetterAncestorCandidate(
   candidate: AncestorMatchCandidate,
   currentBest: AncestorMatchCandidate | null,
@@ -262,6 +267,9 @@ function isBetterAncestorCandidate(
   if (candidate.dirDistance !== currentBest.dirDistance) {
     return candidate.dirDistance < currentBest.dirDistance;
   }
+  const candWakeable = isWakeableAgentEntry(candidate.entry);
+  const bestWakeable = isWakeableAgentEntry(currentBest.entry);
+  if (candWakeable !== bestWakeable) return candWakeable;
   return (
     candidate.entry.registeredAt.localeCompare(currentBest.entry.registeredAt) >
     0
@@ -379,16 +387,27 @@ async function detectGitBranch(
   return null;
 }
 
-function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
-  const checkPid = options.isPidAlive ?? isProcessAlive;
-  const explicit =
+function resolveExplicitAgentPid(
+  options: RegisterAgentOptions,
+  checkPid: (pid: number) => boolean,
+): number | undefined {
+  return (
     options.pid ??
     options.identity.pid ??
     extractLiveSocketPid(options.identity.socket, checkPid) ??
-    parsePositivePid((options.env ?? process.env).PAIR_AGENT_PID);
+    parsePositivePid((options.env ?? process.env).PAIR_AGENT_PID)
+  );
+}
+
+function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
+  const checkPid = options.isPidAlive ?? isProcessAlive;
+  const explicit = resolveExplicitAgentPid(options, checkPid);
   if (explicit !== undefined) return explicit;
+  const ancestors = getAncestorPids(process.pid);
+  const cliAncestor = findCliAncestorPid(options.identity.cli, ancestors);
+  if (cliAncestor && checkPid(cliAncestor.pid)) return cliAncestor.pid;
   if (process.ppid > 0 && checkPid(process.ppid)) return process.ppid;
-  return getAncestorPids(process.pid).find((p) => checkPid(p)) ?? process.pid;
+  return ancestors.find((p) => checkPid(p)) ?? process.pid;
 }
 
 export async function registerAgent(

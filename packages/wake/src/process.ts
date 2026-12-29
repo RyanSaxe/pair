@@ -121,6 +121,94 @@ function readParentPid(pid: number): number | null {
   }
 }
 
+const CLI_EXECUTABLE_NAMES: Readonly<Record<string, readonly string[]>> = {
+  antigravity: ["agy", "antigravity"],
+  "claude-code": ["claude"],
+  codex: ["codex"],
+  copilot: ["copilot"],
+  opencode: ["opencode"],
+  pi: ["pi"],
+};
+
+const JS_RUNTIMES = new Set(["node", "bun", "deno"]);
+
+function readProcessCommandLine(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 0 || process.platform === "win32") {
+    return null;
+  }
+  try {
+    const stdout = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: PS_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const trimmed = stdout.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+function splitCommandWords(commandLine: string): string[] {
+  return [...commandLine.matchAll(/"([^"]*)"|(\S+)/g)].map(
+    ([, quoted, bare]) => quoted ?? bare ?? "",
+  );
+}
+
+function baseCommandName(token: string | undefined): string {
+  if (!token) return "";
+  return path
+    .basename(token)
+    .replace(/\.exe$/i, "")
+    .toLowerCase();
+}
+
+function matchesCliCommand(cli: string, commandLine: string): boolean {
+  const names = CLI_EXECUTABLE_NAMES[cli];
+  if (!names) return false;
+  const words = splitCommandWords(commandLine);
+  const first = baseCommandName(words[0]);
+  if (names.includes(first)) return true;
+  if (!JS_RUNTIMES.has(first)) return false;
+  const second = baseCommandName(words[1]);
+  return names.includes(second);
+}
+
+const AGY_NON_INTERACTIVE_SUBCOMMANDS = new Set(["acp", "agentapi"]);
+const AGY_NON_INTERACTIVE_FLAGS = new Set([
+  "-p",
+  "--print",
+  "--prompt",
+  "--input-format",
+]);
+const AGY_INTERACTIVE_FLAGS = new Set(["-i", "--prompt-interactive"]);
+
+export function isNonInteractiveAgyCommand(commandLine: string): boolean {
+  const words = splitCommandWords(commandLine);
+  if (AGY_NON_INTERACTIVE_SUBCOMMANDS.has(words[1] ?? "")) return true;
+  for (const word of words.slice(1)) {
+    if (word === "--") return false;
+    const flag = word.split("=", 1)[0] ?? "";
+    if (AGY_INTERACTIVE_FLAGS.has(flag)) return false;
+    if (AGY_NON_INTERACTIVE_FLAGS.has(flag)) return true;
+  }
+  return false;
+}
+
+export function findCliAncestorPid(
+  cli: string,
+  ancestors: readonly number[],
+  readCommand: (pid: number) => string | null = readProcessCommandLine,
+): { readonly pid: number; readonly commandLine: string } | null {
+  for (const pid of ancestors) {
+    const commandLine = readCommand(pid);
+    if (commandLine && matchesCliCommand(cli, commandLine)) {
+      return { pid, commandLine };
+    }
+  }
+  return null;
+}
+
 export function getAncestorPids(
   startPid: number = process.pid,
 ): readonly number[] {
