@@ -15,16 +15,13 @@ import {
   type PendingTarget,
   collectPendingTargets,
   latestDeliveryFailure,
-  DONE_PILL_DRAIN_MS,
   RUN_FALLBACK_STEP,
-  deriveDoneWave,
   elapsedSinceFirstStart,
   formatHarness,
   groupRunsForDrawer,
   isWaitingForYouStatus,
   type CalmElapsed,
   type CalmRunSummary,
-  SENT_TOAST_DURATION_MS,
   UNDO_DELETE_DURATION_MS,
   type StatusPillAction,
   type StatusPillInput,
@@ -35,7 +32,6 @@ import {
 export { latestWakeFailure } from "./statusTypes.ts";
 export { nextCalmClockDelayMs } from "./statusTypes.ts";
 export {
-  SENT_TOAST_DURATION_MS,
   UNDO_DELETE_DURATION_MS,
   type StatusBanner,
   type StatusPillAction,
@@ -111,7 +107,7 @@ const formatReplyCueText = (num: number, count: number): string =>
 function calmPill(
   tone: StatusPillTone,
   label: string,
-  opts: Pick<StatusPillModel, "busy" | "drainDurationMs" | "runs"> & {
+  opts: Pick<StatusPillModel, "busy" | "runs"> & {
     readonly mobile?: string;
     readonly elapsed?: CalmElapsed;
   } = {},
@@ -182,13 +178,7 @@ function buildLiveRunPill(
   if (errors.length > 0) {
     return calmPill("danger", formatStoppedText(errors), { runs });
   }
-  const done = deriveDoneWave(runs, nowMs);
-  if (!done) return null;
-  return calmPill("ok", "Done", {
-    elapsed: done.elapsed,
-    drainDurationMs: DONE_PILL_DRAIN_MS,
-    runs: done.wave,
-  });
+  return null;
 }
 
 /** A failed wake is newer than anything the agent last reported. */
@@ -236,21 +226,11 @@ const SENDING_PILL: StatusPillModel = {
   text: "Sending…",
   busy: true,
 };
-const FEEDBACK_SENT_PILL: StatusPillModel = {
-  tone: "ok",
-  text: "Sent to agent",
-  shortText: "Sent",
-  bypassSuppress: true,
-  drainDurationMs: SENT_TOAST_DURATION_MS,
-};
 
 /** A lost connection or a send in flight hides everything else. */
 const selectBlockingPill = (input: StatusPillInput): StatusPillModel | null =>
   CONNECTION_PILLS[input.connectionState] ??
   (input.sending ? SENDING_PILL : null);
-
-const selectSentPill = (input: StatusPillInput): StatusPillModel | null =>
-  input.banner?.kind === "feedback_sent" ? FEEDBACK_SENT_PILL : null;
 
 function selectNoticePill(input: StatusPillInput): StatusPillModel | null {
   if (input.errorMessage) return { tone: "warn", text: input.errorMessage };
@@ -522,7 +502,6 @@ export function selectStatusPill(
   const live = selectLivePill(input, failure, unread);
   const notice = selectNoticePill(input);
   const revision = selectRevisionPill(input, unread);
-  const sent = selectSentPill(input);
   const failurePill = selectFailurePill(input, failure);
   const hostState = selectHostStatePill(input);
   const priority = selectPriorityPill(input, {
@@ -538,7 +517,6 @@ export function selectStatusPill(
   if (stopped || revision) return standing;
   const candidates = [
     selectBannerPill(input, unread),
-    sent,
     live,
     selectHostPill(input, "activity"),
     selectHostPill(input, "event"),

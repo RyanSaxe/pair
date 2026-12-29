@@ -6,7 +6,6 @@ import {
   reduceConsoleState,
   resolveUnsuppressedStatus,
 } from "../src/console/consoleMachine.ts";
-import { selectStatusPill } from "../src/console/statusModel.ts";
 import {
   readCloseThreadOnSend,
   setCloseThreadOnSend,
@@ -586,52 +585,10 @@ void test("reducePointerPhase transitions hover, drag-box, and selection cleanly
   unsub();
 });
 
-void test("selectStatusPill omits green Sent shelf when a working run is live and closeThreadOnSend defaults false", () => {
+void test("closeThreadOnSend defaults false and toggles cleanly", () => {
   assert.equal(readCloseThreadOnSend(), false);
   setCloseThreadOnSend(true);
   assert.equal(readCloseThreadOnSend(), true);
   setCloseThreadOnSend(false);
   assert.equal(readCloseThreadOnSend(), false);
-
-  const now = new Date().toISOString();
-  const pill = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback: {
-      artifactId: "a-1",
-      lastEventId: 0,
-      inputs: {},
-      notes: [],
-      threads: [],
-      submissions: [],
-      status: {
-        targetId: "a-1",
-        text: "Working on refactor",
-        updatedAt: now,
-        startedAt: now,
-        state: "running",
-      },
-      runs: {
-        main: {
-          runId: "main",
-          label: "Agent",
-          state: "running",
-          startedAt: now,
-          updatedAt: now,
-          steps: [{ text: "Working on refactor", at: now, status: "running" }],
-        },
-      },
-    },
-    banner: { kind: "feedback_sent" },
-    seenThreadReplyKeys: {},
-    dismissedStates: new Set(),
-  });
-  assert.ok(pill);
-  assert.equal(pill.busy, true);
-  const shelfTexts = (pill.shelves ?? []).map((s) => s.text);
-  assert.equal(
-    shelfTexts.includes("Sent to agent"),
-    false,
-    `busy working console must not stack green Sent shelf: ${JSON.stringify(shelfTexts)}`,
-  );
 });

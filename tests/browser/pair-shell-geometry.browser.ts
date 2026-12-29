@@ -272,7 +272,13 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
     state: "done",
     text: "Done",
   });
-  await overlay(page, '.tec[data-idle="true"]').waitFor({ state: "visible" });
+  await overlay(page, '.tec[data-idle="true"]').waitFor({
+    state: "visible",
+    timeout: 4_000,
+  });
+  assert.equal(await overlay(page, '.tec[data-tone="ok"]').count(), 0);
+  assert.equal(await overlay(page, ".tec-rail.is-draining").count(), 0);
+  assert.equal(await overlay(page, ".tec-run-row.is-done").count(), 1);
 
   await overlay(page, 'button[aria-label="Retract status console"]').click();
   await overlay(page, ".tec.is-tucked").waitFor({ state: "visible" });

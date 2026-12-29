@@ -47,8 +47,7 @@ export * from "./surfaceMachine.ts";
 export type RawBanner =
   | { kind: "thread_reply"; threadId: string }
   | { kind: "revision_ready"; revision: number }
-  | { kind: "submission_reply"; summary: string }
-  | { kind: "feedback_sent" };
+  | { kind: "submission_reply"; summary: string };
 
 export interface OverlayState {
   readonly rawFeedback: FeedbackState;
@@ -139,7 +138,6 @@ type OverlayStoreAction =
   | {
       type: "set_banner";
       banner: RawBanner | null;
-      onlyIfKind?: RawBanner["kind"];
     }
   | { type: "add_pending_delete"; noteId: string }
   | { type: "remove_pending_deletes"; noteIds: readonly string[] }
@@ -392,12 +390,8 @@ function reduceServerAction(
         state,
         applyDeliveryEvent(state.rawFeedback, action.target, action.receipt),
       );
-    case "set_banner": {
-      const { banner, onlyIfKind } = action;
-      return [undefined, state.banner?.kind].includes(onlyIfKind)
-        ? { ...state, banner }
-        : state;
-    }
+    case "set_banner":
+      return { ...state, banner: action.banner };
     default:
       return null;
   }

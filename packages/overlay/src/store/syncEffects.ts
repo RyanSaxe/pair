@@ -24,7 +24,6 @@ import {
 import { resolveHubBase } from "../state/notifications.ts";
 import { writeStorageString } from "../state/storeUtils.ts";
 import { subscribeDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { SENT_TOAST_DURATION_MS } from "../console/statusModel.ts";
 import {
   installArtifactBridge,
   type OverlayTransport,
@@ -323,17 +322,6 @@ export function createOverlaySyncRuntime(opts: {
           : {}),
       });
       setSummary("");
-      store.dispatch({
-        type: "set_banner",
-        banner: { kind: "feedback_sent" },
-      });
-      timers.set("sent", SENT_TOAST_DURATION_MS, () =>
-        store.dispatch({
-          type: "set_banner",
-          banner: null,
-          onlyIfKind: "feedback_sent",
-        }),
-      );
       return "sent";
     } catch (err: unknown) {
       if (!isNothingToSubmitError(err)) throw err;

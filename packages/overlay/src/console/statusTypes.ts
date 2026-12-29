@@ -11,7 +11,6 @@ import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { HostStatusMessage } from "../hostBridge.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 
-export const DONE_PILL_DRAIN_MS = 8_000;
 const MINUTE_MS = 60_000;
 const WAITING_FOR_YOU_RE = /^waiting for (?:you|review)\b/i;
 const RUN_STATE_ORDER: Readonly<Record<LiveRun["state"], number>> = {
@@ -151,18 +150,15 @@ export function groupRunsForDrawer(
   );
 }
 
-const readTimestamps = (
-  runs: readonly CalmRunSummary[],
-  field: "startedAt" | "updatedAt",
-): number[] =>
-  runs.map((run) => parseTs(run[field])).filter((ms) => ms !== null);
+const readStartTimestamps = (runs: readonly CalmRunSummary[]): number[] =>
+  runs.map((run) => parseTs(run.startedAt)).filter((ms) => ms !== null);
 
 export function elapsedSinceFirstStart(
   runs: readonly CalmRunSummary[],
   endMs: number,
 ): CalmElapsed {
   return formatCalmElapsed(
-    endMs - Math.min(endMs, ...readTimestamps(runs, "startedAt")),
+    endMs - Math.min(endMs, ...readStartTimestamps(runs)),
   );
 }
 
@@ -177,25 +173,6 @@ export function isWaitingForYouStatus(feedback: FeedbackState): boolean {
   );
 }
 
-/** Runs that finished together, while their "Done" pill still drains. */
-export function deriveDoneWave(runs: readonly CalmRunSummary[], nowMs: number) {
-  const updated = readTimestamps(runs, "updatedAt");
-  if (updated.length === 0) return null;
-  const completedAtMs = Math.max(...updated);
-  const sinceDone = Math.max(0, nowMs - completedAtMs);
-  if (sinceDone >= DONE_PILL_DRAIN_MS) return null;
-  const wave = runs.filter((run) => {
-    const ms = parseTs(run.updatedAt);
-    return ms !== null && completedAtMs - ms <= DONE_PILL_DRAIN_MS;
-  });
-  if (wave.every((run) => Boolean(run.threadId))) return null;
-  return {
-    wave,
-    elapsed: elapsedSinceFirstStart(wave, completedAtMs),
-    drainRemainingMs: DONE_PILL_DRAIN_MS - sinceDone,
-  };
-}
-
 export function nextCalmClockDelayMs(
   feedback: FeedbackState,
   nowMs: number,
@@ -203,16 +180,13 @@ export function nextCalmClockDelayMs(
   if (isWaitingForYouStatus(feedback)) return null;
   const runs = groupRunsForDrawer(feedback, nowMs);
   const running = runs.filter((run) => run.state === "running");
-  if (running.length > 0) {
-    return Math.min(
-      MINUTE_MS,
-      ...readTimestamps(running, "startedAt").map(
-        (startMs) => MINUTE_MS - (Math.max(0, nowMs - startMs) % MINUTE_MS),
-      ),
-    );
-  }
-  if (runs.some((run) => run.state === "error")) return null;
-  return deriveDoneWave(runs, nowMs)?.drainRemainingMs ?? null;
+  if (running.length === 0) return null;
+  return Math.min(
+    MINUTE_MS,
+    ...readStartTimestamps(running).map(
+      (startMs) => MINUTE_MS - (Math.max(0, nowMs - startMs) % MINUTE_MS),
+    ),
+  );
 }
 
 export function formatHarness(harness: string): string {
@@ -240,7 +214,6 @@ export type StatusPillAction =
   | { kind: "host_action"; onAction: () => void };
 
 export const UNDO_DELETE_DURATION_MS = 3500;
-export const SENT_TOAST_DURATION_MS = 3000;
 
 export interface StatusShelfItem {
   readonly tone: StatusPillTone;
@@ -275,8 +248,7 @@ export interface StatusPillModel extends StatusShelfItem {
 export type StatusBanner =
   | { kind: "thread_reply"; threadId: string; threadNumber: number }
   | { kind: "revision_ready"; revision: number }
-  | { kind: "submission_reply"; summary: string }
-  | { kind: "feedback_sent" };
+  | { kind: "submission_reply"; summary: string };
 
 export interface UndoDeleteToast {
   noteId: string;
