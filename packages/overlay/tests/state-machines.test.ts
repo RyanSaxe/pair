@@ -44,7 +44,7 @@ import {
   INITIAL_KEYBOARD_STATE,
   KEYBOARD_INSET_ANIM_MS,
   reduceKeyboardState,
-} from "../src/viewport.ts";
+} from "../src/keyboardState.ts";
 
 void test("SurfaceStackMachine dispatches Escape LIFO across host & popup layers and balances scroll locks", () => {
   let lockCount = 0;

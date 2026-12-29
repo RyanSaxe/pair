@@ -4,6 +4,12 @@ import {
   createFrameTask,
   createSingleTimer,
 } from "./hooks/useDomPrimitives.ts";
+import {
+  INITIAL_KEYBOARD_STATE,
+  reduceKeyboardState,
+  type KeyboardPhase,
+  type KeyboardState,
+} from "./keyboardState.ts";
 
 /** Hardware safe-area insets, probed once per window size. */
 export interface SafeInsets {
@@ -82,8 +88,6 @@ export const COMPACT_HEIGHT_MAX_PX = 620;
 export const COMPARE_MIN_VIEWPORT_WIDTH = 900;
 const KEYBOARD_OPEN_DELTA_PX = 100;
 const UNFOCUSED_KEYBOARD_DELTA_PX = 180;
-const KEYBOARD_OPENING_DIP_MAX_PX = 28;
-export const KEYBOARD_INSET_ANIM_MS = 200;
 const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const TAP_GEOMETRY_LOCK_MS = 280;
@@ -91,86 +95,6 @@ const TAP_POST_UP_LOCK_MS = 160;
 const TOUCH_TAP_SLOP_PX = 8;
 
 export type SurfaceMode = "floating" | "sheet";
-type KeyboardPhase = "closed" | "opening" | "open" | "closing";
-
-interface KeyboardState {
-  readonly phase: KeyboardPhase;
-  readonly inset: number;
-  readonly transitionMs: number;
-}
-
-export const INITIAL_KEYBOARD_STATE: KeyboardState = {
-  phase: "closed",
-  inset: 0,
-  transitionMs: 0,
-};
-
-type KeyboardAction =
-  | {
-      readonly type: "sample";
-      readonly keyboardOpen: boolean;
-      readonly rawInset: number;
-      readonly reducedMotion?: boolean;
-      readonly instant?: boolean;
-    }
-  | { readonly type: "settle" };
-
-function settleKeyboardState(prev: KeyboardState): KeyboardState {
-  if (
-    prev.phase === "opening" ||
-    (prev.phase === "closing" && prev.inset > 0)
-  ) {
-    return { phase: "open", inset: prev.inset, transitionMs: 0 };
-  }
-  return prev.phase === "closing" ? INITIAL_KEYBOARD_STATE : prev;
-}
-
-function sampleAnimatedKeyboard(
-  prev: KeyboardState,
-  nextInset: number,
-): KeyboardState {
-  if (nextInset === prev.inset) {
-    return nextInset === 0 && prev.phase === "open"
-      ? INITIAL_KEYBOARD_STATE
-      : prev;
-  }
-  if (nextInset === 0) {
-    return prev.phase === "closed"
-      ? INITIAL_KEYBOARD_STATE
-      : { phase: "closing", inset: 0, transitionMs: KEYBOARD_INSET_ANIM_MS };
-  }
-  if (
-    prev.phase === "opening" &&
-    nextInset < prev.inset &&
-    prev.inset - nextInset <= KEYBOARD_OPENING_DIP_MAX_PX
-  ) {
-    return prev;
-  }
-  return {
-    phase: nextInset > prev.inset ? "opening" : "closing",
-    inset: nextInset,
-    transitionMs: KEYBOARD_INSET_ANIM_MS,
-  };
-}
-
-export function reduceKeyboardState(
-  prev: KeyboardState,
-  action: KeyboardAction,
-): KeyboardState {
-  if (action.type === "settle") return settleKeyboardState(prev);
-  const nextInset = action.keyboardOpen
-    ? Math.max(0, Math.round(action.rawInset))
-    : 0;
-  if (!action.reducedMotion && !action.instant) {
-    return sampleAnimatedKeyboard(prev, nextInset);
-  }
-  if (nextInset === 0) return INITIAL_KEYBOARD_STATE;
-  return prev.phase === "open" &&
-    prev.inset === nextInset &&
-    prev.transitionMs === 0
-    ? prev
-    : { phase: "open", inset: nextInset, transitionMs: 0 };
-}
 
 export interface VisualViewportSnapshot {
   readonly top: number;
@@ -330,6 +254,52 @@ let tapGeometryLockUntilMs = 0;
 let lockedTapGeometry: TapGeometry | null = null;
 let touchDownPos: { readonly x: number; readonly y: number } | null = null;
 let activeTouchInput = false;
+let openKeyboardField: HTMLInputElement | HTMLTextAreaElement | null = null;
+let dismissedField: HTMLInputElement | HTMLTextAreaElement | null = null;
+
+function focusedOverlayTextInput() {
+  const active = deepActiveElement();
+  const root = document.getElementById(OVERLAY_HOST_ID)?.shadowRoot;
+  return active &&
+    root &&
+    isFocusableTextInput(active) &&
+    active.getRootNode() === root
+    ? active
+    : null;
+}
+
+function syncFocusDismissalState(): void {
+  const active = focusedOverlayTextInput();
+  if (
+    dismissedField &&
+    (!dismissedField.isConnected || active !== dismissedField)
+  ) {
+    dismissedField = null;
+  }
+  if (
+    openKeyboardField &&
+    (!openKeyboardField.isConnected || active !== openKeyboardField)
+  ) {
+    openKeyboardField = keyboardState.inset > 0 ? active : null;
+  }
+}
+
+function updateDismissedFieldOnTransition(
+  prevInset: number,
+  nextInset: number,
+): void {
+  const active = focusedOverlayTextInput();
+  if (nextInset > 0) {
+    openKeyboardField = active;
+    dismissedField = null;
+  } else if (prevInset > 0 && nextInset === 0) {
+    dismissedField =
+      active && (openKeyboardField === null || active === openKeyboardField)
+        ? active
+        : null;
+    openKeyboardField = null;
+  }
+}
 
 function measureWithState(kbState: KeyboardState) {
   if (typeof window === "undefined") {
@@ -406,18 +376,21 @@ function settleKeyboardPhase(): void {
 }
 
 function commitViewportChange(): void {
+  const prevInset = keyboardState.inset;
   const { snapshot, nextKb } = measureWithState(keyboardState);
   if (
     (lockedTapGeometry === null || Date.now() >= tapGeometryLockUntilMs) &&
     nextKb !== keyboardState
   ) {
     keyboardState = nextKb;
+    updateDismissedFieldOnTransition(prevInset, nextKb.inset);
     if (nextKb.phase === "opening" || nextKb.phase === "closing") {
       keyboardSettleTimer.start(settleKeyboardPhase, nextKb.transitionMs);
     } else {
       keyboardSettleTimer.clear();
     }
   }
+  syncFocusDismissalState();
   emitSnapshot(snapshot);
 }
 
@@ -505,10 +478,15 @@ function handleTouchStart(event: TouchEvent): void {
   touchDownPos = touch ? { x: touch.clientX, y: touch.clientY } : null;
 }
 
+/** Focuses an unfocused or keyboard-dismissed overlay input with `preventScroll` before iOS's native pan runs. */
 function tryFocusTappedInput(event: Event, preventDefault: boolean): void {
+  syncFocusDismissalState();
   const target = findTappedOverlayTextInput(event.composedPath());
-  if (!target || deepActiveElement() === target) return;
-  if (preventDefault) event.preventDefault();
+  if (!target) return;
+  if (deepActiveElement() === target && dismissedField !== target) return;
+  if (preventDefault && event.cancelable) event.preventDefault();
+  // Calling focus({ preventScroll: true }) on a still-focused field whose keyboard was
+  // dismissed routes through WebKit's elementDidRefocus without blur() or native scroll.
   target.focus({ preventScroll: true });
 }
 
@@ -536,6 +514,7 @@ function handlePointerEnd(event: PointerEvent): void {
     if (
       event.type === "pointerup" &&
       event.pointerType === "touch" &&
+      start !== null &&
       isWithinTapSlop(event.clientX, event.clientY, start)
     ) {
       tryFocusTappedInput(event, false);
@@ -575,8 +554,12 @@ function attachGlobalListeners(): () => void {
   for (const type of ["scroll", "orientationchange", "focus"]) {
     window.addEventListener(type, syncFrame.schedule, passive);
   }
-  window.addEventListener("focusin", syncFrame.schedule, capture);
-  window.addEventListener("focusout", syncFrame.schedule, capture);
+  const onFocusBoundary = (): void => {
+    syncFocusDismissalState();
+    syncFrame.schedule();
+  };
+  window.addEventListener("focusin", onFocusBoundary, capture);
+  window.addEventListener("focusout", onFocusBoundary, capture);
   window.addEventListener("touchstart", handleTouchStart, capture);
   const opts = { capture: true, passive: false, signal: abort.signal };
   window.addEventListener("touchend", handleTouchEnd, opts);
@@ -598,6 +581,8 @@ function attachGlobalListeners(): () => void {
     syncFrame.cancel();
     currentSnapshot = null;
     keyboardState = INITIAL_KEYBOARD_STATE;
+    openKeyboardField = null;
+    dismissedField = null;
   };
 }
 

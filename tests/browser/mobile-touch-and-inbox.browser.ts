@@ -151,6 +151,19 @@ void test("390x844 WebKit touch: mobile rail dock slide, heading stability, and 
       },
     ],
   });
+  const kbThread = hub.store.createThread("mobile-audit", {
+    anchor: {
+      type: "element",
+      selector: "#scrolled-heading",
+      pageId: "overview",
+    },
+    text: "Keyboard refocus thread",
+    pageId: "overview",
+  });
+  hub.store.addThreadMessage("mobile-audit", kbThread.id, {
+    author: "agent",
+    text: "Ready for keyboard refocus test.",
+  });
 
   const browser = await launchBrowserOrSkip(t, webkit);
   if (!browser) return;
@@ -252,11 +265,80 @@ void test("390x844 WebKit touch: mobile rail dock slide, heading stability, and 
     `Dock did not settle opaque after slide-in: opacity=${settledDock?.opacity}`,
   );
 
-  // Audit 3: CommandSheet (Inbox) + single-jump keyboard open/close -> data-vv-kb resets and dock survives
+  // Audit 3: CommandSheet (Inbox) + single-jump keyboard open/close -> refocus after dismiss without blur + dock survives
   await overlay(page, '.dock button[aria-label^="Inbox"]').click();
   await show(overlay(page, ".sheet.cw"));
   await overlay(page, '.cw-tab[data-tab="inbox"]').click();
   await settleFiniteOverlay(page);
+  await overlay(page, ".sheet.cw .cw-row").first().tap();
+  const replyTextarea = overlay(page, ".sheet.cw .cw-reply textarea");
+  await show(replyTextarea, 10_000);
+
+  const tapReplyAndMeasure = () =>
+    replyTextarea.evaluate((el) => {
+      const ta = el;
+      if (!(ta instanceof HTMLTextAreaElement)) {
+        throw new Error("Expected reply textarea");
+      }
+      const focusCalls: Array<boolean | undefined> = [];
+      let blurCalls = 0;
+      const origFocus = ta.focus.bind(ta);
+      const origBlur = ta.blur.bind(ta);
+      ta.focus = (opts?: FocusOptions): void => {
+        focusCalls.push(opts?.preventScroll);
+        origFocus(opts);
+      };
+      ta.blur = (): void => {
+        blurCalls += 1;
+        origBlur();
+      };
+      let endPrevented = false;
+      try {
+        const r = ta.getBoundingClientRect();
+        const pt = {
+          identifier: 7,
+          target: ta,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+        };
+        const fire = (type: "touchstart" | "touchend"): Event => {
+          const list = type === "touchend" ? [] : [pt];
+          const ev = new Event(type, {
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+          });
+          Object.defineProperty(ev, "touches", { value: list });
+          Object.defineProperty(ev, "targetTouches", { value: list });
+          Object.defineProperty(ev, "changedTouches", { value: [pt] });
+          ta.dispatchEvent(ev);
+          return ev;
+        };
+        fire("touchstart");
+        endPrevented = fire("touchend").defaultPrevented;
+      } finally {
+        ta.focus = origFocus;
+        ta.blur = origBlur;
+      }
+      const active =
+        document.getElementById("__pair_overlay_host__")?.shadowRoot
+          ?.activeElement ?? null;
+      return {
+        endPrevented,
+        focusCalls,
+        blurCalls,
+        focused: active === ta,
+      };
+    });
+
+  // Initial unfocused tap calls focus({ preventScroll: true })
+  const firstTap = await tapReplyAndMeasure();
+  assert.deepEqual(firstTap, {
+    endPrevented: true,
+    focusCalls: [true],
+    blurCalls: 0,
+    focused: true,
+  });
 
   await setSimVV(page, { height: 500, offsetTop: 0 });
   assert.equal(
@@ -264,9 +346,29 @@ void test("390x844 WebKit touch: mobile rail dock slide, heading stability, and 
     "true",
   );
 
+  // While keyboard is open, tapping the focused textarea leaves native caret placement untouched
+  const whileOpenTap = await tapReplyAndMeasure();
+  assert.deepEqual(whileOpenTap, {
+    endPrevented: false,
+    focusCalls: [],
+    blurCalls: 0,
+    focused: true,
+  });
+
+  // After iOS keyboard dismissal while textarea keeps focus, next tap calls focus({ preventScroll: true }) without blur()
+  await setSimVV(page, null);
+  const afterDismissTap = await tapReplyAndMeasure();
+  assert.deepEqual(afterDismissTap, {
+    endPrevented: true,
+    focusCalls: [true],
+    blurCalls: 0,
+    focused: true,
+  });
+
+  await setSimVV(page, { height: 500, offsetTop: 0 });
   await setSimVV(page, null);
   await page.waitForTimeout(260);
-  await overlay(page, '.sheet.cw .cw-hd button[aria-label="Close"]').click();
+  await overlay(page, '.sheet.cw .cw-pane button[aria-label="Close"]').click();
   await gone(overlay(page, ".sheet.cw"));
   await settleFiniteOverlay(page);
 
