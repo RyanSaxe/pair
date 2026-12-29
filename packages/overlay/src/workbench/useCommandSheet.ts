@@ -98,6 +98,11 @@ export interface CommandSheetProps {
   ) => void;
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onToggleThreadInclude?: (
+    threadId: string,
+    includeInReview: boolean,
+    manualInclude?: boolean,
+  ) => void;
   readonly onReaction: (
     threadId: string,
     messageId: string,

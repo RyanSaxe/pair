@@ -486,13 +486,15 @@ export function partitionReviewQueue(
   const resolvedThreads = numberedThreads.filter(
     ({ thread }) =>
       thread.resolved &&
-      Boolean(thread.resolvedAt) &&
-      (!thread.lastSentAt || (thread.resolvedAt ?? "") > thread.lastSentAt),
+      (thread.includeInReview ||
+        (Boolean(thread.resolvedAt) &&
+          (!thread.lastSentAt ||
+            (thread.resolvedAt ?? "") > thread.lastSentAt))),
   );
   const canSend =
     pending.length > 0 ||
     threads.some(({ thread }) => thread.includeInReview) ||
-    resolvedThreads.length > 0 ||
+    resolvedThreads.some(({ thread }) => thread.includeInReview) ||
     listChangedFilledInputs(feedback).length > 0 ||
     (options.attachmentCount ?? 0) > 0 ||
     summary.trim().length > 0 ||

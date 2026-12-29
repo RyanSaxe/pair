@@ -242,6 +242,9 @@ function SheetHost(props: {
       }}
       onDeleteNote={ctx.route.readOnlyNotes ? undefined : runtime.deleteNote}
       onResolveThread={runtime.resolveThread}
+      onToggleThreadInclude={
+        ctx.route.readOnlyNotes ? undefined : runtime.toggleThreadInclude
+      }
       onReaction={runtime.toggleReaction}
       onMarkThreadRead={runtime.markThreadSeen}
       onRetryWake={runtime.retryWake}

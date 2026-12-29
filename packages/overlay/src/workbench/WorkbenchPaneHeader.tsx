@@ -15,11 +15,9 @@ import {
 import { keepSearchFocus, consumeKey, stepThrough } from "./workbenchStore.ts";
 import {
   ArrowUpRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   Pin,
-  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -443,13 +441,6 @@ function ItemActions({ item }: ItemProps): ReactElement {
           )
         }
       />
-      {item.kind === "thread" && (
-        <IconAction
-          label={item.resolved ? "Reopen" : "Resolve"}
-          icon={item.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
-          onClick={() => handlers.resolveThread(item)}
-        />
-      )}
       {item.kind === "note" && onDeleteNote && (
         <IconAction
           label="Delete"

@@ -588,6 +588,14 @@ export function useSheetHandlers(
       } else patchRemote(item, { resolved });
       focusSearchHome();
     },
+    toggleThreadInclude: (item: WorkbenchThreadItem): void => {
+      const next = item.includeInReview !== true;
+      if (item.isLocal) {
+        props.onToggleThreadInclude?.(item.threadId, next, true);
+      } else {
+        patchRemote(item, { includeInReview: next });
+      }
+    },
     deleteNote: (item: WorkbenchNoteItem): void => {
       if (!props.onDeleteNote) return;
       const nextKey = pickNeighbourKey(

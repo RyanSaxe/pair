@@ -357,7 +357,11 @@ function patchThreadFlag(
   action: ActionOf<"patch_thread_flag">,
 ): OverlayState {
   const { threadId, field, value } = action;
-  const next = patchThread(state, threadId, (t) => ({ ...t, [field]: value }));
+  const next = patchThread(state, threadId, (t) => ({
+    ...t,
+    [field]: value,
+    ...(field === "resolved" ? { includeInReview: true } : {}),
+  }));
   if (field !== "includeInReview" || !action.manualInclude) return next;
   const manualThreadIncludes = new Set(state.manualThreadIncludes);
   if (value) manualThreadIncludes.add(threadId);

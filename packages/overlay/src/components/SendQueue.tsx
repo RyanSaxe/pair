@@ -172,11 +172,10 @@ function SendNoteRow(props: {
 function SendThreadRow(props: {
   readonly thread: Thread;
   readonly num: number;
-  readonly resolvedOnly?: boolean;
 }): ReactElement {
-  const { thread, resolvedOnly } = props;
+  const { thread } = props;
   const { actions, runtime } = useOverlayContext();
-  const included = !resolvedOnly && thread.includeInReview;
+  const included = thread.includeInReview;
   return (
     <SendRow
       className={`send-row ov-gap-8 ask${included ? "" : " excluded"}`}
@@ -184,19 +183,15 @@ function SendThreadRow(props: {
       text={thread.messages[0]?.markdown.trim() ?? ""}
       anchor={thread.anchor}
       action={
-        !resolvedOnly && (
-          <IconButton
-            label={
-              included
-                ? "Exclude thread from review"
-                : "Include thread in review"
-            }
-            icon={included ? <Check size={13} /> : <Plus size={13} />}
-            onClick={() =>
-              runtime.toggleThreadInclude(thread.id, !included, true)
-            }
-          />
-        )
+        <IconButton
+          label={
+            included ? "Exclude thread from review" : "Include thread in review"
+          }
+          icon={included ? <Check size={13} /> : <Plus size={13} />}
+          onClick={() =>
+            runtime.toggleThreadInclude(thread.id, !included, true)
+          }
+        />
       }
       onSelect={() => actions.openItem("thread", thread.id)}
     />
@@ -352,16 +347,11 @@ export function SendQueueSections(props: {
         <SendSection
           {...disclosure("resolved")}
           title="Resolved"
-          countLabel={`${resolvedThreads.length}`}
+          countLabel={formatThreadsCount(resolvedThreads)}
         >
           <div className="send-list ov-col">
             {resolvedThreads.map(({ thread, num }) => (
-              <SendThreadRow
-                key={thread.id}
-                thread={thread}
-                num={num}
-                resolvedOnly
-              />
+              <SendThreadRow key={thread.id} thread={thread} num={num} />
             ))}
           </div>
         </SendSection>
