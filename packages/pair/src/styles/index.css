@@ -480,6 +480,8 @@
       inset: 0;
       z-index: 45;
       opacity: 0;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
       touch-action: none;
       overscroll-behavior: none;
       background: light-dark(rgba(15, 17, 26, 0.28), rgba(15, 17, 26, 0.42));

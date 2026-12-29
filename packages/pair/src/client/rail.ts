@@ -29,7 +29,7 @@ const SIDEBAR_STORAGE_KEY = "pair:sidebar";
 const SCROLL_LOCK_OPTS = { capture: true, passive: false } as const;
 const TOUCH_TRACK_OPTS = { capture: true, passive: true } as const;
 const SCROLL_LOCK_EVENTS = ["touchmove", "wheel"] as const;
-const TOUCH_TAP_SLOP_PX = 10;
+const TOUCH_TAP_SLOP_PX = 16;
 
 export type RailController = ReturnType<typeof createRailController>;
 
@@ -106,7 +106,7 @@ function createSidebarScrollGuard() {
     }
     const inDrawer =
       evt.target instanceof Element &&
-      evt.target.closest(".pair-rail, .pair-pop") !== null;
+      evt.target.closest(".pair-rail, .pair-pop, .pair-scrim") !== null;
     origin = { x: first.clientX, y: first.clientY, inDrawer };
   };
 

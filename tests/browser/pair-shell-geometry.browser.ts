@@ -178,6 +178,36 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
     () => document.documentElement.dataset.movePrevented ?? "",
   );
   assert.equal(jitterFlags.includes("1"), false);
+
+  // Reopen sidebar and tap .pair-scrim with 3px touch jitter: must NOT
+  // preventDefault touchmove and must collapse the drawer cleanly.
+  await overlay(touchPage, '[data-act="action:pair-sidebar"]').tap();
+  await touchPage.waitForSelector('html[data-sidebar="open"]');
+  await touchPage.waitForTimeout(400);
+  await touchPage.evaluate(() => {
+    document.documentElement.dataset.movePrevented = "";
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 760, y: 200 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: 763, y: 202 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touchPage.waitForFunction(
+    () => document.documentElement.dataset.sidebar !== "open",
+    undefined,
+    { timeout: 5000 },
+  );
+  const scrimJitterFlags = await touchPage.evaluate(
+    () => document.documentElement.dataset.movePrevented ?? "",
+  );
+  assert.equal(scrimJitterFlags.includes("1"), false);
   await touchCtx.close();
 
   // Desktop: sidebar unseen badge, past-round Top-Edge Console, run drawer, ceiling retract, iframe & modal-aware PinsLayer
