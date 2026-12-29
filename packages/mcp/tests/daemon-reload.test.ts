@@ -530,3 +530,36 @@ void test("a restarted hub keeps an idle agent's session live, but not one whose
   assert.ok(Date.parse(leaseExpiry("idle-agent") ?? "") > Date.now());
   assert.equal(leaseExpiry("reused-pid"), expiredAt);
 });
+
+void test("thin MCP proxy reuses running loopback hub URL even when caller env sets a non-loopback PAIR_HUB_HOST", async (t) => {
+  const ctx = await setupIsolatedDaemonEnv(t, "pair-daemon-nonloopback-host-");
+  await ctx.ensureDaemon({
+    expectedFingerprint: computeHubFingerprint(
+      getHubPackageVersion(),
+      [],
+      resolveEffectiveBuildHash(),
+    ),
+  });
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const mcpCli = await startPairMcpCli({
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    env: { ...ctx.env, PAIR_HUB_HOST: "198.51.100.10" },
+    daemon: true,
+    daemonEntrypoint: CLI_ENTRYPOINT,
+    transport: serverTransport,
+    loadSettingsPlugins: false,
+  });
+  const client = new Client({ name: "nonloopback-client", version: "1.0.0" });
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpCli.close();
+  });
+
+  assert.equal(mcpCli.baseUrl, ctx.baseUrl);
+  const res = await client.callTool({ name: "list_artifacts", arguments: {} });
+  assert.equal(res.isError, undefined);
+});

@@ -341,6 +341,90 @@ void test("runRegisterCli --hook preserves detected CLI transport when stdin pro
   assert.equal(found.identity.token, "secret-tok");
 });
 
+void test("runRegisterCli --hook never writes unwakeable generic entries and prompts Antigravity until registered", async (t) => {
+  const rootDir = createTempDir(t, "pair-wake-agy-hook-");
+  const stateDir = path.join(rootDir, "state");
+
+  // Unwakeable generic hook (no CLI wake env vars) writes nothing and exits cleanly
+  const genericOut: string[] = [];
+  const genericCode = await runRegisterCli(["--hook"], {
+    stateDir,
+    cwd: rootDir,
+    env: {},
+    stdinText: JSON.stringify({ session_id: "unknown-sess", cwd: rootDir }),
+    stdout: (line) => genericOut.push(line),
+    isPidAlive: () => true,
+  });
+  assert.equal(genericCode, 0);
+  assert.deepEqual(genericOut, []);
+  assert.equal(
+    await findAgent("generic:unknown-sess", {
+      stateDir,
+      isPidAlive: () => true,
+    }),
+    null,
+  );
+
+  // Antigravity PreInvocation hook (conversation_id on stdin, no LS/CSRF/agentapi env)
+  // emits an injectSteps ephemeralMessage and does NOT write a generic entry
+  const agyOut: string[] = [];
+  const agyCode = await runRegisterCli(["--hook"], {
+    stateDir,
+    cwd: rootDir,
+    env: {},
+    programName: "pair",
+    stdinText: JSON.stringify({
+      conversation_id: "agy-conv-42",
+      cwd: rootDir,
+    }),
+    stdout: (line) => agyOut.push(line),
+    isPidAlive: () => true,
+  });
+  assert.equal(agyCode, 0);
+  assert.equal(agyOut.length, 1);
+  assert.match(agyOut[0] ?? "", /"injectSteps"/);
+  assert.match(agyOut[0] ?? "", /pair register/);
+  assert.equal(
+    await findAgent("generic:agy-conv-42", {
+      stateDir,
+      isPidAlive: () => true,
+    }),
+    null,
+  );
+
+  // Once the Antigravity session registers with its shell wake env vars,
+  // subsequent PreInvocation hooks stay completely silent
+  const shellRegCode = await runRegisterCli([], {
+    stateDir,
+    cwd: rootDir,
+    env: {
+      ANTIGRAVITY_CONVERSATION_ID: "agy-conv-42",
+      ANTIGRAVITY_LS_ADDRESS: "localhost:53389",
+      ANTIGRAVITY_CSRF_TOKEN: "csrf-tok",
+      ANTIGRAVITY_AGENTAPI_EXE: "/usr/local/bin/agy",
+      PAIR_AGENT_PID: "42424",
+    },
+    isPidAlive: () => true,
+  });
+  assert.equal(shellRegCode, 0);
+
+  const quietOut: string[] = [];
+  const quietCode = await runRegisterCli(["--hook"], {
+    stateDir,
+    cwd: rootDir,
+    env: {},
+    programName: "pair",
+    stdinText: JSON.stringify({
+      conversation_id: "agy-conv-42",
+      cwd: rootDir,
+    }),
+    stdout: (line) => quietOut.push(line),
+    isPidAlive: () => true,
+  });
+  assert.equal(quietCode, 0);
+  assert.deepEqual(quietOut, []);
+});
+
 void test("setupMcpConfigs configures all 6 CLIs idempotently without clobbering existing entries and handles read-only symlinks", async (t) => {
   const homeDir = createTempDir(t, "pair-wake-mcp-setup-");
   await seedAllSixClisWithUnrelatedHooks(homeDir);

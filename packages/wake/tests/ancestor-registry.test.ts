@@ -327,4 +327,25 @@ void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match be
     )?.id,
     "codex:thr-closer",
   );
+
+  // Wakeable CLI entry must beat a newer unwakeable generic entry on the same PID
+  await writeJson(path.join(agentsDir, "generic-newer.json"), {
+    id: "generic:unwakeable-1",
+    name: "work-gen",
+    cli: "generic",
+    directory: workDir,
+    branch: "main",
+    pid: 60001,
+    identity: { cli: "generic", id: "unwakeable-1", cwd: workDir },
+    registeredAt: "2026-12-16T09:00:00.000Z",
+  });
+  assert.equal(
+    (
+      await findAgentByAncestorPids([60001], {
+        ...baseOpts,
+        cwd: workDir,
+      })
+    )?.id,
+    "codex:thr-work",
+  );
 });
