@@ -1,6 +1,5 @@
 /**
  * Single-owner Thread & Feedback Action Pipeline:
- *  - Binary & legacy asset upload (`createFileUploader`)
  *  - Idempotent `clientRequestId` generation for retry-safe sends
  *  - Unified Popover submit / note edit / draft close / Ask conversion
  *  - Unified cross-target & local Workbench reply delivery
@@ -14,12 +13,7 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { StageEnv } from "../drawing/stageSession.ts";
-import {
-  readFiniteOr,
-  readFirstString,
-  readOptionalFiniteNumber,
-  toRecord,
-} from "../lib/decode.ts";
+import { toRecord } from "../lib/decode.ts";
 import {
   extractCreatedId,
   popoverTargetIdentity,
@@ -37,14 +31,16 @@ import {
 } from "../store/overlayStore.ts";
 import { draftKeyForSelection } from "../store/surfaceMachine.ts";
 import type { OverlaySyncRuntime } from "../store/syncEffects.ts";
-import { isAttachment, type OverlayTransport } from "../transport.ts";
+import type { OverlayTransport } from "../transport.ts";
 import { readCloseThreadOnSend } from "./overlayPrefs.ts";
-import { OPTIMISTIC_ID_PREFIX, SAVE_ERROR_TEXT } from "./runStatus.ts";
+import { isOptimisticId, SAVE_ERROR_TEXT } from "./runStatus.ts";
 import {
   aliasItemKey,
   nextOptimisticId,
+  type PendingThreadReply,
   resolveAliasedId,
 } from "./threadStore.ts";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 
 let clientRequestSeq = 0;
 
@@ -53,140 +49,17 @@ export function nextClientRequestId(): string {
   return `req-${Date.now().toString(36)}-${clientRequestSeq}`;
 }
 
-// ── File upload ──
-
-function parseBinaryUploadResponse(raw: unknown): Attachment | null {
-  const rec = toRecord(raw);
-  if (!rec) return null;
-  const att = toRecord(rec.attachment) ?? rec;
-  const id = readFirstString(att, ["id"]);
-  const fileName = readFirstString(att, ["name", "fileName"]);
-  if (!id || !fileName) return null;
-  const mimeType = readFirstString(
-    att,
-    ["mimeType"],
-    "application/octet-stream",
-  );
-  return {
-    id,
-    kind:
-      att.kind === "image" || mimeType.startsWith("image/") ? "image" : "file",
-    mimeType,
-    fileName,
-    filePath:
-      readFirstString(rec, ["url"]) ||
-      readFirstString(att, ["path", "filePath"]),
-    bytes: readOptionalFiniteNumber(att.bytes),
-    width: readFiniteOr(att.width, 0),
-    height: readFiniteOr(att.height, 0),
-  };
-}
-
-function sendBinaryXhr(options: {
-  url: string;
-  file: File;
-  onProgress?: (pct: number) => void;
-}): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", options.url, true);
-    xhr.setRequestHeader(
-      "Content-Type",
-      options.file.type || "application/octet-stream",
-    );
-    xhr.setRequestHeader("X-Filename", encodeURIComponent(options.file.name));
-    xhr.upload.addEventListener("progress", (ev) => {
-      if (ev.lengthComputable && ev.total > 0) {
-        options.onProgress?.(
-          Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
-        );
-      }
-    });
-    xhr.addEventListener("load", () => {
-      options.onProgress?.(100);
-      resolve({ status: xhr.status, body: xhr.responseText });
-    });
-    xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-    xhr.addEventListener("abort", () => reject(new Error("Upload aborted")));
-    xhr.send(options.file);
-  });
-}
-
-type LegacyImageMime = "image/png" | "image/jpeg" | "image/webp";
-
-const isLegacyImageMime = (mime: string): mime is LegacyImageMime =>
-  mime === "image/png" || mime === "image/jpeg" || mime === "image/webp";
-
-function readFileBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      resolve(result.slice(result.indexOf(",") + 1));
-    });
-    reader.addEventListener("error", () =>
-      reject(new Error("Failed to read file")),
-    );
-    reader.readAsDataURL(file);
-  });
-}
-
-/** Uploads to this overlay's artifact, or to `targetId` for an Inbox reply. */
-export type FileUploader = (
-  file: File,
-  options?: {
-    readonly targetId?: string;
-    readonly onProgress?: (pct: number) => void;
-  },
-) => Promise<Attachment | null>;
-
-export function createFileUploader(deps: {
-  readonly hubBase: string;
-  readonly artifactId: string;
-  readonly transport: OverlayTransport;
-}): FileUploader {
-  const { hubBase, artifactId, transport } = deps;
-  return async (file, { targetId = artifactId, onProgress } = {}) => {
-    const result = await sendBinaryXhr({
-      url: `${hubBase}/__pair/api/artifacts/${encodeURIComponent(targetId)}/assets`,
-      file,
-      onProgress,
-    });
-    const mimeType = file.type;
-    if (
-      result.status === 404 &&
-      targetId === artifactId &&
-      isLegacyImageMime(mimeType)
-    ) {
-      const res = await transport.send({
-        type: "upload_asset",
-        kind: "image",
-        mimeType,
-        dataBase64: await readFileBase64(file),
-        width: 0,
-        height: 0,
-      });
-      return isAttachment(res) ? res : null;
-    }
-    if (result.status < 200 || result.status >= 300) {
-      throw new Error(`Upload failed (${result.status})`);
-    }
-    return parseBinaryUploadResponse(JSON.parse(result.body));
-  };
-}
-
 // ── Note & Thread Submit Pipeline ──
 
 interface SubmitDeps {
   readonly store: OverlayStore;
   readonly runtime: OverlaySyncRuntime;
   readonly transport: OverlayTransport;
+  readonly artifactId?: string;
+  readonly workbenchStore?: WorkbenchStore;
 }
 
 type NoteFields = PopoverDraft & { draft: boolean };
-
-const isOptimisticId = (id: string): boolean =>
-  id.startsWith(OPTIMISTIC_ID_PREFIX);
 
 function readTrimmedDraft(draft: PopoverDraft): PopoverDraft | null {
   const text = draft.text.trim();
@@ -282,19 +155,68 @@ function makeReviewerMessage(
   };
 }
 
+function extractFirstThreadMessageId(raw: unknown): string | undefined {
+  const thread = toRecord(toRecord(raw)?.thread);
+  const first = Array.isArray(thread?.messages) ? thread.messages[0] : null;
+  const id = toRecord(first)?.id;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+function toSavedReplyMessage(
+  entry: PendingThreadReply,
+  id: string,
+): ThreadMessage {
+  return {
+    id,
+    author: "reviewer",
+    markdown: entry.text,
+    ...(entry.selectedOptionId
+      ? { selectedOptionId: entry.selectedOptionId }
+      : {}),
+    attachments: [...(entry.attachments ?? [])],
+    delivery: { state: "waking", updatedAt: entry.createdAt },
+    createdAt: entry.createdAt,
+  };
+}
+
+function makePendingReply(opts: {
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly draft: PopoverDraft;
+  readonly optionId?: string;
+  readonly clientRequestId: string;
+}): PendingThreadReply {
+  return {
+    id: nextOptimisticId("msg"),
+    clientRequestId: opts.clientRequestId,
+    targetId: opts.targetId,
+    threadId: opts.threadId,
+    text: opts.draft.text,
+    ...(opts.optionId ? { selectedOptionId: opts.optionId } : {}),
+    attachments: [...opts.draft.attachments],
+    status: "sending",
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export function createFeedbackSubmit({
   store,
   runtime,
   transport,
+  artifactId: configuredArtifactId,
+  workbenchStore,
 }: SubmitDeps) {
+  const artifactId =
+    configuredArtifactId ?? store.getState().feedback.artifactId;
   let submitting = false;
   const queuedOptimisticReplies = new Map<
     string,
     Array<{
-      readonly msg: ThreadMessage;
+      readonly entry?: PendingThreadReply;
       readonly draft: PopoverDraft;
       readonly optionId?: string;
-      readonly onFail?: (retryDraft: PopoverDraft) => void;
+      readonly closeOnSend?: boolean;
+      readonly resolve: (ok: boolean) => void;
     }>
   >();
 
@@ -308,10 +230,10 @@ export function createFeedbackSubmit({
     return true;
   };
 
-  const restorePopover = (targetId: string, popover: PopoverSurface): void => {
+  const restorePopover = (itemId: string, popover: PopoverSurface): void => {
     store.dispatch({
       type: "set_surface",
-      onlyIfIdleOrThreadId: targetId,
+      onlyIfIdleOrThreadId: itemId,
       next: popover,
     });
     if (store.getState().surface === popover) {
@@ -350,38 +272,70 @@ export function createFeedbackSubmit({
       });
   };
 
-  const sendReply = (
+  const prepareReplyEntry = (
     threadId: string,
     draft: PopoverDraft,
     opts: {
       readonly optionId?: string;
-      readonly onFail?: (retryDraft: PopoverDraft) => void;
-      readonly existingMsg?: ThreadMessage;
-    } = {},
-  ): void => {
-    const clientRequestId = draft.clientRequestId ?? nextClientRequestId();
-    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
-    const msg = opts.existingMsg ?? makeReviewerMessage(draft, opts.optionId);
-    const settle = (saved?: ThreadMessage): void =>
+      readonly existingEntry?: PendingThreadReply;
+      readonly trackInStore?: boolean;
+      readonly clientRequestId: string;
+    },
+  ): PendingThreadReply | undefined => {
+    if (opts.trackInStore === false) return undefined;
+    if (opts.existingEntry) {
       store.dispatch({
-        type: "opt_resolve_thread_message",
-        threadId,
-        tempId: msg.id,
-        saved,
+        type: "set_thread_reply_status",
+        id: opts.existingEntry.id,
+        status: "sending",
       });
-    store.dispatch({ type: "opt_add_thread_message", threadId, msg });
-    if (isOptimisticId(threadId)) {
-      const list = queuedOptimisticReplies.get(threadId) ?? [];
-      list.push({
-        msg,
-        draft: retryDraft,
-        optionId: opts.optionId,
-        onFail: opts.onFail,
-      });
-      queuedOptimisticReplies.set(threadId, list);
-      return;
+      return { ...opts.existingEntry, threadId, status: "sending" };
     }
-    void transport
+    const entry = makePendingReply({
+      targetId: artifactId,
+      threadId,
+      draft,
+      optionId: opts.optionId,
+      clientRequestId: opts.clientRequestId,
+    });
+    store.dispatch({ type: "enqueue_thread_reply", entry });
+    return entry;
+  };
+
+  const sendReply = (
+    rawThreadId: string,
+    draft: PopoverDraft,
+    opts: {
+      readonly optionId?: string;
+      readonly closeOnSend?: boolean;
+      readonly existingEntry?: PendingThreadReply;
+      readonly trackInStore?: boolean;
+    } = {},
+  ): Promise<boolean> => {
+    const threadId = resolveAliasedId(rawThreadId);
+    const clientRequestId =
+      opts.existingEntry?.clientRequestId ??
+      draft.clientRequestId ??
+      nextClientRequestId();
+    const retryDraft: PopoverDraft = { ...draft, clientRequestId };
+    const entry = prepareReplyEntry(threadId, draft, {
+      ...opts,
+      clientRequestId,
+    });
+    if (isOptimisticId(threadId)) {
+      return new Promise((resolve) => {
+        const list = queuedOptimisticReplies.get(threadId) ?? [];
+        list.push({
+          entry,
+          draft: retryDraft,
+          optionId: opts.optionId,
+          closeOnSend: opts.closeOnSend,
+          resolve,
+        });
+        queuedOptimisticReplies.set(threadId, list);
+      });
+    }
+    return transport
       .send({
         type: "add_thread_message",
         threadId,
@@ -392,20 +346,27 @@ export function createFeedbackSubmit({
       })
       .then((res) => {
         const id = extractCreatedId(res, "message");
-        if (id) aliasItemKey(msg.id, id);
-        settle(id ? { ...msg, id } : undefined);
+        if (entry) {
+          if (id) aliasItemKey(entry.id, id);
+          store.dispatch({
+            type: "set_thread_reply_status",
+            id: entry.id,
+            status: "done",
+            saved: id ? toSavedReplyMessage(entry, id) : undefined,
+          });
+        }
+        return true;
       })
       .catch(() => {
-        settle();
-        const active = store.getState().surface;
-        if (
-          active.kind === "popover" &&
-          active.selection.kind === "thread" &&
-          active.selection.threadId === threadId
-        ) {
-          store.patch({ popoverError: SAVE_ERROR_TEXT });
+        if (entry) {
+          store.dispatch({
+            type: "set_thread_reply_status",
+            id: entry.id,
+            status: "failed",
+          });
+          if (opts.closeOnSend) runtime.reportError(SAVE_ERROR_TEXT);
         }
-        opts.onFail?.(retryDraft);
+        return false;
       });
   };
 
@@ -415,19 +376,20 @@ export function createFeedbackSubmit({
   ): void => {
     const queued = queuedOptimisticReplies.get(tempThreadId);
     queuedOptimisticReplies.delete(tempThreadId);
-    for (const entry of queued ?? []) {
-      store.dispatch({
-        type: "opt_resolve_thread_message",
-        threadId: tempThreadId,
-        tempId: entry.msg.id,
-      });
-      if (realThreadId) {
-        sendReply(realThreadId, entry.draft, {
-          optionId: entry.optionId,
-          onFail: entry.onFail,
-          existingMsg: entry.msg,
-        });
-      }
+    if (!realThreadId) {
+      store.dispatch({ type: "drop_thread_replies", threadId: tempThreadId });
+      for (const item of queued ?? []) item.resolve(false);
+      return;
+    }
+    for (const item of queued ?? []) {
+      void sendReply(realThreadId, item.draft, {
+        optionId: item.optionId,
+        closeOnSend: item.closeOnSend,
+        existingEntry: item.entry
+          ? { ...item.entry, threadId: realThreadId }
+          : undefined,
+        trackInStore: Boolean(item.entry),
+      }).then(item.resolve);
     }
   };
 
@@ -486,19 +448,35 @@ export function createFeedbackSubmit({
       })
       .then((res) => {
         const id = extractCreatedId(res, "thread");
+        const firstMsgId = extractFirstThreadMessageId(res);
         if (id) aliasItemKey(thread.id, id);
-        settle(id ? { ...thread, id } : undefined);
+        if (firstMsgId) aliasItemKey(msg.id, firstMsgId);
+        const savedMsgs = firstMsgId
+          ? [{ ...msg, id: firstMsgId }]
+          : thread.messages;
+        settle(id ? { ...thread, id, messages: savedMsgs } : undefined);
         if (id) {
           store.dispatch({
             type: "remap_thread_id",
             fromId: thread.id,
             toId: id,
           });
+          workbenchStore?.dispatch({
+            type: "remap_thread_id",
+            targetId: artifactId,
+            fromId: thread.id,
+            toId: id,
+          });
+          runtime.flushOptimisticThread(thread.id, id);
           drainQueuedReplies(thread.id, id);
+        } else {
+          runtime.flushOptimisticThread(thread.id);
+          drainQueuedReplies(thread.id);
         }
         input.onCreated?.();
       })
       .catch(() => {
+        runtime.flushOptimisticThread(thread.id);
         drainQueuedReplies(thread.id);
         settle();
         store.dispatch({
@@ -553,28 +531,45 @@ export function createFeedbackSubmit({
     const closeOnSend = readCloseThreadOnSend();
     store.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
     if (closeOnSend) store.setSurface(IDLE_SURFACE);
-    sendReply(target.thread.id, draft, {
-      onFail: (retryDraft) => {
-        if (closeOnSend) {
-          store.dispatch({
-            type: "set_popover_draft",
-            key: target.thread.id,
-            draft: retryDraft,
-          });
-          runtime.reportError(SAVE_ERROR_TEXT);
-          return;
-        }
-        store.dispatch({
-          type: "popover_edit",
-          edit: { kind: "restore_draft", draft: retryDraft },
-        });
-      },
-    });
+    void sendReply(target.thread.id, draft, { closeOnSend });
   };
 
   return {
     isSubmitting: () => submitting,
     submitPopover,
+    retryThreadReply: (replyId: string): void => {
+      const failed = store
+        .getState()
+        .pendingReplies.find(
+          (entry) => entry.id === replyId && entry.status === "failed",
+        );
+      if (!failed) return;
+      void sendReply(
+        failed.threadId,
+        {
+          text: failed.text,
+          attachments: [...(failed.attachments ?? [])],
+          clientRequestId: failed.clientRequestId,
+        },
+        { optionId: failed.selectedOptionId, existingEntry: failed },
+      );
+    },
+    replyFromWorkbench: (args: {
+      readonly threadId: string;
+      readonly markdown: string;
+      readonly attachments: Attachment[];
+      readonly selectedOptionId?: string;
+      readonly clientRequestId?: string;
+    }): Promise<boolean> =>
+      sendReply(
+        args.threadId,
+        {
+          text: args.markdown,
+          attachments: args.attachments,
+          clientRequestId: args.clientRequestId,
+        },
+        { optionId: args.selectedOptionId, trackInStore: false },
+      ),
     convertNoteToAsk: (args: {
       readonly note: Note;
       readonly popover: PopoverSurface;
@@ -597,7 +592,7 @@ export function createFeedbackSubmit({
     },
     submitThreadOption: (thread: Thread, option: ThreadOption): void => {
       if (isOptimisticId(thread.id) || !acquireSubmit()) return;
-      sendReply(
+      void sendReply(
         thread.id,
         { text: option.label, attachments: [] },
         { optionId: option.id },

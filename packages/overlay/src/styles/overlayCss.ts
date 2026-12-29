@@ -9,6 +9,7 @@ import sendAndOutlineCss from "./send-and-outline.css";
 import settingsCss from "./settings.css";
 import stageAndMarksCss from "./stage-and-marks.css";
 import surfacesCss from "./surfaces.css";
+import threadActionBarCss from "./thread-action-bar.css";
 import threadCss from "./thread.css";
 import tokensCss from "./tokens.css";
 import workbenchHubsCss from "./workbench-hubs.css";
@@ -30,6 +31,7 @@ export const OVERLAY_CSS: string = [
   workbenchCss,
   workbenchPaneCss,
   workbenchHubsCss,
+  threadActionBarCss,
   interactionsCss,
   settingsCss,
   stageAndMarksCss,

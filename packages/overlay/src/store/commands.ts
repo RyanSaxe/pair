@@ -54,6 +54,7 @@ import {
   type SurfaceAction,
 } from "./overlayStore.ts";
 import type { OverlaySyncRuntime } from "./syncEffects.ts";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 
 export type OverlayCommands = ReturnType<typeof createOverlayCommands>;
 
@@ -100,10 +101,17 @@ export function createOverlayCommands(deps: {
   readonly runtime: OverlaySyncRuntime;
   readonly config: OverlayConfig;
   readonly transport: OverlayTransport;
+  readonly workbenchStore?: WorkbenchStore;
 }) {
-  const { store, runtime, config, transport } = deps;
+  const { store, runtime, config, transport, workbenchStore } = deps;
   const { artifactId } = config;
-  const { persistStageAttachment, ...submit } = createFeedbackSubmit(deps);
+  const { persistStageAttachment, ...submit } = createFeedbackSubmit({
+    store,
+    runtime,
+    transport,
+    artifactId,
+    workbenchStore,
+  });
   // Each navigation takes a new number, so an older pending one can stop.
   let openSeq = 0;
 

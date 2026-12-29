@@ -40,9 +40,9 @@ export interface ModalFocusOptions {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const INTERACTIVE_TOUCH_SELECTOR =
-  'button, a, [role="button"], input, textarea, select, label, [contenteditable=""], [contenteditable="true"]';
+  'button, a, [role="button"], input, textarea, select, label, .composer, .composer-scroll, [contenteditable=""], [contenteditable="true"]';
 const SCROLLABLE_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
-const TOUCH_TAP_SLOP_PX = 8;
+const TOUCH_TAP_SLOP_PX = 16;
 
 let rootOverflowLockCount = 0;
 let savedRootOverflow = "";

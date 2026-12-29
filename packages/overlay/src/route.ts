@@ -580,3 +580,17 @@ export function isReadOnlyPreviewEnvironment(): boolean {
   }
   return false;
 }
+
+export function isSafeLinkHref(raw: string): boolean {
+  try {
+    if (raw.startsWith("/")) {
+      return (
+        new URL(raw, "http://pair.invalid").origin === "http://pair.invalid"
+      );
+    }
+    const { protocol } = new URL(raw);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,193 @@
+/* Unified recessed thread footer dock and calm touch-first action bar. */
+
+.thread-footer {
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+.pop-thread-footer {
+  margin: 0 calc(var(--ov-pad-x, 14px) * -1);
+  padding: 10px var(--ov-pad-x, 14px);
+}
+.thread-footer .composer {
+  margin-top: 0;
+}
+.pop-thread-footer .composer-wrap {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+.thread-action-fold {
+  display: grid;
+  grid-template: 1fr / minmax(0, 1fr);
+  margin-top: 8px;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 200ms var(--ease),
+    opacity 160ms ease,
+    margin-top 200ms var(--ease),
+    visibility 0ms linear 0ms;
+}
+.thread-action-fold-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.thread-footer[data-resolved="true"] .thread-action-fold {
+  margin-top: 0;
+}
+.thread-action-bar {
+  min-width: 0;
+}
+.thread-resolve-btn {
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  color: var(--fg-2);
+  font: 500 12.5px/1 var(--sans);
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+.thread-resolve-btn svg {
+  flex: none;
+}
+.thread-resolve-btn[disabled] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.thread-resolve-btn[data-resolved="true"] {
+  background: color-mix(in srgb, var(--ok) 14%, var(--raise));
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+  color: var(--ok-fg);
+}
+.thread-resolve-btn[data-resolved="true"] svg {
+  fill: color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.thread-resolve-btn:not([data-resolved="true"]):active {
+  background: color-mix(in srgb, var(--ok) 18%, var(--raise));
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line-2));
+  color: var(--ok-fg);
+}
+.thread-resolve-btn[data-resolved="true"]:active {
+  background: color-mix(in srgb, var(--ok) 24%, var(--raise));
+  border-color: color-mix(in srgb, var(--ok) 58%, transparent);
+}
+.thread-action-bar .check {
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  gap: 7px;
+  font: 500 12px/1 var(--sans);
+  color: var(--fg-2);
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+.thread-action-bar .check[data-checked="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--fg);
+}
+@media (hover: hover) {
+  .thread-resolve-btn:not([data-resolved="true"]):hover {
+    background: color-mix(in srgb, var(--ok) 12%, var(--raise));
+    border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2));
+    color: var(--ok-fg);
+  }
+  .thread-resolve-btn[data-resolved="true"]:hover {
+    background: color-mix(in srgb, var(--ok) 20%, var(--raise));
+    border-color: color-mix(in srgb, var(--ok) 56%, transparent);
+  }
+  .thread-action-bar .check:hover {
+    background: var(--wash);
+    color: var(--fg);
+  }
+  .thread-action-bar .check[data-checked="true"]:hover {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+.ov-root[data-vv-narrow="true"] .pop-thread-footer {
+  padding: 10px var(--ov-pad-x, 14px) max(10px, var(--ov-safe-b));
+  transition: padding-bottom var(--vv-kb-ms, 0ms) var(--ov-slide-ease);
+}
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .pop-thread-footer {
+  padding-bottom: 8px;
+}
+.ov-root[data-vv-coarse="true"] .thread-action-fold {
+  margin-top: 10px;
+}
+.ov-root[data-vv-coarse="true"]
+  .thread-footer[data-resolved="true"]
+  .thread-action-fold {
+  margin-top: 0;
+}
+.ov-root[data-vv-coarse="true"] .thread-resolve-btn {
+  height: auto;
+  min-height: 44px;
+  padding: 0 14px 0 12px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  gap: 7px;
+}
+.ov-root[data-vv-coarse="true"] .thread-action-bar .check {
+  height: auto;
+  min-height: 44px;
+  padding: 0 12px 0 10px;
+  border-radius: 11px;
+  font-size: 13px;
+  gap: 8px;
+}
+.ov-root[data-vv-coarse="true"] .thread-action-bar .check i {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+}
+.ov-root[data-vv-short="true"] .pop-thread-footer {
+  padding: 6px var(--ov-pad-x, 10px);
+}
+.ov-root[data-vv-short="true"] .thread-action-fold {
+  margin-top: 6px;
+}
+.ov-root[data-vv-short="true"]
+  .thread-footer[data-resolved="true"]
+  .thread-action-fold {
+  margin-top: 0;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"] .thread-resolve-btn {
+  min-height: 36px;
+  padding: 0 12px 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.ov-root[data-vv-short="true"][data-vv-coarse="true"]
+  .thread-action-bar
+  .check {
+  min-height: 36px;
+  padding: 0 10px 0 8px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"]
+  .thread-footer:not([data-resolved="true"])
+  .thread-action-fold {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    grid-template-rows 180ms var(--ov-exit-ease, ease),
+    opacity 140ms ease,
+    margin-top 180ms var(--ov-exit-ease, ease),
+    visibility 0ms linear 180ms;
+}

@@ -23,11 +23,12 @@ import {
 } from "../targeting/domTarget.ts";
 import { CommandSheet } from "../workbench/CommandSheet.tsx";
 import { sheetOpenKey } from "../workbench/workbenchStore.ts";
-import type {
-  OverlaySurface,
-  PopoverSurface,
-  StageMode,
-  StageSurface,
+import {
+  EMPTY_DRAFT,
+  type OverlaySurface,
+  type PopoverSurface,
+  type StageMode,
+  type StageSurface,
 } from "../store/overlayStore.ts";
 import {
   popoverTargetIdentity,
@@ -208,14 +209,21 @@ function SheetHost(props: {
           ? {
               label: surface.returnToPopover.label,
               isThread: surface.returnToPopover.isThread,
-              onReturn: () =>
-                surface.returnToPopover &&
-                actions.switchToSurface(surface.returnToPopover.popover),
+              onReturn: () => {
+                const prev = surface.returnToPopover?.popover;
+                if (!prev) return;
+                actions.switchToSurface(
+                  prev.selection.kind === "thread"
+                    ? { ...prev, draft: EMPTY_DRAFT }
+                    : prev,
+                );
+              },
             }
           : undefined
       }
       hasPrevious={state.hasPrevious}
       revision={state.revision}
+      liveness={state.liveness}
       feedback={state.feedback}
       unreadThreadIds={state.unreadThreadIds}
       notifications={notifications.notifications}
@@ -231,17 +239,20 @@ function SheetHost(props: {
       onClose={actions.closeSurface}
       onSelectNote={(id) => actions.openItem("note", id)}
       onSelectThread={(id, draft) => {
-        if (draft) {
-          ctx.store.dispatch({
-            type: "set_popover_draft",
-            key: id,
-            draft: { text: draft.text, attachments: [...draft.attachments] },
-          });
-        }
+        ctx.store.dispatch({
+          type: "set_popover_draft",
+          key: id,
+          draft: draft
+            ? { text: draft.text, attachments: [...draft.attachments] }
+            : EMPTY_DRAFT,
+        });
         actions.openItem("thread", id);
       }}
       onDeleteNote={ctx.route.readOnlyNotes ? undefined : runtime.deleteNote}
       onResolveThread={runtime.resolveThread}
+      onToggleThreadInclude={
+        ctx.route.readOnlyNotes ? undefined : runtime.toggleThreadInclude
+      }
       onReaction={runtime.toggleReaction}
       onMarkThreadRead={runtime.markThreadSeen}
       onRetryWake={runtime.retryWake}

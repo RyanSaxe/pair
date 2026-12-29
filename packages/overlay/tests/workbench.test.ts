@@ -4,6 +4,7 @@ import {
   appendInboxThreadQuery,
   parseOverlayHashTarget,
 } from "../src/route.ts";
+import { deriveWorkbench } from "../src/workbench/workbenchItems.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
@@ -414,4 +415,156 @@ void test("pickNeighbourKey and workbench reveal flags keep selection steady on 
   });
   assert.equal(state.selectedKey, "k2");
   assert.equal(state.revealSeq, 1);
+});
+
+void test("empty Search sorts strictly reverse-chronologically below Pinned without location or unread priority buckets", () => {
+  const feedback = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [],
+    submissions: [],
+    inputs: {},
+    threads: [
+      {
+        id: "t-old-unread",
+        anchor: { kind: "page" as const, route: "/a/art-1" },
+        messages: [
+          {
+            id: "m1",
+            author: "agent" as const,
+            markdown: "Older unread question on current page?",
+            attachments: [],
+            createdAt: "2026-12-20T09:00:00Z",
+          },
+        ],
+        includeInReview: true,
+        resolved: false,
+        unread: true,
+        createdAt: "2026-12-20T09:00:00Z",
+        updatedAt: "2026-12-20T09:00:00Z",
+      },
+      {
+        id: "t-pinned-old",
+        anchor: { kind: "page" as const, route: "/a/art-1" },
+        messages: [
+          {
+            id: "m2",
+            author: "reviewer" as const,
+            markdown: "Old pinned thread",
+            attachments: [],
+            createdAt: "2026-12-20T08:00:00Z",
+          },
+        ],
+        includeInReview: true,
+        resolved: true,
+        unread: false,
+        createdAt: "2026-12-20T08:00:00Z",
+        updatedAt: "2026-12-20T08:00:00Z",
+      },
+      {
+        id: "t-new-resolved",
+        anchor: { kind: "page" as const, route: "/a/art-1" },
+        messages: [
+          {
+            id: "m3",
+            author: "reviewer" as const,
+            markdown: "Recently resolved thread",
+            attachments: [],
+            createdAt: "2026-12-20T11:00:00Z",
+          },
+        ],
+        includeInReview: false,
+        resolved: true,
+        unread: false,
+        createdAt: "2026-12-20T11:00:00Z",
+        updatedAt: "2026-12-20T11:00:00Z",
+      },
+    ],
+  };
+  const remoteThreads = [
+    {
+      id: "t-remote-newest",
+      targetId: "art-other",
+      targetTitle: "Other doc",
+      namespace: "default",
+      href: "/a/art-other#thread=t-remote-newest",
+      anchorType: "page" as const,
+      anchorLabel: "Other doc",
+      anchorRoute: "/a/art-other",
+      title: "Most recent responded thread elsewhere",
+      options: [],
+      messages: [
+        {
+          id: "m4",
+          author: "agent" as const,
+          markdown: "Done!",
+          attachments: [],
+          createdAt: "2026-12-20T12:00:00Z",
+        },
+      ],
+      resolved: false,
+      state: "replying" as const,
+      unread: false,
+      createdAt: "2026-12-20T12:00:00Z",
+      updatedAt: "2026-12-20T12:00:00Z",
+    },
+  ];
+  const baseInput = {
+    artifactId: "art-1",
+    artifactTitle: "Current Doc",
+    currentRoute: "/a/art-1",
+    namespace: "default",
+    feedback,
+    unreadThreadIds: new Set(["t-old-unread"]),
+    notifications: [],
+    remoteThreads,
+    hubs: [],
+    search: {
+      available: false,
+      loading: false,
+      hits: [],
+      namespaces: ["default"],
+      pinnedDocIds: new Set(["thread:art-1:t-pinned-old"]),
+    },
+    view: "search" as const,
+    query: "",
+    caret: 0,
+    localOnly: false,
+    selectedKinds: [],
+    stickyKeys: new Set<string>(),
+  };
+
+  const withPinned = deriveWorkbench(baseInput);
+  assert.deepEqual(
+    withPinned.sections.map((s) => s.title),
+    ["Pinned", "Recent"],
+  );
+  assert.deepEqual(
+    withPinned.sections.flatMap((s) => s.items.map((i) => i.key)),
+    [
+      "thread:art-1:t-pinned-old",
+      "thread:art-other:t-remote-newest",
+      "thread:art-1:t-new-resolved",
+      "thread:art-1:t-old-unread",
+    ],
+  );
+
+  // Without pinned items, empty Search is a single flat reverse-chronological section
+  const withoutPinned = deriveWorkbench({
+    ...baseInput,
+    search: { ...baseInput.search, pinnedDocIds: new Set<string>() },
+  });
+  assert.deepEqual(
+    withoutPinned.sections.map((s) => s.title),
+    [null],
+  );
+  assert.deepEqual(
+    withoutPinned.sections[0]?.items.map((i) => i.key),
+    [
+      "thread:art-other:t-remote-newest",
+      "thread:art-1:t-new-resolved",
+      "thread:art-1:t-old-unread",
+      "thread:art-1:t-pinned-old",
+    ],
+  );
 });

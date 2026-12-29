@@ -188,14 +188,6 @@ section.cw-pane:focus-visible {
 .ov-root:not([data-vv-narrow="true"]) .cw-pane-bar {
   height: var(--cw-pane-bar-min-h, 42px);
 }
-.cw-resolved {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  font: 500 12px/16px var(--sans);
-  color: var(--ok);
-}
 .cw-pane-open {
   display: inline-flex;
   align-items: center;
@@ -377,20 +369,13 @@ section.cw-pane:focus-visible {
 .cw-msg-atts {
   padding-top: 8px;
 }
-.cw-footer-stack {
-  position: relative;
-  z-index: 2;
-}
 .cw-reply {
   position: relative;
   z-index: 2;
-  background: var(--cw-pane-bg, var(--raise));
   padding: 10px 16px 12px;
-  border-top: 1px solid var(--cw-line);
 }
-.cw-resolved-footer {
-  min-height: 62px;
-  align-items: center;
+.cw-reply .pop-offline-note {
+  margin: 0;
 }
 .cw-reply-status {
   font: 400 11.5px/16px var(--sans);

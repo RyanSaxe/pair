@@ -372,18 +372,26 @@ export function collectSubmissionThreads(opts: {
 }) {
   const lastSent = buildThreadLastSentMap(opts.batches, opts.sidecar);
   const activeThreadIds = opts.threads
-    .filter((t) =>
-      opts.requestedThreadIds
-        ? t.state !== "resolved" && opts.requestedThreadIds.includes(t.id)
-        : resolveThreadIncludeInReview(
-            t,
-            opts.sidecar.threadExtras[t.id],
-            lastSent.get(t.id),
-          ),
+    .filter(
+      (t) =>
+        t.state !== "resolved" &&
+        (opts.requestedThreadIds
+          ? opts.requestedThreadIds.includes(t.id)
+          : resolveThreadIncludeInReview(
+              t,
+              opts.sidecar.threadExtras[t.id],
+              lastSent.get(t.id),
+            )),
     )
     .map((t) => t.id);
   const newlyResolvedIds = opts.threads
-    .filter((t) => isNewlyResolvedThread(t, opts.sidecar.threadExtras[t.id]))
+    .filter(
+      (t) =>
+        t.state === "resolved" &&
+        (opts.requestedThreadIds
+          ? opts.requestedThreadIds.includes(t.id)
+          : isNewlyResolvedThread(t, opts.sidecar.threadExtras[t.id])),
+    )
     .map((t) => t.id);
   const activeSet = new Set(activeThreadIds);
   const resolvedSet = new Set(newlyResolvedIds);
@@ -396,7 +404,7 @@ export function collectSubmissionThreads(opts: {
     const reacted = thread.messages.filter((m) => m.reactions?.length);
     if (resolvedSet.has(thread.id)) {
       batchThreads.push({ id: thread.id, messages: reacted, resolved: true });
-    } else if (activeSet.has(thread.id) && reacted.length > 0) {
+    } else if (activeSet.has(thread.id)) {
       batchThreads.push({ id: thread.id, messages: reacted });
     }
   }

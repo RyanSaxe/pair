@@ -24,9 +24,11 @@ import {
   navigateHostOrAssign,
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
+import { isOptimisticId } from "../state/runStatus.ts";
 import { notificationMatchesThread } from "../state/seenStore.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import { nextClientRequestId } from "../state/threadActions.ts";
+import { resolveAliasedId } from "../state/threadStore.ts";
 import {
   clearUndoScope,
   pushUndoToast,
@@ -59,33 +61,47 @@ function createReplyActions(
   const { workbenchStore: store, artifactId } = props;
   const { client, state, selected, active, isHubsView } = model;
 
+  const sendLocalReply = (
+    resolvedThreadId: string,
+    entry: PendingWorkbenchReply,
+  ): Promise<boolean> =>
+    props.onReplyThread({
+      threadId: resolvedThreadId,
+      markdown: entry.text,
+      attachments: [...(entry.attachments ?? [])],
+      selectedOptionId: entry.selectedOptionId,
+      clientRequestId: entry.clientRequestId,
+    });
+
   const deliverReply = async (
     entry: PendingWorkbenchReply,
   ): Promise<boolean> => {
-    const {
-      targetId,
-      threadId,
-      text,
-      selectedOptionId,
-      attachments,
-      clientRequestId,
-    } = entry;
-    const isLocal = targetId === artifactId;
+    const resolvedThreadId = resolveAliasedId(entry.threadId);
+    const isLocal = entry.targetId === artifactId;
+    if (isLocal && isOptimisticId(resolvedThreadId)) {
+      const ok = await sendLocalReply(resolvedThreadId, entry);
+      if (!ok) return false;
+      const finalId = resolveAliasedId(resolvedThreadId);
+      markThreadNotificationsRead(finalId);
+      props.onMarkThreadRead(finalId);
+      return true;
+    }
     const { ok, notFound } = await client.sendCrossTargetReply(artifactId, {
-      targetId,
-      threadId,
-      text,
-      selectedOptionId,
-      attachments,
-      clientRequestId,
+      targetId: entry.targetId,
+      threadId: resolvedThreadId,
+      text: entry.text,
+      selectedOptionId: entry.selectedOptionId,
+      attachments: entry.attachments,
+      clientRequestId: entry.clientRequestId,
     });
     if (!ok) {
       // A thread the hub has not saved yet still goes through this page.
-      if (!notFound || !isLocal || selectedOptionId) return false;
-      props.onReplyThread(threadId, text, [...(attachments ?? [])]);
+      if (!notFound || !isLocal || entry.selectedOptionId) return false;
+      const fallbackOk = await sendLocalReply(resolvedThreadId, entry);
+      if (!fallbackOk) return false;
     }
-    markThreadNotificationsRead(threadId);
-    if (isLocal) props.onMarkThreadRead(threadId);
+    markThreadNotificationsRead(resolvedThreadId);
+    if (isLocal) props.onMarkThreadRead(resolvedThreadId);
     return true;
   };
   const commitReply = (entry: PendingWorkbenchReply): void => {
@@ -553,40 +569,70 @@ export function useSheetHandlers(
     },
     resolveThread: (item: WorkbenchThreadItem): void => {
       const resolved = !item.resolved;
-      if (resolved) {
+      const resolvedId = resolveAliasedId(item.threadId);
+      const applyResolvedUi = (targetThreadId: string): void => {
+        const targetKey = `thread:${item.targetId}:${targetThreadId}`;
+        const curKey = store.getState().selectedKey;
+        const effectiveKey = curKey === targetKey ? item.key : curKey;
         advanceSelectionAfterResolve({
           store,
           item,
           view: state.view,
           visibleItems,
-          selectedKey: selected?.key ?? null,
+          selectedKey: effectiveKey,
         });
-        markThreadNotificationsRead(item.threadId);
+        markThreadNotificationsRead(targetThreadId);
         pushUndoToast({
-          id: `resolve:${item.key}`,
+          id: `resolve:${targetKey}`,
           scope: "inbox",
           label: "Thread resolved",
           onUndo: () => {
-            store.patch({ selectedKey: item.key });
-            if (item.isLocal) props.onResolveThread(item.threadId, false);
+            const latestId = resolveAliasedId(targetThreadId);
+            store.patch({ selectedKey: `thread:${item.targetId}:${latestId}` });
+            if (item.isLocal) void props.onResolveThread(latestId, false);
             else {
               void client.patchCrossTargetThread(artifactId, apiBase, {
                 targetId: item.targetId,
-                threadId: item.threadId,
+                threadId: latestId,
                 resolved: false,
               });
             }
             focusSearchHome();
           },
         });
-      } else {
-        clearUndoScope("inbox");
+      };
+      if (item.isLocal && isOptimisticId(resolvedId)) {
+        if (!resolved) clearUndoScope("inbox");
+        void Promise.resolve(props.onResolveThread(resolvedId, resolved)).then(
+          (ok) => {
+            if (!ok || !resolved) return;
+            const finalId = resolveAliasedId(resolvedId);
+            props.onMarkThreadRead(finalId);
+            applyResolvedUi(finalId);
+            focusSearchHome();
+          },
+        );
+        return;
       }
+      if (resolved) applyResolvedUi(resolvedId);
+      else clearUndoScope("inbox");
       if (item.isLocal) {
-        if (resolved) props.onMarkThreadRead(item.threadId);
-        props.onResolveThread(item.threadId, resolved);
-      } else patchRemote(item, { resolved });
+        if (resolved) props.onMarkThreadRead(resolvedId);
+        void props.onResolveThread(resolvedId, resolved);
+      } else patchRemote({ ...item, threadId: resolvedId }, { resolved });
       focusSearchHome();
+    },
+    toggleThreadInclude: (item: WorkbenchThreadItem): void => {
+      const next = item.includeInReview !== true;
+      const resolvedId = resolveAliasedId(item.threadId);
+      if (item.isLocal) {
+        props.onToggleThreadInclude?.(resolvedId, next, true);
+      } else {
+        patchRemote(
+          { ...item, threadId: resolvedId },
+          { includeInReview: next },
+        );
+      }
     },
     deleteNote: (item: WorkbenchNoteItem): void => {
       if (!props.onDeleteNote) return;

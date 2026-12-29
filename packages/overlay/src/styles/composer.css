@@ -1,13 +1,10 @@
 /* Attachments, composer card, message reactions, and emoji picker. */
 
 .ov-root[data-vv-short="true"] {
-  --att-size: 42px;
+  --att-size: 40px;
   --att-file-chip-h: 38px;
   --composer-scroll-max-h: 84px;
   --composer-pad: 7px 10px 4px;
-}
-.ov-root[data-vv-coarse="true"][data-vv-short="true"] {
-  --att-size: 48px;
 }
 .ov-root[data-vv-coarse="true"] {
   --att-file-chip-min-h: 36px;
@@ -19,6 +16,16 @@
   --att-file-rm-ml: 0;
   --send-att-size: 52px;
   --enter-size: 40px;
+}
+.ov-root[data-vv-coarse="true"]:not(
+    [data-vv-narrow="true"]
+  )[data-vv-short="true"] {
+  --composer-scroll-max-h: none;
+}
+.ov-root:is([data-vv-short="true"], [data-vv-kb="true"]) .composer-atts-shelf {
+  --att-size: 40px;
+  --send-att-size: 40px;
+  padding: 6px 10px 2px;
 }
 .composer-atts-shelf .atts {
   scrollbar-width: none;
@@ -98,13 +105,8 @@
   place-items: center;
 }
 .composer-atts-shelf {
-  padding: 8px 10px 4px;
+  padding: 8px 10px 2px;
   background: transparent;
-}
-.composer > .composer-atts-shelf {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--page);
 }
 .composer-atts-shelf .att {
   width: var(--att-size, 52px);
@@ -239,6 +241,9 @@
   min-height: 0;
   max-height: 100%;
 }
+.composer-wrap > .cw-reply-status {
+  margin-bottom: 6px;
+}
 .composer-wrap[data-fill],
 .composer-wrap[data-fill] .composer {
   flex: 1 1 auto;
@@ -247,14 +252,6 @@
   flex: 1 1 auto;
   min-height: 40px;
   max-height: none;
-}
-.popover[data-has-thread="true"] .composer-wrap {
-  flex: 0 0 auto;
-  min-height: 0;
-  max-height: 62%;
-  margin: 0 calc(var(--ov-pad-x, 14px) * -1);
-  padding: 10px var(--ov-pad-x, 14px);
-  border-top: 1px solid var(--line);
 }
 .popover[data-has-thread="true"] .composer {
   flex: 0 1 auto;
@@ -290,13 +287,14 @@
 }
 .composer-scroll {
   flex: 1 1 auto;
-  min-height: 36px;
+  min-height: 0;
   overflow: hidden auto;
   max-height: var(--composer-scroll-max-h, none);
+  cursor: text;
 }
 .composer textarea {
   display: block;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   width: 100%;
   min-width: 0;
   min-height: 42px;
@@ -325,11 +323,69 @@
   border-top: 0;
   background: transparent;
 }
-.composer-atts-shelf + .composer-bar {
-  padding-top: 4px;
-}
 .composer-bar .grow {
   flex: 1;
+}
+.composer-bar-atts {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding-inline: 2px;
+}
+.composer-bar-atts .atts {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0;
+  gap: 6px;
+  align-items: center;
+}
+.composer-bar-atts .atts::-webkit-scrollbar {
+  display: none;
+}
+.composer-bar-atts .att {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 0;
+  flex: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.composer-bar-atts .att img {
+  border-radius: 6px;
+  box-shadow: none;
+}
+.composer-bar-atts .att :is(.rm, .ed) {
+  width: 15px;
+  height: 15px;
+  background: var(--thumb-btn-bg);
+  color: var(--thumb-btn-fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.composer-bar-atts .att .rm {
+  top: 1px;
+  right: 1px;
+}
+.composer-bar-atts .att .ed {
+  bottom: 1px;
+  left: 1px;
+  right: auto;
+}
+.composer-bar-atts .att:has(img[alt="Drawing"]) {
+  height: 34px;
+  min-width: 34px;
+  max-width: 72px;
+}
+.composer-bar-atts .att-file-chip {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 4px 0 8px;
+  border-radius: 7px;
+  background: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 500 12px/1 var(--sans);
+  flex: none;
 }
 .composer-bar .icon-btn {
   width: var(--ov-ctl-h);
@@ -376,19 +432,9 @@
   .composer textarea {
     font-size: 16px;
     line-height: 22px;
-    min-height: 22px;
+    min-height: 44px;
     max-height: 196px;
   }
-}
-.ov-root[data-vv-short="true"] .popover[data-has-thread="true"] .composer-wrap {
-  max-height: min(46%, 96px);
-  padding-block: 4px;
-}
-.ov-root[data-vv-short="true"]
-  .popover[data-has-thread="true"]
-  .pop-composer-fold
-  .composer-wrap {
-  max-height: none;
 }
 .ov-root[data-vv-short="true"] .composer {
   margin-top: 4px;
@@ -415,56 +461,50 @@
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf)) {
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts)) {
   flex-direction: row;
   align-items: flex-end;
   border-radius: 12px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   :is(.composer-scroll, textarea) {
   min-height: 44px;
   max-height: 76px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   .composer-scroll {
   min-width: 0;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   textarea {
   padding: 10px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   .composer-footer {
   border-top: 0;
   background: transparent;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   .composer-bar {
   padding: 2px 3px 2px 2px;
   gap: 2px;
 }
 .ov-root[data-vv-short="true"][data-vv-coarse="true"]
   :is(.cw-reply, .popover .composer-wrap)
-  .composer:not(:has(.composer-atts-shelf))
+  .composer:not(:has(.composer-atts-shelf, .composer-bar-atts))
   .composer-bar
   .grow {
   display: none;
-}
-.ov-root[data-vv-short="true"][data-vv-coarse="true"]
-  .popover[data-has-thread="true"]
-  .check {
-  height: 22px;
-  margin-top: 2px;
 }
 .composer .hm-textarea {
   min-height: 84px;

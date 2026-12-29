@@ -20,9 +20,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useTextareaAutosize } from "../hooks/useDomPrimitives.ts";
-import { isCoarsePointer, lockTapGeometry } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  lockTapGeometry,
+  useVisualViewportSelect,
+} from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
-import { OverlayCheckbox } from "./OverlayControls.tsx";
 
 interface ComposerProps {
   variant?: "default" | "embedded";
@@ -36,6 +39,7 @@ interface ComposerProps {
   accept?: string;
   rows?: number;
   uploading?: boolean;
+  uploadError?: string | null;
   attachDisabled?: boolean;
   submitOnCtrlEnterOnly?: boolean;
   attachments: readonly Attachment[];
@@ -44,17 +48,14 @@ interface ComposerProps {
   disabled?: boolean;
   focusOnOpen?: boolean;
   fill?: boolean;
-  includeInReview?: boolean;
   onModeChange?: (mode: "note" | "ask") => void;
   onChange: (value: string) => void;
   onSubmit: () => void;
-  onUploadImage?: (file: File) => void;
   onUploadFiles?: (files: readonly File[]) => void;
   onRemoveAttachment?: (attachmentId: string) => void;
   onPreviewAttachment?: (attachment: Attachment) => void;
   onEditDrawing?: (attachment: Attachment) => void;
   onOpenDraw?: () => void;
-  onToggleIncludeInReview?: () => void;
   rightSlot?: ReactNode;
 }
 
@@ -83,15 +84,9 @@ function extractPastedImages(data: DataTransfer | null): File[] {
 function dispatchUploadedFiles(
   files: readonly File[],
   onUploadFiles?: (files: readonly File[]) => void,
-  onUploadImage?: (file: File) => void,
 ): void {
-  if (files.length === 0) return;
-  if (onUploadFiles) {
-    onUploadFiles(files);
-    return;
-  }
-  if (!onUploadImage) return;
-  for (const file of files) onUploadImage(file);
+  if (files.length === 0 || !onUploadFiles) return;
+  onUploadFiles(files);
 }
 
 function isTextareaFocused(el: HTMLTextAreaElement | null): boolean {
@@ -174,11 +169,9 @@ function useComposerFileDrop(
       event.preventDefault();
       setDraggingOver(false);
       if (!uploadEnabled) return;
-      const files = props.onUploadFiles
-        ? Array.from(event.dataTransfer?.files ?? [])
-        : extractImageFiles(event.dataTransfer?.files);
+      const files = Array.from(event.dataTransfer?.files ?? []);
       if (files.length === 0) return;
-      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+      dispatchUploadedFiles(files, props.onUploadFiles);
       textareaRef.current?.focus({ preventScroll: true });
     },
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>): void => {
@@ -186,11 +179,11 @@ function useComposerFileDrop(
       const files = extractPastedImages(event.clipboardData);
       if (files.length === 0) return;
       event.preventDefault();
-      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+      dispatchUploadedFiles(files, props.onUploadFiles);
     },
     onFileChange: (event: ChangeEvent<HTMLInputElement>): void => {
       const files = event.target.files ? Array.from(event.target.files) : [];
-      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+      dispatchUploadedFiles(files, props.onUploadFiles);
       event.target.value = "";
       textareaRef.current?.focus({ preventScroll: true });
     },
@@ -350,10 +343,7 @@ function ComposerSubmitButton(props: {
   readonly canSubmit: boolean;
 }): ReactElement {
   const { p, canSubmit } = props;
-  const useCheckIcon =
-    (p.mode ?? "note") === "note" &&
-    !p.onModeChange &&
-    !p.onToggleIncludeInReview;
+  const useCheckIcon = (p.mode ?? "note") === "note" && !p.onModeChange;
   const label = p.submitLabel ?? "Send";
   return (
     <button
@@ -388,20 +378,97 @@ function hasFooterBar(
   );
 }
 
+const COMPOSER_INTERACTIVE_SELECTOR =
+  'textarea, input, button, a, label, select, [role="button"], .composer-atts-shelf, .composer-bar-atts';
+
+const isComposerInteractiveTarget = (target: EventTarget | null): boolean =>
+  target instanceof Element &&
+  target.closest(COMPOSER_INTERACTIVE_SELECTOR) !== null;
+
 function ComposerFooterBar(props: {
   readonly p: ComposerProps;
   readonly embedded: boolean;
   readonly canUpload: boolean;
   readonly canSubmit: boolean;
+  readonly inlineAttachments: boolean;
   readonly fileRef: RefObject<HTMLInputElement | null>;
   readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
 }): ReactElement | null {
   const { p, embedded, canUpload } = props;
-  const hasBar = hasFooterBar(p, embedded, canUpload);
-  if (p.attachments.length === 0 && !hasBar) return null;
+  if (!hasFooterBar(p, embedded, canUpload)) return null;
   return (
     <div className="composer-footer ov-col">
-      {p.attachments.length > 0 && (
+      <div className="composer-bar ov-row ov-gap-4">
+        <ComposerTools
+          p={p}
+          embedded={embedded}
+          canUpload={canUpload}
+          fileRef={props.fileRef}
+          onFileChange={props.onFileChange}
+        />
+        {embedded && p.uploading && (
+          <span className="hm-upload-status ov-fg-3">Uploading…</span>
+        )}
+        {!embedded && (
+          <>
+            {props.inlineAttachments ? (
+              <div className="composer-bar-atts ov-fill ov-min0">
+                <AttachmentStrip
+                  variant="editable"
+                  attachments={p.attachments}
+                  apiBase={p.apiBase}
+                  onPreviewAttachment={p.onPreviewAttachment}
+                  onEditDrawing={p.onEditDrawing}
+                  onRemoveAttachment={p.onRemoveAttachment}
+                />
+              </div>
+            ) : (
+              <span className="grow" />
+            )}
+            {p.rightSlot}
+            <ComposerSubmitButton p={p} canSubmit={props.canSubmit} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ComposerMetaRow(props: {
+  readonly p: ComposerProps;
+  readonly mode: "note" | "ask";
+  readonly onCaptureFocus: () => void;
+  readonly onRestoreFocus: () => void;
+}): ReactElement | null {
+  const { p, mode } = props;
+  if (!p.onModeChange) return null;
+  return (
+    <div className="composer-meta ov-row">
+      <ModeToggle
+        mode={mode}
+        onModeChange={p.onModeChange}
+        onCaptureFocus={props.onCaptureFocus}
+        onRestoreFocus={props.onRestoreFocus}
+      />
+    </div>
+  );
+}
+
+function ComposerTextarea(props: {
+  readonly p: ComposerProps;
+  readonly embedded: boolean;
+  readonly mode: "note" | "ask";
+  readonly canSubmit: boolean;
+  readonly showAttachments: boolean;
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+}): ReactElement {
+  const { p, embedded, mode, canSubmit } = props;
+  return (
+    <div
+      className={`composer-scroll ov-col${embedded ? " hm-composer-scroll" : ""}`}
+    >
+      {props.showAttachments && (
         <div className="composer-atts-shelf ov-fixed">
           <AttachmentStrip
             variant="editable"
@@ -414,75 +481,6 @@ function ComposerFooterBar(props: {
           />
         </div>
       )}
-      {hasBar && (
-        <div className="composer-bar ov-row ov-gap-4">
-          <ComposerTools
-            p={p}
-            embedded={embedded}
-            canUpload={canUpload}
-            fileRef={props.fileRef}
-            onFileChange={props.onFileChange}
-          />
-          {p.uploading && (
-            <span className="hm-upload-status ov-fg-3">Uploading…</span>
-          )}
-          {!embedded && (
-            <>
-              <span className="grow" />
-              {p.rightSlot}
-              <ComposerSubmitButton p={p} canSubmit={props.canSubmit} />
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ComposerMetaRow(props: {
-  readonly p: ComposerProps;
-  readonly mode: "note" | "ask";
-  readonly onCaptureFocus: () => void;
-  readonly onRestoreFocus: () => void;
-}): ReactElement | null {
-  const { p, mode } = props;
-  if (p.onModeChange) {
-    return (
-      <div className="composer-meta ov-row">
-        <ModeToggle
-          mode={mode}
-          onModeChange={p.onModeChange}
-          onCaptureFocus={props.onCaptureFocus}
-          onRestoreFocus={props.onRestoreFocus}
-        />
-      </div>
-    );
-  }
-  if (!p.onToggleIncludeInReview) return null;
-  return (
-    <div className="composer-meta ov-row">
-      <OverlayCheckbox
-        label="Include in review"
-        checked={p.includeInReview === true}
-        onChange={() => p.onToggleIncludeInReview?.()}
-      />
-    </div>
-  );
-}
-
-function ComposerTextarea(props: {
-  readonly p: ComposerProps;
-  readonly embedded: boolean;
-  readonly mode: "note" | "ask";
-  readonly canSubmit: boolean;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
-  readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
-}): ReactElement {
-  const { p, embedded, mode, canSubmit } = props;
-  return (
-    <div
-      className={`composer-scroll ov-col ov-gap-8${embedded ? " hm-composer-scroll" : ""}`}
-    >
       <textarea
         ref={props.textareaRef}
         id={p.inputId}
@@ -511,7 +509,7 @@ function ComposerTextarea(props: {
 
 function deriveComposerFlags(props: ComposerProps) {
   const embedded = props.variant === "embedded";
-  const canUpload = Boolean(props.onUploadFiles ?? props.onUploadImage);
+  const canUpload = Boolean(props.onUploadFiles);
   const maxTextareaHeight = isCoarsePointer() ? 196 : 180;
   return {
     embedded,
@@ -526,8 +524,33 @@ function deriveComposerFlags(props: ComposerProps) {
   };
 }
 
+function ComposerUploadStatus(props: {
+  readonly uploading?: boolean;
+  readonly uploadError?: string | null;
+}): ReactElement | null {
+  if (!props.uploading && !props.uploadError) return null;
+  return (
+    <div
+      className={
+        props.uploadError
+          ? "cw-reply-status ov-fg-3 is-err"
+          : "cw-reply-status ov-fg-3"
+      }
+      role={props.uploadError ? "alert" : "status"}
+      aria-live="polite"
+    >
+      {props.uploadError ?? "Uploading…"}
+    </div>
+  );
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const flags = deriveComposerFlags(props);
+  const compactAttachments = useVisualViewportSelect(
+    (snap) => snap.short || snap.keyboardOpen,
+  );
+  const inlineAttachments =
+    !flags.embedded && compactAttachments && props.attachments.length > 0;
   const fileRef = useRef<HTMLInputElement | null>(null);
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = props.textareaRef ?? internalTextareaRef;
@@ -542,9 +565,20 @@ export function Composer(props: ComposerProps): ReactElement {
 
   const composerBox = (
     <div
+      role="presentation"
       className={
         files.draggingOver ? "composer ov-col drop" : "composer ov-col"
       }
+      onMouseDown={(event) => {
+        if (event.button === 0 && !isComposerInteractiveTarget(event.target)) {
+          event.preventDefault();
+        }
+      }}
+      onClick={(event) => {
+        if (isComposerInteractiveTarget(event.target)) return;
+        const el = textareaRef.current;
+        if (el && !el.disabled) el.focus({ preventScroll: true });
+      }}
       onDragOver={files.onDragOver}
       onDragLeave={files.onDragLeave}
       onDrop={files.onDrop}
@@ -554,6 +588,7 @@ export function Composer(props: ComposerProps): ReactElement {
         embedded={flags.embedded}
         mode={flags.mode}
         canSubmit={flags.canSubmit}
+        showAttachments={props.attachments.length > 0 && !inlineAttachments}
         textareaRef={textareaRef}
         onPaste={files.onPaste}
       />
@@ -562,6 +597,7 @@ export function Composer(props: ComposerProps): ReactElement {
         embedded={flags.embedded}
         canUpload={flags.canUpload}
         canSubmit={flags.canSubmit}
+        inlineAttachments={inlineAttachments}
         fileRef={fileRef}
         onFileChange={files.onFileChange}
       />
@@ -575,6 +611,10 @@ export function Composer(props: ComposerProps): ReactElement {
       data-mode={flags.mode}
       data-fill={props.fill ? "true" : undefined}
     >
+      <ComposerUploadStatus
+        uploading={props.uploading}
+        uploadError={props.uploadError}
+      />
       {composerBox}
       <ComposerMetaRow
         p={props}

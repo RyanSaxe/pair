@@ -244,4 +244,42 @@ void test("resolveThreadIncludeInReview requires reviewer messages and newer rev
     resolveThreadIncludeInReview(sentWithNewReviewerReply, { lastSentAt: T1 }),
     true,
   );
+
+  const resolvedThread = makeThread({
+    state: "resolved",
+    messages: [
+      { id: "m1", author: "reviewer", text: "Initial", createdAt: T0 },
+    ],
+  });
+  assert.equal(
+    resolveThreadIncludeInReview(resolvedThread, {
+      resolvedAt: T2,
+      lastSentAt: T1,
+    }),
+    true,
+  );
+  assert.equal(
+    resolveThreadIncludeInReview(resolvedThread, {
+      resolvedAt: T2,
+      lastSentAt: T1,
+      includeInReview: false,
+    }),
+    false,
+  );
+  assert.equal(
+    resolveThreadIncludeInReview(resolvedThread, {
+      resolvedAt: T1,
+      lastSentAt: T2,
+      includeInReview: true,
+    }),
+    true,
+  );
+  assert.equal(
+    resolveThreadIncludeInReview(resolvedThread, {
+      resolvedAt: T1,
+      lastSentAt: T2,
+      includeInReview: false,
+    }),
+    false,
+  );
 });

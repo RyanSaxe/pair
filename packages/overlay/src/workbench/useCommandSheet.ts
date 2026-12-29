@@ -81,6 +81,7 @@ export interface CommandSheetProps {
   };
   readonly hasPrevious: boolean;
   readonly revision: number;
+  readonly liveness?: "live" | "offline" | "archived";
   readonly feedback: FeedbackState;
   readonly unreadThreadIds: ReadonlySet<string>;
   readonly notifications: readonly NotificationItem[];
@@ -97,7 +98,15 @@ export interface CommandSheetProps {
     draft?: { readonly text: string; readonly attachments: Attachment[] },
   ) => void;
   readonly onDeleteNote?: (noteId: string) => void;
-  readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onResolveThread: (
+    threadId: string,
+    resolved: boolean,
+  ) => Promise<boolean> | void;
+  readonly onToggleThreadInclude?: (
+    threadId: string,
+    includeInReview: boolean,
+    manualInclude?: boolean,
+  ) => void;
   readonly onReaction: (
     threadId: string,
     messageId: string,
@@ -105,11 +114,13 @@ export interface CommandSheetProps {
   ) => void;
   readonly onMarkThreadRead: (threadId: string) => void;
   readonly onActiveThreadChange?: (threadId: string | null) => void;
-  readonly onReplyThread: (
-    threadId: string,
-    markdown: string,
-    attachments: Attachment[],
-  ) => void;
+  readonly onReplyThread: (req: {
+    readonly threadId: string;
+    readonly markdown: string;
+    readonly attachments: Attachment[];
+    readonly selectedOptionId?: string;
+    readonly clientRequestId?: string;
+  }) => Promise<boolean>;
   readonly onUploadFile: (
     targetId: string,
     file: File,

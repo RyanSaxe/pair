@@ -239,9 +239,21 @@ type WorkbenchAction = Readonly<
   | { type: "latch_selection"; key: string }
   | { type: "add_sticky_key"; key: string }
   | { type: "set_draft"; key: string; text: string }
+  | {
+      type: "sync_draft";
+      key: string;
+      text: string;
+      attachments: readonly Attachment[];
+    }
   | { type: "clear_draft"; key: string }
   | { type: "add_attachment"; key: string; attachment: Attachment }
   | { type: "remove_attachment"; key: string; attachmentId: string }
+  | {
+      type: "remap_thread_id";
+      targetId: string;
+      fromId: string;
+      toId: string;
+    }
   | { type: "upload_delta"; delta: number; clearError?: boolean }
   | { type: "enqueue_reply"; entry: PendingWorkbenchReply }
   | {
@@ -318,6 +330,72 @@ function setDraftAttachments(
       ...draftAttachments,
       [key]: update(draftAttachments[key] ?? []),
     },
+  };
+}
+
+const sameAttachmentIds = (
+  a: readonly Attachment[],
+  b: readonly Attachment[],
+): boolean =>
+  a === b ||
+  (a.length === b.length && a.every((att, i) => att.id === b[i]?.id));
+
+function remapRecordKey<T>(
+  rec: Readonly<Record<string, T>>,
+  fromKey: string,
+  toKey: string,
+): Readonly<Record<string, T>> {
+  if (!Object.hasOwn(rec, fromKey)) return rec;
+  const { [fromKey]: moved, ...rest } = rec;
+  return moved === undefined ? rest : { ...rest, [toKey]: moved };
+}
+
+function remapWorkbenchThreadId(
+  state: WorkbenchState,
+  remap: {
+    readonly targetId: string;
+    readonly fromId: string;
+    readonly toId: string;
+  },
+): Partial<WorkbenchState> | null {
+  const { targetId, fromId, toId } = remap;
+  const fromKey = `thread:${targetId}:${fromId}`;
+  const toKey = `thread:${targetId}:${toId}`;
+  const nextSelected =
+    state.selectedKey === fromKey ? toKey : state.selectedKey;
+  const nextSticky = state.stickyKeys.has(fromKey)
+    ? new Set([...[...state.stickyKeys].filter((k) => k !== fromKey), toKey])
+    : state.stickyKeys;
+  const nextDrafts = remapRecordKey(state.drafts, fromKey, toKey);
+  const nextAttachments = remapRecordKey(
+    state.draftAttachments,
+    fromKey,
+    toKey,
+  );
+  const nextReplies = state.pendingReplies.some(
+    (entry) => entry.targetId === targetId && entry.threadId === fromId,
+  )
+    ? state.pendingReplies.map((entry) =>
+        entry.targetId === targetId && entry.threadId === fromId
+          ? { ...entry, threadId: toId }
+          : entry,
+      )
+    : state.pendingReplies;
+  if (
+    nextSelected === state.selectedKey &&
+    nextSticky === state.stickyKeys &&
+    nextDrafts === state.drafts &&
+    nextAttachments === state.draftAttachments &&
+    nextReplies === state.pendingReplies
+  ) {
+    return null;
+  }
+  return {
+    selectedKey: nextSelected,
+    stickyKeys: nextSticky,
+    drafts: nextDrafts,
+    draftAttachments: nextAttachments,
+    pendingReplies: nextReplies,
   };
 }
 
@@ -413,6 +491,17 @@ const TRANSITIONS: {
     ...setDraft(state, key, text),
     ...(state.selectedKey === null ? { selectedKey: key } : {}),
   }),
+  sync_draft: (state, { key, text, attachments }) => {
+    const curText = state.drafts[key] ?? "";
+    const curAtts = state.draftAttachments[key] ?? [];
+    if (curText === text && sameAttachmentIds(curAtts, attachments)) {
+      return null;
+    }
+    return {
+      ...setDraft(state, key, text),
+      ...setDraftAttachments(state, key, () => [...attachments]),
+    };
+  },
   clear_draft: (state, { key }) => ({
     ...setDraft(state, key, ""),
     ...setDraftAttachments(state, key, () => []),
@@ -424,6 +513,7 @@ const TRANSITIONS: {
     setDraftAttachments(state, key, (prev) =>
       prev.filter((att) => att.id !== attachmentId),
     ),
+  remap_thread_id: (state, action) => remapWorkbenchThreadId(state, action),
   upload_delta: (state, { delta, clearError }) => ({
     uploadingCount: Math.max(0, state.uploadingCount + delta),
     uploadError: clearError ? null : state.uploadError,
@@ -500,6 +590,8 @@ export function createWorkbenchStore(): WorkbenchStore {
           ...state.draftAttachments,
           ...next.draftAttachments,
         },
+        pendingReplies: state.pendingReplies,
+        pendingSeq: state.pendingSeq,
       };
       notify();
     },

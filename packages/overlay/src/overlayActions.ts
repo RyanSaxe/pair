@@ -27,7 +27,7 @@ import {
   pickNextUnreadOrWaitingTarget,
   type UnreadJumpScope,
 } from "./state/threadCycle.ts";
-import { formatSubmissionError, SAVE_ERROR_TEXT } from "./state/runStatus.ts";
+import { formatSubmissionError } from "./state/runStatus.ts";
 import {
   openNewPopoverSurface,
   type OverlayCommands,
@@ -54,7 +54,7 @@ import {
 import type { OverlaySyncRuntime } from "./store/syncEffects.ts";
 import type { BoxRect } from "./targeting/domTarget.ts";
 import type { OverlayTransport } from "./transport.ts";
-import type { FileUploader } from "./state/threadActions.ts";
+import type { FileUploader } from "./state/fileUpload.ts";
 import type { NotificationsController } from "./workbench/hubDataClient.ts";
 import type { WorkbenchStore } from "./workbench/workbenchStore.ts";
 
@@ -101,7 +101,7 @@ async function sendReview(
   );
   const sentThreadUpdatedAt = new Map(
     preSend.threads
-      .filter((t) => !t.resolved && t.includeInReview)
+      .filter((t) => t.includeInReview)
       .map((t) => [t.id, t.updatedAt] as const),
   );
   try {
@@ -387,14 +387,12 @@ export function createOverlayActions(deps: OverlayActionDeps) {
     uploadFile: deps.uploadFile,
     sendReview: (text: string, intent?: string): Promise<void> =>
       sendReview(deps, text, intent),
-    replyToThread: (
-      threadId: string,
-      markdown: string,
-      attachments: Attachment[],
-    ): void => {
-      void deps.transport
-        .send({ type: "add_thread_message", threadId, markdown, attachments })
-        .catch(() => runtime.reportError(SAVE_ERROR_TEXT));
-    },
+    replyToThread: (req: {
+      readonly threadId: string;
+      readonly markdown: string;
+      readonly attachments: Attachment[];
+      readonly selectedOptionId?: string;
+      readonly clientRequestId?: string;
+    }): Promise<boolean> => commands.replyFromWorkbench(req),
   };
 }

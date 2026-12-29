@@ -22,7 +22,9 @@ import {
   setLiveClockConnected,
 } from "../state/liveClock.ts";
 import { resolveHubBase } from "../state/notifications.ts";
+import { isOptimisticId } from "../state/runStatus.ts";
 import { writeStorageString } from "../state/storeUtils.ts";
+import { resolveAliasedId } from "../state/threadStore.ts";
 import { subscribeDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
   installArtifactBridge,
@@ -278,20 +280,140 @@ export function createOverlaySyncRuntime(opts: {
     );
   };
 
+  interface QueuedThreadMutations {
+    resolved?: {
+      readonly value: boolean;
+      readonly waiters: Array<(ok: boolean) => void>;
+    };
+    includeInReview?: {
+      readonly value: boolean;
+      readonly manualInclude?: boolean;
+    };
+    readonly reactions: Array<{
+      readonly messageId: string;
+      readonly emoji: string;
+    }>;
+  }
+
+  const queuedOptimistic = new Map<string, QueuedThreadMutations>();
+
+  const ensureOptimisticQueue = (threadId: string): QueuedThreadMutations => {
+    const existing = queuedOptimistic.get(threadId);
+    if (existing) return existing;
+    const created: QueuedThreadMutations = { reactions: [] };
+    queuedOptimistic.set(threadId, created);
+    return created;
+  };
+
+  const sendThreadFlag = (args: {
+    readonly threadId: string;
+    readonly field: "resolved" | "includeInReview";
+    readonly value: boolean;
+    readonly manualInclude?: boolean;
+  }): Promise<boolean> =>
+    transport
+      .send({
+        type: "update_thread",
+        threadId: args.threadId,
+        [args.field]: args.value,
+      })
+      .then(() => true)
+      .catch(() => {
+        store.dispatch({
+          type: "patch_thread_flag",
+          ...args,
+          value: !args.value,
+        });
+        reportError("Could not update thread. Check connection.");
+        return false;
+      });
+
+  const queueResolvedFlag = (
+    threadId: string,
+    value: boolean,
+  ): Promise<boolean> =>
+    new Promise((resolve) => {
+      const entry = ensureOptimisticQueue(threadId);
+      for (const prev of entry.resolved?.waiters ?? []) prev(false);
+      entry.resolved = { value, waiters: [resolve] };
+    });
+
   const patchThreadFlag = (args: {
     readonly threadId: string;
     readonly field: "resolved" | "includeInReview";
     readonly value: boolean;
     readonly manualInclude?: boolean;
-  }): void => {
-    const { threadId, field, value } = args;
-    store.dispatch({ type: "patch_thread_flag", ...args });
+  }): Promise<boolean> => {
+    const threadId = resolveAliasedId(args.threadId);
+    const nextArgs = { ...args, threadId };
+    store.dispatch({ type: "patch_thread_flag", ...nextArgs });
+    if (!isOptimisticId(threadId)) return sendThreadFlag(nextArgs);
+    if (args.field === "resolved") {
+      return queueResolvedFlag(threadId, args.value);
+    }
+    ensureOptimisticQueue(threadId).includeInReview = {
+      value: args.value,
+      manualInclude: args.manualInclude,
+    };
+    return Promise.resolve(true);
+  };
+
+  const queueReactionToggle = (
+    threadId: string,
+    messageId: string,
+    emoji: string,
+  ): void => {
+    const entry = ensureOptimisticQueue(threadId);
+    const idx = entry.reactions.findIndex(
+      (r) => r.messageId === messageId && r.emoji === emoji,
+    );
+    if (idx >= 0) entry.reactions.splice(idx, 1);
+    else entry.reactions.push({ messageId, emoji });
+  };
+
+  const sendReaction = (
+    threadId: string,
+    messageId: string,
+    emoji: string,
+  ): void => {
     void transport
-      .send({ type: "update_thread", threadId, [field]: value })
-      .catch(() => {
-        store.dispatch({ type: "patch_thread_flag", ...args, value: !value });
-        reportError("Could not update thread. Check connection.");
+      .send({
+        type: "update_thread",
+        threadId,
+        toggleReaction: { messageId, emoji },
+      })
+      .catch(() => reportError("Could not update reaction. Check connection."));
+  };
+
+  const flushOptimisticThread = (tempId: string, realId?: string): void => {
+    const queued = queuedOptimistic.get(tempId);
+    queuedOptimistic.delete(tempId);
+    if (!queued) return;
+    if (!realId) {
+      for (const settle of queued.resolved?.waiters ?? []) settle(false);
+      return;
+    }
+    if (queued.resolved !== undefined) {
+      const { value, waiters } = queued.resolved;
+      void sendThreadFlag({ threadId: realId, field: "resolved", value }).then(
+        (ok) => {
+          for (const settle of waiters) settle(ok);
+        },
+      );
+    }
+    if (queued.includeInReview !== undefined) {
+      const { value, manualInclude } = queued.includeInReview;
+      void sendThreadFlag({
+        threadId: realId,
+        field: "includeInReview",
+        value,
+        manualInclude,
       });
+    }
+    for (const reaction of queued.reactions) {
+      const msgId = resolveAliasedId(reaction.messageId);
+      if (!isOptimisticId(msgId)) sendReaction(realId, msgId, reaction.emoji);
+    }
   };
 
   const sendReview = async (
@@ -439,34 +561,35 @@ export function createOverlaySyncRuntime(opts: {
     markSheetOpened: incoming.markSheetOpened,
     deleteNote: deletes.deleteNote,
     cancelPendingDelete: deletes.cancel,
-    resolveThread: (threadId: string, resolved: boolean): void =>
+    resolveThread: (threadId: string, resolved: boolean): Promise<boolean> =>
       patchThreadFlag({ threadId, field: "resolved", value: resolved }),
     toggleReaction: (
-      threadId: string,
-      messageId: string,
+      rawThreadId: string,
+      rawMessageId: string,
       emoji: string,
     ): void => {
-      void transport
-        .send({
-          type: "update_thread",
-          threadId,
-          toggleReaction: { messageId, emoji },
-        })
-        .catch(() =>
-          reportError("Could not update reaction. Check connection."),
-        );
+      const threadId = resolveAliasedId(rawThreadId);
+      const messageId = resolveAliasedId(rawMessageId);
+      if (isOptimisticId(threadId)) {
+        queueReactionToggle(threadId, messageId, emoji);
+        return;
+      }
+      if (isOptimisticId(messageId)) return;
+      sendReaction(threadId, messageId, emoji);
     },
     toggleThreadInclude: (
       threadId: string,
       includeInReview: boolean,
       manualInclude?: boolean,
-    ): void =>
-      patchThreadFlag({
+    ): void => {
+      void patchThreadFlag({
         threadId,
         field: "includeInReview",
         value: includeInReview,
         manualInclude,
-      }),
+      });
+    },
+    flushOptimisticThread,
     reportError,
     sendReview,
     retryWake,

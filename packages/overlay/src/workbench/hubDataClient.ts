@@ -58,6 +58,7 @@ type EnrichedHubThread = Omit<HubThread, "messages"> & {
   readonly activeStatusText?: string;
   readonly activeRunSteps?: LiveRun["steps"];
   readonly acknowledgedMessageId?: string;
+  readonly includeInReview?: boolean;
   readonly totalMessageCount?: number;
   readonly hasOlderMessages?: boolean;
   readonly messages: readonly HubMessage[];
@@ -134,6 +135,9 @@ function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
       ? { activeRunSteps: raw.activeRunSteps }
       : {}),
     acknowledgedMessageId: raw.acknowledgedMessageId,
+    ...(typeof raw.includeInReview === "boolean"
+      ? { includeInReview: raw.includeInReview }
+      : {}),
     options: raw.options ?? [],
     messages: raw.messages.map(toMessage),
     ...(typeof raw.totalMessageCount === "number"
@@ -277,6 +281,7 @@ export interface CrossTargetPatch {
   readonly unread?: boolean;
   readonly toggleReaction?: { messageId: string; emoji: string };
   readonly resolved?: boolean;
+  readonly includeInReview?: boolean;
 }
 
 function createHubsTopic(hubBase: string) {
@@ -441,7 +446,14 @@ function applyOptimisticPatch(
   patch: CrossTargetPatch,
 ): RemoteEnrichedThread {
   if (patch.resolved !== undefined) {
-    return { ...thread, state: patch.resolved ? "resolved" : "waiting" };
+    return {
+      ...thread,
+      state: patch.resolved ? "resolved" : "waiting",
+      includeInReview: patch.includeInReview ?? true,
+    };
+  }
+  if (patch.includeInReview !== undefined) {
+    return { ...thread, includeInReview: patch.includeInReview };
   }
   return patch.unread === false && thread.state === "unread"
     ? { ...thread, state: "waiting" }

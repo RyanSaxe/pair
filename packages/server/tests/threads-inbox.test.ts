@@ -668,8 +668,10 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
     true,
   );
   const t2After = afterPatch.feedback.threads.find((x) => x.id === t2Id);
-  assert.equal(t2After?.resolved, true);
-  assert.ok(t2After?.resolvedAt);
+  assert.ok(t2After);
+  assert.equal(t2After.resolved, true);
+  assert.equal(t2After.includeInReview, true);
+  assert.ok(t2After.resolvedAt);
 
   const sub2Res = await fetch(`${base}/submissions`, {
     method: "POST",
@@ -692,6 +694,86 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
     latestBatch3?.threads?.find((x) => x.id === t2Id),
     undefined,
   );
+});
+
+void test("resolved threads support toggling includeInReview on and off for submission", async (t) => {
+  const env = await startInboxHub(t);
+  env.server.store.createArtifact({
+    id: "art-resolved-toggle",
+    title: "Resolved Toggle",
+    kind: "html",
+    content: "<p>Hello</p>",
+    namespace: "artifact",
+  });
+  const base = `${env.url}/__pair/api/artifacts/art-resolved-toggle`;
+  const headers = { "content-type": "application/json", Origin: env.url };
+
+  const created = await fetch(`${base}/threads`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Check TTL" }),
+  });
+  assert.equal(created.status, 201);
+  const threadId = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await created.json()).thread.id;
+
+  assert.equal(
+    (
+      await fetch(`${base}/threads/${threadId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ resolved: true }),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/threads/${threadId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ includeInReview: false }),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/submissions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ summary: "Excluded resolved" }),
+      })
+    ).status,
+    201,
+  );
+  const batch1 = env.server.store.listFeedback("art-resolved-toggle").at(-1);
+  assert.equal(batch1?.threads, undefined);
+
+  assert.equal(
+    (
+      await fetch(`${base}/threads/${threadId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ includeInReview: true }),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/submissions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ summary: "Included resolved" }),
+      })
+    ).status,
+    201,
+  );
+  const batch2 = env.server.store.listFeedback("art-resolved-toggle").at(-1);
+  assert.equal(batch2?.threads?.[0]?.id, threadId);
+  assert.equal(batch2?.threads?.[0]?.resolved, true);
 });
 
 void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shim bypasses, and Zod field-path errors", async (t) => {

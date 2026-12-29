@@ -226,6 +226,72 @@ void test("Send snapshots quiet reactions on included messages for read_feedback
   );
 });
 
+void test("Send delivers open includeInReview threads with zero emoji reactions to read_feedback", async (t) => {
+  const { hub, url } = await startHub(t, MCP_HUB_OPTS);
+  const handlers = createToolHandlers({ hub });
+  const targetId = "include-no-reactions";
+  await handlers.create_artifact({
+    id: targetId,
+    title: "Review",
+    kind: "html",
+    content: "<p>Review</p>",
+  });
+  const base = `${url}/__pair/api/artifacts/${targetId}`;
+  const headers = { Origin: url, "Content-Type": "application/json" };
+
+  const includedThread = hub.store.createThread(targetId, {
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Keep this open thread in the review batch",
+  });
+  const excludedThread = hub.store.createThread(targetId, {
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Unchecked thread stays out",
+  });
+  assert.equal(
+    (
+      await fetch(`${base}/threads/${excludedThread.id}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ includeInReview: false }),
+      })
+    ).status,
+    200,
+  );
+
+  assert.equal(
+    (
+      await fetch(`${base}/submissions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ summary: "Round 1" }),
+      })
+    ).status,
+    201,
+  );
+
+  const firstRead = await handlers.read_feedback({ targetId });
+  assert.equal(firstRead.batches.length, 1);
+  assert.deepEqual(firstRead.batches[0]?.threads, [
+    { id: includedThread.id, messages: [] },
+  ]);
+
+  // Submitting again with no new thread activity does not re-deliver the already-sent thread.
+  assert.equal(
+    (
+      await fetch(`${base}/submissions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ summary: "Round 2" }),
+      })
+    ).status,
+    201,
+  );
+  const secondRead = await handlers.read_feedback({ targetId });
+  assert.equal(secondRead.batches[1]?.threads, undefined);
+});
+
 void test("read_thread with threadId omits duplicate threads array and externalizes large inline reply media", async (t) => {
   const { hub } = await startHub(t, MCP_HUB_OPTS);
   const handlers = createToolHandlers({ hub });

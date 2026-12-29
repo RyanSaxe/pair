@@ -289,12 +289,25 @@ function isLegacyAlreadySent(
   );
 }
 
+function isResolvedThreadIncluded(
+  extra: ThreadExtra | undefined,
+  legacyLastSentAt?: string,
+): boolean {
+  if (extra?.includeInReview !== undefined) return extra.includeInReview;
+  const resolvedAt = extra?.resolvedAt;
+  if (!resolvedAt) return false;
+  const sentAt = extra.lastSentAt ?? legacyLastSentAt;
+  return !sentAt || resolvedAt > sentAt;
+}
+
 export function resolveThreadIncludeInReview(
   thread: Thread,
   extra: ThreadExtra | undefined,
   legacyLastSentAt?: string,
 ): boolean {
-  if (thread.state === "resolved") return false;
+  if (thread.state === "resolved") {
+    return isResolvedThreadIncluded(extra, legacyLastSentAt);
+  }
   if (isLegacyAlreadySent(thread, extra, legacyLastSentAt)) return false;
   if (extra?.includeInReview !== undefined) return extra.includeInReview;
   const reviewerMessages = thread.messages.filter(
@@ -311,9 +324,7 @@ export function isNewlyResolvedThread(
   thread: Thread,
   extra: ThreadExtra | undefined,
 ): boolean {
-  const resolvedAt = extra?.resolvedAt;
-  if (thread.state !== "resolved" || !resolvedAt) return false;
-  return !extra.lastSentAt || resolvedAt > extra.lastSentAt;
+  return thread.state === "resolved" && isResolvedThreadIncluded(extra);
 }
 
 export function buildSubmissionThreadExtras(
@@ -341,10 +352,16 @@ export function buildThreadReviewPatch(options: {
   readonly isResolvedNow: boolean;
 }): Partial<ThreadExtra> {
   if (options.resolved === true) {
-    return { includeInReview: false, resolvedAt: options.nowIso };
+    return {
+      includeInReview: options.includeInReview ?? true,
+      resolvedAt: options.nowIso,
+    };
   }
   if (options.resolved === false) {
-    return { includeInReview: true, resolvedAt: undefined };
+    return {
+      includeInReview: options.includeInReview ?? true,
+      resolvedAt: undefined,
+    };
   }
   if (options.includeInReview !== undefined) {
     return { includeInReview: options.includeInReview };

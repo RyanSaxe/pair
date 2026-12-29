@@ -21,7 +21,7 @@ import {
 } from "./lib/decode.ts";
 import type { OverlayActions } from "./overlayActions.ts";
 import type { SurfaceTransitionStore } from "./state/surfaceStack.ts";
-import type { FileUploader } from "./state/threadActions.ts";
+import type { FileUploader } from "./state/fileUpload.ts";
 import type { OverlayCommands } from "./store/commands.ts";
 import type { OverlayState, OverlayStore } from "./store/overlayStore.ts";
 import type { OverlaySyncRuntime } from "./store/syncEffects.ts";
