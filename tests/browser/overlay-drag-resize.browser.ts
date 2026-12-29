@@ -8,11 +8,20 @@ import {
   type Locator,
   type Page,
 } from "playwright-core";
-import { waitForViewportSize } from "./surface-settled.ts";
+import {
+  gone,
+  installVVShim,
+  seedPairSession,
+  setSimulatedVV,
+  settleFiniteOverlay,
+  show,
+} from "./motion-helpers.ts";
+import { waitForFrames, waitForViewportSize } from "./surface-settled.ts";
 import {
   type Box,
   assertNear,
   dragBetween,
+  launchBrowserOrSkip,
   openOverlayPage,
   overlay,
   settledBox,
@@ -470,3 +479,311 @@ void test("Desktop Chromium: east handle overlaps border, spotlight modal resize
   await page.keyboard.press("Escape");
   await pop.waitFor({ state: "detached" });
 });
+
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+  "base64",
+);
+
+for (const engine of [chromium, webkit] as const) {
+  void test(`${engine.name()} iPad coarse (1024x768): single-tap reply focus, inline keyboard attachment strip with visible Send, and 44x44 corner grip resize + double-tap reset`, async (t) => {
+    const { hub } = await startTestHub({
+      prefix: `pair-ipad-composer-${engine.name()}-`,
+      withPairPlugin: true,
+      t,
+    });
+    await seedPairSession(hub, {
+      id: "ipad-touch",
+      title: "iPad Composer",
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          kind: "html",
+          content: "<article><h1>iPad Touch Check</h1><p>Body.</p></article>",
+        },
+      ],
+    });
+    const thread = hub.store.createThread("ipad-touch", {
+      anchor: { type: "page", pageId: "overview" },
+      text: "Check single-tap reply focus",
+      pageId: "overview",
+    });
+    hub.store.addThreadMessage("ipad-touch", thread.id, {
+      author: "agent",
+      text: "Ready for reply.",
+    });
+
+    const browser = await launchBrowserOrSkip(t, engine);
+    if (!browser) return;
+    const context = await browser.newContext({
+      viewport: { width: 1024, height: 768 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    t.after(async () => context.close());
+    await installVVShim(context);
+    const page = await context.newPage();
+    await page.goto(`${hub.url}/s/ipad-touch/p/overview`, {
+      waitUntil: "load",
+    });
+    await show(overlay(page, ".dock"), 15_000);
+    await settleFiniteOverlay(page);
+
+    // 1) Inbox reply area focuses on a single click/tap in composer whitespace or with 12px touch drift
+    await overlay(page, '.dock button[aria-label^="Inbox"]').click();
+    await show(overlay(page, ".sheet.cw"));
+    await overlay(page, ".sheet.cw .cw-row").first().click();
+    const replyComposer = overlay(page, ".sheet.cw .cw-reply .composer");
+    await show(replyComposer);
+
+    const barBox = await overlay(
+      page,
+      ".sheet.cw .cw-reply .composer-bar",
+    ).boundingBox();
+    assert.ok(barBox);
+    await page.mouse.click(
+      barBox.x + barBox.width / 2,
+      barBox.y + barBox.height / 2,
+    );
+    const focusedByClick = await page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      return Boolean(sr?.activeElement?.matches(".cw-reply textarea"));
+    });
+    assert.equal(
+      focusedByClick,
+      true,
+      "First click in reply area must focus textarea",
+    );
+
+    await overlay(page, ".sheet.cw .cw-reply textarea").evaluate((el) => {
+      if (el instanceof HTMLElement) el.blur();
+    });
+    await replyComposer.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + 16;
+      const fire = (type: "touchstart" | "touchend", dy: number): void => {
+        const pt = { identifier: 9, target: el, clientX: x, clientY: y + dy };
+        const list = type === "touchend" ? [] : [pt];
+        const ev = new Event(type, {
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        Object.defineProperty(ev, "touches", { value: list });
+        Object.defineProperty(ev, "targetTouches", { value: list });
+        Object.defineProperty(ev, "changedTouches", { value: [pt] });
+        el.dispatchEvent(ev);
+      };
+      fire("touchstart", 0);
+      fire("touchend", 12);
+    });
+    const focusedByDriftTap = await page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      return Boolean(sr?.activeElement?.matches(".cw-reply textarea"));
+    });
+    assert.equal(
+      focusedByDriftTap,
+      true,
+      "Single touch tap with 12px drift must focus reply textarea",
+    );
+
+    await setSimulatedVV(page, { height: 360, offsetTop: 0 });
+    await page.waitForTimeout(260);
+    await setSimulatedVV(page, null);
+    await page.waitForTimeout(260);
+    const refocused = await overlay(
+      page,
+      ".sheet.cw .cw-reply textarea",
+    ).evaluate((el) => {
+      if (!(el instanceof HTMLTextAreaElement)) return false;
+      let calls = 0;
+      const orig = el.focus.bind(el);
+      el.focus = (opts?: FocusOptions): void => {
+        calls += 1;
+        orig(opts);
+      };
+      try {
+        const r = el.getBoundingClientRect();
+        const pt = {
+          identifier: 10,
+          target: el,
+          clientX: r.left + 20,
+          clientY: r.top + 16,
+        };
+        for (const type of ["touchstart", "touchend"] as const) {
+          const ev = new Event(type, {
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+          });
+          Object.defineProperty(ev, "touches", {
+            value: type === "touchend" ? [] : [pt],
+          });
+          Object.defineProperty(ev, "targetTouches", {
+            value: type === "touchend" ? [] : [pt],
+          });
+          Object.defineProperty(ev, "changedTouches", { value: [pt] });
+          el.dispatchEvent(ev);
+        }
+      } finally {
+        el.focus = orig;
+      }
+      return calls === 1;
+    });
+    assert.equal(
+      refocused,
+      true,
+      "Single tap after settled keyboard dismissal must refocus textarea",
+    );
+
+    await overlay(page, '.sheet.cw .cw-hd button[aria-label="Close"]').click();
+    await gone(overlay(page, ".sheet.cw"));
+    await settleFiniteOverlay(page);
+
+    // 2) Floating Ask/Note composer on iPad: wide auto-fit, inline 34px attachment strip when keyboard open, Send visible
+    await overlay(page, '.dock button[data-act="general"]').click();
+    const pop = overlay(page, ".popover");
+    await show(pop);
+    await settleFiniteOverlay(page);
+
+    await overlay(page, ".popover textarea").click();
+    await overlay(page, ".popover textarea").fill(
+      "Line 1\nLine 2\nLine 3\nLine 4\nLine 5",
+    );
+    await overlay(page, '.popover .composer input[type="file"]').setInputFiles({
+      name: "sketch.png",
+      mimeType: "image/png",
+      buffer: TINY_PNG,
+    });
+    await show(
+      overlay(page, ".popover .composer-scroll .composer-atts-shelf .att img"),
+    );
+
+    await setSimulatedVV(page, { height: 360, offsetTop: 0 });
+    await show(
+      overlay(page, ".popover .composer-bar .composer-bar-atts .att img"),
+    );
+    const kbState = await page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const q = (sel: string): HTMLElement => {
+        const found = sr?.querySelector<HTMLElement>(sel);
+        if (!found) throw new Error(`Missing ${sel}`);
+        return found;
+      };
+      return {
+        surfaceMode: q(".ov-root").dataset.surfaceMode,
+        popW: Math.round(q(".popover").getBoundingClientRect().width),
+        attW: Math.round(
+          q(".popover .composer-bar-atts .att").getBoundingClientRect().width,
+        ),
+        sendBottom: Math.round(
+          q(".popover .enter").getBoundingClientRect().bottom,
+        ),
+        rzCount: sr?.querySelectorAll(".popover .rz").length ?? 0,
+        gripW: Math.round(
+          q(".popover .rz-corner-grip").getBoundingClientRect().width,
+        ),
+        gripH: Math.round(
+          q(".popover .rz-corner-grip").getBoundingClientRect().height,
+        ),
+        headerTouchAction: getComputedStyle(q(".popover .ov-hd")).touchAction,
+      };
+    });
+    assert.equal(kbState.surfaceMode, "floating");
+    assert.ok(
+      kbState.popW >= 480 && kbState.popW <= 680,
+      `width ${kbState.popW} out of [480,680]`,
+    );
+    assert.equal(kbState.attW, 34);
+    assert.ok(
+      kbState.sendBottom <= 360,
+      `Send button clipped: ${kbState.sendBottom} > 360`,
+    );
+    assert.equal(kbState.rzCount, 1);
+    assert.equal(kbState.gripW, 44);
+    assert.equal(kbState.gripH, 44);
+    assert.equal(kbState.headerTouchAction, "none");
+
+    await setSimulatedVV(page, null);
+    await show(
+      overlay(page, ".popover .composer-scroll .composer-atts-shelf .att img"),
+    );
+
+    // 3) Header drag + 44x44 corner-grip resize + touch double-tap reset
+    const before = await pop.boundingBox();
+    assert.ok(before);
+    const hdBox = await overlay(page, ".popover .ov-hd").boundingBox();
+    assert.ok(hdBox);
+    await page.mouse.move(
+      hdBox.x + hdBox.width * 0.4,
+      hdBox.y + hdBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      hdBox.x + hdBox.width * 0.4 - 100,
+      Math.max(40, hdBox.y - 120),
+      { steps: 6 },
+    );
+    await page.mouse.up();
+    await waitForFrames(page, 2);
+    const afterDrag = await pop.boundingBox();
+    assert.ok(
+      afterDrag &&
+        (Math.abs(afterDrag.x - before.x) > 20 ||
+          Math.abs(afterDrag.y - before.y) > 20),
+    );
+
+    const gripBox = await overlay(
+      page,
+      ".popover .rz-corner-grip",
+    ).boundingBox();
+    assert.ok(gripBox);
+    await page.mouse.move(
+      gripBox.x + gripBox.width / 2,
+      gripBox.y + gripBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      gripBox.x + gripBox.width / 2 + 120,
+      gripBox.y + gripBox.height / 2 + 120,
+      { steps: 6 },
+    );
+    await page.mouse.up();
+    await waitForFrames(page, 2);
+    const afterResize = await pop.boundingBox();
+    assert.ok(
+      afterResize &&
+        afterResize.width >= afterDrag.width + 80 &&
+        afterResize.height >= afterDrag.height + 80,
+    );
+
+    await overlay(page, ".popover .rz-corner-grip").evaluate((grip) => {
+      const r = grip.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      for (const type of [
+        "pointerdown",
+        "pointerup",
+        "pointerdown",
+        "pointerup",
+      ] as const) {
+        grip.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            composed: true,
+            pointerId: 12,
+            pointerType: "touch",
+            isPrimary: true,
+            button: 0,
+            clientX: x,
+            clientY: y,
+          }),
+        );
+      }
+    });
+    await waitForFrames(page, 3);
+    assert.equal(await pop.getAttribute("data-resized"), null);
+  });
+}

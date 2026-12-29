@@ -65,6 +65,16 @@
 .popover[data-wide="true"] {
   width: min(540px, calc(var(--vv-w, 100vw) - 24px));
 }
+.ov-root[data-vv-coarse="true"]:not([data-vv-narrow="true"]) .popover {
+  width: clamp(480px, 64vw, 680px);
+}
+.ov-root[data-vv-coarse="true"]:not([data-vv-narrow="true"]):is(
+    [data-vv-kb="true"],
+    [data-vv-short="true"]
+  )
+  .popover {
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+}
 .popover[data-anchored="doc"] {
   transform: translate3d(
     var(--pair-scroll-x, 0px),

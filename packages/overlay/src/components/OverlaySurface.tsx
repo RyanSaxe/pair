@@ -17,14 +17,13 @@ import { X } from "lucide-react";
 import { edgeOfSlot, type DockSlot } from "../dock/dockGeometry.ts";
 import {
   type DragHandleProps,
-  type ResizeEdge,
-  type ResizeHandleControl,
   type SurfaceInteraction,
   type SurfaceKey,
   type SurfaceOffset,
   useSurfaceInteraction,
 } from "../hooks/surfaceDragResize.ts";
-import { computeDesktopDockPanelStyle } from "../popoverLayout.ts";
+import { computeDesktopDockPanelStyle } from "../dockPanelLayout.ts";
+import { ResizeHandles } from "./SurfaceResizeHandles.tsx";
 import {
   type SurfaceMode,
   isCoarsePointer,
@@ -187,12 +186,12 @@ export const useSurfacePresence = (): SurfacePresence =>
 
 type SurfaceKind = OverlaySurfaceState["kind"];
 
-function createSlotCache() {
-  let cached: ReactNode = null;
+function createSlotCache<T>(initial: T) {
+  let cached: T = initial;
   return {
-    sync: (open: boolean, children: ReactNode): ReactNode => {
-      if (open) cached = children;
-      return open ? children : cached;
+    sync: (open: boolean, value: T): T => {
+      if (open) cached = value;
+      return open ? value : cached;
     },
   };
 }
@@ -201,7 +200,7 @@ function SurfaceLayerSlot(props: {
   readonly presence: SurfacePresence;
   readonly children?: ReactNode;
 }): ReactElement {
-  const [cache] = useState(createSlotCache);
+  const [cache] = useState(() => createSlotCache<ReactNode>(null));
   return (
     <SurfacePresenceContext.Provider value={props.presence}>
       {cache.sync(!props.presence.closing, props.children)}
@@ -269,17 +268,6 @@ export const dockPanelFocus = (
   lockScroll: surfaceMode === "sheet",
 });
 
-const RESIZE_EDGES: readonly ResizeEdge[] = [
-  "n",
-  "s",
-  "e",
-  "w",
-  "ne",
-  "nw",
-  "se",
-  "sw",
-];
-
 type OverlaySurfacePlacement = "center" | "spotlight" | "sheet-top" | "doc";
 
 /** `stage-class` dims through the stage's own CSS class, not the shared scrim. */
@@ -306,33 +294,6 @@ interface OverlaySurfaceProps {
   readonly onDismiss?: () => void;
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLDialogElement>) => void;
   readonly children: ReactNode;
-}
-
-function ResizeHandles(props: {
-  readonly control: ResizeHandleControl;
-}): ReactElement | null {
-  const { control } = props;
-  if (!control.enabled) return null;
-  return (
-    <>
-      {RESIZE_EDGES.map((edge) => (
-        <div
-          key={edge}
-          className="rz"
-          data-edge={edge}
-          data-active={control.activeEdge === edge ? "true" : undefined}
-          aria-hidden="true"
-          onMouseDown={(event) => event.preventDefault()}
-          onPointerDown={(event) => control.onPointerDown(edge, event)}
-          onPointerMove={control.onPointerMove}
-          onPointerUp={control.onPointerUp}
-          onPointerCancel={control.onPointerCancel}
-          onLostPointerCapture={control.onPointerUp}
-          onDoubleClick={control.onReset}
-        />
-      ))}
-    </>
-  );
 }
 
 function buildStageStyle(
@@ -419,10 +380,11 @@ function SurfaceDialog(opts: {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly surfaceMode: SurfaceMode;
   readonly isFloating: boolean;
+  readonly coarse: boolean;
   readonly closing: boolean;
   readonly slideEdge?: SurfaceSlideEdge;
 }): ReactElement {
-  const { surface, dialogRef, surfaceMode, isFloating } = opts;
+  const { surface, dialogRef, surfaceMode, isFloating, coarse, closing } = opts;
   const ix = surface.interaction;
   const chrome = useMemo<SurfaceChrome>(
     () => ({
@@ -430,6 +392,10 @@ function SurfaceDialog(opts: {
       dragHandleProps: isFloating ? (ix?.dragHandleProps ?? {}) : {},
     }),
     [surfaceMode, isFloating, ix?.dragHandleProps],
+  );
+  const openStyle = resolveDialogStyle(isFloating, surface);
+  const [styleCache] = useState(() =>
+    createSlotCache<CSSProperties>(openStyle),
   );
   return (
     <dialog
@@ -441,13 +407,15 @@ function SurfaceDialog(opts: {
       aria-labelledby={surface.ariaLabelledBy}
       aria-modal={surface.ariaModal ? "true" : undefined}
       {...buildDialogAttrs(opts)}
-      style={resolveDialogStyle(isFloating, surface)}
+      style={styleCache.sync(!closing, openStyle)}
       onKeyDown={surface.onKeyDown}
     >
       <SurfaceChromeContext.Provider value={chrome}>
         {surface.children}
       </SurfaceChromeContext.Provider>
-      {isFloating && ix && <ResizeHandles control={ix.resizeHandles} />}
+      {isFloating && ix && (
+        <ResizeHandles control={ix.resizeHandles} coarse={coarse} />
+      )}
     </dialog>
   );
 }
@@ -479,6 +447,21 @@ function resolveStageProps(opts: {
 }
 
 const EXIT_LOCK_STAGE_VARS = ["--vv-left", "--vv-w", "--vv-lh"] as const;
+const EXIT_LOCK_DIALOG_PROPS = [
+  "--vv-kb-inset",
+  "--vv-kb-ms",
+  "padding-bottom",
+  "height",
+  "max-height",
+  "position",
+  "top",
+  "left",
+  "right",
+  "bottom",
+  "width",
+  "transform",
+  "translate",
+] as const;
 
 function syncStageExitVars(
   stage: HTMLDivElement | null,
@@ -488,10 +471,14 @@ function syncStageExitVars(
   if (!freeze) {
     if (stage.dataset.exitLocked !== "true") return;
     delete stage.dataset.exitLocked;
-    for (const prop of EXIT_LOCK_STAGE_VARS) stage.style.removeProperty(prop);
-    stage.style.removeProperty("padding-top");
-    stage.style.removeProperty("padding-bottom");
-    stage.style.removeProperty("--vv-kb-ms");
+    for (const prop of [
+      ...EXIT_LOCK_STAGE_VARS,
+      "padding-top",
+      "padding-bottom",
+      "--vv-kb-ms",
+    ]) {
+      stage.style.removeProperty(prop);
+    }
     return;
   }
   if (stage.dataset.exitLocked === "true") return;
@@ -506,36 +493,52 @@ function syncStageExitVars(
   stage.dataset.exitLocked = "true";
 }
 
+function lockFloatingExitRect(dialog: HTMLDialogElement, rect: DOMRect): void {
+  if (rect.width <= 0 || rect.height <= 0) return;
+  Object.assign(dialog.style, {
+    position: "fixed",
+    top: `${Math.round(rect.top)}px`,
+    left: `${Math.round(rect.left)}px`,
+    right: "auto",
+    bottom: "auto",
+    width: `${Math.round(rect.width)}px`,
+    transform: "none",
+    translate: "0px 0px",
+  });
+}
+
 /** Locks stage + dialog geometry during exit so soft-keyboard collapse never causes close bounce. */
-function syncClosingExitGeometry(
-  dialog: HTMLDialogElement | null,
-  stage: HTMLDivElement | null,
-  freeze: boolean,
-): void {
+function syncClosingExitGeometry(opts: {
+  readonly dialog: HTMLDialogElement | null;
+  readonly stage: HTMLDivElement | null;
+  readonly freeze: boolean;
+  readonly isFloating: boolean;
+}): void {
+  const { dialog, stage, freeze, isFloating } = opts;
   syncStageExitVars(stage, freeze);
   if (!dialog) return;
   if (!freeze) {
     if (dialog.dataset.exitLocked !== "true") return;
     delete dialog.dataset.exitLocked;
-    dialog.style.removeProperty("--vv-kb-inset");
-    dialog.style.removeProperty("--vv-kb-ms");
-    dialog.style.removeProperty("padding-bottom");
-    dialog.style.removeProperty("height");
-    dialog.style.removeProperty("max-height");
+    for (const prop of EXIT_LOCK_DIALOG_PROPS) {
+      dialog.style.removeProperty(prop);
+    }
     return;
   }
   const cs = window.getComputedStyle(dialog);
-  const livePadB = cs.paddingBottom;
-  const inset = cs.getPropertyValue("--vv-kb-inset").trim() || "0px";
   const rect = dialog.getBoundingClientRect();
   dialog.dataset.exitLocked = "true";
-  dialog.style.setProperty("--vv-kb-inset", inset);
+  dialog.style.setProperty(
+    "--vv-kb-inset",
+    cs.getPropertyValue("--vv-kb-inset").trim() || "0px",
+  );
   dialog.style.setProperty("--vv-kb-ms", "0ms");
-  if (livePadB) dialog.style.paddingBottom = livePadB;
+  if (cs.paddingBottom) dialog.style.paddingBottom = cs.paddingBottom;
   if (rect.height > 0) {
     dialog.style.height = `${Math.round(rect.height)}px`;
     dialog.style.maxHeight = `${Math.round(rect.height)}px`;
   }
+  if (isFloating) lockFloatingExitRect(dialog, rect);
 }
 
 export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
@@ -543,6 +546,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const dialogRef = props.dialogRef ?? fallbackRef;
   const surfaceMode = useSurfaceMode();
   const isNarrow = useVisualViewportSelect((s) => s.narrow);
+  const isCoarse = useVisualViewportSelect((s) => s.coarse);
   const isFloating = surfaceMode === "floating";
   const stageRef = useRef<HTMLDivElement | null>(null);
   const { closing, handoffExit, slideEdge, onExited } = useContext(
@@ -559,11 +563,12 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
     retargetKey: bypassStage,
     deferExitToFirstPaint: Boolean(effectiveSlideEdge),
     onBeforePhase: () =>
-      syncClosingExitGeometry(
-        dialogRef.current,
-        stageRef.current,
-        closing && !isFloating,
-      ),
+      syncClosingExitGeometry({
+        dialog: dialogRef.current,
+        stage: stageRef.current,
+        freeze: closing && (!isFloating || isCoarse),
+        isFloating,
+      }),
     onExited,
   });
   useModalFocus(
@@ -579,6 +584,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
       dialogRef={dialogRef}
       surfaceMode={surfaceMode}
       isFloating={isFloating}
+      coarse={isCoarse}
       closing={closing}
       slideEdge={effectiveSlideEdge}
     />

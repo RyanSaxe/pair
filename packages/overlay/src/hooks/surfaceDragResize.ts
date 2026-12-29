@@ -11,7 +11,7 @@ import {
 } from "react";
 import { measureSafeRect } from "../dock/dockMachine.ts";
 import { readFiniteNumber, toRecord } from "../lib/decode.ts";
-import type { SurfaceSize } from "../popoverLayout.ts";
+import type { SurfaceSize } from "../dockPanelLayout.ts";
 import {
   readStorageJson,
   removeStorageKey,
@@ -280,7 +280,7 @@ function useDesktopHeaderDrag(opts: {
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>): void => {
-      if (!floating || event.button !== 0) return;
+      if (!floating || !event.isPrimary || event.button !== 0) return;
       const header = event.currentTarget;
       const surface = surfaceRef.current;
       if (!surface || isInteractiveHeaderTarget(event.target, header)) return;
@@ -600,7 +600,9 @@ function useDesktopResize(key: SurfaceKey, vp: VisualViewportSnapshot) {
         event: ReactPointerEvent<HTMLElement>,
       ) => {
         const surface = event.currentTarget.parentElement;
-        if (event.button !== 0 || !surface || !floating) return;
+        if (!event.isPrimary || event.button !== 0 || !surface || !floating) {
+          return;
+        }
         capturePointer(event.currentTarget, event.pointerId);
         surface.setAttribute("data-resizing", "true");
         surfaceRef.current = surface;

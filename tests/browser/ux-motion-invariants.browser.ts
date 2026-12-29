@@ -117,10 +117,10 @@ async function verifyFoldableCardHandoff(
   assert.deepEqual(rootAttrs, {
     coarse: "true",
     narrow: "false",
-    surfaceMode: "sheet",
+    surfaceMode: "floating",
   });
 
-  // Open Inbox -> assert centered card surface, zero overflow, visible controls
+  // Open Inbox -> assert centered floating card surface, zero overflow, visible controls
   await overlay(page, '[data-act="bell"]').click();
   const sheet = overlay(page, SHEET);
   await waitForSurfaceSettled(sheet);
@@ -133,7 +133,7 @@ async function verifyFoldableCardHandoff(
   );
   await assertNoHorizontalOverflow(page, `${engine.name()} foldable inbox`);
 
-  // Select thread in Inbox and hand off Inbox -> Thread Popover (centered fade/scale, no slide-edge)
+  // Select thread in Inbox and hand off Inbox -> Thread Popover (floating fade/scale, no slide-edge)
   const row = overlay(
     page,
     `.cw-row[data-flip-key="thread:foldable-handoff:${thread.id}"]`,
@@ -157,10 +157,10 @@ async function verifyFoldableCardHandoff(
   );
   await assertNoHorizontalOverflow(page, `${engine.name()} foldable detail`);
 
-  // Back from Thread Popover -> Inbox (centered fade/scale, no slide-edge)
-  const backBtn = overlay(page, ".pop-inbox-btn");
-  await show(backBtn);
-  const backToInbox = await recordHandoffMotion(page, () => backBtn.click());
+  // Back from Thread Popover -> Inbox via dock bell (floating fade/scale, no slide-edge)
+  const backToInbox = await recordHandoffMotion(page, () =>
+    overlay(page, '[data-act="bell"]').click(),
+  );
   await waitForSurfaceSettled(sheet);
   assertCardHandoff(`${engine.name()} foldable popover->sheet`, backToInbox);
   await assertNoHorizontalOverflow(page, `${engine.name()} foldable back`);

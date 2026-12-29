@@ -92,7 +92,7 @@ const OVERLAY_HOST_ID = "__pair_overlay_host__";
 const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const TAP_GEOMETRY_LOCK_MS = 280;
 const TAP_POST_UP_LOCK_MS = 160;
-const TOUCH_TAP_SLOP_PX = 8;
+const TOUCH_TAP_SLOP_PX = 16;
 
 export type SurfaceMode = "floating" | "sheet";
 
@@ -228,8 +228,7 @@ function measureVisualViewport(kbState: KeyboardState, prevTop: number | null) {
       coarse,
       narrow,
       short: box.layoutHeight <= SHORT_VIEWPORT_MAX_PX,
-      surfaceMode:
-        !coarse && !narrow ? ("floating" as const) : ("sheet" as const),
+      surfaceMode: narrow ? ("sheet" as const) : ("floating" as const),
     },
   };
 }
@@ -351,6 +350,7 @@ function syncCoarseComposerHitTest(): void {
 }
 
 function settleKeyboardPhase(): void {
+  const prevInset = keyboardState.inset;
   const settled = reduceKeyboardState(keyboardState, { type: "settle" });
   const box = readVisualBox(isCoarsePointer(), isEditableElementFocused());
   const liveInset = box.keyboardOpen
@@ -370,6 +370,8 @@ function settleKeyboardPhase(): void {
     return;
   }
   keyboardState = nextKb;
+  updateDismissedFieldOnTransition(prevInset, nextKb.inset);
+  syncFocusDismissalState();
   const { snapshot } = measureWithState(keyboardState);
   emitSnapshot(snapshot);
   if (nextKb.phase === "open") syncCoarseComposerHitTest();
@@ -456,6 +458,9 @@ function isFocusableTextInput(
   );
 }
 
+const OVERLAY_TEXT_FIELD_SELECTOR =
+  'textarea:not([disabled]), input:not([disabled]):not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"])';
+
 function findTappedOverlayTextInput(
   path: readonly EventTarget[],
 ): HTMLInputElement | HTMLTextAreaElement | null {
@@ -464,10 +469,20 @@ function findTappedOverlayTextInput(
   }
   const first = path[0];
   if (isFocusableTextInput(first)) return first;
-  if (!(first instanceof Element)) return null;
-  if (first.closest("button, a, label, select, [role='button']")) return null;
-  const composer = first.closest(".composer, .composer-wrap, .cw-reply");
-  const field = composer?.querySelector("textarea, input") ?? undefined;
+  let firstEl: Element | null = null;
+  if (first instanceof Element) firstEl = first;
+  else if (first instanceof Node) firstEl = first.parentElement;
+  if (!firstEl) return null;
+  if (
+    firstEl.closest(
+      "button, a, label, select, [role='button'], .composer-atts-shelf, .composer-bar-atts",
+    )
+  ) {
+    return null;
+  }
+  const composer = firstEl.closest(".composer, .composer-wrap, .cw-reply");
+  const field =
+    composer?.querySelector(OVERLAY_TEXT_FIELD_SELECTOR) ?? undefined;
   return isFocusableTextInput(field) ? field : null;
 }
 

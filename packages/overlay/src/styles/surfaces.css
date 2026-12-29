@@ -93,6 +93,14 @@
 .ov-root[data-vv-coarse="true"][data-vv-kb="true"] .ov-stage {
   padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
 }
+.ov-root[data-surface-mode="floating"][data-vv-kb="true"] .ov-stage {
+  height: var(--vv-h, 100dvh);
+}
+.ov-root[data-surface-mode="floating"][data-vv-kb="true"]
+  .ov-stage
+  > .ov-surface {
+  max-height: 100%;
+}
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"] {
   padding: 0;
 }
@@ -323,6 +331,9 @@
   border-radius: calc(var(--ov-radius) - 1px) calc(var(--ov-radius) - 1px) 0 0;
   flex-shrink: 0;
 }
+.ov-hd[data-drag-handle="true"] {
+  touch-action: none;
+}
 .ov-hd-title {
   gap: 7px;
   font-size: 13.5px;
@@ -452,6 +463,36 @@
   inset: auto auto 2px 2px;
   border-width: 0 0 2px 2px;
   border-bottom-left-radius: calc(var(--rz-radius) + 1px);
+}
+.rz.rz-corner-grip[data-edge="se"] {
+  width: 44px;
+  height: 44px;
+  right: -10px;
+  bottom: -10px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.rz.rz-corner-grip[data-edge="se"]::after {
+  display: none;
+}
+.rz-corner-arc {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: color-mix(in srgb, var(--fg-3) 68%, transparent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  pointer-events: none;
+  transition:
+    stroke 0.14s var(--ease),
+    stroke-width 0.14s var(--ease);
+}
+.rz-corner-grip[data-active="true"] .rz-corner-arc {
+  stroke: var(--pop-cue, var(--accent));
+  stroke-width: 3;
 }
 
 /* Host-defined modal forms. */

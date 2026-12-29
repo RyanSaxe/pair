@@ -31,7 +31,7 @@ import {
   useFoldPresence,
 } from "../hooks/surfaceMotion.ts";
 import { useOverflowMenuLifecycle } from "../hooks/useModalFocus.ts";
-import { computeOverflowMenuPosition } from "../popoverLayout.ts";
+import { computeOverflowMenuPosition } from "../dockPanelLayout.ts";
 import { formatSendBadgeCount } from "../store/presentation.ts";
 import { useVisualViewport, type SafeInsets } from "../viewport.ts";
 import {
