@@ -239,7 +239,12 @@
   > .ov-surface[data-tray-tall="true"],
 .ov-root[data-surface-mode="sheet"]
   .ov-stage
-  > .ov-surface:not([data-tray-tall="true"]) {
+  > .ov-surface:not([data-tray-tall="true"]):not(
+    .popover[data-has-thread="true"]
+  ),
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage
+  > .ov-surface.popover[data-has-thread="true"] {
   max-height: calc(100% - var(--vv-kb-inset, 0px));
 }
 :where(.ov-root[data-surface-mode="floating"]) .ov-surface {
