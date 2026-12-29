@@ -255,11 +255,16 @@ function bootPairShell(): void {
       rail.closeAllPops();
       rail.toggleVersions(versions);
     } else if (target.closest(".pair-pop a[download]")) rail.closeAllPops();
-    else if (target.closest(".pair-scrim")) rail.setCollapsed(true, false);
     else if (trigger?.dataset.open) rail.togglePop(trigger.dataset.open);
     else return false;
     return true;
   }
+
+  // Direct listener on .pair-scrim ensures iOS Safari synthesizes touch clicks
+  // on the backdrop instead of dropping delegated document clicks on plain divs.
+  document.querySelector(".pair-scrim")?.addEventListener("click", () => {
+    rail.setCollapsed(true, false);
+  });
 
   document.addEventListener("click", (evt) => {
     const { target } = evt;

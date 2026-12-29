@@ -27,7 +27,9 @@ import type {
 
 const SIDEBAR_STORAGE_KEY = "pair:sidebar";
 const SCROLL_LOCK_OPTS = { capture: true, passive: false } as const;
+const TOUCH_TRACK_OPTS = { capture: true, passive: true } as const;
 const SCROLL_LOCK_EVENTS = ["touchmove", "wheel"] as const;
+const TOUCH_TAP_SLOP_PX = 16;
 
 export type RailController = ReturnType<typeof createRailController>;
 
@@ -67,15 +69,65 @@ function storeClosed(closed: boolean): void {
   } catch {}
 }
 
-function preventBackgroundScroll(evt: Event): void {
-  if (isEventInsideOverlayHost(evt)) return;
-  const scroller =
-    evt.target instanceof Element
-      ? evt.target.closest<HTMLElement>(".pair-nav, .pair-pop")
-      : null;
-  const scrollable =
-    scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
-  if (!scrollable && evt.cancelable) evt.preventDefault();
+interface SidebarTouchOrigin {
+  readonly x: number;
+  readonly y: number;
+  readonly inDrawer: boolean;
+}
+
+function isDrawerTapWithinSlop(
+  evt: Event,
+  origin: SidebarTouchOrigin | null,
+): boolean {
+  if (
+    !origin?.inDrawer ||
+    evt.type !== "touchmove" ||
+    typeof TouchEvent === "undefined" ||
+    !(evt instanceof TouchEvent)
+  ) {
+    return false;
+  }
+  const first = evt.touches[0];
+  return (
+    first !== undefined &&
+    Math.hypot(first.clientX - origin.x, first.clientY - origin.y) <
+      TOUCH_TAP_SLOP_PX
+  );
+}
+
+function createSidebarScrollGuard() {
+  let origin: SidebarTouchOrigin | null = null;
+
+  const onTouchStart = (evt: TouchEvent): void => {
+    const first = evt.touches[0];
+    if (evt.touches.length !== 1 || !first) {
+      origin = null;
+      return;
+    }
+    const inDrawer =
+      evt.target instanceof Element &&
+      evt.target.closest(".pair-rail, .pair-pop, .pair-scrim") !== null;
+    origin = { x: first.clientX, y: first.clientY, inDrawer };
+  };
+
+  const clearTouch = (): void => {
+    origin = null;
+  };
+
+  const preventBackgroundScroll = (evt: Event): void => {
+    if (isEventInsideOverlayHost(evt) || isDrawerTapWithinSlop(evt, origin)) {
+      return;
+    }
+    const scroller =
+      evt.target instanceof Element
+        ? evt.target.closest<HTMLElement>(".pair-nav, .pair-pop")
+        : null;
+    const scrollable =
+      scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
+    if (!scrollable && evt.cancelable) evt.preventDefault();
+  };
+
+  return { onTouchStart, clearTouch, preventBackgroundScroll };
 }
 
 function measureNavIndicator(navEl: HTMLElement): {
@@ -153,6 +205,7 @@ export function createRailController(deps: RailControllerDeps) {
   let resizeTimer: number | undefined;
   let roundState: RoundState = boot;
   let scrollLocked = false;
+  const scrollGuard = createSidebarScrollGuard();
   const sidebarLayer = createHostLayerSlot({
     id: "pair-sidebar",
     onClose: () => setCollapsed(true, false),
@@ -166,17 +219,51 @@ export function createRailController(deps: RailControllerDeps) {
   function syncScrollLock(locked: boolean): void {
     if (locked === scrollLocked) return;
     scrollLocked = locked;
+    if (locked) {
+      window.addEventListener(
+        "touchstart",
+        scrollGuard.onTouchStart,
+        TOUCH_TRACK_OPTS,
+      );
+      window.addEventListener(
+        "touchend",
+        scrollGuard.clearTouch,
+        TOUCH_TRACK_OPTS,
+      );
+      window.addEventListener(
+        "touchcancel",
+        scrollGuard.clearTouch,
+        TOUCH_TRACK_OPTS,
+      );
+    } else {
+      scrollGuard.clearTouch();
+      window.removeEventListener(
+        "touchstart",
+        scrollGuard.onTouchStart,
+        TOUCH_TRACK_OPTS,
+      );
+      window.removeEventListener(
+        "touchend",
+        scrollGuard.clearTouch,
+        TOUCH_TRACK_OPTS,
+      );
+      window.removeEventListener(
+        "touchcancel",
+        scrollGuard.clearTouch,
+        TOUCH_TRACK_OPTS,
+      );
+    }
     for (const type of SCROLL_LOCK_EVENTS) {
       if (locked) {
         window.addEventListener(
           type,
-          preventBackgroundScroll,
+          scrollGuard.preventBackgroundScroll,
           SCROLL_LOCK_OPTS,
         );
       } else {
         window.removeEventListener(
           type,
-          preventBackgroundScroll,
+          scrollGuard.preventBackgroundScroll,
           SCROLL_LOCK_OPTS,
         );
       }

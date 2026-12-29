@@ -102,7 +102,113 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
   });
   assert.equal(layout.railHiddenOffCanvas, true);
   assert.ok(layout.docWidth >= layout.innerWidth * 0.85);
+
+  // Tap navigate -> reopen sidebar -> tap navigate again in short-landscape WebKit
+  await overlay(landscapePage, '[data-act="action:pair-sidebar"]').tap();
+  await landscapePage.waitForSelector('html[data-sidebar="open"]');
+  await landscapePage
+    .locator('#pairNav a.pair-nav-item[href$="/p/overview"]')
+    .tap();
+  await landscapePage.waitForURL(/\/p\/overview$/);
+  await overlay(landscapePage, '[data-act="action:pair-sidebar"]').tap();
+  await landscapePage.waitForSelector('html[data-sidebar="open"]');
+  await landscapePage.locator('#pairNav a.pair-nav-item[href$="/work"]').tap();
+  await landscapePage.waitForURL(/\/work$/);
   await landscapeCtx.close();
+
+  // Short-landscape touch (Chromium CDP real touch): a tap with 2-3px finger
+  // jitter inside a non-scrollable sidebar must NOT preventDefault touchmove
+  // (which suppresses synthetic click), while a 24px drag still locks scroll.
+  const touchCtx = await chrome.newContext({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const touchPage = await touchCtx.newPage();
+  const cdp = await touchCtx.newCDPSession(touchPage);
+  await gotoOverlayPage(touchPage, workUrl);
+  await overlay(touchPage, '[data-act="action:pair-sidebar"]').tap();
+  await touchPage.waitForSelector('html[data-sidebar="open"]');
+  await touchPage.waitForFunction(() => {
+    const r = document
+      .querySelector('#pairNav a.pair-nav-item[href$="/p/overview"]')
+      ?.getBoundingClientRect();
+    return Boolean(r && r.left >= 0 && r.width > 40);
+  });
+  await touchPage.waitForTimeout(400);
+  const linkCenter = await touchPage
+    .locator('#pairNav a.pair-nav-item[href$="/p/overview"]')
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        x: Math.round(r.left + r.width / 2),
+        y: Math.round(r.top + r.height / 2),
+      };
+    });
+  await touchPage.evaluate(() => {
+    document.documentElement.dataset.movePrevented = "";
+    window.addEventListener(
+      "touchmove",
+      (e) => {
+        document.documentElement.dataset.movePrevented += e.defaultPrevented
+          ? "1"
+          : "0";
+      },
+      false,
+    );
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: linkCenter.x, y: linkCenter.y }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: linkCenter.x + 2, y: linkCenter.y + 3 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touchPage.waitForFunction(
+    () => window.location.pathname.endsWith("/p/overview"),
+    undefined,
+    { timeout: 5000 },
+  );
+  const jitterFlags = await touchPage.evaluate(
+    () => document.documentElement.dataset.movePrevented ?? "",
+  );
+  assert.equal(jitterFlags.includes("1"), false);
+
+  // Reopen sidebar and tap .pair-scrim with 3px touch jitter: must NOT
+  // preventDefault touchmove and must collapse the drawer cleanly.
+  await overlay(touchPage, '[data-act="action:pair-sidebar"]').tap();
+  await touchPage.waitForSelector('html[data-sidebar="open"]');
+  await touchPage.waitForTimeout(400);
+  await touchPage.evaluate(() => {
+    document.documentElement.dataset.movePrevented = "";
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 760, y: 200 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: 763, y: 202 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touchPage.waitForFunction(
+    () => document.documentElement.dataset.sidebar !== "open",
+    undefined,
+    { timeout: 5000 },
+  );
+  const scrimJitterFlags = await touchPage.evaluate(
+    () => document.documentElement.dataset.movePrevented ?? "",
+  );
+  assert.equal(scrimJitterFlags.includes("1"), false);
+  await touchCtx.close();
 
   // Desktop: sidebar unseen badge, past-round Top-Edge Console, run drawer, ceiling retract, iframe & modal-aware PinsLayer
   const desktopCtx = await chrome.newContext({
