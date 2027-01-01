@@ -49,6 +49,7 @@ import type { PairStateEvent } from "./round-state.ts";
 import { API_ROUTES, BROWSER_ROUTES } from "./routes.ts";
 import {
   PlanSnapshotError,
+  WORK_ONLY_SUBMISSION_INTENTS,
   assertCanAdvanceRound,
   assertPagesReadyForPlan,
   buildPlanBundle,
@@ -92,10 +93,6 @@ export interface PairPluginHandle extends PairPlugin {
 }
 
 const AGREED_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
-const WORK_ONLY_SUBMISSION_INTENTS = new Set([
-  "start-proposal",
-  "decline-proposal",
-]);
 
 function isExtendedPluginContext(
   ctx: PairPluginContext,
@@ -260,7 +257,6 @@ const PairMetadataPatchSchema = z
     phase: SessionPhaseSchema.optional(),
     agreed: AgreedMetadataSchema.optional(),
     proposals: z.array(UpsertProposalInputSchema).optional(),
-    allowNewRound: z.boolean().optional(),
   })
   .passthrough();
 
@@ -482,7 +478,6 @@ function validateCollectionUpdate(
     pairStore: state.pairStore,
     session: existing,
     nextRound: input.round,
-    allowNewRound: meta.allowNewRound,
   });
   if ((meta.phase ?? existing.phase) === "plan") {
     assertPagesReadyForPlan({

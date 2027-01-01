@@ -379,6 +379,11 @@ void test("MCP integration regressions: read_artifact page data, proposal merge 
   assert.equal(prop.planItFirst, true);
   assert.equal(prop.steps[0]?.status, "running");
 
+  mcp.hub.store.createFeedback("vr1-ses", {
+    revision: 2,
+    intent: "write-plan",
+    items: [],
+  });
   // Rejected update_collection leaves title and round unchanged (atomic rollback)
   const badPlanUp = await mcp.client.callTool({
     name: "update_collection",

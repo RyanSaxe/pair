@@ -47,10 +47,18 @@ void test("Desktop Chromium (1280x800): Action-Only Bell, Round Ready, Proposal 
     threadId: qThread.id,
     text: "Yes, enable caching by default.",
   });
+  const review = hub.store.createFeedback("ws-parent", {
+    revision: 1,
+    intent: "keep-iterating",
+    items: [],
+  });
+  hub.store.replyFeedback("ws-parent", review.id, {
+    outcome: "updated",
+    summary: "Round 2 is ready",
+  });
   await tools.update_collection({
     collectionId: "ws-parent",
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [
       {
         id: "overview",

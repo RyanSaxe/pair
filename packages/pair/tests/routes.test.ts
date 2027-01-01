@@ -5,7 +5,12 @@ import {
   parseSameSessionRoute,
 } from "../src/shared/routes.ts";
 import type { ParsedSessionRoute } from "../src/shared/routes.ts";
-import { fetchText, makeLiveLease, startPairHarness } from "./helpers.ts";
+import {
+  fetchText,
+  makeLiveLease,
+  pressSend,
+  startPairHarness,
+} from "./helpers.ts";
 
 void test("parseSameSessionRoute parses latest, round snapshot, and invalid routes accurately", () => {
   const cases: ReadonlyArray<
@@ -208,11 +213,11 @@ void test("missing Pair page routes redirect browser navigations to Agreed while
       },
     ],
   });
+  pressSend(h, "audio-ses");
   await h.tools.update_collection({
     collectionId: "audio-ses",
     round: 2,
     replacePages: true,
-    metadata: { allowNewRound: true },
     pages: [
       {
         id: "studio-audio-v2",

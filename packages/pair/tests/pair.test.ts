@@ -22,6 +22,7 @@ import {
   extractRailMarkup,
   fetchText,
   makeLiveLease,
+  pressSend,
   startPairHarness,
 } from "./helpers.ts";
 
@@ -438,10 +439,11 @@ void test("Snapshot state, SPA view fragments, older-round page fallback, and no
     ],
   });
 
+  pressSend(harness, "spa-ses");
   await harness.tools.update_collection({
     collectionId: "spa-ses",
     round: 2,
-    metadata: { phase: "iterate", allowNewRound: true },
+    metadata: { phase: "iterate" },
     pages: [
       {
         id: "overview",
@@ -582,10 +584,10 @@ void test("GET /api/pair/sessions/:id/export serves standalone round HTML and re
       },
     ],
   });
+  pressSend(harness, "export-ses");
   await harness.tools.update_collection({
     collectionId: "export-ses",
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [
       {
         id: "final",
@@ -776,10 +778,11 @@ void test("FTS5 search and notifications index pair session pages with origin-re
       },
     ],
   });
+  pressSend(harness, "search-ses");
   await harness.tools.update_collection({
     collectionId: "search-ses",
     round: 2,
-    metadata: { phase: "iterate", allowNewRound: true },
+    metadata: { phase: "iterate" },
     pages: [
       {
         id: "ingest",
