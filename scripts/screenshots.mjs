@@ -142,7 +142,17 @@ async function seedSessionAndWorkbench(server, lease) {
     },
   });
 
-  // 2. Round 2 pages + matching Work continuation proposals
+  // 2. Round 2 pages + matching Work continuation proposals, after the
+  // reviewer's Send that opens the round
+  const review = server.store.createFeedback("wake-delivery", {
+    revision: 1,
+    intent: "keep-iterating",
+    items: [],
+  });
+  server.store.replyFeedback("wake-delivery", review.id, {
+    outcome: "updated",
+    summary: "Round 2 is ready",
+  });
   await tools.update_collection({
     collectionId: "wake-delivery",
     round: 2,
@@ -165,7 +175,6 @@ async function seedSessionAndWorkbench(server, lease) {
     ],
     metadata: {
       phase: "iterate",
-      allowNewRound: true,
       proposals: [
         {
           id: "prop-windows-pipes",
