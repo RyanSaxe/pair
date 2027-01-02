@@ -5,6 +5,7 @@ import {
   fetchText,
   makeLiveLease,
   postJson,
+  pressSend,
   startPairHarness,
 } from "./helpers.ts";
 
@@ -18,13 +19,13 @@ function expectRoundBlocked(round: number) {
     assert.equal(Reflect.get(err, "statusCode"), 400);
     assert.equal(
       err.message,
-      `Cannot advance to round ${round} before the reviewer clicks Send. Update round ${round - 1} in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.`,
+      `Cannot advance to round ${round} before the reviewer clicks Send. Update round ${round - 1} in place.`,
     );
     return true;
   };
 }
 
-void test("round creation guard blocks unrequested advances, strips allowNewRound, and unlocks after feedback", async (t) => {
+void test("only the reviewer's Send lets an agent open the next round", async (t) => {
   const h = await startHarness(t);
   await h.tools.create_collection({
     id: "guard-ses",
@@ -32,6 +33,12 @@ void test("round creation guard blocks unrequested advances, strips allowNewRoun
     providerId: "pair",
     lease: makeLease(),
     pages: [{ id: "overview", title: "Overview", content: "<h1>R1</h1>" }],
+    metadata: {
+      proposals: [
+        { id: "start-me", title: "Cache it", delivers: "A cache" },
+        { id: "decline-me", title: "Queue it", delivers: "A queue" },
+      ],
+    },
   });
 
   await assert.rejects(
@@ -59,16 +66,45 @@ void test("round creation guard blocks unrequested advances, strips allowNewRoun
   );
   assert.equal(h.sessions.getSession("guard-ses")?.round, 1);
 
+  // Nothing the agent passes, and no Work decision, stands in for Send.
+  for (const [id, action] of [
+    ["start-me", "here"],
+    ["decline-me", "decline"],
+  ]) {
+    const res = await postJson(
+      `${h.url}/api/pair/sessions/guard-ses/proposals/${id}/action`,
+      { action },
+    );
+    assert.equal(res.status, 200);
+  }
+  await assert.rejects(
+    () =>
+      h.tools.update_collection({
+        collectionId: "guard-ses",
+        round: 2,
+        metadata: { allowNewRound: true },
+        pages: [{ id: "overview", title: "Overview", content: "<h1>R2</h1>" }],
+      }),
+    expectRoundBlocked(2),
+  );
+  await assert.rejects(
+    () =>
+      h.tools.update_collection({
+        collectionId: "guard-ses",
+        round: 2,
+        pages: [{ id: "overview", title: "Overview", content: "<h1>R2</h1>" }],
+      }),
+    expectRoundBlocked(2),
+  );
+  assert.equal(h.sessions.getSession("guard-ses")?.round, 1);
+
+  pressSend(h, "guard-ses");
   await h.tools.update_collection({
     collectionId: "guard-ses",
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [{ id: "overview", title: "Overview", content: "<h1>R2</h1>" }],
   });
   assert.equal(h.sessions.getSession("guard-ses")?.round, 2);
-  const col = h.server.store.getCollection("guard-ses");
-  assert.ok(col?.metadata);
-  assert.equal(col.metadata.allowNewRound, undefined);
 
   // Blocked again for Round 3 until reviewer clicks Send on Round 2
   await assert.rejects(
@@ -140,10 +176,10 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
   });
   assert.equal(countNotifs(), 0);
 
+  pressSend(h, "notif-ses");
   await h.tools.update_collection({
     collectionId: "notif-ses",
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [
       { id: "a", title: "Page A", status: "started", content: "" },
       { id: "b", title: "Page B", status: "pending", content: "" },
@@ -171,10 +207,10 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
     "Round 2 is ready",
   );
 
+  pressSend(h, "notif-ses");
   await h.tools.update_collection({
     collectionId: "notif-ses",
     round: 3,
-    metadata: { allowNewRound: true },
     pages: [
       { id: "c", title: "Page C", status: "published", content: "<p>C</p>" },
       { id: "d", title: "Page D", status: "pending", content: "" },
@@ -436,11 +472,11 @@ void test("per-round Agreed snapshots freeze prior rounds when later rounds upda
     collectionId: "agreed-snap",
     metadata: { agreed: makeAgreed("Round 1 task", ["Choice A", "Choice B"]) },
   });
+  pressSend(h, "agreed-snap");
   await h.tools.update_collection({
     collectionId: "agreed-snap",
     round: 2,
     metadata: {
-      allowNewRound: true,
       agreed: makeAgreed("Round 2 task", ["Choice A", "Choice C"]),
     },
     pages: [
@@ -873,10 +909,10 @@ void test("cross-round seen persistence avoids re-badging unchanged pages or sho
   assert.equal(colAfterSeen?.pages[0]?.unseen, false);
 
   // Advance to Round 2 carrying overview unchanged + adding a brand-new page
+  pressSend(h, "carry-ses");
   await h.tools.update_collection({
     collectionId: "carry-ses",
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [
       {
         id: "overview",

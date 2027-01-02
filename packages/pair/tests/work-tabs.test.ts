@@ -9,6 +9,7 @@ import {
   fetchText,
   makeLiveLease,
   postJson,
+  pressSend,
   startPairHarness,
 } from "./helpers.ts";
 
@@ -128,11 +129,11 @@ void test("Work SSR renders tabs, default Proposed tab, live Round progress insi
   assert.match(rail, /data-work-proposed-count="1"[^>]*>1<\/span>/);
 
   // Agreed preparing banner for an empty next round links directly to Work's Activity tab
+  pressSend(h, "tabs-ses");
   await h.tools.update_collection({
     collectionId: "tabs-ses",
     round: 2,
     pages: [],
-    metadata: { allowNewRound: true },
   });
   const agreedHtml = await fetchText(`${h.url}/s/tabs-ses/agreed`);
   assert.match(

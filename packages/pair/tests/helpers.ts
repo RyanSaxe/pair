@@ -52,6 +52,15 @@ export async function startPairHarness(
   return { sessions, server: hub.server, tools, url: hub.url };
 }
 
+/** Files the review that Send files, which lets the agent open the next round. */
+export function pressSend(h: PairTestHarness, sessionId: string): void {
+  h.server.store.createFeedback(sessionId, {
+    revision: h.server.store.getCollection(sessionId)?.round ?? 1,
+    intent: "keep-iterating",
+    items: [],
+  });
+}
+
 export async function connectPairMcp(
   t: TestContext,
   opts: {

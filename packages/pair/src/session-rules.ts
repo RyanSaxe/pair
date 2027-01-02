@@ -344,26 +344,31 @@ export function buildPlanBundle(session: PairSession): PlanBundleResult {
   return { bundle, handoffPrompt: buildPlanHandoffPrompt(session, bundle) };
 }
 
+/** Work decisions reach the agent as feedback, but they do not answer the round. */
+export const WORK_ONLY_SUBMISSION_INTENTS = new Set([
+  "start-proposal",
+  "decline-proposal",
+]);
+
 export function assertCanAdvanceRound(options: {
   readonly pairStore: PairStore | null;
   readonly session: PairSession;
   readonly nextRound: number | undefined;
-  readonly allowNewRound?: boolean;
 }): void {
-  const { pairStore, session, nextRound, allowNewRound } = options;
-  if (nextRound === undefined || nextRound <= session.round || allowNewRound) {
-    return;
-  }
+  const { pairStore, session, nextRound } = options;
+  if (nextRound === undefined || nextRound <= session.round) return;
   const current = session.rounds.find((r) => r.number === session.round);
   const openedAt = current?.createdAt ?? session.createdAt;
   const answered = pairStore
     ?.listFeedback(session.id)
     .some(
-      (batch) => batch.revision >= session.round || batch.createdAt > openedAt,
+      (batch) =>
+        !WORK_ONLY_SUBMISSION_INTENTS.has(batch.intent ?? "") &&
+        (batch.revision >= session.round || batch.createdAt > openedAt),
     );
   if (!answered) {
     throw new RoundAdvanceError(
-      `Cannot advance to round ${nextRound} before the reviewer clicks Send. Update round ${session.round} in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.`,
+      `Cannot advance to round ${nextRound} before the reviewer clicks Send. Update round ${session.round} in place.`,
     );
   }
 }

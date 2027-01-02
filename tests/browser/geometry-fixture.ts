@@ -85,10 +85,18 @@ export async function setupGeometryHub(t: TestContext) {
     ],
   });
 
+  const review = hub.store.createFeedback(sessionId, {
+    revision: 1,
+    intent: "keep-iterating",
+    items: [],
+  });
+  hub.store.replyFeedback(sessionId, review.id, {
+    outcome: "updated",
+    summary: "Round 2 is ready",
+  });
   await tools.update_collection({
     collectionId: sessionId,
     round: 2,
-    metadata: { allowNewRound: true },
     pages: [
       {
         id: "overview",
